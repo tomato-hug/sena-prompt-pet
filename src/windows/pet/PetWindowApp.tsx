@@ -6,6 +6,7 @@ import {
   ActivitySnapshotPayload,
   AppLocale,
   ExpertId,
+  KeyStrikePayload,
   PetMotionState,
 } from '../../shared/types';
 
@@ -17,13 +18,18 @@ export const PetWindowApp: React.FC = () => {
   const [motionState, setMotionState] = useState<PetMotionState>('idle');
   const [activeExpert, setActiveExpert] =
     useState<ExpertId>('software_architect');
+  const [keyStrike, setKeyStrike] = useState<KeyStrikePayload | null>(null);
+  const [copiedPulseSeq, setCopiedPulseSeq] = useState<number>(0);
   const [bubbleText, setBubbleText] = useState<string | undefined>(undefined);
 
-  const overrideUntilRef = useRef<number>(0);
+  // 仅 P0 直接交互（AI 思考中 / 完成庆祝 / 摸头互动）拥有高优先级保护期
+  const p0OverrideUntilRef = useRef<number>(0);
+  const p0TimerRef = useRef<number | null>(null);
   const bubbleTimerRef = useRef<number | null>(null);
   const suppressClickRef = useRef<boolean>(false);
+  const prevRustStateRef = useRef<PetMotionState>('idle');
 
-  const showTemporaryBubble = (text: string, durationMs = 2800) => {
+  const showTemporaryBubble = (text: string, durationMs = 2600) => {
     if (bubbleTimerRef.current) {
       window.clearTimeout(bubbleTimerRef.current);
     }
@@ -34,6 +40,22 @@ export const PetWindowApp: React.FC = () => {
     }, durationMs);
   };
 
+  const enterP0State = (target: PetMotionState, holdMs: number) => {
+    if (p0TimerRef.current) {
+      window.clearTimeout(p0TimerRef.current);
+      p0TimerRef.current = null;
+    }
+    p0OverrideUntilRef.current = Date.now() + holdMs;
+    setMotionState(target);
+    if (target !== 'thinking') {
+      p0TimerRef.current = window.setTimeout(() => {
+        p0OverrideUntilRef.current = 0;
+        setMotionState('idle');
+        p0TimerRef.current = null;
+      }, holdMs);
+    }
+  };
+
   useEffect(() => {
     const unsubBus = petBridge.subscribe((msg) => {
       const dict = I18N_DICT[localeRef.current];
@@ -41,52 +63,80 @@ export const PetWindowApp: React.FC = () => {
         setLocale(msg.locale);
       } else if (msg.type === 'OPTIMIZER_THINKING_START') {
         if (msg.activeExpert) setActiveExpert(msg.activeExpert);
-        overrideUntilRef.current = Date.now() + 30000;
-        setMotionState('thinking');
+        enterP0State('thinking', 30000);
         showTemporaryBubble(dict.bubbleThinking, 12000);
       } else if (msg.type === 'OPTIMIZER_DONE') {
         if (msg.activeExpert) setActiveExpert(msg.activeExpert);
-        overrideUntilRef.current = Date.now() + 3200;
-        setMotionState('happy');
-        showTemporaryBubble(dict.bubbleDone, 3000);
+        enterP0State('happy', 2200);
+        showTemporaryBubble(dict.bubbleDone, 2600);
       } else if (msg.type === 'OPTIMIZER_COPIED') {
-        overrideUntilRef.current = Date.now() + 3200;
-        setMotionState('happy');
-        showTemporaryBubble(dict.bubbleCopiedPrompt, 2800);
+        enterP0State('happy', 2200);
+        showTemporaryBubble(dict.bubbleCopiedPrompt, 2400);
       }
     });
 
-    let unlistenRust: (() => void) | null = null;
+    let unlistenStrike: (() => void) | null = null;
+    let unlistenTick: (() => void) | null = null;
+
     if (isTauriRuntime()) {
       import('@tauri-apps/api/event')
-        .then(({ listen }) =>
-          listen<ActivitySnapshotPayload>('sena://activity-tick', (ev) => {
-            const snap = ev.payload;
-            if (snap.clipboardJustCopied && Date.now() >= overrideUntilRef.current) {
-              showTemporaryBubble(
-                I18N_DICT[localeRef.current].bubbleSystemCopied,
-                3200
-              );
+        .then(async ({ listen }) => {
+          // 1) 45ms 实时逐键敲击脉冲：除非正在执行 AI 思考，否则立即切换至 typing 并驱动左右爪落键！
+          unlistenStrike = await listen<KeyStrikePayload>(
+            'sena://key-strike',
+            (ev) => {
+              setKeyStrike(ev.payload);
+              if (Date.now() >= p0OverrideUntilRef.current) {
+                setMotionState(ev.payload.state);
+              }
             }
-            if (Date.now() >= overrideUntilRef.current) {
-              setMotionState(snap.state);
+          );
+
+          // 2) 450ms 状态机与剪贴板 Overlay 同步
+          unlistenTick = await listen<ActivitySnapshotPayload>(
+            'sena://activity-tick',
+            (ev) => {
+              const snap = ev.payload;
+              if (snap.clipboardJustCopied) {
+                setCopiedPulseSeq((n) => n + 1);
+                if (Date.now() >= p0OverrideUntilRef.current) {
+                  showTemporaryBubble(
+                    I18N_DICT[localeRef.current].bubbleSystemCopied,
+                    2600
+                  );
+                }
+              }
+
+              if (
+                snap.state === 'dancing' &&
+                prevRustStateRef.current !== 'dancing' &&
+                Date.now() >= p0OverrideUntilRef.current
+              ) {
+                showTemporaryBubble(
+                  I18N_DICT[localeRef.current].bubbleDanceCheer,
+                  2800
+                );
+              }
+              prevRustStateRef.current = snap.state;
+
+              if (Date.now() >= p0OverrideUntilRef.current) {
+                setMotionState(snap.state);
+              }
             }
-          })
-        )
-        .then((fn) => {
-          unlistenRust = fn;
+          );
         })
         .catch(() => {});
     }
 
     return () => {
+      if (p0TimerRef.current) window.clearTimeout(p0TimerRef.current);
       if (bubbleTimerRef.current) window.clearTimeout(bubbleTimerRef.current);
       unsubBus();
-      if (unlistenRust) unlistenRust();
+      if (unlistenStrike) unlistenStrike();
+      if (unlistenTick) unlistenTick();
     };
   }, []);
 
-  // 左键单击唤出提示词面板，左键按住拖拽 (>5px) 自由移动桌面上的星奈
   const handleMouseDown = (e: React.MouseEvent) => {
     if (e.button !== 0 || !isTauriRuntime()) return;
     suppressClickRef.current = false;
@@ -127,9 +177,8 @@ export const PetWindowApp: React.FC = () => {
 
   const handlePatHead = () => {
     if (motionState === 'thinking') return;
-    overrideUntilRef.current = Date.now() + 3200;
-    setMotionState('happy');
-    showTemporaryBubble(I18N_DICT[localeRef.current].bubblePat, 2800);
+    enterP0State('pat', 950);
+    showTemporaryBubble(I18N_DICT[localeRef.current].bubblePat, 2400);
   };
 
   return (
@@ -146,6 +195,8 @@ export const PetWindowApp: React.FC = () => {
       <SenaCharacter
         motionState={motionState}
         activeExpert={activeExpert}
+        keyStrike={keyStrike}
+        copiedPulseSeq={copiedPulseSeq}
         bubbleText={bubbleText}
         onClickPet={() => void handleClickPet()}
         onPatHead={handlePatHead}

@@ -13,23 +13,39 @@ export type ExpertId = BuiltInExpertId | string;
 export type ExpertSelection = 'auto' | ExpertId;
 
 /**
- * 统一星月软垫 7 态治愈系动作状态（全姿态同重心 + 420ms 平滑交叉淡入淡出）：
- * - idle: 平静坐垫陪伴（微呼吸、慢摆尾、自然眨眼）
- * - browsing: 鼠标点击/滚轮浏览网页文档（歪头单手托腮陪看屏幕）
- * - typing: 持续键盘输入（趴在云朵手枕上温柔交替轻拍伴写）
- * - copied: 系统剪贴板发生复制 Cmd+C（竖耳星星眼，双手捧起金星）
- * - thinking: 正在按专业角色设定重构提示词（闭目双手捧起青色星轨）
- * - happy: 提示词生成完成 / 点击复制发送给 AI / 摸头互动（双手捧红扑扑脸颊弯眼笑）
- * - sleepy: 电脑久置无键鼠活动 >=45s（把蓬松狐尾抱在怀里安静打盹）
+ * 借鉴 VPet (Start/Loop/End) + BongoCat (逐键脉冲) + Shimeji (中枢转移) 的 9 态动作体系：
+ * - P0 直接交互/AI：pat (摸头单次), thinking (角色重构中), happy (生成/复制完成)
+ * - P1 实时键盘输入：typing (24FPS 全息键盘逐键左右敲击), dancing (心流双星棒热舞), cooldown (停手 750ms Wink 收尾)
+ * - P2 鼠标浏览伴读：browsing (滚轮/点击阅读时托腮看屏幕)
+ * - P3 自主环境待机：idle (中性正坐中枢), fidget (35-55s 随机抖耳小动作), sleepy (60s 久置抱尾打盹)
+ * 注：外部 Cmd+C 复制采用 Spine 双轨思想，走独立 Overlay Track 叠加灵感星脉冲，绝不阻塞打字状态机！
  */
 export type PetMotionState =
   | 'idle'
-  | 'browsing'
   | 'typing'
-  | 'copied'
+  | 'dancing'
+  | 'cooldown'
+  | 'browsing'
+  | 'fidget'
+  | 'sleepy'
+  | 'pat'
   | 'thinking'
-  | 'happy'
-  | 'sleepy';
+  | 'happy';
+
+export interface KeyStrikePayload {
+  hand: 'left' | 'right';
+  seq: number;
+  kpm: number;
+  state: PetMotionState;
+}
+
+export interface ActivitySnapshotPayload {
+  ewmaKpm: number;
+  state: PetMotionState;
+  sustainedTypingSecs: number;
+  idleSecs: number;
+  clipboardJustCopied: boolean;
+}
 
 export interface ExpertPersona {
   id: ExpertId;
@@ -51,14 +67,6 @@ export interface ModelSettings {
   apiBaseUrl: string;
   apiKey: string;
   modelName: string;
-}
-
-export interface ActivitySnapshotPayload {
-  ewmaKpm: number;
-  state: PetMotionState;
-  sustainedTypingSecs: number;
-  idleSecs: number;
-  clipboardJustCopied: boolean;
 }
 
 export interface SharedPetBusMessage {

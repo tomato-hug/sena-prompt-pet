@@ -367,13 +367,20 @@ pub fn run() {
             }
             let _ = tray_builder.build(app)?;
 
-            // 每 800ms 舒缓轮询电脑键鼠与剪贴板变化（带 4.5s 最短驻留锁）
+            // 双速感知循环：每 45ms 零开销检测实时敲击脉冲，每 10 个子周期 (450ms) 更新状态机与剪贴板 Overlay
             tauri::async_runtime::spawn(async move {
-                let mut interval = tokio::time::interval(std::time::Duration::from_millis(800));
+                let mut interval = tokio::time::interval(std::time::Duration::from_millis(45));
+                let mut sub_step: u32 = 0;
                 loop {
                     interval.tick().await;
-                    let snapshot = sensor_for_loop.tick_800ms();
-                    let _ = handle.emit("sena://activity-tick", &snapshot);
+                    if let Some(strike) = sensor_for_loop.tick_fast_45ms() {
+                        let _ = handle.emit("sena://key-strike", &strike);
+                    }
+                    sub_step = (sub_step + 1) % 10;
+                    if sub_step == 0 {
+                        let snapshot = sensor_for_loop.tick_state_450ms();
+                        let _ = handle.emit("sena://activity-tick", &snapshot);
+                    }
                 }
             });
             Ok(())

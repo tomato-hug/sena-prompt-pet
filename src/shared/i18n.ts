@@ -71,14 +71,13 @@ export interface UiDictionary {
   copyBtn: string;
   copiedBtn: string;
 
-  // 星奈气泡轻提示（温柔克制）
   bubbleThinking: string;
   bubbleDone: string;
   bubbleCopiedPrompt: string;
   bubbleSystemCopied: string;
   bubblePat: string;
+  bubbleDanceCheer: string;
 
-  // 工作台预览文案
   wbTitle: string;
   wbRatePrefix: string;
   wbFlipSide: string;
@@ -145,25 +144,29 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
     copyBtn: '复制提示词',
     copiedBtn: '已复制，可粘贴发送给 AI ✓',
 
-    bubbleThinking: '✦ 正在为你注入专业角色设定…',
+    bubbleThinking: '✦ 正在注入专业角色设定…',
     bubbleDone: '✦ 优化好啦，复制发给 AI 吧！',
     bubbleCopiedPrompt: '✦ 已复制！快发给 AI 执行吧～',
-    bubbleSystemCopied: '捕捉到新复制内容 ✦ 点我优化吧',
+    bubbleSystemCopied: '捕捉到复制内容 ✦ 点我优化提示词',
     bubblePat: '嘿嘿～需要帮写给 AI 的提示词随时叫我 ✦',
+    bubbleDanceCheer: '✦ 心流全开！敲击节奏超棒～',
 
-    wbTitle: '星奈 · 桌面伴侣与提示词优化预览台',
-    wbRatePrefix: '键鼠感知状态：',
+    wbTitle: '星奈 · 三段式无缝状态机与提示词优化预览台',
+    wbRatePrefix: '当前状态：',
     wbFlipSide: '切换左右停靠',
     wbHitbox: '显示点击遮罩',
     wbCollapsedHint: '面板已收起 — 点击身旁的「星奈」即可唤出提示词优化面板 ✦',
     motionLabels: {
-      idle: '平静陪伴',
-      browsing: '鼠标浏览托腮',
-      typing: '键盘伴写轻拍',
-      copied: '复制捕获捧星',
-      thinking: '角色重构思考',
-      happy: '完成捧脸笑',
-      sleepy: '久置抱尾打盹',
+      idle: '待机正坐',
+      typing: '实时敲键',
+      dancing: '心流热舞',
+      cooldown: 'Wink 收尾',
+      browsing: '鼠标托腮',
+      fidget: '灵动抖耳',
+      sleepy: '抱尾打盹',
+      pat: '摸头互动',
+      thinking: '角色重构',
+      happy: '完成欢呼',
     },
   },
 
@@ -229,20 +232,24 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
     bubbleCopiedPrompt: '✦ Copied! Paste it into your AI~',
     bubbleSystemCopied: 'Copied text detected ✦ Click me to optimize',
     bubblePat: 'Hehe~ Click me anytime to craft AI prompts ✦',
+    bubbleDanceCheer: '✦ Full flow! Awesome typing rhythm~',
 
-    wbTitle: 'Sena · Desktop Companion & Prompt Optimizer Preview',
-    wbRatePrefix: 'Activity State: ',
+    wbTitle: 'Sena · 3-Stage FSM & Prompt Optimizer Preview',
+    wbRatePrefix: 'State: ',
     wbFlipSide: 'Flip Dock Side',
     wbHitbox: 'Hitbox Grid',
     wbCollapsedHint: 'Panel hidden — click Sena to open the Prompt Optimizer ✦',
     motionLabels: {
-      idle: 'Calm Idle',
-      browsing: 'Mouse Browsing',
-      typing: 'Typing Companion',
-      copied: 'Clipboard Copied',
-      thinking: 'AI Optimizing',
-      happy: 'Happy / Copied',
+      idle: 'Idle Hub',
+      typing: 'Live Typing',
+      dancing: 'Flow Dance',
+      cooldown: 'Wink Cooldown',
+      browsing: 'Mouse Browse',
+      fidget: 'Ear Fidget',
       sleepy: 'Sleepy Nap',
+      pat: 'Head Pat',
+      thinking: 'AI Thinking',
+      happy: 'Happy Done',
     },
   },
 };

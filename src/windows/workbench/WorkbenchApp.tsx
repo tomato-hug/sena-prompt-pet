@@ -5,16 +5,23 @@ import { SenaCharacter } from '../../components/SenaCharacter';
 import { petBridge } from '../../shared/bridge';
 import { I18N_DICT, loadAppLocale } from '../../shared/i18n';
 import { resolvePersona } from '../../shared/personas';
-import { AppLocale, ExpertId, PetMotionState } from '../../shared/types';
+import {
+  AppLocale,
+  ExpertId,
+  KeyStrikePayload,
+  PetMotionState,
+} from '../../shared/types';
 
-const ALL_PREVIEW_STATES: PetMotionState[] = [
+const PREVIEW_STATES: PetMotionState[] = [
   'idle',
-  'browsing',
   'typing',
-  'copied',
+  'dancing',
+  'cooldown',
+  'browsing',
+  'fidget',
+  'sleepy',
   'thinking',
   'happy',
-  'sleepy',
 ];
 
 export const WorkbenchApp: React.FC = () => {
@@ -24,17 +31,22 @@ export const WorkbenchApp: React.FC = () => {
   const [motionState, setMotionState] = useState<PetMotionState>('idle');
   const [activeExpert, setActiveExpert] =
     useState<ExpertId>('software_architect');
+  const [keyStrike, setKeyStrike] = useState<KeyStrikePayload | null>(null);
+  const [copiedPulseSeq, setCopiedPulseSeq] = useState<number>(0);
   const [bubbleText, setBubbleText] = useState<string | undefined>(undefined);
   const [panelOpen, setPanelOpen] = useState(true);
   const [pinned, setPinned] = useState(true);
   const [petAnchorSide, setPetAnchorSide] = useState<'right' | 'left'>('right');
   const [showHitbox, setShowHitbox] = useState(false);
 
-  const lockUntilRef = useRef<number>(0);
-  const stateEnteredAtRef = useRef<number>(Date.now());
-  const lastActivityRef = useRef<number>(Date.now());
+  const manualLockUntilRef = useRef<number>(0);
+  const strikeSeqRef = useRef<number>(0);
+  const nextLeftRef = useRef<boolean>(true);
   const lastKeyAtRef = useRef<number>(0);
-  const lastMouseAtRef = useRef<number>(0);
+  const typingStartAtRef = useRef<number>(0);
+  const danceCooldownUntilRef = useRef<number>(0);
+  const stateEnteredAtRef = useRef<number>(Date.now());
+  const lastAnyAtRef = useRef<number>(Date.now());
 
   const persona = useMemo(() => resolvePersona(activeExpert), [activeExpert]);
 
@@ -46,71 +58,125 @@ export const WorkbenchApp: React.FC = () => {
     });
   }, []);
 
-  // 浏览器预览环境下的电脑操作平滑映射（同样遵守 4.5s 最短驻留锁）
+  // 浏览器预览环境同样完整运行即时逐键左右落键 + 750ms 防抖 Cooldown + 18s 心流热舞状态机
   useEffect(() => {
-    const onKeyDown = () => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.repeat) return;
       const now = Date.now();
-      lastActivityRef.current = now;
+      lastAnyAtRef.current = now;
+      if (now - lastKeyAtRef.current > 2000) {
+        typingStartAtRef.current = now;
+      }
       lastKeyAtRef.current = now;
+
+      strikeSeqRef.current += 1;
+      const hand = nextLeftRef.current ? 'left' : 'right';
+      nextLeftRef.current = !nextLeftRef.current;
+
+      setMotionState((cur) => {
+        const nextSt =
+          now < manualLockUntilRef.current
+            ? cur
+            : cur === 'dancing'
+              ? 'dancing'
+              : 'typing';
+        if (nextSt !== cur) stateEnteredAtRef.current = now;
+        setKeyStrike({
+          hand,
+          seq: strikeSeqRef.current,
+          kpm: 65,
+          state: nextSt,
+        });
+        return nextSt;
+      });
     };
-    const onWheelOrClick = () => {
+
+    const onWheel = () => {
       const now = Date.now();
-      lastActivityRef.current = now;
-      lastMouseAtRef.current = now;
-    };
-    const onCopy = () => {
-      const now = Date.now();
-      lastActivityRef.current = now;
-      if (now >= lockUntilRef.current) {
-        lockUntilRef.current = now + 3600;
-        stateEnteredAtRef.current = now;
-        setMotionState('copied');
-        setBubbleText(I18N_DICT[locale].bubbleSystemCopied);
-        window.setTimeout(() => setBubbleText(undefined), 3000);
+      lastAnyAtRef.current = now;
+      if (now < manualLockUntilRef.current) return;
+      if (now - lastKeyAtRef.current >= 3500) {
+        setMotionState((cur) => {
+          if (cur === 'idle' && now - stateEnteredAtRef.current >= 3000) {
+            stateEnteredAtRef.current = now;
+            return 'browsing';
+          }
+          return cur;
+        });
       }
     };
 
+    const onCopy = () => {
+      lastAnyAtRef.current = Date.now();
+      setCopiedPulseSeq((n) => n + 1);
+    };
+
     window.addEventListener('keydown', onKeyDown);
-    window.addEventListener('wheel', onWheelOrClick, { passive: true });
+    window.addEventListener('wheel', onWheel, { passive: true });
     window.addEventListener('copy', onCopy);
 
     const timer = window.setInterval(() => {
       const now = Date.now();
-      if (now < lockUntilRef.current) return;
+      if (now < manualLockUntilRef.current) return;
 
-      const dwellMs = now - stateEnteredAtRef.current;
-      const idleMs = now - lastActivityRef.current;
-      const keyIdleMs = now - lastKeyAtRef.current;
-      const mouseIdleMs = now - lastMouseAtRef.current;
-
-      let next: PetMotionState = 'idle';
-      if (idleMs >= 45000) {
-        next = 'sleepy';
-      } else if (keyIdleMs < 2500) {
-        next = 'typing';
-      } else if (mouseIdleMs < 2500) {
-        next = 'browsing';
-      }
+      const keyIdle = now - lastKeyAtRef.current;
+      const anyIdle = now - lastAnyAtRef.current;
+      const dwell = now - stateEnteredAtRef.current;
 
       setMotionState((cur) => {
-        if (cur === next) return cur;
-        const waking = cur === 'sleepy' && idleMs < 1500;
-        const leavingCopied = cur === 'copied';
-        if (waking || leavingCopied || dwellMs >= 4500) {
-          stateEnteredAtRef.current = now;
-          return next;
+        if (cur === 'typing') {
+          if (
+            typingStartAtRef.current > 0 &&
+            now - typingStartAtRef.current >= 18000 &&
+            keyIdle < 1000 &&
+            now >= danceCooldownUntilRef.current
+          ) {
+            stateEnteredAtRef.current = now;
+            return 'dancing';
+          }
+          if (keyIdle >= 750 && dwell >= 800) {
+            stateEnteredAtRef.current = now;
+            return 'cooldown';
+          }
+        } else if (cur === 'dancing') {
+          if (keyIdle >= 1000 && dwell >= 5000) {
+            danceCooldownUntilRef.current = now + 25000;
+            typingStartAtRef.current = 0;
+            stateEnteredAtRef.current = now;
+            return 'cooldown';
+          }
+        } else if (cur === 'cooldown') {
+          if (dwell >= 1450) {
+            stateEnteredAtRef.current = now;
+            return 'idle';
+          }
+        } else if (cur === 'browsing') {
+          if (dwell >= 5000) {
+            stateEnteredAtRef.current = now;
+            return 'idle';
+          }
+        } else if (cur === 'idle') {
+          if (anyIdle >= 60000 && dwell >= 3000) {
+            stateEnteredAtRef.current = now;
+            return 'sleepy';
+          }
+        } else if (cur === 'sleepy') {
+          if (anyIdle < 1500) {
+            stateEnteredAtRef.current = now;
+            return 'idle';
+          }
         }
         return cur;
       });
-    }, 800);
+    }, 250);
 
     return () => {
       window.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('wheel', onWheelOrClick);
+      window.removeEventListener('wheel', onWheel);
       window.removeEventListener('copy', onCopy);
       window.clearInterval(timer);
     };
-  }, [locale]);
+  }, []);
 
   return (
     <div
@@ -126,7 +192,6 @@ export const WorkbenchApp: React.FC = () => {
         overflow: 'hidden',
       }}
     >
-      {/* 顶部电脑操作动作预览控制栏 */}
       <div
         style={{
           display: 'flex',
@@ -160,14 +225,18 @@ export const WorkbenchApp: React.FC = () => {
         </div>
 
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
-          {ALL_PREVIEW_STATES.map((st) => (
+          {PREVIEW_STATES.map((st) => (
             <button
               key={st}
               type="button"
               onClick={() => {
-                lockUntilRef.current = Date.now() + 6500;
+                manualLockUntilRef.current =
+                  Date.now() + (st === 'fidget' ? 1200 : 5000);
                 stateEnteredAtRef.current = Date.now();
                 setMotionState(st);
+                if (st === 'fidget') {
+                  window.setTimeout(() => setMotionState('idle'), 1100);
+                }
               }}
               style={{
                 padding: '4.5px 9px',
@@ -236,7 +305,6 @@ export const WorkbenchApp: React.FC = () => {
         </div>
       </div>
 
-      {/* 中央双窗口交互画布 */}
       <div
         style={{
           flex: 1,
@@ -256,22 +324,28 @@ export const WorkbenchApp: React.FC = () => {
             onClose={() => setPanelOpen(false)}
             onThinkingStart={(expId) => {
               setActiveExpert(expId);
-              lockUntilRef.current = Date.now() + 25000;
+              manualLockUntilRef.current = Date.now() + 25000;
               setMotionState('thinking');
               setBubbleText(t.bubbleThinking);
             }}
             onOptimizeDone={(expId) => {
               setActiveExpert(expId);
-              lockUntilRef.current = Date.now() + 3400;
+              manualLockUntilRef.current = Date.now() + 2400;
               setMotionState('happy');
               setBubbleText(t.bubbleDone);
-              window.setTimeout(() => setBubbleText(undefined), 3000);
+              window.setTimeout(() => {
+                setBubbleText(undefined);
+                setMotionState('idle');
+              }, 2200);
             }}
             onPromptCopied={() => {
-              lockUntilRef.current = Date.now() + 3400;
+              manualLockUntilRef.current = Date.now() + 2400;
               setMotionState('happy');
               setBubbleText(t.bubbleCopiedPrompt);
-              window.setTimeout(() => setBubbleText(undefined), 2800);
+              window.setTimeout(() => {
+                setBubbleText(undefined);
+                setMotionState('idle');
+              }, 2200);
             }}
           />
         ) : (
@@ -293,14 +367,19 @@ export const WorkbenchApp: React.FC = () => {
           <SenaCharacter
             motionState={motionState}
             activeExpert={activeExpert}
+            keyStrike={keyStrike}
+            copiedPulseSeq={copiedPulseSeq}
             bubbleText={bubbleText}
             showHitboxGrid={showHitbox}
             onClickPet={() => setPanelOpen((o) => !o)}
             onPatHead={() => {
-              lockUntilRef.current = Date.now() + 3200;
-              setMotionState('happy');
+              manualLockUntilRef.current = Date.now() + 1000;
+              setMotionState('pat');
               setBubbleText(t.bubblePat);
-              window.setTimeout(() => setBubbleText(undefined), 2800);
+              window.setTimeout(() => {
+                setBubbleText(undefined);
+                setMotionState('idle');
+              }, 950);
             }}
           />
         </div>

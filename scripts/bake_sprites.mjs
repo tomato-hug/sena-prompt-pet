@@ -22,13 +22,11 @@ if (!fs.existsSync('/tmp/cg_baker')) {
   ]);
 }
 
-// @2x Retina 物理帧尺寸 360x440 (逻辑 180x220)，经 2x 超采样 (720x880) 烘焙抗锯齿
+// @2x Retina 物理帧尺寸 360x440 (逻辑 180x220)，经 2x 超采样抗锯齿
 const FW = 360;
 const FH = 440;
 const S = 2.0;
-const FRAMES = 16;
 
-// 治愈系日系软萌色票（色トレス温润色线 + 奶油白 + 星夜蓝 + 蜜桃腮红）
 const C = {
   lineOuter: [58, 46, 68, 1],
   lineSkin: [118, 72, 80, 1],
@@ -64,7 +62,6 @@ const C = {
 
   capeLight: [255, 253, 249, 1],
   capeMid: [248, 243, 232, 1],
-  capeShade: [224, 214, 226, 0.55],
   capeMulShade: [214, 204, 218, 0.44],
   navyTop: [42, 50, 78, 1],
   navyBot: [26, 32, 52, 1],
@@ -75,13 +72,10 @@ const C = {
   skirtLight: [234, 224, 204, 1],
   skirtHem: [248, 244, 234, 1],
 
-  // 星月软垫与云朵手枕配色
   cushionTop: [236, 232, 252, 1],
   cushionMid: [206, 198, 238, 1],
   cushionBot: [172, 164, 214, 1],
   cushionTrim: [248, 216, 142, 1],
-  cloudPillowTop: [255, 254, 252, 1],
-  cloudPillowBot: [234, 240, 252, 1],
 
   tailGold: [253, 226, 140, 1],
   tailGoldWarm: [248, 196, 98, 1],
@@ -92,6 +86,11 @@ const C = {
   tongue: [254, 164, 182, 1],
   white: [255, 255, 255, 1],
 };
+
+const lerp = (a, b, t) => a + (b - a) * t;
+const easeOutCubic = (t) => 1 - Math.pow(1 - t, 3);
+const easeInOutCubic = (t) =>
+  t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
 
 function scaleOps(ops, ox = 0, oy = 0) {
   return ops.map((o) => {
@@ -120,7 +119,6 @@ class Painter {
     this.oy = oy;
     this.cmds = [];
   }
-
   save() {
     this.cmds.push({ cmd: 'save' });
   }
@@ -148,7 +146,6 @@ class Painter {
       ty: -(cy + this.oy) * S,
     });
   }
-
   draw(ops, opts = {}) {
     const cmd = { cmd: 'draw', path: scaleOps(ops, this.ox, this.oy) };
     if (opts.blend) cmd.blend = opts.blend;
@@ -184,7 +181,6 @@ class Painter {
     }
     this.cmds.push(cmd);
   }
-
   drawSeamlessOutline(parts, strokeColor = C.lineOuter, outerLw = 2.8) {
     for (const part of parts) {
       this.draw(part.ops, { stroke: strokeColor, lw: outerLw });
@@ -203,7 +199,7 @@ class Painter {
 }
 
 // ============================================================================
-// 1. 治愈系「星月绒毛坐垫」：统一全姿态视觉重心，彻底告别突兀浮空与生硬瞬切
+// 基础绘制组件（星月软垫、全息迷你键盘、双星应援棒、狐尾、百褶裙、水手宽袖、头部）
 // ============================================================================
 function drawCozyStarCushion(p, cx, cy, pressY = 0) {
   p.draw([{ op: 'OVAL', cx, cy: cy + 13, rx: 56, ry: 10.5 }], {
@@ -250,17 +246,7 @@ function drawCozyStarCushion(p, cx, cy, pressY = 0) {
     ],
     { stroke: C.cushionTrim, lw: 1.25 }
   );
-  p.draw(
-    [
-      { op: 'M', x: cx - 32, y: cy - 1 },
-      { op: 'Q', cx: cx - 26, cy: cy + 2, x: cx - 21, y: cy + 0.5 },
-      { op: 'M', x: cx + 32, y: cy - 1 },
-      { op: 'Q', cx: cx + 26, cy: cy + 2, x: cx + 21, y: cy + 0.5 },
-    ],
-    { stroke: [148, 138, 190, 0.55], lw: 0.9 }
-  );
   p.restore();
-
   p.draw(cushOps, { stroke: C.lineCushion, lw: 1.4 });
 
   for (const sgn of [-1, 1]) {
@@ -272,73 +258,111 @@ function drawCozyStarCushion(p, cx, cy, pressY = 0) {
   }
 }
 
-// 1b. 打字伴写专用「蓬松云朵软手枕」
-function drawCloudWristPillow(p, cx, cy, leftTap = false, rightTap = false) {
-  const cloudOps = [
-    { op: 'M', x: cx - 30, y: cy + 3 },
-    { op: 'C', c1x: cx - 34, c1y: cy - 5, c2x: cx - 22, c2y: cy - 9.5, x: cx - 14, y: cy - 6.5 },
-    { op: 'C', c1x: cx - 8, c1y: cy - 11.5, c2x: cx + 8, c2y: cy - 11.5, x: cx + 14, y: cy - 6.5 },
-    { op: 'C', c1x: cx + 22, c1y: cy - 9.5, c2x: cx + 34, c2y: cy - 5, x: cx + 30, y: cy + 3 },
-    { op: 'C', c1x: cx + 26, c1y: cy + 9.5, c2x: cx - 26, c2y: cy + 9.5, x: cx - 30, y: cy + 3 },
+// 青光星芒全息迷你键盘（支持 scaleOpen 0->1 平滑展开与左右击键高光波纹！）
+function drawHoloMiniKeyboard(p, cx, cy, scaleOpen = 1.0, hitSide = 0) {
+  if (scaleOpen <= 0.03) return;
+  p.save();
+  p.translateRotate(cx, cy, 0, scaleOpen, scaleOpen);
+
+  const topW = 54;
+  const botW = 68;
+  const h = 15.5;
+  const ty = cy - h * 0.5;
+  const by = cy + h * 0.5;
+
+  const kbOps = [
+    { op: 'M', x: cx - topW * 0.5, y: ty },
+    { op: 'L', x: cx + topW * 0.5, y: ty },
+    { op: 'Q', cx: cx + botW * 0.52, cy: cy, x: cx + botW * 0.5, y: by },
+    { op: 'L', x: cx - botW * 0.5, y: by },
+    { op: 'Q', cx: cx - botW * 0.52, cy: cy, x: cx - topW * 0.5, y: ty },
     { op: 'Z' },
   ];
-  p.draw(cloudOps, {
+
+  p.draw(kbOps, {
     grad: {
       type: 'linear',
       x1: cx,
-      y1: cy - 10,
+      y1: ty,
       x2: cx,
-      y2: cy + 9,
+      y2: by,
       stops: [
-        { p: 0.0, c: C.cloudPillowTop },
-        { p: 1.0, c: C.cloudPillowBot },
+        { p: 0.0, c: [228, 250, 255, 0.92] },
+        { p: 1.0, c: [176, 234, 252, 0.88] },
       ],
     },
-    stroke: C.lineCushion,
-    lw: 1.32,
+    stroke: [56, 189, 248, 0.92],
+    lw: 1.35,
+    glow: { c: [56, 189, 248, 0.48], r: 5.5 },
   });
 
-  if (leftTap) {
-    p.draw([{ op: 'OVAL', cx: cx - 11, cy: cy - 1.2, rx: 6.5, ry: 2.4 }], {
-      fill: [186, 214, 246, 0.55],
-    });
+  // 3x6 迷你发光键帽矩阵
+  for (let row = 0; row < 2; row++) {
+    const ry = ty + 3.2 + row * 4.8;
+    const rw = lerp(topW - 8, botW - 10, (row + 0.4) / 2);
+    const cols = 6;
+    const cellW = rw / cols;
+    for (let col = 0; col < cols; col++) {
+      const kx = cx - rw * 0.5 + col * cellW + 1.0;
+      const isLeftKey = col < 3;
+      const isLit = (hitSide < 0 && isLeftKey && col >= 1) || (hitSide > 0 && !isLeftKey && col <= 4);
+      p.draw([{ op: 'RRECT', x: kx, y: ry, w: cellW - 2.0, h: 3.3, r: 1.0 }], {
+        fill: isLit ? [254, 240, 138, 0.98] : [255, 255, 255, 0.84],
+        stroke: isLit ? [245, 158, 11, 0.9] : [125, 211, 252, 0.72],
+        lw: 0.65,
+      });
+    }
   }
-  if (rightTap) {
-    p.draw([{ op: 'OVAL', cx: cx + 11, cy: cy - 1.2, rx: 6.5, ry: 2.4 }], {
-      fill: [186, 214, 246, 0.55],
+
+  // 击键瞬间的清脆星芒扩散波纹！
+  if (hitSide !== 0) {
+    const rxHit = cx + hitSide * 13.5;
+    const ryHit = cy - 1.5;
+    p.draw([{ op: 'OVAL', cx: rxHit, cy: ryHit, rx: 11.5, ry: 5.0 }], {
+      stroke: [253, 224, 71, 0.95],
+      lw: 1.3,
+      glow: { c: [250, 204, 21, 0.8], r: 4 },
     });
+    drawFourStarGem(p, rxHit + hitSide * 4, ryHit - 8.5, 0.58, [250, 204, 21, 1], 15);
   }
-  p.draw([{ op: 'OVAL', cx: cx - 21, cy: cy + 2, rx: 2.6, ry: 1.3 }], {
-    fill: [255, 168, 184, 0.42],
-  });
-  p.draw([{ op: 'OVAL', cx: cx + 21, cy: cy + 2, rx: 2.6, ry: 1.3 }], {
-    fill: [255, 168, 184, 0.42],
-  });
+
+  p.restore();
 }
 
-// ============================================================================
-// 2. 蓬松毛笔晕染大狐尾（支持身侧慢摆 & 打盹环抱毛绒尖尾两种形态！）
-// ============================================================================
-function drawPlushFoxTail(p, ax, ay, phase, ampDeg = 4.5, frontHug = false) {
+// 双星芒应援荧光棒（用于心流热舞 Dancing！）
+function drawCheerStarWand(p, hx, hy, tiltDeg, scale = 1.0, rgb = [250, 204, 72, 1]) {
+  if (scale <= 0.04) return;
+  p.save();
+  p.translateRotate(hx, hy, tiltDeg, scale, scale);
+  // 荧光棒握柄
+  p.draw([{ op: 'RRECT', x: hx - 2.0, y: hy - 18, w: 4.0, h: 20, r: 1.8 }], {
+    fill: C.white,
+    stroke: C.lineOuter,
+    lw: 1.1,
+  });
+  p.draw([{ op: 'RRECT', x: hx - 2.4, y: hy - 6, w: 4.8, h: 3.2, r: 1.2 }], {
+    fill: C.navyTop,
+  });
+  // 顶端大发光五角/四角星头
+  drawFourStarGem(p, hx, hy - 21, 0.92, rgb, 0);
+  p.restore();
+}
+
+function drawPlushFoxTail(p, ax, ay, rootDeg = 0, midShift = 0, tipShift = 0, frontHug = false, breathe = 0) {
   if (frontHug) {
-    // 打盹抱尾模式：从左侧身旁温柔弯向胸前右侧，带蓬松毛簇分叉与尖尖冰蓝尾尖！
-    const breathe = Math.sin(phase) * 0.9;
     const txTip = ax + 34;
     const tyTip = ay - 26 + breathe;
     const hugOps = [
       { op: 'M', x: ax - 24, y: ay - 2 },
-      // 外侧下弧（蓬松大肚弧线 + 两处绒毛微簇）
       { op: 'C', c1x: ax - 36, c1y: ay + 6, c2x: ax - 18, c2y: ay + 14 + breathe, x: ax + 2, y: ay + 10 + breathe },
       { op: 'Q', cx: ax + 15, cy: ay + 8 + breathe, x: ax + 20, y: ay + 2 + breathe },
       { op: 'L', x: ax + 17, y: ay + 4.5 + breathe },
       { op: 'C', c1x: ax + 27, c1y: ay - 2 + breathe, c2x: ax + 33, c2y: ay - 14 + breathe, x: txTip, y: tyTip },
-      // 上侧毛尖回折弧线
       { op: 'C', c1x: ax + 25, c1y: ay - 25 + breathe, c2x: ax + 14, c2y: ay - 21 + breathe, x: ax + 4, y: ay - 17 + breathe },
       { op: 'L', x: ax + 6.5, y: ay - 20 + breathe },
       { op: 'C', c1x: ax - 8, c1y: ay - 18 + breathe, c2x: ax - 22, c2y: ay - 13, x: ax - 24, y: ay - 2 },
       { op: 'Z' },
     ];
-
     p.draw(hugOps, {
       grad: {
         type: 'linear',
@@ -353,10 +377,8 @@ function drawPlushFoxTail(p, ax, ay, phase, ampDeg = 4.5, frontHug = false) {
         ],
       },
     });
-
     p.save();
     p.clip(hugOps);
-    // 暖金中段毛笔波浪晕染
     p.draw(
       [
         { op: 'M', x: ax - 2, y: ay - 30 },
@@ -381,8 +403,6 @@ function drawPlushFoxTail(p, ax, ay, phase, ampDeg = 4.5, frontHug = false) {
         },
       }
     );
-
-    // 冰蓝毛尖波浪晕染
     p.draw(
       [
         { op: 'M', x: ax + 14, y: ay - 32 },
@@ -407,72 +427,21 @@ function drawPlushFoxTail(p, ax, ay, phase, ampDeg = 4.5, frontHug = false) {
         },
       }
     );
-
-    // 底部柔和体积阴影
-    p.draw(
-      [
-        { op: 'M', x: ax - 28, y: ay + 1 },
-        { op: 'C', c1x: ax - 14, c1y: ay + 14 + breathe, c2x: ax + 16, c2y: ay + 10 + breathe, x: txTip, y: tyTip + 2 },
-        { op: 'L', x: txTip, y: ay + 18 },
-        { op: 'L', x: ax - 28, y: ay + 18 },
-        { op: 'Z' },
-      ],
-      { blend: 'multiply', fill: [202, 188, 210, 0.46] }
-    );
     p.restore();
-
     p.draw(hugOps, { stroke: C.lineOuter, lw: 1.48 });
     return;
   }
 
-  const rootDeg = Math.sin(phase - 0.4) * ampDeg;
-  const midShift = Math.sin(phase - 1.2) * (ampDeg * 0.38);
-  const tipShift = Math.sin(phase - 1.9) * (ampDeg * 0.62);
-
   p.save();
   p.translateRotate(ax, ay, rootDeg);
-
   const tailOps = [
     { op: 'M', x: ax + 4, y: ay - 2 },
-    {
-      op: 'C',
-      c1x: ax - 22,
-      c1y: ay + 8,
-      c2x: ax - 54 + midShift,
-      c2y: ay - 10,
-      x: ax - 47 + midShift,
-      y: ay - 46,
-    },
-    {
-      op: 'C',
-      c1x: ax - 44 + tipShift,
-      c1y: ay - 64,
-      c2x: ax - 35 + tipShift,
-      c2y: ay - 75,
-      x: ax - 29 + tipShift,
-      y: ay - 80,
-    },
-    {
-      op: 'C',
-      c1x: ax - 21 + tipShift * 0.7,
-      c1y: ay - 72,
-      c2x: ax - 18 + midShift * 0.5,
-      c2y: ay - 58,
-      x: ax - 19 + midShift * 0.4,
-      y: ay - 49,
-    },
-    {
-      op: 'C',
-      c1x: ax - 13,
-      c1y: ay - 36,
-      c2x: ax - 6,
-      c2y: ay - 14,
-      x: ax + 4,
-      y: ay - 4,
-    },
+    { op: 'C', c1x: ax - 22, c1y: ay + 8, c2x: ax - 54 + midShift, c2y: ay - 10, x: ax - 47 + midShift, y: ay - 46 },
+    { op: 'C', c1x: ax - 44 + tipShift, c1y: ay - 64, c2x: ax - 35 + tipShift, c2y: ay - 75, x: ax - 29 + tipShift, y: ay - 80 },
+    { op: 'C', c1x: ax - 21 + tipShift * 0.7, c1y: ay - 72, c2x: ax - 18 + midShift * 0.5, c2y: ay - 58, x: ax - 19 + midShift * 0.4, y: ay - 49 },
+    { op: 'C', c1x: ax - 13, c1y: ay - 36, c2x: ax - 6, c2y: ay - 14, x: ax + 4, y: ay - 4 },
     { op: 'Z' },
   ];
-
   p.draw(tailOps, {
     grad: {
       type: 'linear',
@@ -487,75 +456,63 @@ function drawPlushFoxTail(p, ax, ay, phase, ampDeg = 4.5, frontHug = false) {
       ],
     },
   });
-
   p.save();
   p.clip(tailOps);
-  const goldWave = [
-    { op: 'M', x: ax - 62, y: ay - 90 },
-    { op: 'L', x: ax - 2, y: ay - 90 },
-    { op: 'L', x: ax - 8, y: ay - 32 },
-    { op: 'Q', cx: ax - 18 + midShift * 0.3, cy: ay - 42, x: ax - 25 + midShift * 0.4, y: ay - 30 },
-    { op: 'Q', cx: ax - 33 + midShift * 0.5, cy: ay - 42, x: ax - 41 + midShift * 0.7, y: ay - 31 },
-    { op: 'Q', cx: ax - 48 + midShift * 0.8, cy: ay - 42, x: ax - 58 + midShift, y: ay - 32 },
-    { op: 'Z' },
-  ];
-  p.draw(goldWave, {
-    grad: {
-      type: 'linear',
-      x1: ax - 32,
-      y1: ay - 66,
-      x2: ax - 22,
-      y2: ay - 28,
-      stops: [
-        { p: 0.0, c: C.tailGoldWarm },
-        { p: 0.55, c: C.tailGold },
-        { p: 1.0, c: [255, 248, 224, 0.9] },
-      ],
-    },
-  });
-
-  const cyanWave = [
-    { op: 'M', x: ax - 62, y: ay - 92 },
-    { op: 'L', x: ax - 6, y: ay - 92 },
-    { op: 'L', x: ax - 14 + midShift * 0.4, y: ay - 50 },
-    { op: 'Q', cx: ax - 23 + midShift * 0.5, cy: ay - 60, x: ax - 30 + midShift * 0.6, y: ay - 49 },
-    { op: 'Q', cx: ax - 38 + midShift * 0.7, cy: ay - 60, x: ax - 58 + midShift, y: ay - 50 },
-    { op: 'Z' },
-  ];
-  p.draw(cyanWave, {
-    grad: {
-      type: 'linear',
-      x1: ax - 29 + tipShift,
-      y1: ay - 80,
-      x2: ax - 28,
-      y2: ay - 46,
-      stops: [
-        { p: 0.0, c: C.tailCyanTip },
-        { p: 0.5, c: C.tailCyan },
-        { p: 1.0, c: [106, 226, 246, 0.85] },
-      ],
-    },
-  });
-
   p.draw(
     [
-      { op: 'M', x: ax + 4, y: ay - 1 },
-      { op: 'C', c1x: ax - 22, c1y: ay + 9, c2x: ax - 50 + midShift, c2y: ay - 8, x: ax - 46 + midShift, y: ay - 40 },
-      { op: 'C', c1x: ax - 35 + midShift * 0.6, c1y: ay - 14, c2x: ax - 16, c2y: ay - 3, x: ax + 4, y: ay - 5 },
+      { op: 'M', x: ax - 62, y: ay - 90 },
+      { op: 'L', x: ax - 2, y: ay - 90 },
+      { op: 'L', x: ax - 8, y: ay - 32 },
+      { op: 'Q', cx: ax - 18 + midShift * 0.3, cy: ay - 42, x: ax - 25 + midShift * 0.4, y: ay - 30 },
+      { op: 'Q', cx: ax - 33 + midShift * 0.5, cy: ay - 42, x: ax - 41 + midShift * 0.7, y: ay - 31 },
+      { op: 'Q', cx: ax - 48 + midShift * 0.8, cy: ay - 42, x: ax - 58 + midShift, y: ay - 32 },
       { op: 'Z' },
     ],
-    { blend: 'multiply', fill: [200, 186, 206, 0.48] }
+    {
+      grad: {
+        type: 'linear',
+        x1: ax - 32,
+        y1: ay - 66,
+        x2: ax - 22,
+        y2: ay - 28,
+        stops: [
+          { p: 0.0, c: C.tailGoldWarm },
+          { p: 0.55, c: C.tailGold },
+          { p: 1.0, c: [255, 248, 224, 0.9] },
+        ],
+      },
+    }
+  );
+  p.draw(
+    [
+      { op: 'M', x: ax - 62, y: ay - 92 },
+      { op: 'L', x: ax - 6, y: ay - 92 },
+      { op: 'L', x: ax - 14 + midShift * 0.4, y: ay - 50 },
+      { op: 'Q', cx: ax - 23 + midShift * 0.5, cy: ay - 60, x: ax - 30 + midShift * 0.6, y: ay - 49 },
+      { op: 'Q', cx: ax - 38 + midShift * 0.7, cy: ay - 60, x: ax - 58 + midShift, y: ay - 50 },
+      { op: 'Z' },
+    ],
+    {
+      grad: {
+        type: 'linear',
+        x1: ax - 29 + tipShift,
+        y1: ay - 80,
+        x2: ax - 28,
+        y2: ay - 46,
+        stops: [
+          { p: 0.0, c: C.tailCyanTip },
+          { p: 0.5, c: C.tailCyan },
+          { p: 1.0, c: [106, 226, 246, 0.85] },
+        ],
+      },
+    }
   );
   p.restore();
-
   p.draw(tailOps, { stroke: C.lineOuter, lw: 1.52 });
   p.restore();
 }
 
-// ============================================================================
-// 3. 2.0 头身软萌坐垫下半身（百褶裙 + 粉润内股双膝 + 两侧微露白袜与玛丽珍小皮鞋）
-// ============================================================================
-function drawCozySeatedLowerBody(p, cx, sy) {
+function drawCozySeatedLowerBody(p, cx, sy, skirtSwayX = 0) {
   for (const sDir of [-1, 1]) {
     const sxShoe = cx + sDir * 19.5;
     const syShoe = sy + 12.8;
@@ -583,15 +540,8 @@ function drawCozySeatedLowerBody(p, cx, sy) {
         lw: 1.25,
       }
     );
-    p.draw([{ op: 'OVAL', cx: cx + sDir * 16.8, cy: syShoe - 0.2, rx: 2.5, ry: 1.5, rot: -sDir * 0.25 }], {
-      fill: C.white,
-    });
-    p.draw([{ op: 'OVAL', cx: cx + sDir * 18.2, cy: syShoe - 1.3, rx: 0.85, ry: 0.85 }], {
-      fill: C.bowGoldLight,
-    });
-    p.draw([{ op: 'OVAL', cx: sxShoe + sDir * 2.5, cy: syShoe + 1.8, rx: 1.35, ry: 0.65, rot: sDir * 0.25 }], {
-      fill: [255, 255, 255, 0.82],
-    });
+    p.draw([{ op: 'OVAL', cx: cx + sDir * 16.8, cy: syShoe - 0.2, rx: 2.5, ry: 1.5, rot: -sDir * 0.25 }], { fill: C.white });
+    p.draw([{ op: 'OVAL', cx: cx + sDir * 18.2, cy: syShoe - 1.3, rx: 0.85, ry: 0.85 }], { fill: C.bowGoldLight });
 
     p.draw(
       [
@@ -633,17 +583,8 @@ function drawCozySeatedLowerBody(p, cx, sy) {
     });
     p.save();
     p.clip(thighOps);
-    p.draw([{ op: 'RRECT', x: txTop - 10, y: sy - 2, w: 20, h: 6.2, r: 0 }], {
-      blend: 'multiply',
-      fill: C.skinMulShade,
-    });
-    p.draw([{ op: 'OVAL', cx: txKnee - sDir * 0.3, cy: kneeY + 0.9, rx: 3.6, ry: 2.2 }], {
-      fill: [255, 128, 146, 0.36],
-    });
-    p.draw([{ op: 'OVAL', cx: txKnee - 1.3, cy: kneeY + 0.2, rx: 1.2, ry: 0.75 }], {
-      blend: 'screen',
-      fill: [255, 255, 255, 0.72],
-    });
+    p.draw([{ op: 'RRECT', x: txTop - 10, y: sy - 2, w: 20, h: 6.2, r: 0 }], { blend: 'multiply', fill: C.skinMulShade });
+    p.draw([{ op: 'OVAL', cx: txKnee - sDir * 0.3, cy: kneeY + 0.9, rx: 3.6, ry: 2.2 }], { fill: [255, 128, 146, 0.36] });
     p.restore();
     p.draw(thighOps, { stroke: C.lineSkin, lw: 1.26 });
   }
@@ -654,8 +595,8 @@ function drawCozySeatedLowerBody(p, cx, sy) {
   const botW = 54;
   const tl = cx - topW * 0.5;
   const tr = cx + topW * 0.5;
-  const bl = cx - botW * 0.5;
-  const br = cx + botW * 0.5;
+  const bl = cx - botW * 0.5 + skirtSwayX;
+  const br = cx + botW * 0.5 + skirtSwayX;
   const by = topY + h;
   const nPleats = 5;
   const topPts = [];
@@ -718,34 +659,25 @@ function drawCozySeatedLowerBody(p, cx, sy) {
   p.draw(stripeOps(-3.4), { stroke: [232, 190, 102, 0.85], lw: 0.78 });
   p.draw(stripeOps(-1.8), { stroke: C.skirtHem, lw: 0.9 });
   for (let i = 1; i < nPleats; i++) {
-    p.draw(
-      [
-        { op: 'M', x: topPts[i].x, y: topPts[i].y },
-        { op: 'L', x: botPts[i].x, y: botPts[i].y },
-      ],
-      { stroke: C.lineCloth, lw: 0.98 }
-    );
+    p.draw([{ op: 'M', x: topPts[i].x, y: topPts[i].y }, { op: 'L', x: botPts[i].x, y: botPts[i].y }], {
+      stroke: C.lineCloth,
+      lw: 0.98,
+    });
   }
   p.restore();
   p.draw(skirtOps, { stroke: C.lineOuter, lw: 1.35 });
 }
 
-// ============================================================================
-// 4. 独立分层学院水手宽袖绘制器（带平行贴合袖口的深海蓝滚边+白嵌线，手臂轮廓一目了然！）
-// ============================================================================
 function drawSailorSleeve(p, sleeveOps, cuffA, cuffB, capeGrad) {
-  // 袖底柔和投影，把手臂从白色衣身清晰剥离出来！
   p.save();
   p.draw(sleeveOps, {
     grad: capeGrad,
     glow: { c: [64, 54, 88, 0.18], r: 2.2, dx: 0, dy: 1.0 },
   });
   p.clip(sleeveOps);
-  // 顺着袖口方向绘制平行水手深蓝宽边与奶油白细条纹
   const dx = cuffB.x - cuffA.x;
   const dy = cuffB.y - cuffA.y;
   const len = Math.hypot(dx, dy) || 1;
-  // 取指向袖子内部的单位法向量（测试中点偏移，这里统一由调用方按右手法则传参：cuffA -> cuffB 左手侧为袖内）
   const nx = -dy / len;
   const ny = dx / len;
   const bandW = 4.2;
@@ -770,9 +702,6 @@ function drawSailorSleeve(p, sleeveOps, cuffA, cuffB, capeGrad) {
   p.draw(sleeveOps, { stroke: C.lineOuter, lw: 1.32 });
 }
 
-// ============================================================================
-// 5. 软萌少女小手系统（搭膝、托腮/捧脸、轻拍云朵枕、双手捧星）
-// ============================================================================
 function drawKawaiiHand(p, hx, hy, opts = {}) {
   const { pose = 'lap', side = 1, rotDeg = 0, scale = 1.0 } = opts;
   p.save();
@@ -790,18 +719,7 @@ function drawKawaiiHand(p, hx, hy, opts = {}) {
       { op: 'Z' },
     ];
     p.draw(ops, { fill: C.skinTop, stroke: C.lineSkin, lw: 1.18 });
-    p.draw([{ op: 'OVAL', cx: hx + 0.4, cy: hy + 3.5, rx: 2.6, ry: 1.4 }], {
-      fill: [255, 128, 146, 0.38],
-    });
-    p.draw(
-      [
-        { op: 'M', x: hx - 0.1, y: hy + 2.4 },
-        { op: 'L', x: hx - 0.1, y: hy + 4.8 },
-        { op: 'M', x: hx + 1.9, y: hy + 2.2 },
-        { op: 'L', x: hx + 2.1, y: hy + 4.3 },
-      ],
-      { stroke: [164, 96, 108, 0.58], lw: 0.6 }
-    );
+    p.draw([{ op: 'OVAL', cx: hx + 0.4, cy: hy + 3.5, rx: 2.6, ry: 1.4 }], { fill: [255, 128, 146, 0.38] });
   } else if (pose === 'cheek') {
     const ops = [
       { op: 'M', x: hx - 2.3, y: hy + 5.5 },
@@ -813,18 +731,7 @@ function drawKawaiiHand(p, hx, hy, opts = {}) {
       { op: 'Z' },
     ];
     p.draw(ops, { fill: C.skinTop, stroke: C.lineSkin, lw: 1.18 });
-    p.draw([{ op: 'OVAL', cx: hx + 0.3, cy: hy - 2.8, rx: 2.6, ry: 1.4 }], {
-      fill: [255, 128, 146, 0.38],
-    });
-    p.draw(
-      [
-        { op: 'M', x: hx - 0.5, y: hy - 4.4 },
-        { op: 'L', x: hx - 0.5, y: hy - 2.2 },
-        { op: 'M', x: hx + 1.5, y: hy - 4.2 },
-        { op: 'L', x: hx + 1.4, y: hy - 2.1 },
-      ],
-      { stroke: [164, 96, 108, 0.55], lw: 0.58 }
-    );
+    p.draw([{ op: 'OVAL', cx: hx + 0.3, cy: hy - 2.8, rx: 2.6, ry: 1.4 }], { fill: [255, 128, 146, 0.38] });
   } else if (pose === 'paw_tap') {
     const ops = [
       { op: 'M', x: hx - 3.6, y: hy - 5.0 },
@@ -836,18 +743,7 @@ function drawKawaiiHand(p, hx, hy, opts = {}) {
       { op: 'Z' },
     ];
     p.draw(ops, { fill: C.skinTop, stroke: C.lineSkin, lw: 1.18 });
-    p.draw([{ op: 'OVAL', cx: hx + 0.4, cy: hy + 2.6, rx: 3.0, ry: 1.4 }], {
-      fill: [255, 128, 146, 0.4],
-    });
-    p.draw(
-      [
-        { op: 'M', x: hx - 0.8, y: hy + 1.8 },
-        { op: 'L', x: hx - 0.8, y: hy + 3.7 },
-        { op: 'M', x: hx + 1.9, y: hy + 1.8 },
-        { op: 'L', x: hx + 2.0, y: hy + 3.6 },
-      ],
-      { stroke: [164, 96, 108, 0.58], lw: 0.6 }
-    );
+    p.draw([{ op: 'OVAL', cx: hx + 0.4, cy: hy + 2.6, rx: 3.0, ry: 1.4 }], { fill: [255, 128, 146, 0.4] });
   } else if (pose === 'cup_star') {
     const ops = [
       { op: 'M', x: hx - 2.2, y: hy + 5.5 },
@@ -858,16 +754,11 @@ function drawKawaiiHand(p, hx, hy, opts = {}) {
       { op: 'Z' },
     ];
     p.draw(ops, { fill: C.skinTop, stroke: C.lineSkin, lw: 1.18 });
-    p.draw([{ op: 'OVAL', cx: hx + 0.4, cy: hy - 1.8, rx: 2.4, ry: 1.3 }], {
-      fill: [255, 128, 146, 0.36],
-    });
+    p.draw([{ op: 'OVAL', cx: hx + 0.4, cy: hy - 1.8, rx: 2.4, ry: 1.3 }], { fill: [255, 128, 146, 0.36] });
   }
   p.restore();
 }
 
-// ============================================================================
-// 6. 水手领与双层琥珀金蝴蝶结
-// ============================================================================
 function drawSailorCollarAndBow(p, cx, topY, swayX = 0) {
   p.draw(
     [
@@ -965,13 +856,10 @@ function drawSailorCollarAndBow(p, cx, topY, swayX = 0) {
   });
 }
 
-// ============================================================================
-// 7. 黄金 2.0 头身超软萌白狐少女头部
-// ============================================================================
 function drawKawaiiSenaHead(p, cx, cy, opts = {}) {
   const {
     tiltDeg = 0,
-    eyeMode = 'normal',
+    eyeMode = 'normal', // 'normal' | 'blink_half' | 'blink_closed' | 'happy_arc' | 'wink_right' | 'sparkle' | 'sleep'
     mouthMode = 'cat',
     earLDeg = 0,
     earRDeg = 0,
@@ -989,9 +877,7 @@ function drawKawaiiSenaHead(p, cx, cy, opts = {}) {
     stroke: C.lineSkin,
     lw: 1.15,
   });
-  p.draw([{ op: 'OVAL', cx, cy: cy + 28, rx: 5.4, ry: 3.2 }], {
-    fill: C.skinNeckShade,
-  });
+  p.draw([{ op: 'OVAL', cx, cy: cy + 28, rx: 5.4, ry: 3.2 }], { fill: C.skinNeckShade });
 
   const bobGrad = {
     type: 'linear',
@@ -1068,16 +954,6 @@ function drawKawaiiSenaHead(p, cx, cy, opts = {}) {
     ],
     { blend: 'multiply', fill: C.skinMulShade }
   );
-  p.draw(
-    [
-      { op: 'M', x: cx - 30, y: cy + 5.8 },
-      { op: 'Q', cx: cx - 16, cy: cy + 5.2, x: cx - 6.5, y: cy + 4.4 },
-      { op: 'Q', cx, cy: cy + 9.6, x: cx + 6.5, y: cy + 4.4 },
-      { op: 'Q', cx: cx + 16, cy: cy + 5.2, x: cx + 30, y: cy + 5.8 },
-    ],
-    { stroke: C.skinSSS, lw: 1.3 }
-  );
-
   const blushPeak = extraBlush ? 0.68 : 0.48;
   for (const sgn of [-1, 1]) {
     const bx = cx + sgn * 19.8;
@@ -1109,10 +985,7 @@ function drawKawaiiSenaHead(p, cx, cy, opts = {}) {
     p.draw(scleraOps, { fill: C.sclera });
     p.save();
     p.clip(scleraOps);
-    p.draw([{ op: 'RRECT', x: ex - 8, y: ey - 8, w: 16, h: 5.2, r: 0 }], {
-      blend: 'multiply',
-      fill: C.scleraShade,
-    });
+    p.draw([{ op: 'RRECT', x: ex - 8, y: ey - 8, w: 16, h: 5.2, r: 0 }], { blend: 'multiply', fill: C.scleraShade });
 
     const ix = ex + lookX;
     const iy = ey + 0.4 + lookY;
@@ -1132,19 +1005,8 @@ function drawKawaiiSenaHead(p, cx, cy, opts = {}) {
         ],
       },
     });
-
     p.save();
     p.clip(irisOps);
-    p.draw(
-      [
-        { op: 'M', x: ix - 7.5, y: iy - 7.5 },
-        { op: 'L', x: ix + 7.5, y: iy - 7.5 },
-        { op: 'L', x: ix + 7.5, y: iy - 0.5 },
-        { op: 'Q', cx: ix, cy: iy + 1.4, x: ix - 7.5, y: iy - 0.5 },
-        { op: 'Z' },
-      ],
-      { blend: 'multiply', fill: [42, 32, 68, 0.7] }
-    );
     p.draw(
       [
         { op: 'M', x: ix - 5.0, y: iy + 2.4 },
@@ -1154,23 +1016,13 @@ function drawKawaiiSenaHead(p, cx, cy, opts = {}) {
       ],
       { blend: 'plusLighter', fill: [116, 234, 255, 0.86] }
     );
-    p.draw([{ op: 'OVAL', cx: ix, cy: iy + 0.2, rx: 2.35, ry: 3.05 }], {
-      fill: C.pupil,
-    });
-    p.draw([{ op: 'OVAL', cx: ix, cy: iy + 0.9, rx: 1.2, ry: 1.25 }], {
-      blend: 'screen',
-      fill: [208, 114, 188, 0.42],
-    });
+    p.draw([{ op: 'OVAL', cx: ix, cy: iy + 0.2, rx: 2.35, ry: 3.05 }], { fill: C.pupil });
     p.restore();
     p.draw(irisOps, { stroke: [36, 26, 52, 0.86], lw: 0.9 });
     p.restore();
 
-    p.draw([{ op: 'OVAL', cx: ix - 2.2, cy: iy - 2.6, rx: 2.35, ry: 1.85, rot: -0.25 }], {
-      fill: C.white,
-    });
-    p.draw([{ op: 'OVAL', cx: ix + 2.3, cy: iy + 2.7, rx: 1.2, ry: 1.2 }], {
-      fill: C.white,
-    });
+    p.draw([{ op: 'OVAL', cx: ix - 2.2, cy: iy - 2.6, rx: 2.35, ry: 1.85, rot: -0.25 }], { fill: C.white });
+    p.draw([{ op: 'OVAL', cx: ix + 2.3, cy: iy + 2.7, rx: 1.2, ry: 1.2 }], { fill: C.white });
 
     if (withStarSparkle) {
       const sx = ix + 1.2;
@@ -1188,18 +1040,28 @@ function drawKawaiiSenaHead(p, cx, cy, opts = {}) {
       );
     }
 
-    const lashOps = [
-      { op: 'M', x: ex - dir * 6.3, y: ey - 0.7 },
-      { op: 'C', c1x: ex - dir * 3.8, c1y: ey - 8.0, c2x: ex + dir * 3.0, c2y: ey - 8.4, x: ex + dir * 6.7, y: ey - 1.0 },
-      { op: 'L', x: ex + dir * 8.1, y: ey - 2.2 },
-      { op: 'Q', cx: ex + dir * 7.0, cy: ey + 0.3, x: ex + dir * 6.0, y: ey + 0.5 },
-      { op: 'C', c1x: ex + dir * 2.6, c1y: ey - 5.5, c2x: ex - dir * 3.5, c2y: ey - 5.5, x: ex - dir * 6.3, y: ey - 0.7 },
-      { op: 'Z' },
-    ];
-    p.draw(lashOps, { fill: C.lashDark });
-    p.draw([{ op: 'OVAL', cx: ex + dir * 6.0, cy: ey - 1.3, rx: 1.8, ry: 1.1 }], {
-      fill: [168, 74, 92, 0.52],
-    });
+    p.draw(
+      [
+        { op: 'M', x: ex - dir * 6.3, y: ey - 0.7 },
+        { op: 'C', c1x: ex - dir * 3.8, c1y: ey - 8.0, c2x: ex + dir * 3.0, c2y: ey - 8.4, x: ex + dir * 6.7, y: ey - 1.0 },
+        { op: 'L', x: ex + dir * 8.1, y: ey - 2.2 },
+        { op: 'Q', cx: ex + dir * 7.0, cy: ey + 0.3, x: ex + dir * 6.0, y: ey + 0.5 },
+        { op: 'C', c1x: ex + dir * 2.6, c1y: ey - 5.5, c2x: ex - dir * 3.5, c2y: ey - 5.5, x: ex - dir * 6.3, y: ey - 0.7 },
+        { op: 'Z' },
+      ],
+      { fill: C.lashDark }
+    );
+  };
+
+  const drawHappyArcEye = (ex, ey, dir) => {
+    p.draw(
+      [
+        { op: 'M', x: ex - 6.0, y: ey + 2.0 },
+        { op: 'C', c1x: ex - 3.2, c1y: ey - 4.5, c2x: ex + 3.2, c2y: ey - 4.5, x: ex + 6.0, y: ey + 2.0 },
+      ],
+      { stroke: C.lashDark, lw: 2.2 }
+    );
+    p.draw([{ op: 'OVAL', cx: ex + dir * 5.2, cy: ey + 0.8, rx: 1.5, ry: 0.95 }], { fill: [178, 78, 96, 0.45] });
   };
 
   const lx = cx - 13.8;
@@ -1207,26 +1069,13 @@ function drawKawaiiSenaHead(p, cx, cy, opts = {}) {
   const ey = cy + 12.0;
 
   if (eyeMode === 'happy_arc') {
-    for (const [ex, dir] of [
-      [lx, -1],
-      [rx, 1],
-    ]) {
-      p.draw(
-        [
-          { op: 'M', x: ex - 6.0, y: ey + 2.0 },
-          { op: 'C', c1x: ex - 3.2, c1y: ey - 4.5, c2x: ex + 3.2, c2y: ey - 4.5, x: ex + 6.0, y: ey + 2.0 },
-        ],
-        { stroke: C.lashDark, lw: 2.2 }
-      );
-      p.draw([{ op: 'OVAL', cx: ex + dir * 5.2, cy: ey + 0.8, rx: 1.5, ry: 0.95 }], {
-        fill: [178, 78, 96, 0.45],
-      });
-    }
+    drawHappyArcEye(lx, ey, -1);
+    drawHappyArcEye(rx, ey, 1);
+  } else if (eyeMode === 'wink_right') {
+    drawBigJewelEye(lx, ey, false, true);
+    drawHappyArcEye(rx, ey, 1);
   } else if (eyeMode === 'sleep' || eyeMode === 'blink_closed') {
-    for (const [ex, dir] of [
-      [lx, -1],
-      [rx, 1],
-    ]) {
+    for (const [ex, dir] of [[lx, -1], [rx, 1]]) {
       p.draw(
         [
           { op: 'M', x: ex - 5.8, y: ey + 1.0 },
@@ -1238,21 +1087,15 @@ function drawKawaiiSenaHead(p, cx, cy, opts = {}) {
       );
     }
   } else if (eyeMode === 'blink_half') {
-    for (const [ex, isR] of [
-      [lx, false],
-      [rx, true],
-    ]) {
+    for (const [ex, isR] of [[lx, false], [rx, true]]) {
       p.save();
       p.clip([{ op: 'RRECT', x: ex - 8.5, y: ey - 0.5, w: 17, h: 9.5, r: 0 }]);
       drawBigJewelEye(ex, ey, isR, false);
       p.restore();
-      p.draw(
-        [
-          { op: 'M', x: ex - 6.6, y: ey - 0.2 },
-          { op: 'Q', cx: ex, cy: ey + 0.8, x: ex + 6.6, y: ey - 0.2 },
-        ],
-        { stroke: C.lashDark, lw: 2.1 }
-      );
+      p.draw([{ op: 'M', x: ex - 6.6, y: ey - 0.2 }, { op: 'Q', cx: ex, cy: ey + 0.8, x: ex + 6.6, y: ey - 0.2 }], {
+        stroke: C.lashDark,
+        lw: 2.1,
+      });
     }
   } else {
     const spk = eyeMode === 'sparkle';
@@ -1260,9 +1103,7 @@ function drawKawaiiSenaHead(p, cx, cy, opts = {}) {
     drawBigJewelEye(rx, ey, true, spk);
   }
 
-  p.draw([{ op: 'OVAL', cx: cx - 0.2, cy: cy + 16.0, rx: 0.68, ry: 0.52 }], {
-    fill: C.lineSkin,
-  });
+  p.draw([{ op: 'OVAL', cx: cx - 0.2, cy: cy + 16.0, rx: 0.68, ry: 0.52 }], { fill: C.lineSkin });
 
   if (mouthMode === 'smile_open') {
     const mw = 4.3;
@@ -1277,23 +1118,13 @@ function drawKawaiiSenaHead(p, cx, cy, opts = {}) {
     p.draw(mOps, { fill: C.mouthBack });
     p.save();
     p.clip(mOps);
-    p.draw([{ op: 'OVAL', cx, cy: my + mh * 0.72, rx: mw * 0.78, ry: mh * 0.48 }], {
-      fill: C.tongue,
-    });
+    p.draw([{ op: 'OVAL', cx, cy: my + mh * 0.72, rx: mw * 0.78, ry: mh * 0.48 }], { fill: C.tongue });
     p.restore();
     p.draw(mOps, { stroke: C.lineSkin, lw: 1.25 });
   } else if (mouthMode === 'small_o') {
-    p.draw([{ op: 'OVAL', cx, cy: cy + 21.0, rx: 2.0, ry: 2.4 }], {
-      fill: C.tongue,
-      stroke: C.lineSkin,
-      lw: 1.22,
-    });
+    p.draw([{ op: 'OVAL', cx, cy: cy + 21.0, rx: 2.0, ry: 2.4 }], { fill: C.tongue, stroke: C.lineSkin, lw: 1.22 });
   } else if (mouthMode === 'sleep_dot') {
-    p.draw([{ op: 'OVAL', cx, cy: cy + 21.0, rx: 1.5, ry: 1.1 }], {
-      fill: C.tongue,
-      stroke: C.lineSkin,
-      lw: 1.1,
-    });
+    p.draw([{ op: 'OVAL', cx, cy: cy + 21.0, rx: 1.5, ry: 1.1 }], { fill: C.tongue, stroke: C.lineSkin, lw: 1.1 });
   } else {
     p.draw(
       [
@@ -1422,13 +1253,11 @@ function drawKawaiiSenaHead(p, cx, cy, opts = {}) {
             ],
             { blend: 'multiply', fill: C.hairMulShade }
           );
-          cp.draw(
-            [
-              { op: 'M', x: cx - 26, y: cy - 12.8 },
-              { op: 'Q', cx, cy: cy - 19.0, x: cx + 26, y: cy - 12.8 },
-            ],
-            { blend: 'screen', stroke: [255, 240, 198, 0.62], lw: 4.8 }
-          );
+          cp.draw([{ op: 'M', x: cx - 26, y: cy - 12.8 }, { op: 'Q', cx, cy: cy - 19.0, x: cx + 26, y: cy - 12.8 }], {
+            blend: 'screen',
+            stroke: [255, 240, 198, 0.62],
+            lw: 4.8,
+          });
           cp.draw(
             [
               { op: 'M', x: cx - 23, y: cy - 13.2 },
@@ -1438,15 +1267,6 @@ function drawKawaiiSenaHead(p, cx, cy, opts = {}) {
             ],
             { stroke: [255, 255, 255, 0.94], lw: 1.9 }
           );
-          cp.draw(
-            [
-              { op: 'M', x: cx - 1.5, y: cy - 32 },
-              { op: 'Q', cx: cx - 9.5, cy: cy - 19, x: cx - 12, y: cy - 2 },
-              { op: 'M', x: cx - 1.5, y: cy - 32 },
-              { op: 'Q', cx: cx + 10, cy: cy - 19, x: cx + 12.5, y: cy - 2 },
-            ],
-            { stroke: C.lineHairFine, lw: 0.75 }
-          );
         },
       },
     ],
@@ -1454,34 +1274,33 @@ function drawKawaiiSenaHead(p, cx, cy, opts = {}) {
     2.8
   );
 
-  for (const [earObj, deg, dir] of [
-    [earL, earLDeg, -1],
-    [earR, earRDeg, 1],
-  ]) {
+  for (const [earObj, deg, dir] of [[earL, earLDeg, -1], [earR, earRDeg, 1]]) {
     const piv = earObj.piv;
     const pBaseOut = rotPt(cx + dir * 28.0, cy - 17.5, piv.x, piv.y, deg);
     const pTip = rotPt(cx + dir * 28.2, cy - 52.5, piv.x, piv.y, deg);
     const pBaseIn = rotPt(cx + dir * 10.5, cy - 28.0, piv.x, piv.y, deg);
-    const inOps = [
-      { op: 'M', x: pBaseOut.x, y: pBaseOut.y },
-      { op: 'Q', cx: (pBaseOut.x + pTip.x) * 0.5 + dir * 1.6, cy: (pBaseOut.y + pTip.y) * 0.5, x: pTip.x, y: pTip.y },
-      { op: 'Q', cx: (pTip.x + pBaseIn.x) * 0.5 - dir * 1.6, cy: (pTip.y + pBaseIn.y) * 0.5, x: pBaseIn.x, y: pBaseIn.y },
-      { op: 'Z' },
-    ];
-    p.draw(inOps, {
-      grad: {
-        type: 'linear',
-        x1: pTip.x,
-        y1: pTip.y,
-        x2: pBaseIn.x,
-        y2: pBaseOut.y,
-        stops: [
-          { p: 0.0, c: C.earPinkLight },
-          { p: 0.52, c: C.earPinkMid },
-          { p: 1.0, c: C.earPinkDeep },
-        ],
-      },
-    });
+    p.draw(
+      [
+        { op: 'M', x: pBaseOut.x, y: pBaseOut.y },
+        { op: 'Q', cx: (pBaseOut.x + pTip.x) * 0.5 + dir * 1.6, cy: (pBaseOut.y + pTip.y) * 0.5, x: pTip.x, y: pTip.y },
+        { op: 'Q', cx: (pTip.x + pBaseIn.x) * 0.5 - dir * 1.6, cy: (pTip.y + pBaseIn.y) * 0.5, x: pBaseIn.x, y: pBaseIn.y },
+        { op: 'Z' },
+      ],
+      {
+        grad: {
+          type: 'linear',
+          x1: pTip.x,
+          y1: pTip.y,
+          x2: pBaseIn.x,
+          y2: pBaseOut.y,
+          stops: [
+            { p: 0.0, c: C.earPinkLight },
+            { p: 0.52, c: C.earPinkMid },
+            { p: 1.0, c: C.earPinkDeep },
+          ],
+        },
+      }
+    );
     const f1 = rotPt(cx + dir * 28.8, cy - 16.5, piv.x, piv.y, deg);
     const f2 = rotPt(cx + dir * 24.5, cy - 25.5, piv.x, piv.y, deg);
     const f3 = rotPt(cx + dir * 21.2, cy - 20.5, piv.x, piv.y, deg);
@@ -1516,6 +1335,7 @@ function drawKawaiiSenaHead(p, cx, cy, opts = {}) {
 }
 
 function drawFourStarGem(p, cx, cy, scale = 1.0, rgb = [253, 224, 132, 1], rotDeg = 0) {
+  if (scale <= 0.04) return;
   p.save();
   p.translateRotate(cx, cy, rotDeg);
   const rOut = 8.2 * scale;
@@ -1556,36 +1376,363 @@ function drawFourStarGem(p, cx, cy, scale = 1.0, rgb = [253, 224, 132, 1], rotDe
 }
 
 // ============================================================================
-// 8. 统一同重心 7 态伴读动画绘制器（全部锚定在 cx=94, cushionY=186 的星月软垫上）
+// 参数化骨骼姿态引擎（RigPose + lerpRig）：
+// 确保任意状态的 A_Start[0] === Idle[0] 且 C_End[last] === Idle[0]，彻底根治切屏幕！
 // ============================================================================
-function paintUnifiedCompanionPose(p, f, mode = 'idle') {
-  const phase = (f / FRAMES) * Math.PI * 2;
-  const cx = 94;
-  const cushY = 186;
+const CX = 94;
+const CUSH_Y = 186;
 
-  const breatheY =
-    mode === 'happy'
-      ? Math.sin(phase) * -2.0
-      : mode === 'sleepy'
-        ? Math.sin(phase) * 1.2
-        : Math.sin(phase) * -1.25;
+function makeArmSpec(pts) {
+  return pts;
+}
 
-  drawCozyStarCushion(p, cx, cushY, Math.max(0, breatheY * 0.6));
+function lerpArm(a, b, t) {
+  const res = {};
+  for (const k of Object.keys(a)) {
+    if (typeof a[k] === 'number' && typeof b[k] === 'number') {
+      res[k] = lerp(a[k], b[k], t);
+    } else {
+      res[k] = t < 0.5 ? a[k] : b[k];
+    }
+  }
+  return res;
+}
 
-  if (mode !== 'sleepy') {
-    const tailAmp =
-      mode === 'happy' ? 8.0 : mode === 'copied' ? 6.2 : mode === 'typing' ? 4.8 : 3.6;
-    drawPlushFoxTail(p, 71, 173 + breatheY * 0.35, phase, tailAmp, false);
+// 预设标准手臂关键帧坐标（相对于 CX=94）
+function getPresetArms(preset, lDy = 0, rDy = 0) {
+  if (preset === 'idle') {
+    return {
+      armOrder: 'before_head',
+      left: makeArmSpec({
+        sx: CX - 20, sy: 123,
+        c1x: CX - 30, c1y: 135, c2x: CX - 26, c2y: 150,
+        ax: CX - 14.5, ay: 161.2,
+        bx: CX - 3.2, by: 157.5,
+        ic1x: CX - 9, ic1y: 146, ic2x: CX - 11, ic2y: 134,
+        isx: CX - 13, isy: 126,
+        hx: CX - 5.2, hy: 164.8, hRot: -20, hScale: 0.94, hPose: 'lap', hSide: 1,
+        handBeforeSleeve: true,
+      }),
+      right: makeArmSpec({
+        sx: CX + 20, sy: 123,
+        c1x: CX + 30, c1y: 135, c2x: CX + 26, c2y: 150,
+        ax: CX + 14.5, ay: 161.2,
+        bx: CX + 3.2, by: 157.5,
+        ic1x: CX + 9, ic1y: 146, ic2x: CX + 11, ic2y: 134,
+        isx: CX + 13, isy: 126,
+        hx: CX + 5.2, hy: 164.8, hRot: 20, hScale: 0.94, hPose: 'lap', hSide: -1,
+        handBeforeSleeve: true,
+      }),
+    };
+  }
+  if (preset === 'typing') {
+    return {
+      armOrder: 'before_head',
+      left: makeArmSpec({
+        sx: CX - 20, sy: 123.5,
+        c1x: CX - 31, c1y: 136, c2x: CX - 29, c2y: 150 + lDy,
+        ax: CX - 19.5, ay: 160.5 + lDy,
+        bx: CX - 8.0, by: 157.5 + lDy,
+        ic1x: CX - 11, ic1y: 146 + lDy * 0.6, ic2x: CX - 11.5, ic2y: 135,
+        isx: CX - 13, isy: 127,
+        hx: CX - 13.8, hy: 165.5 + lDy, hRot: -6, hScale: 0.96, hPose: 'paw_tap', hSide: 1,
+        handBeforeSleeve: false,
+      }),
+      right: makeArmSpec({
+        sx: CX + 20, sy: 123.5,
+        c1x: CX + 31, c1y: 136, c2x: CX + 29, c2y: 150 + rDy,
+        ax: CX + 19.5, ay: 160.5 + rDy,
+        bx: CX + 8.0, by: 157.5 + rDy,
+        ic1x: CX + 11, ic1y: 146 + rDy * 0.6, ic2x: CX + 11.5, ic2y: 135,
+        isx: CX + 13, isy: 127,
+        hx: CX + 13.8, hy: 165.5 + rDy, hRot: 6, hScale: 0.96, hPose: 'paw_tap', hSide: -1,
+        handBeforeSleeve: false,
+      }),
+    };
+  }
+  if (preset === 'dancing') {
+    // 高举双手挥舞双星芒应援棒！
+    return {
+      armOrder: 'after_head',
+      left: makeArmSpec({
+        sx: CX - 19.5, sy: 124,
+        c1x: CX - 34, c1y: 126 + lDy, c2x: CX - 42, c2y: 112 + lDy,
+        ax: CX - 38.5, ay: 99 + lDy,
+        bx: CX - 27.5, by: 103 + lDy,
+        ic1x: CX - 26, ic1y: 114 + lDy * 0.5, ic2x: CX - 19, ic2y: 120,
+        isx: CX - 14, isy: 124,
+        hx: CX - 34.5, hy: 96.5 + lDy, hRot: -24, hScale: 0.94, hPose: 'cup_star', hSide: 1,
+        handBeforeSleeve: true,
+      }),
+      right: makeArmSpec({
+        sx: CX + 19.5, sy: 124,
+        c1x: CX + 34, c1y: 126 + rDy, c2x: CX + 42, c2y: 112 + rDy,
+        ax: CX + 38.5, ay: 99 + rDy,
+        bx: CX + 27.5, by: 103 + rDy,
+        ic1x: CX + 26, ic1y: 114 + rDy * 0.5, ic2x: CX + 19, ic2y: 120,
+        isx: CX + 14, isy: 124,
+        hx: CX + 34.5, hy: 96.5 + rDy, hRot: 24, hScale: 0.94, hPose: 'cup_star', hSide: -1,
+        handBeforeSleeve: true,
+      }),
+    };
+  }
+  if (preset === 'cooldown') {
+    const idleL = getPresetArms('idle').left;
+    return {
+      armOrder: 'after_head',
+      left: idleL,
+      right: makeArmSpec({
+        sx: CX + 20, sy: 123.5,
+        c1x: CX + 31, c1y: 132, c2x: CX + 33, c2y: 143 + rDy,
+        ax: CX + 27.5, ay: 134.5 + rDy,
+        bx: CX + 18.5, by: 129.0 + rDy,
+        ic1x: CX + 17.5, ic1y: 133 + rDy * 0.5, ic2x: CX + 15.5, ic2y: 129,
+        isx: CX + 14, isy: 125.5,
+        hx: CX + 24.5, hy: 125.5 + rDy, hRot: 12, hScale: 0.95, hPose: 'cheek', hSide: 1,
+        handBeforeSleeve: true,
+      }),
+    };
+  }
+  if (preset === 'browsing') {
+    const idleL = getPresetArms('idle').left;
+    return {
+      armOrder: 'after_head',
+      left: idleL,
+      right: makeArmSpec({
+        sx: CX + 20, sy: 124,
+        c1x: CX + 30.5, c1y: 133, c2x: CX + 30, c2y: 143,
+        ax: CX + 23.2, ay: 129.5,
+        bx: CX + 14.2, by: 124.2,
+        ic1x: CX + 14.5, ic1y: 130, ic2x: CX + 14.5, ic2y: 128,
+        isx: CX + 14.2, isy: 126,
+        hx: CX + 18.5, hy: 119.2, hRot: -12, hScale: 0.96, hPose: 'cheek', hSide: 1,
+        handBeforeSleeve: true,
+      }),
+    };
+  }
+  if (preset === 'cup_chest') {
+    return {
+      armOrder: 'before_head',
+      left: makeArmSpec({
+        sx: CX - 20, sy: 123.5,
+        c1x: CX - 31, c1y: 135, c2x: CX - 26, c2y: 153,
+        ax: CX - 9.2, ay: 151.5,
+        bx: CX - 5.5, by: 141.5,
+        ic1x: CX - 13, ic1y: 141, ic2x: CX - 14, ic2y: 132,
+        isx: CX - 13, isy: 126,
+        hx: CX - 6.2, hy: 145.5, hRot: 22, hScale: 0.94, hPose: 'cup_star', hSide: 1,
+        handBeforeSleeve: false,
+      }),
+      right: makeArmSpec({
+        sx: CX + 20, sy: 123.5,
+        c1x: CX + 31, c1y: 135, c2x: CX + 26, c2y: 153,
+        ax: CX + 9.2, ay: 151.5,
+        bx: CX + 5.5, by: 141.5,
+        ic1x: CX + 13, ic1y: 141, ic2x: CX + 14, ic2y: 132,
+        isx: CX + 13, isy: 126,
+        hx: CX + 6.2, hy: 145.5, hRot: -22, hScale: 0.94, hPose: 'cup_star', hSide: -1,
+        handBeforeSleeve: false,
+      }),
+    };
+  }
+  if (preset === 'happy') {
+    return {
+      armOrder: 'after_head',
+      left: makeArmSpec({
+        sx: CX - 20, sy: 124,
+        c1x: CX - 30.5, c1y: 133, c2x: CX - 30, c2y: 143,
+        ax: CX - 23.2, ay: 129.2,
+        bx: CX - 14.2, by: 124.0,
+        ic1x: CX - 14.5, ic1y: 130, ic2x: CX - 14.5, ic2y: 128,
+        isx: CX - 14.2, isy: 126,
+        hx: CX - 18.5, hy: 118.8, hRot: 13, hScale: 0.95, hPose: 'cheek', hSide: -1,
+        handBeforeSleeve: true,
+      }),
+      right: makeArmSpec({
+        sx: CX + 20, sy: 124,
+        c1x: CX + 30.5, c1y: 133, c2x: CX + 30, c2y: 143,
+        ax: CX + 23.2, ay: 129.2,
+        bx: CX + 14.2, by: 124.0,
+        ic1x: CX + 14.5, ic1y: 130, ic2x: CX + 14.5, ic2y: 128,
+        isx: CX + 14.2, isy: 126,
+        hx: CX + 18.5, hy: 118.8, hRot: -13, hScale: 0.95, hPose: 'cheek', hSide: 1,
+        handBeforeSleeve: true,
+      }),
+    };
+  }
+  // sleepy hug
+  return {
+    armOrder: 'before_head',
+    left: makeArmSpec({
+      sx: CX - 20, sy: 124,
+      c1x: CX - 29, c1y: 135, c2x: CX - 24, c2y: 149,
+      ax: CX - 12.5, ay: 149.5,
+      bx: CX - 4.0, by: 143.5,
+      ic1x: CX - 8, ic1y: 138, ic2x: CX - 10, ic2y: 132,
+      isx: CX - 12, isy: 127,
+      hx: CX - 5.2, hy: 148.5, hRot: 14, hScale: 0.92, hPose: 'paw_tap', hSide: 1,
+      handBeforeSleeve: false,
+    }),
+    right: makeArmSpec({
+      sx: CX + 20, sy: 124,
+      c1x: CX + 29, c1y: 135, c2x: CX + 23, c2y: 148,
+      ax: CX + 11.5, ay: 148.5,
+      bx: CX + 3.0, by: 142.5,
+      ic1x: CX + 8, ic1y: 138, ic2x: CX + 10, ic2y: 132,
+      isx: CX + 12, isy: 127,
+      hx: CX + 5.2, hy: 147.8, hRot: -14, hScale: 0.92, hPose: 'paw_tap', hSide: -1,
+      handBeforeSleeve: false,
+    }),
+  };
+}
+
+function drawParametricArm(p, arm, isLeft, bodyDy, capeGrad) {
+  const dy = bodyDy;
+  const drawHand = () =>
+    drawKawaiiHand(p, arm.hx, arm.hy + dy, {
+      pose: arm.hPose,
+      side: arm.hSide,
+      rotDeg: arm.hRot,
+      scale: arm.hScale,
+    });
+
+  if (arm.handBeforeSleeve) drawHand();
+
+  const cA = { x: arm.ax, y: arm.ay + dy };
+  const cB = { x: arm.bx, y: arm.by + dy };
+  const ops = [
+    { op: 'M', x: arm.sx, y: arm.sy + dy },
+    { op: 'C', c1x: arm.c1x, c1y: arm.c1y + dy, c2x: arm.c2x, c2y: arm.c2y + dy, x: cA.x, y: cA.y },
+    { op: 'L', x: cB.x, y: cB.y },
+    { op: 'C', c1x: arm.ic1x, c1y: arm.ic1y + dy, c2x: arm.ic2x, c2y: arm.ic2y + dy, x: arm.isx, y: arm.isy + dy },
+    { op: 'Z' },
+  ];
+
+  // 保证袖口深蓝滚边始终向袖内方向延展
+  const midX = (cA.x + cB.x) * 0.5;
+  const midY = (cA.y + cB.y) * 0.5;
+  const shoulderMidX = (arm.sx + arm.isx) * 0.5;
+  const shoulderMidY = (arm.sy + arm.isy) * 0.5 + dy;
+  const dx = cB.x - cA.x;
+  const dyVec = cB.y - cA.y;
+  const n1x = -dyVec;
+  const n1y = dx;
+  const dot = n1x * (shoulderMidX - midX) + n1y * (shoulderMidY - midY);
+  if (dot >= 0) {
+    drawSailorSleeve(p, ops, cA, cB, capeGrad);
+  } else {
+    drawSailorSleeve(p, ops, cB, cA, capeGrad);
   }
 
-  drawCozySeatedLowerBody(p, cx, 169 + breatheY * 0.35);
+  if (!arm.handBeforeSleeve) drawHand();
+}
+
+function makeIdleNeutralRig() {
+  const arms = getPresetArms('idle');
+  return {
+    bodyDy: 0,
+    skirtSwayX: 0,
+    tailRootDeg: 0,
+    tailMidShift: 0,
+    tailTipShift: 0,
+    frontHugTail: false,
+    bowSwayX: 0,
+    headX: CX,
+    headY: 91,
+    headTiltDeg: 0,
+    eyeMode: 'normal',
+    mouthMode: 'cat',
+    earLDeg: 0,
+    earRDeg: 0,
+    hairLagX: 0,
+    lookX: 0,
+    lookY: 0,
+    extraBlush: false,
+    armOrder: arms.armOrder,
+    leftArm: arms.left,
+    rightArm: arms.right,
+    kbScale: 0,
+    kbHitSide: 0,
+    wandScale: 0,
+    wandLDeg: -18,
+    wandRDeg: 18,
+    chestStarScale: 0,
+    chestStarRgb: [96, 212, 255, 1],
+    chestStarRot: 0,
+    chestOrbit: false,
+    heartAlpha: 0,
+    heartProgress: 0,
+    sleepBubbleProgress: -1,
+    topStarScale: 0.82,
+    topStarRgb: [110, 224, 252, 1],
+  };
+}
+
+function lerpRig(rA, rB, t) {
+  return {
+    bodyDy: lerp(rA.bodyDy, rB.bodyDy, t),
+    skirtSwayX: lerp(rA.skirtSwayX, rB.skirtSwayX, t),
+    tailRootDeg: lerp(rA.tailRootDeg, rB.tailRootDeg, t),
+    tailMidShift: lerp(rA.tailMidShift, rB.tailMidShift, t),
+    tailTipShift: lerp(rA.tailTipShift, rB.tailTipShift, t),
+    frontHugTail: t < 0.5 ? rA.frontHugTail : rB.frontHugTail,
+    bowSwayX: lerp(rA.bowSwayX, rB.bowSwayX, t),
+    headX: lerp(rA.headX, rB.headX, t),
+    headY: lerp(rA.headY, rB.headY, t),
+    headTiltDeg: lerp(rA.headTiltDeg, rB.headTiltDeg, t),
+    eyeMode: t < 0.55 ? rA.eyeMode : rB.eyeMode,
+    mouthMode: t < 0.55 ? rA.mouthMode : rB.mouthMode,
+    earLDeg: lerp(rA.earLDeg, rB.earLDeg, t),
+    earRDeg: lerp(rA.earRDeg, rB.earRDeg, t),
+    hairLagX: lerp(rA.hairLagX, rB.hairLagX, t),
+    lookX: lerp(rA.lookX, rB.lookX, t),
+    lookY: lerp(rA.lookY, rB.lookY, t),
+    extraBlush: t < 0.5 ? rA.extraBlush : rB.extraBlush,
+    armOrder: t < 0.5 ? rA.armOrder : rB.armOrder,
+    leftArm: lerpArm(rA.leftArm, rB.leftArm, t),
+    rightArm: lerpArm(rA.rightArm, rB.rightArm, t),
+    kbScale: lerp(rA.kbScale, rB.kbScale, t),
+    kbHitSide: t < 0.5 ? rA.kbHitSide : rB.kbHitSide,
+    wandScale: lerp(rA.wandScale, rB.wandScale, t),
+    wandLDeg: lerp(rA.wandLDeg, rB.wandLDeg, t),
+    wandRDeg: lerp(rA.wandRDeg, rB.wandRDeg, t),
+    chestStarScale: lerp(rA.chestStarScale, rB.chestStarScale, t),
+    chestStarRgb: t < 0.5 ? rA.chestStarRgb : rB.chestStarRgb,
+    chestStarRot: lerp(rA.chestStarRot, rB.chestStarRot, t),
+    chestOrbit: t < 0.5 ? rA.chestOrbit : rB.chestOrbit,
+    heartAlpha: lerp(rA.heartAlpha, rB.heartAlpha, t),
+    heartProgress: lerp(rA.heartProgress, rB.heartProgress, t),
+    sleepBubbleProgress: t < 0.5 ? rA.sleepBubbleProgress : rB.sleepBubbleProgress,
+    topStarScale: lerp(rA.topStarScale, rB.topStarScale, t),
+    topStarRgb: t < 0.5 ? rA.topStarRgb : rB.topStarRgb,
+  };
+}
+
+function renderRigFrame(p, rig) {
+  const dy = rig.bodyDy;
+  drawCozyStarCushion(p, CX, CUSH_Y, Math.max(0, dy * 0.6));
+
+  if (!rig.frontHugTail) {
+    drawPlushFoxTail(
+      p,
+      71,
+      173 + dy * 0.35,
+      rig.tailRootDeg,
+      rig.tailMidShift,
+      rig.tailTipShift,
+      false,
+      0
+    );
+  }
+
+  drawCozySeatedLowerBody(p, CX, 169 + dy * 0.45, rig.skirtSwayX);
 
   const capeGrad = {
     type: 'linear',
-    x1: cx - 22,
-    y1: 122 + breatheY,
-    x2: cx + 22,
-    y2: 162 + breatheY,
+    x1: CX - 22,
+    y1: 122 + dy,
+    x2: CX + 22,
+    y2: 162 + dy,
     stops: [
       { p: 0.0, c: C.capeLight },
       { p: 0.72, c: C.capeMid },
@@ -1594,314 +1741,103 @@ function paintUnifiedCompanionPose(p, f, mode = 'idle') {
   };
 
   const capeBody = [
-    { op: 'M', x: cx - 20, y: 121 + breatheY },
-    { op: 'L', x: cx + 20, y: 121 + breatheY },
-    { op: 'Q', cx: cx + 24.5, cy: 142 + breatheY, x: cx + 22.5, y: 158 + breatheY * 0.5 },
-    { op: 'Q', cx, cy: 163 + breatheY * 0.5, x: cx - 22.5, y: 158 + breatheY * 0.5 },
+    { op: 'M', x: CX - 20, y: 121 + dy },
+    { op: 'L', x: CX + 20, y: 121 + dy },
+    { op: 'Q', cx: CX + 24.5, cy: 142 + dy, x: CX + 22.5, y: 158 + dy * 0.5 },
+    { op: 'Q', cx: CX, cy: 163 + dy * 0.5, x: CX - 22.5, y: 158 + dy * 0.5 },
     { op: 'Z' },
   ];
 
-  // 先画水手服小披肩底衣与下摆深蓝滚边
-  const drawCapeTorso = () => {
-    p.draw(capeBody, { grad: capeGrad });
-    p.save();
-    p.clip(capeBody);
-    p.draw(
-      [
-        { op: 'M', x: cx - 24, y: 156.2 + breatheY * 0.5 },
-        { op: 'Q', cx, cy: 161.2 + breatheY * 0.5, x: cx + 24, y: 156.2 + breatheY * 0.5 },
-      ],
-      { stroke: C.navyTop, lw: 1.8 }
-    );
-    p.restore();
-    p.draw(capeBody, { stroke: C.lineOuter, lw: 1.42 });
+  p.draw(capeBody, { grad: capeGrad });
+  p.save();
+  p.clip(capeBody);
+  p.draw(
+    [
+      { op: 'M', x: CX - 24, y: 156.2 + dy * 0.5 },
+      { op: 'Q', cx: CX, cy: 161.2 + dy * 0.5, x: CX + 24, y: 156.2 + dy * 0.5 },
+    ],
+    { stroke: C.navyTop, lw: 1.8 }
+  );
+  p.restore();
+  p.draw(capeBody, { stroke: C.lineOuter, lw: 1.42 });
+
+  drawSailorCollarAndBow(p, CX, 121.5 + dy, rig.bowSwayX);
+
+  if (rig.frontHugTail) {
+    drawPlushFoxTail(p, CX - 4, 162 + dy * 0.6, 0, 0, 0, true, dy * 0.5);
+  }
+
+  // 全息迷你键盘底层托板（画在手掌正下方，手掌敲在键面上！）
+  if (rig.kbScale > 0.03) {
+    drawHoloMiniKeyboard(p, CX, 173.5, rig.kbScale, rig.kbHitSide);
+  }
+
+  const drawBothArms = () => {
+    if (rig.wandScale > 0.04) {
+      drawCheerStarWand(
+        p,
+        rig.leftArm.hx - 1,
+        rig.leftArm.hy + dy,
+        rig.wandLDeg,
+        rig.wandScale,
+        [250, 204, 72, 1]
+      );
+      drawCheerStarWand(
+        p,
+        rig.rightArm.hx + 1,
+        rig.rightArm.hy + dy,
+        rig.wandRDeg,
+        rig.wandScale,
+        [96, 212, 255, 1]
+      );
+    }
+    drawParametricArm(p, rig.leftArm, true, dy, capeGrad);
+    drawParametricArm(p, rig.rightArm, false, dy, capeGrad);
   };
 
-  if (mode === 'idle') {
-    // 1. 平静陪伴：水手宽袖自然向内拢在膝前，露出粉嫩搭膝双手
-    drawCapeTorso();
-    drawSailorCollarAndBow(p, cx, 121.5 + breatheY, Math.sin(phase) * 0.5);
+  if (rig.armOrder === 'before_head') {
+    drawBothArms();
+  }
 
-    drawKawaiiHand(p, cx - 5.2, 164.8 + breatheY * 0.5, { pose: 'lap', side: 1, rotDeg: -20, scale: 0.94 });
-    drawKawaiiHand(p, cx + 5.2, 164.8 + breatheY * 0.5, { pose: 'lap', side: -1, rotDeg: 20, scale: 0.94 });
-
-    const cLA = { x: cx - 14.5, y: 161.2 + breatheY * 0.5 };
-    const cLB = { x: cx - 3.2, y: 157.5 + breatheY * 0.5 };
-    drawSailorSleeve(
-      p,
-      [
-        { op: 'M', x: cx - 20, y: 123 + breatheY },
-        { op: 'C', c1x: cx - 30, c1y: 135 + breatheY, c2x: cx - 26, c2y: 150 + breatheY, x: cLA.x, y: cLA.y },
-        { op: 'L', x: cLB.x, y: cLB.y },
-        { op: 'C', c1x: cx - 9, c1y: 146 + breatheY, c2x: cx - 11, c2y: 134 + breatheY, x: cx - 13, y: 126 + breatheY },
-        { op: 'Z' },
-      ],
-      cLB,
-      cLA,
-      capeGrad
-    );
-
-    const cRA = { x: cx + 14.5, y: 161.2 + breatheY * 0.5 };
-    const cRB = { x: cx + 3.2, y: 157.5 + breatheY * 0.5 };
-    drawSailorSleeve(
-      p,
-      [
-        { op: 'M', x: cx + 20, y: 123 + breatheY },
-        { op: 'C', c1x: cx + 30, c1y: 135 + breatheY, c2x: cx + 26, c2y: 150 + breatheY, x: cRA.x, y: cRA.y },
-        { op: 'L', x: cRB.x, y: cRB.y },
-        { op: 'C', c1x: cx + 9, c1y: 146 + breatheY, c2x: cx + 11, c2y: 134 + breatheY, x: cx + 13, y: 126 + breatheY },
-        { op: 'Z' },
-      ],
-      cRA,
-      cRB,
-      capeGrad
-    );
-
-    const eyeMode =
-      f === 12 || f === 15 ? 'blink_half' : f === 13 || f === 14 ? 'blink_closed' : 'normal';
-    drawKawaiiSenaHead(p, cx, 91 + breatheY, {
-      tiltDeg: Math.sin(phase - 0.4) * 1.1,
-      eyeMode,
-      mouthMode: 'cat',
-      earLDeg: f === 6 || f === 7 ? -4.2 : Math.sin(phase) * -1.4,
-      earRDeg: Math.sin(phase) * 1.4,
-      hairLagX: Math.sin(phase - 0.7) * 0.65,
-    });
-  } else if (mode === 'browsing') {
-    // 2. 鼠标阅读浏览：左手搭膝，右手屈肘抬起托住软糯脸颊，歪头陪看屏幕！
-    drawCapeTorso();
-    drawSailorCollarAndBow(p, cx, 121.5 + breatheY, -0.8);
-
-    drawKawaiiHand(p, cx - 5.5, 164.8 + breatheY * 0.5, { pose: 'lap', side: 1, rotDeg: -18, scale: 0.94 });
-    const cLA = { x: cx - 14.5, y: 161.2 + breatheY * 0.5 };
-    const cLB = { x: cx - 3.2, y: 157.5 + breatheY * 0.5 };
-    drawSailorSleeve(
-      p,
-      [
-        { op: 'M', x: cx - 20, y: 123 + breatheY },
-        { op: 'C', c1x: cx - 30, c1y: 135 + breatheY, c2x: cx - 26, c2y: 150 + breatheY, x: cLA.x, y: cLA.y },
-        { op: 'L', x: cLB.x, y: cLB.y },
-        { op: 'C', c1x: cx - 9, c1y: 146 + breatheY, c2x: cx - 11, c2y: 134 + breatheY, x: cx - 13, y: 126 + breatheY },
-        { op: 'Z' },
-      ],
-      cLB,
-      cLA,
-      capeGrad
-    );
-
-    const eyeScanX = Math.sin(phase) * 1.5;
-    const eyeMode = f === 13 ? 'blink_closed' : f === 12 || f === 14 ? 'blink_half' : 'normal';
-    drawKawaiiSenaHead(p, cx + 1.5, 91.5 + breatheY, {
-      tiltDeg: 4.8 + Math.sin(phase) * 0.8,
-      eyeMode,
-      mouthMode: 'cat',
-      earLDeg: -3,
-      earRDeg: 7.5 + Math.sin(phase * 2) * 2.2,
-      lookX: eyeScanX,
-      lookY: 1.2,
-    });
-
-    // 先画托在右腮下的小手，再画衔接手腕的屈肘水手袖（肩膀 -> 肘部微曲 -> 脸颊下方袖口！）
-    drawKawaiiHand(p, cx + 17.5, 118.2 + breatheY, {
-      pose: 'cheek',
-      side: 1,
-      rotDeg: -12,
-      scale: 0.96,
-    });
-    const cChinA = { x: cx + 12.2, y: 122.8 + breatheY };
-    const cChinB = { x: cx + 23.0, y: 124.2 + breatheY };
-    drawSailorSleeve(
-      p,
-      [
-        { op: 'M', x: cx + 19.5, y: 125 + breatheY },
-        { op: 'C', c1x: cx + 31, c1y: 134 + breatheY, c2x: cx + 31.5, c2y: 148 + breatheY, x: cx + 21.5, y: 148.5 + breatheY },
-        { op: 'C', c1x: cx + 14.5, c1y: 148.5 + breatheY, c2x: cx + 11.8, c2y: 136 + breatheY, x: cChinA.x, y: cChinA.y },
-        { op: 'L', x: cChinB.x, y: cChinB.y },
-        { op: 'Z' },
-      ],
-      cChinB,
-      cChinA,
-      capeGrad
-    );
-  } else if (mode === 'typing') {
-    // 3. 键盘输入伴写：前方放置软糯云朵手枕，水手宽袖与粉嫩小手温柔交替轻拍
-    drawCapeTorso();
-    const leftTap = f < 8;
-    const rightTap = !leftTap;
-    const smoothTap = Math.sin(phase);
-    const lDy = smoothTap * 1.8;
-    const rDy = -smoothTap * 1.8;
-
-    drawSailorCollarAndBow(p, cx, 122.0 + breatheY, smoothTap * -0.6);
-
-    const cLA = { x: cx - 16.5, y: 162.5 + lDy };
-    const cLB = { x: cx - 5.2, y: 159.5 + lDy };
-    drawSailorSleeve(
-      p,
-      [
-        { op: 'M', x: cx - 20, y: 123.5 + breatheY },
-        { op: 'C', c1x: cx - 30, c1y: 136 + breatheY, c2x: cx - 27, c2y: 151 + lDy, x: cLA.x, y: cLA.y },
-        { op: 'L', x: cLB.x, y: cLB.y },
-        { op: 'C', c1x: cx - 9.5, c1y: 147 + lDy, c2x: cx - 11, c2y: 135 + breatheY, x: cx - 13, y: 127 + breatheY },
-        { op: 'Z' },
-      ],
-      cLB,
-      cLA,
-      capeGrad
-    );
-
-    const cRA = { x: cx + 16.5, y: 162.5 + rDy };
-    const cRB = { x: cx + 5.2, y: 159.5 + rDy };
-    drawSailorSleeve(
-      p,
-      [
-        { op: 'M', x: cx + 20, y: 123.5 + breatheY },
-        { op: 'C', c1x: cx + 30, c1y: 136 + breatheY, c2x: cx + 27, c2y: 151 + rDy, x: cRA.x, y: cRA.y },
-        { op: 'L', x: cRB.x, y: cRB.y },
-        { op: 'C', c1x: cx + 9.5, c1y: 147 + rDy, c2x: cx + 11, c2y: 135 + breatheY, x: cx + 13, y: 127 + breatheY },
-        { op: 'Z' },
-      ],
-      cRA,
-      cRB,
-      capeGrad
-    );
-
-    drawCloudWristPillow(p, cx, 174.5, leftTap, rightTap);
-    drawKawaiiHand(p, cx - 10.5, 167.5 + lDy, { pose: 'paw_tap', side: 1, rotDeg: -8, scale: 0.96 });
-    drawKawaiiHand(p, cx + 10.5, 167.5 + rDy, { pose: 'paw_tap', side: -1, rotDeg: 8, scale: 0.96 });
-
-    const eyeMode = f === 14 ? 'blink_closed' : f === 13 || f === 15 ? 'blink_half' : 'normal';
-    drawKawaiiSenaHead(p, cx, 92.0 + breatheY * 0.8, {
-      tiltDeg: smoothTap * -1.3,
-      eyeMode,
-      mouthMode: 'cat',
-      earLDeg: smoothTap * -2.8,
-      earRDeg: smoothTap * -2.8,
-      lookY: 1.8,
-    });
-  } else if (mode === 'copied' || mode === 'thinking') {
-    // 4 & 5. 复制捕获灵感 (copied) / AI 思考优化中 (thinking)：双袖清晰屈肘向胸前合拢，温柔捧住发光灵感星！
-    const isThink = mode === 'thinking';
-    drawCapeTorso();
-    drawSailorCollarAndBow(p, cx, 121.5 + breatheY, 0);
-
-    const cCupLA = { x: cx - 9.2, y: 151.5 + breatheY };
-    const cCupLB = { x: cx - 5.5, y: 141.5 + breatheY };
-    drawSailorSleeve(
-      p,
-      [
-        { op: 'M', x: cx - 20, y: 123.5 + breatheY },
-        { op: 'C', c1x: cx - 31, c1y: 135 + breatheY, c2x: cx - 26, c2y: 153 + breatheY, x: cCupLA.x, y: cCupLA.y },
-        { op: 'L', x: cCupLB.x, y: cCupLB.y },
-        { op: 'C', c1x: cx - 13, c1y: 141 + breatheY, c2x: cx - 14, c2y: 132 + breatheY, x: cx - 13, y: 126 + breatheY },
-        { op: 'Z' },
-      ],
-      cCupLB,
-      cCupLA,
-      capeGrad
-    );
-
-    const cCupRA = { x: cx + 9.2, y: 151.5 + breatheY };
-    const cCupRB = { x: cx + 5.5, y: 141.5 + breatheY };
-    drawSailorSleeve(
-      p,
-      [
-        { op: 'M', x: cx + 20, y: 123.5 + breatheY },
-        { op: 'C', c1x: cx + 31, c1y: 135 + breatheY, c2x: cx + 26, c2y: 153 + breatheY, x: cCupRA.x, y: cCupRA.y },
-        { op: 'L', x: cCupRB.x, y: cCupRB.y },
-        { op: 'C', c1x: cx + 13, c1y: 141 + breatheY, c2x: cx + 14, c2y: 132 + breatheY, x: cx + 13, y: 126 + breatheY },
-        { op: 'Z' },
-      ],
-      cCupRA,
-      cCupRB,
-      capeGrad
-    );
-
-    drawKawaiiHand(p, cx - 6.2, 145.5 + breatheY, { pose: 'cup_star', side: 1, rotDeg: 22, scale: 0.94 });
-    drawKawaiiHand(p, cx + 6.2, 145.5 + breatheY, { pose: 'cup_star', side: -1, rotDeg: -22, scale: 0.94 });
-
-    const starRgb = isThink ? [96, 212, 255, 1] : [250, 204, 72, 1];
+  if (rig.chestStarScale > 0.04) {
     drawFourStarGem(
       p,
-      cx,
-      138.8 + breatheY + Math.sin(phase * 2) * -1.4,
-      isThink ? 0.94 + Math.sin(phase * 2) * 0.08 : 0.92,
-      starRgb,
-      isThink ? (f / FRAMES) * 180 : Math.sin(phase) * 10
+      CX,
+      138.8 + dy,
+      rig.chestStarScale,
+      rig.chestStarRgb,
+      rig.chestStarRot
     );
-
-    if (isThink) {
-      p.draw([{ op: 'OVAL', cx, cy: 138.8 + breatheY, rx: 13.8, ry: 4.3, rot: -0.18 }], {
+    if (rig.chestOrbit) {
+      p.draw([{ op: 'OVAL', cx: CX, cy: 138.8 + dy, rx: 13.8, ry: 4.3, rot: -0.18 }], {
         stroke: [125, 228, 255, 0.78],
         lw: 1.05,
         dash: [4, 3],
       });
     }
+  }
 
-    drawKawaiiSenaHead(p, cx, 90.5 + breatheY, {
-      tiltDeg: isThink ? Math.sin(phase) * 1.8 : -2.0,
-      eyeMode: isThink ? 'sleep' : 'sparkle',
-      mouthMode: isThink ? 'cat' : 'small_o',
-      earLDeg: isThink ? Math.sin(phase) * -2.8 : -8 + Math.sin(phase * 2) * 2,
-      earRDeg: isThink ? Math.sin(phase) * 2.8 : 8 - Math.sin(phase * 2) * 2,
-      extraBlush: !isThink,
-    });
-  } else if (mode === 'happy') {
-    // 6. 喜悦完成 / 摸头互动：双臂屈肘抬起，两只小手软萌捧住红扑扑脸颊，月牙笑眼弯弯！
-    drawCapeTorso();
-    drawSailorCollarAndBow(p, cx, 121.5 + breatheY, Math.sin(phase) * 0.9);
+  drawKawaiiSenaHead(p, rig.headX, rig.headY + dy, {
+    tiltDeg: rig.headTiltDeg,
+    eyeMode: rig.eyeMode,
+    mouthMode: rig.mouthMode,
+    earLDeg: rig.earLDeg,
+    earRDeg: rig.earRDeg,
+    hairLagX: rig.hairLagX,
+    lookX: rig.lookX,
+    lookY: rig.lookY,
+    extraBlush: rig.extraBlush,
+  });
 
-    const happyTilt = Math.sin(phase) * 2.8;
-    drawKawaiiSenaHead(p, cx, 90.5 + breatheY, {
-      tiltDeg: happyTilt,
-      eyeMode: 'happy_arc',
-      mouthMode: 'smile_open',
-      earLDeg: -9.5 + Math.sin(phase * 2) * 3.0,
-      earRDeg: 9.5 - Math.sin(phase * 2) * 3.0,
-      extraBlush: true,
-    });
+  if (rig.armOrder === 'after_head') {
+    drawBothArms();
+  }
 
-    // 捧在双颊下方的小手 + 清晰衔接双肘的水手宽袖！
-    drawKawaiiHand(p, cx - 17.5, 117.8 + breatheY, { pose: 'cheek', side: -1, rotDeg: 13, scale: 0.95 });
-    drawKawaiiHand(p, cx + 17.5, 117.8 + breatheY, { pose: 'cheek', side: 1, rotDeg: -13, scale: 0.95 });
-
-    const cHLA = { x: cx - 12.2, y: 122.6 + breatheY };
-    const cHLB = { x: cx - 23.0, y: 124.0 + breatheY };
-    drawSailorSleeve(
-      p,
-      [
-        { op: 'M', x: cx - 19.5, y: 125 + breatheY },
-        { op: 'C', c1x: cx - 31.5, c1y: 133.5 + breatheY, c2x: cx - 31.5, c2y: 147.5 + breatheY, x: cx - 21.2, y: 148 + breatheY },
-        { op: 'C', c1x: cx - 14.5, c1y: 148 + breatheY, c2x: cx - 11.8, c2y: 136 + breatheY, x: cHLA.x, y: cHLA.y },
-        { op: 'L', x: cHLB.x, y: cHLB.y },
-        { op: 'Z' },
-      ],
-      cHLA,
-      cHLB,
-      capeGrad
-    );
-
-    const cHRA = { x: cx + 12.2, y: 122.6 + breatheY };
-    const cHRB = { x: cx + 23.0, y: 124.0 + breatheY };
-    drawSailorSleeve(
-      p,
-      [
-        { op: 'M', x: cx + 19.5, y: 125 + breatheY },
-        { op: 'C', c1x: cx + 31.5, c1y: 133.5 + breatheY, c2x: cx + 31.5, c2y: 147.5 + breatheY, x: cx + 21.2, y: 148 + breatheY },
-        { op: 'C', c1x: cx + 14.5, c1y: 148 + breatheY, c2x: cx + 11.8, c2y: 136 + breatheY, x: cHRA.x, y: cHRA.y },
-        { op: 'L', x: cHRB.x, y: cHRB.y },
-        { op: 'Z' },
-      ],
-      cHRB,
-      cHRA,
-      capeGrad
-    );
-
-    // 右上方温柔飘起的小爱心
-    const hp = (f % 16) / 16;
-    const hx = cx + 38 + Math.sin(hp * Math.PI * 2) * 2.2;
+  if (rig.heartAlpha > 0.05) {
+    const hp = rig.heartProgress;
+    const hx = CX + 38 + Math.sin(hp * Math.PI * 2) * 2.2;
     const hy = 56 - hp * 11;
-    const hs = 0.95 * (1 - Math.abs(hp - 0.5) * 0.35);
+    const hs = 0.95 * rig.heartAlpha;
     p.draw(
       [
         { op: 'M', x: hx, y: hy + 2 * hs },
@@ -1911,89 +1847,334 @@ function paintUnifiedCompanionPose(p, f, mode = 'idle') {
         { op: 'C', c1x: hx + 5 * hs, c1y: hy - 2 * hs, c2x: hx, c2y: hy - 2 * hs, x: hx, y: hy + 2 * hs },
         { op: 'Z' },
       ],
-      { fill: [252, 118, 144, 0.88], stroke: C.white, lw: 0.7 }
+      { fill: [252, 118, 144, 0.88 * rig.heartAlpha], stroke: C.white, lw: 0.7 }
     );
-  } else if (mode === 'sleepy') {
-    // 7. 久置打盹：毛茸茸尖尾环抱在怀里，两只水手袖温柔搭在狐尾上方熟睡！
-    drawCapeTorso();
-    drawSailorCollarAndBow(p, cx, 122 + breatheY, 0);
+  }
 
-    // 蓬松弯曲尖尾抱在怀前
-    drawPlushFoxTail(p, cx - 4, 162 + breatheY * 0.6, phase, 0, true);
-
-    // 温柔环抱在大尾巴上方的双袖与小手
-    const cSLA = { x: cx - 12.5, y: 149.5 + breatheY * 0.6 };
-    const cSLB = { x: cx - 4.0, y: 143.5 + breatheY * 0.6 };
-    drawSailorSleeve(
-      p,
-      [
-        { op: 'M', x: cx - 20, y: 124 + breatheY },
-        { op: 'C', c1x: cx - 29, c1y: 135 + breatheY, c2x: cx - 24, c2y: 149 + breatheY, x: cSLA.x, y: cSLA.y },
-        { op: 'L', x: cSLB.x, y: cSLB.y },
-        { op: 'L', x: cx - 12, y: 127 + breatheY },
-        { op: 'Z' },
-      ],
-      cSLB,
-      cSLA,
-      capeGrad
-    );
-
-    const cSRA = { x: cx + 11.5, y: 148.5 + breatheY * 0.6 };
-    const cSRB = { x: cx + 3.0, y: 142.5 + breatheY * 0.6 };
-    drawSailorSleeve(
-      p,
-      [
-        { op: 'M', x: cx + 20, y: 124 + breatheY },
-        { op: 'C', c1x: cx + 29, c1y: 135 + breatheY, c2x: cx + 23, c2y: 148 + breatheY, x: cSRA.x, y: cSRA.y },
-        { op: 'L', x: cSRB.x, y: cSRB.y },
-        { op: 'L', x: cx + 12, y: 127 + breatheY },
-        { op: 'Z' },
-      ],
-      cSRA,
-      cSRB,
-      capeGrad
-    );
-
-    drawKawaiiHand(p, cx - 5.2, 148.5 + breatheY * 0.6, { pose: 'paw_tap', side: 1, rotDeg: 14, scale: 0.92 });
-    drawKawaiiHand(p, cx + 5.2, 147.8 + breatheY * 0.6, { pose: 'paw_tap', side: -1, rotDeg: -14, scale: 0.92 });
-
-    drawKawaiiSenaHead(p, cx + 2, 93 + breatheY, {
-      tiltDeg: 6.0 + Math.sin(phase) * 1.0,
-      eyeMode: 'sleep',
-      mouthMode: 'sleep_dot',
-      earLDeg: -13,
-      earRDeg: 13,
-    });
-
-    const zp = (f / FRAMES + 0.2) % 1.0;
-    p.draw([{ op: 'OVAL', cx: cx + 34, cy: 62 - zp * 10, rx: 2.4, ry: 2.4 }], {
+  if (rig.sleepBubbleProgress >= 0) {
+    const zp = rig.sleepBubbleProgress;
+    p.draw([{ op: 'OVAL', cx: CX + 34, cy: 62 - zp * 10, rx: 2.4, ry: 2.4 }], {
       fill: [226, 242, 255, 0.75 * (1 - zp)],
       stroke: [148, 196, 242, 0.8 * (1 - zp)],
       lw: 0.8,
     });
-    p.draw([{ op: 'OVAL', cx: cx + 41, cy: 50 - zp * 8, rx: 3.6, ry: 3.6 }], {
+    p.draw([{ op: 'OVAL', cx: CX + 41, cy: 50 - zp * 8, rx: 3.6, ry: 3.6 }], {
       fill: [226, 242, 255, 0.65],
       stroke: [148, 196, 242, 0.75],
       lw: 0.9,
     });
   }
 
-  if (mode !== 'sleepy') {
-    drawFourStarGem(
-      p,
-      cx,
-      19 + breatheY * 0.6,
-      mode === 'happy' || mode === 'copied' ? 0.95 : 0.82,
-      mode === 'copied' || mode === 'happy' ? [250, 204, 72, 1] : [110, 224, 252, 1]
-    );
+  if (rig.topStarScale > 0.05) {
+    drawFourStarGem(p, CX, 19 + dy * 0.6, rig.topStarScale, rig.topStarRgb, 0);
   }
 }
 
-function bakeStrip(filename, frameCount, paintFn) {
+// ============================================================================
+// 定义各核心状态的标准首帧锚点与循环帧生成器
+// ============================================================================
+const IDLE_ZERO = makeIdleNeutralRig();
+
+function buildIdleLoopRig(f, total = 16) {
+  const phase = (f / total) * Math.PI * 2;
+  const r = makeIdleNeutralRig();
+  r.bodyDy = Math.sin(phase) * -1.5;
+  r.tailRootDeg = Math.sin(phase - 0.4) * 4.2;
+  r.tailMidShift = Math.sin(phase - 1.1) * 1.6;
+  r.tailTipShift = Math.sin(phase - 1.8) * 2.6;
+  r.bowSwayX = Math.sin(phase) * 0.5;
+  r.headTiltDeg = Math.sin(phase - 0.4) * 1.1;
+  r.earLDeg = Math.sin(phase) * -1.5;
+  r.earRDeg = Math.sin(phase) * 1.5;
+  r.hairLagX = Math.sin(phase - 0.6) * 0.6;
+  r.eyeMode =
+    f === 12 || f === 15 ? 'blink_half' : f === 13 || f === 14 ? 'blink_closed' : 'normal';
+  return r;
+}
+
+function buildTypingBaseRig(lDy = 0, rDy = 0, hitSide = 0) {
+  const r = makeIdleNeutralRig();
+  const arms = getPresetArms('typing', lDy, rDy);
+  r.bodyDy = 1.0;
+  r.headY = 92.2;
+  r.lookY = 2.0;
+  r.armOrder = arms.armOrder;
+  r.leftArm = arms.left;
+  r.rightArm = arms.right;
+  r.kbScale = 1.0;
+  r.kbHitSide = hitSide;
+  return r;
+}
+
+function buildTypingLoopRig(f, total = 16) {
+  // 0..3: 左手清脆击键脉冲！ 4..7: 待命微弹； 8..11: 右手清脆击键脉冲！ 12..15: 待命微弹
+  const phase = (f / total) * Math.PI * 2;
+  let lDy = -1.2;
+  let rDy = -1.2;
+  let hitSide = 0;
+  let tilt = 0;
+  let earL = 0;
+  let earR = 0;
+
+  if (f === 0 || f === 1) {
+    lDy = f === 0 ? 4.8 : 3.2;
+    rDy = -2.2;
+    hitSide = f === 0 ? -1 : 0;
+    tilt = -1.8;
+    earL = -6.5;
+  } else if (f === 2 || f === 3) {
+    lDy = f === 2 ? 0.6 : -1.0;
+    rDy = -1.5;
+    tilt = -0.8;
+    earL = -2.5;
+  } else if (f === 8 || f === 9) {
+    rDy = f === 8 ? 4.8 : 3.2;
+    lDy = -2.2;
+    hitSide = f === 8 ? 1 : 0;
+    tilt = 1.8;
+    earR = 6.5;
+  } else if (f === 10 || f === 11) {
+    rDy = f === 10 ? 0.6 : -1.0;
+    lDy = -1.5;
+    tilt = 0.8;
+    earR = 2.5;
+  } else {
+    lDy = Math.sin(phase * 2) * 0.8 - 1.0;
+    rDy = -Math.sin(phase * 2) * 0.8 - 1.0;
+  }
+
+  const r = buildTypingBaseRig(lDy, rDy, hitSide);
+  r.bodyDy = 1.0 + Math.sin(phase * 2) * 0.7;
+  r.tailRootDeg = Math.sin(phase * 2 - 0.3) * 6.5;
+  r.tailMidShift = Math.sin(phase * 2 - 1.0) * 2.5;
+  r.tailTipShift = Math.sin(phase * 2 - 1.6) * 4.0;
+  r.headTiltDeg = tilt;
+  r.earLDeg = earL;
+  r.earRDeg = earR;
+  r.lookX = hitSide * 1.2;
+  r.eyeMode = f === 14 ? 'blink_closed' : f === 13 || f === 15 ? 'blink_half' : 'normal';
+  return r;
+}
+
+function buildDancingBaseRig() {
+  const r = makeIdleNeutralRig();
+  const arms = getPresetArms('dancing', 0, 0);
+  r.bodyDy = -4.5;
+  r.armOrder = arms.armOrder;
+  r.leftArm = arms.left;
+  r.rightArm = arms.right;
+  r.wandScale = 1.0;
+  r.eyeMode = 'happy_arc';
+  r.mouthMode = 'smile_open';
+  r.extraBlush = true;
+  r.topStarScale = 0.98;
+  r.topStarRgb = [250, 204, 72, 1];
+  return r;
+}
+
+function buildDancingLoopRig(f, total = 16) {
+  const phase = (f / total) * Math.PI * 2;
+  const bounce = -Math.abs(Math.sin(phase)) * 5.2 - 2.0;
+  const sway = Math.sin(phase);
+  const arms = getPresetArms('dancing', sway * 4.5, -sway * 4.5);
+
+  const r = buildDancingBaseRig();
+  r.bodyDy = bounce;
+  r.skirtSwayX = sway * 3.6;
+  r.bowSwayX = sway * 1.8;
+  r.tailRootDeg = sway * 12.0;
+  r.tailMidShift = Math.sin(phase - 0.8) * 4.5;
+  r.tailTipShift = Math.sin(phase - 1.4) * 7.0;
+  r.headX = CX + sway * 1.8;
+  r.headTiltDeg = sway * 5.2;
+  r.earLDeg = -8 + sway * 5.5;
+  r.earRDeg = 8 + sway * 5.5;
+  r.hairLagX = -sway * 1.4;
+  r.leftArm = arms.left;
+  r.rightArm = arms.right;
+  r.wandLDeg = -22 + sway * 18;
+  r.wandRDeg = 22 + sway * 18;
+  r.eyeMode = f % 8 < 5 ? 'happy_arc' : 'sparkle';
+  return r;
+}
+
+function buildCooldownBaseRig() {
+  const r = makeIdleNeutralRig();
+  const arms = getPresetArms('cooldown', 0, 0);
+  r.armOrder = arms.armOrder;
+  r.leftArm = arms.left;
+  r.rightArm = arms.right;
+  r.headTiltDeg = 3.8;
+  r.eyeMode = 'wink_right';
+  r.mouthMode = 'smile_open';
+  r.extraBlush = true;
+  r.earLDeg = -4;
+  r.earRDeg = 7;
+  r.topStarScale = 0.92;
+  r.topStarRgb = [250, 204, 72, 1];
+  return r;
+}
+
+function buildCooldownLoopRig(f, total = 12) {
+  const phase = (f / total) * Math.PI * 2;
+  const wave = Math.sin(phase) * 2.2;
+  const arms = getPresetArms('cooldown', 0, wave);
+  const r = buildCooldownBaseRig();
+  r.bodyDy = Math.sin(phase) * -1.4;
+  r.rightArm = arms.right;
+  r.tailRootDeg = Math.sin(phase) * 7.5;
+  r.tailTipShift = Math.sin(phase - 1.0) * 4.2;
+  r.headTiltDeg = 3.8 + Math.sin(phase) * 1.4;
+  return r;
+}
+
+function buildBrowsingBaseRig() {
+  const r = makeIdleNeutralRig();
+  const arms = getPresetArms('browsing');
+  r.armOrder = arms.armOrder;
+  r.leftArm = arms.left;
+  r.rightArm = arms.right;
+  r.headX = CX + 1.5;
+  r.headY = 91.5;
+  r.headTiltDeg = 4.8;
+  r.earLDeg = -3;
+  r.earRDeg = 7.5;
+  r.lookY = 1.2;
+  return r;
+}
+
+function buildBrowsingLoopRig(f, total = 16) {
+  const phase = (f / total) * Math.PI * 2;
+  const r = buildBrowsingBaseRig();
+  r.bodyDy = Math.sin(phase) * -1.2;
+  r.tailRootDeg = Math.sin(phase - 0.5) * 3.5;
+  r.tailTipShift = Math.sin(phase - 1.5) * 2.2;
+  r.headTiltDeg = 4.8 + Math.sin(phase) * 0.8;
+  r.earRDeg = 7.5 + Math.sin(phase * 2) * 2.2;
+  r.lookX = Math.sin(phase) * 1.6;
+  r.eyeMode = f === 13 ? 'blink_closed' : f === 12 || f === 14 ? 'blink_half' : 'normal';
+  return r;
+}
+
+function buildSleepyBaseRig() {
+  const r = makeIdleNeutralRig();
+  const arms = getPresetArms('sleepy');
+  r.frontHugTail = true;
+  r.armOrder = arms.armOrder;
+  r.leftArm = arms.left;
+  r.rightArm = arms.right;
+  r.headX = CX + 2;
+  r.headY = 93;
+  r.headTiltDeg = 6.0;
+  r.eyeMode = 'sleep';
+  r.mouthMode = 'sleep_dot';
+  r.earLDeg = -13;
+  r.earRDeg = 13;
+  r.topStarScale = 0;
+  r.sleepBubbleProgress = 0.2;
+  return r;
+}
+
+function buildSleepyLoopRig(f, total = 16) {
+  const phase = (f / total) * Math.PI * 2;
+  const r = buildSleepyBaseRig();
+  r.bodyDy = Math.sin(phase) * 1.2;
+  r.headTiltDeg = 6.0 + Math.sin(phase) * 1.0;
+  r.sleepBubbleProgress = (f / total + 0.2) % 1.0;
+  return r;
+}
+
+function buildThinkingBaseRig() {
+  const r = makeIdleNeutralRig();
+  const arms = getPresetArms('cup_chest');
+  r.armOrder = arms.armOrder;
+  r.leftArm = arms.left;
+  r.rightArm = arms.right;
+  r.headY = 90.5;
+  r.eyeMode = 'sleep';
+  r.mouthMode = 'cat';
+  r.chestStarScale = 0.94;
+  r.chestStarRgb = [96, 212, 255, 1];
+  r.chestOrbit = true;
+  return r;
+}
+
+function buildThinkingLoopRig(f, total = 16) {
+  const phase = (f / total) * Math.PI * 2;
+  const r = buildThinkingBaseRig();
+  r.bodyDy = Math.sin(phase) * -1.4;
+  r.tailRootDeg = Math.sin(phase) * 4.5;
+  r.headTiltDeg = Math.sin(phase) * 1.8;
+  r.earLDeg = Math.sin(phase) * -2.8;
+  r.earRDeg = Math.sin(phase) * 2.8;
+  r.chestStarScale = 0.94 + Math.sin(phase * 2) * 0.08;
+  r.chestStarRot = (f / total) * 180;
+  return r;
+}
+
+function buildHappyBaseRig() {
+  const r = makeIdleNeutralRig();
+  const arms = getPresetArms('happy');
+  r.armOrder = arms.armOrder;
+  r.leftArm = arms.left;
+  r.rightArm = arms.right;
+  r.headY = 90.5;
+  r.eyeMode = 'happy_arc';
+  r.mouthMode = 'smile_open';
+  r.extraBlush = true;
+  r.earLDeg = -9.5;
+  r.earRDeg = 9.5;
+  r.heartAlpha = 1.0;
+  r.topStarScale = 0.96;
+  r.topStarRgb = [250, 204, 72, 1];
+  return r;
+}
+
+function buildHappyLoopRig(f, total = 16) {
+  const phase = (f / total) * Math.PI * 2;
+  const r = buildHappyBaseRig();
+  r.bodyDy = Math.sin(phase) * -2.0;
+  r.tailRootDeg = Math.sin(phase) * 9.0;
+  r.tailTipShift = Math.sin(phase - 1.0) * 5.2;
+  r.headTiltDeg = Math.sin(phase) * 2.8;
+  r.earLDeg = -9.5 + Math.sin(phase * 2) * 3.0;
+  r.earRDeg = 9.5 - Math.sin(phase * 2) * 3.0;
+  r.heartProgress = f / total;
+  return r;
+}
+
+// 单次自闭合微动作（首尾帧 100% 回归 IDLE_ZERO）：fidget_ear & pat_single
+function buildFidgetSingleRig(f, total = 12) {
+  const u = f / (total - 1);
+  const env = Math.sin(u * Math.PI);
+  const r = makeIdleNeutralRig();
+  r.bodyDy = -env * 1.4;
+  r.headTiltDeg = Math.sin(u * Math.PI * 2) * 3.2 * env;
+  // 双耳灵动连续微抖两下！
+  const twitch = Math.sin(u * Math.PI * 4) * 9.5 * env;
+  r.earLDeg = -Math.abs(twitch) - env * 3;
+  r.earRDeg = Math.abs(twitch) + env * 3;
+  r.tailRootDeg = Math.sin(u * Math.PI * 2) * 6.5 * env;
+  r.eyeMode = u > 0.25 && u < 0.75 ? 'sparkle' : 'normal';
+  return r;
+}
+
+function buildPatSingleRig(f, total = 14) {
+  const u = f / (total - 1);
+  const env = Math.sin(u * Math.PI);
+  const target = buildHappyBaseRig();
+  target.earLDeg = -14;
+  target.earRDeg = 14;
+  target.headY = 92.8; // 被摸头时乖巧微缩脖子享受感
+  target.heartProgress = u;
+  return lerpRig(IDLE_ZERO, target, easeInOutCubic(env));
+}
+
+function bakeStrip(filename, frameCount, rigBuilderFn) {
   const allCmds = [];
   for (let f = 0; f < frameCount; f++) {
     const fp = new Painter(f * 180, 0);
-    paintFn(fp, f);
+    renderRigFrame(fp, rigBuilderFn(f, frameCount));
     allCmds.push(...fp.cmds);
   }
   const tmpJson = `/tmp/strip_${filename}.json`;
@@ -2011,25 +2192,115 @@ function bakeStrip(filename, frameCount, paintFn) {
   fs.unlinkSync(tmpJson);
 }
 
+// 清理旧图，烘焙全套 VPet 三段式 (Start -> Loop -> End) 无缝序列图！
 for (const oldFile of fs.readdirSync(OUT_DIR)) {
   if (oldFile.endsWith('.png')) {
     fs.unlinkSync(path.join(OUT_DIR, oldFile));
   }
 }
 
-const STATES = ['idle', 'browsing', 'typing', 'copied', 'thinking', 'happy', 'sleepy'];
-for (const st of STATES) {
-  bakeStrip(`${st}.png`, FRAMES, (p, f) => paintUnifiedCompanionPose(p, f, st));
-}
+const TYPING_ZERO = buildTypingLoopRig(4, 16);
+const DANCING_ZERO = buildDancingLoopRig(0, 16);
+const COOLDOWN_ZERO = buildCooldownLoopRig(0, 12);
+const BROWSING_ZERO = buildBrowsingLoopRig(0, 16);
+const SLEEPY_ZERO = buildSleepyLoopRig(0, 16);
+const THINKING_ZERO = buildThinkingLoopRig(0, 16);
+const HAPPY_ZERO = buildHappyLoopRig(0, 16);
+
+// 1. 中枢待机 + 单次自闭合微动作
+bakeStrip('idle_loop.png', 16, buildIdleLoopRig);
+bakeStrip('fidget_single.png', 12, buildFidgetSingleRig);
+bakeStrip('pat_single.png', 14, buildPatSingleRig);
+
+// 2. Typing 三段式（含全息键盘平滑展开/收起 + 左右击键帧）
+bakeStrip('typing_start.png', 6, (f, n) =>
+  lerpRig(IDLE_ZERO, TYPING_ZERO, easeOutCubic(f / (n - 1)))
+);
+bakeStrip('typing_loop.png', 16, buildTypingLoopRig);
+bakeStrip('typing_end.png', 6, (f, n) =>
+  lerpRig(TYPING_ZERO, IDLE_ZERO, easeInOutCubic(f / (n - 1)))
+);
+
+// 3. Typing -> Dancing 心流升档专属桥接片 + Dancing 三段式
+bakeStrip('typing_to_dancing.png', 6, (f, n) =>
+  lerpRig(TYPING_ZERO, DANCING_ZERO, easeOutCubic(f / (n - 1)))
+);
+bakeStrip('dancing_start.png', 6, (f, n) =>
+  lerpRig(IDLE_ZERO, DANCING_ZERO, easeOutCubic(f / (n - 1)))
+);
+bakeStrip('dancing_loop.png', 16, buildDancingLoopRig);
+bakeStrip('dancing_end.png', 6, (f, n) =>
+  lerpRig(DANCING_ZERO, IDLE_ZERO, easeInOutCubic(f / (n - 1)))
+);
+
+// 4. Cooldown 俏皮 Wink 缓冲三段式（及 Typing/Dancing -> Cooldown 无缝收手桥接！）
+bakeStrip('typing_to_cooldown.png', 5, (f, n) =>
+  lerpRig(TYPING_ZERO, COOLDOWN_ZERO, easeOutCubic(f / (n - 1)))
+);
+bakeStrip('dancing_to_cooldown.png', 6, (f, n) =>
+  lerpRig(DANCING_ZERO, COOLDOWN_ZERO, easeInOutCubic(f / (n - 1)))
+);
+bakeStrip('cooldown_loop.png', 12, buildCooldownLoopRig);
+bakeStrip('cooldown_end.png', 5, (f, n) =>
+  lerpRig(COOLDOWN_ZERO, IDLE_ZERO, easeInOutCubic(f / (n - 1)))
+);
+
+// 5. Browsing 鼠标伴读三段式
+bakeStrip('browsing_start.png', 6, (f, n) =>
+  lerpRig(IDLE_ZERO, BROWSING_ZERO, easeOutCubic(f / (n - 1)))
+);
+bakeStrip('browsing_loop.png', 16, buildBrowsingLoopRig);
+bakeStrip('browsing_end.png', 6, (f, n) =>
+  lerpRig(BROWSING_ZERO, IDLE_ZERO, easeInOutCubic(f / (n - 1)))
+);
+
+// 6. Sleepy 久置打盹三段式
+bakeStrip('sleepy_start.png', 6, (f, n) =>
+  lerpRig(IDLE_ZERO, SLEEPY_ZERO, easeInOutCubic(f / (n - 1)))
+);
+bakeStrip('sleepy_loop.png', 16, buildSleepyLoopRig);
+bakeStrip('sleepy_end.png', 6, (f, n) =>
+  lerpRig(SLEEPY_ZERO, IDLE_ZERO, easeOutCubic(f / (n - 1)))
+);
+
+// 7. Thinking & Happy AI 提示词重构三段式
+bakeStrip('thinking_start.png', 6, (f, n) =>
+  lerpRig(IDLE_ZERO, THINKING_ZERO, easeOutCubic(f / (n - 1)))
+);
+bakeStrip('thinking_loop.png', 16, buildThinkingLoopRig);
+bakeStrip('thinking_end.png', 6, (f, n) =>
+  lerpRig(THINKING_ZERO, IDLE_ZERO, easeInOutCubic(f / (n - 1)))
+);
+
+bakeStrip('thinking_to_happy.png', 5, (f, n) =>
+  lerpRig(THINKING_ZERO, HAPPY_ZERO, easeOutCubic(f / (n - 1)))
+);
+bakeStrip('happy_start.png', 6, (f, n) =>
+  lerpRig(IDLE_ZERO, HAPPY_ZERO, easeOutCubic(f / (n - 1)))
+);
+bakeStrip('happy_loop.png', 16, buildHappyLoopRig);
+bakeStrip('happy_end.png', 6, (f, n) =>
+  lerpRig(HAPPY_ZERO, IDLE_ZERO, easeInOutCubic(f / (n - 1)))
+);
 
 if (process.argv.includes('--check')) {
-  const cols = STATES.length;
-  const rows = 2;
+  const previews = [
+    ['idle', buildIdleLoopRig(2, 16)],
+    ['type_start_mid', lerpRig(IDLE_ZERO, TYPING_ZERO, 0.5)],
+    ['type_hit_L', buildTypingLoopRig(0, 16)],
+    ['type_hit_R', buildTypingLoopRig(8, 16)],
+    ['dance', buildDancingLoopRig(3, 16)],
+    ['cooldown_wink', buildCooldownLoopRig(3, 12)],
+    ['browsing', buildBrowsingLoopRig(3, 16)],
+    ['thinking', buildThinkingLoopRig(3, 16)],
+    ['happy', buildHappyLoopRig(3, 16)],
+  ];
+  const cols = previews.length;
   const sheetCmds = [
     {
       cmd: 'draw',
       path: [{ op: 'RRECT', x: 0, y: 0, w: FW * cols, h: FH, r: 0 }],
-      fill: [245, 246, 250, 1],
+      fill: [244, 246, 250, 1],
     },
     {
       cmd: 'draw',
@@ -2037,30 +2308,22 @@ if (process.argv.includes('--check')) {
       fill: [24, 28, 42, 1],
     },
   ];
-
-  STATES.forEach((st, idx) => {
-    const fpLight = new Painter(idx * 180, 0);
-    paintUnifiedCompanionPose(fpLight, 3, st);
-    sheetCmds.push(...fpLight.cmds);
-
-    const fpDark = new Painter(idx * 180, 220);
-    paintUnifiedCompanionPose(fpDark, 3, st);
-    sheetCmds.push(...fpDark.cmds);
+  previews.forEach(([, rig], idx) => {
+    const fpL = new Painter(idx * 180, 0);
+    renderRigFrame(fpL, rig);
+    sheetCmds.push(...fpL.cmds);
+    const fpD = new Painter(idx * 180, 220);
+    renderRigFrame(fpD, rig);
+    sheetCmds.push(...fpD.cmds);
   });
-
-  const tmpJson = '/tmp/sena_v3_check.json';
-  const outPng = path.join(OUT_DIR, '_v3_check.png');
+  const tmpJson = '/tmp/sena_v4_check.json';
+  const outPng = path.join(OUT_DIR, '_v4_check.png');
   fs.writeFileSync(
     tmpJson,
-    JSON.stringify({
-      width: FW * cols,
-      height: FH * rows,
-      supersample: 2,
-      commands: sheetCmds,
-    })
+    JSON.stringify({ width: FW * cols, height: FH * 2, supersample: 2, commands: sheetCmds })
   );
   execFileSync('/tmp/cg_baker', [tmpJson, outPng]);
   fs.unlinkSync(tmpJson);
 }
 
-console.log('ALL_7_COZY_COMPANION_SPRITES_BAKED_OK');
+console.log('ALL_V4_THREE_STAGE_SPRITES_BAKED_OK');
