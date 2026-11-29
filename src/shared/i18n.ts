@@ -48,6 +48,7 @@ export interface UiDictionary {
   apiKeyPlaceholder: string;
   apiKeySavedBadge: string;
   apiSettingsTitle: string;
+  providerPresetLabel: string;
   modelNameLabel: string;
   modelNamePlaceholder: string;
   apiBaseUrlLabel: string;
@@ -57,6 +58,15 @@ export interface UiDictionary {
   shortcutLabel: string;
   shortcutApplyBtn: string;
   shortcutApplied: string;
+
+  perchSectionLabel: string;
+  perchToggleLabel: string;
+  perchAxGrantedBadge: string;
+  perchAxGrantBtn: string;
+  perchHelperHint: string;
+
+  balance402UseLocalBtn: string;
+  balance402SwitchApiBtn: string;
 
   inputPlaceholder: string;
   pasteBtn: string;
@@ -77,6 +87,8 @@ export interface UiDictionary {
   bubbleSystemCopied: string;
   bubblePat: string;
   bubbleDanceCheer: string;
+  bubblePeekPrefix: string;
+  bubblePeekSuffix: string;
 
   wbTitle: string;
   wbRatePrefix: string;
@@ -94,7 +106,7 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
     langToggleLabel: 'EN',
     pinTip: '固定面板',
     unpinTip: '取消固定',
-    settingsTip: '模型与快捷键设置',
+    settingsTip: '模型、伴写吸附与快捷键设置',
     closeTip: '收起面板',
 
     roleBarLabel: '专业角色',
@@ -115,20 +127,31 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
     deleteRoleBtn: '删除',
     cancelBtn: '取消',
 
-    apiKeyBannerTitle: '粘贴 DeepSeek API Key 即可使用（默认 deepseek-flash）',
+    apiKeyBannerTitle: '粘贴 API Key 即可使用（默认 deepseek-flash，也支持免密钥内置引擎）',
     apiKeyPlaceholder: '直接粘贴 sk-... 密钥（自动保存在本地）',
     apiKeySavedBadge: '已就绪',
-    apiSettingsTitle: '大模型接口设置（支持 DeepSeek 与任意自定义 OpenAI 兼容模型）',
+    apiSettingsTitle: '大模型接口设置（支持 DeepSeek、免费大模型与内置离线引擎）',
+    providerPresetLabel: '快速切换模型方案',
     modelNameLabel: '模型名称 (Model ID)',
     modelNamePlaceholder: 'deepseek-flash',
     apiBaseUrlLabel: '接口地址 (API Base URL)',
     apiBaseUrlPlaceholder: 'https://api.deepseek.com',
     resetDefaultModelBtn: '恢复默认 deepseek-flash',
     customModelHint:
-      '默认接入 deepseek-flash，直接粘贴 API Key 即可；也可填写任意兼容 OpenAI ChatCompletions 的接口地址与自定义模型名。',
+      '默认接入 deepseek-flash；若遇到 402 余额不足，可前往 DeepSeek 开放平台充值，或一键切换至智谱免费模型 glm-4-flash / 内置专家引擎。',
     shortcutLabel: '全局唤出快捷键',
     shortcutApplyBtn: '更新',
     shortcutApplied: '已生效',
+
+    perchSectionLabel: '输入框翻墙扒边伴写（Claude / Codex / WorkBuddy 等）',
+    perchToggleLabel: '打字时自动趴在输入框 / 对话框上沿陪写',
+    perchAxGrantedBadge: '✓ 已开启输入框精准坐标识别',
+    perchAxGrantBtn: '授权输入框级精准定位',
+    perchHelperHint:
+      '默认支持直接识别浮动对话框上边框；授权 macOS 辅助功能后，即使全屏使用 Claude、Codex、WorkBuddy 也能精准趴在内部输入框上沿！',
+
+    balance402UseLocalBtn: '✦ 用内置专家引擎立即生成（免充值）',
+    balance402SwitchApiBtn: '切换免费大模型接口 ⚙',
 
     inputPlaceholder:
       '复制或输入你的原始想法（如：写一个贪吃蛇网页游戏 / 分析竞品定价策略），点击下方按钮生成直接发送给 AI 的专业提示词…',
@@ -136,7 +159,7 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
     clearBtn: '清空',
     generateBtn: '✦ 生成优化后的提示词',
     generatingBtn: '正在以专业角色重构提示词…',
-    missingApiKeyHint: '请先粘贴 API 密钥后再点击生成',
+    missingApiKeyHint: '请先粘贴 API 密钥，或在右上角设置中切换为「内置专家引擎（免 Key）」',
     emptyInputHint: '请先输入或粘贴需要优化的文字内容',
 
     outputLabel: '优化后提示词',
@@ -150,15 +173,18 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
     bubbleSystemCopied: '捕捉到复制内容 ✦ 点我优化提示词',
     bubblePat: '嘿嘿～需要帮写给 AI 的提示词随时叫我 ✦',
     bubbleDanceCheer: '✦ 心流全开！敲击节奏超棒～',
+    bubblePeekPrefix: '✦ 扒在 ',
+    bubblePeekSuffix: ' 边看你输入～',
 
-    wbTitle: '星奈 · 三段式无缝状态机与提示词优化预览台',
+    wbTitle: '星奈 · 翻墙扒边伴写与三段式状态机预览台',
     wbRatePrefix: '当前状态：',
     wbFlipSide: '切换左右停靠',
     wbHitbox: '显示点击遮罩',
     wbCollapsedHint: '面板已收起 — 点击身旁的「星奈」即可唤出提示词优化面板 ✦',
     motionLabels: {
       idle: '待机正坐',
-      typing: '实时敲键',
+      typing: '桌面敲键',
+      peeking: '翻墙扒边',
       dancing: '心流热舞',
       cooldown: 'Wink 收尾',
       browsing: '鼠标托腮',
@@ -177,7 +203,7 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
     langToggleLabel: '简',
     pinTip: 'Pin panel',
     unpinTip: 'Unpin panel',
-    settingsTip: 'Model & Shortcut Settings',
+    settingsTip: 'Model, Input-Box Perch & Shortcut Settings',
     closeTip: 'Hide panel',
 
     roleBarLabel: 'Expert Role',
@@ -201,17 +227,28 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
     apiKeyBannerTitle: 'Paste API Key to start (Default: deepseek-flash)',
     apiKeyPlaceholder: 'Paste your sk-... API key here (saved locally)',
     apiKeySavedBadge: 'Ready',
-    apiSettingsTitle: 'LLM Settings (deepseek-flash default & Custom OpenAI-compatible API)',
+    apiSettingsTitle: 'LLM Settings (DeepSeek, Free APIs & Built-in Expert Engine)',
+    providerPresetLabel: 'Quick Model Presets',
     modelNameLabel: 'Model ID',
     modelNamePlaceholder: 'deepseek-flash',
     apiBaseUrlLabel: 'API Base URL',
     apiBaseUrlPlaceholder: 'https://api.deepseek.com',
     resetDefaultModelBtn: 'Reset to deepseek-flash',
     customModelHint:
-      'Defaults to deepseek-flash — just paste your API key. You can also customize Base URL and Model ID for any OpenAI-compatible endpoint.',
+      'Defaults to deepseek-flash. If you see 402 Insufficient Balance, top up DeepSeek Open Platform or switch to Free GLM-4-Flash / Built-in Expert Engine.',
     shortcutLabel: 'Global Shortcut',
     shortcutApplyBtn: 'Apply',
     shortcutApplied: 'Saved',
+
+    perchSectionLabel: 'Wall-Peek Companion on Input Boxes (Claude / Codex / WorkBuddy)',
+    perchToggleLabel: 'Auto-perch onto input box / dialog top edge while typing',
+    perchAxGrantedBadge: '✓ Exact Input-Box Tracking Active',
+    perchAxGrantBtn: 'Enable Exact Input-Box Tracking',
+    perchHelperHint:
+      'Tracks floating dialog rims out-of-the-box; grant macOS Accessibility to snap right onto inner input boxes even in fullscreen Claude, Codex, or WorkBuddy.',
+
+    balance402UseLocalBtn: '✦ Generate Now via Built-in Expert (Free)',
+    balance402SwitchApiBtn: 'Switch Free Model API ⚙',
 
     inputPlaceholder:
       'Paste or type your raw idea here, then click Optimize to generate a structured, role-driven prompt ready to send to any AI…',
@@ -219,7 +256,7 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
     clearBtn: 'Clear',
     generateBtn: '✦ Optimize Prompt for AI',
     generatingBtn: 'Optimizing with expert role…',
-    missingApiKeyHint: 'Please paste your API key first',
+    missingApiKeyHint: 'Please paste your API key, or switch to the keyless Built-in Expert Engine in Settings',
     emptyInputHint: 'Please enter or paste text to optimize',
 
     outputLabel: 'Optimized Prompt',
@@ -233,15 +270,18 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
     bubbleSystemCopied: 'Copied text detected ✦ Click me to optimize',
     bubblePat: 'Hehe~ Click me anytime to craft AI prompts ✦',
     bubbleDanceCheer: '✦ Full flow! Awesome typing rhythm~',
+    bubblePeekPrefix: '✦ Peeking over ',
+    bubblePeekSuffix: ' with you~',
 
-    wbTitle: 'Sena · 3-Stage FSM & Prompt Optimizer Preview',
+    wbTitle: 'Sena · Wall-Peeking & 3-Stage FSM Preview',
     wbRatePrefix: 'State: ',
     wbFlipSide: 'Flip Dock Side',
     wbHitbox: 'Hitbox Grid',
     wbCollapsedHint: 'Panel hidden — click Sena to open the Prompt Optimizer ✦',
     motionLabels: {
       idle: 'Idle Hub',
-      typing: 'Live Typing',
+      typing: 'Desk Typing',
+      peeking: 'Wall Peek',
       dancing: 'Flow Dance',
       cooldown: 'Wink Cooldown',
       browsing: 'Mouse Browse',

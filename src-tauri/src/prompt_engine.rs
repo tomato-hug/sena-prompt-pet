@@ -61,15 +61,17 @@ where
     F: FnMut(OptimizeStreamChunk),
 {
     let is_en = req.ui_locale == "en";
-    if req.api_key.trim().is_empty() {
+    let endpoint = normalize_chat_completions_url(&req.api_base_url);
+    let is_local = endpoint.to_lowercase().contains("localhost");
+
+    if req.api_key.trim().is_empty() && !is_local {
         return Err(if is_en {
-            "Please paste your API Key first.".to_string()
+            "Please paste your API Key first, or switch to the keyless Built-in Expert Engine in Settings.".to_string()
         } else {
-            "请先粘贴 API 密钥后再生成。".to_string()
+            "请先粘贴 API 密钥后再生成，或在右上角设置中切换为「内置专家引擎（免 Key）」。".to_string()
         });
     }
 
-    let endpoint = normalize_chat_completions_url(&req.api_base_url);
     let model = if req.model_name.trim().is_empty() {
         "deepseek-flash"
     } else {
@@ -84,31 +86,61 @@ where
     );
 
     let client = reqwest::Client::new();
-    let resp = client
-        .post(&endpoint)
-        .bearer_auth(req.api_key.trim())
-        .json(&serde_json::json!({
-            "model": model,
-            "stream": true,
-            "temperature": 0.35,
-            "messages": [
-                { "role": "system", "content": ROLE_DRIVEN_SYSTEM_PROMPT },
-                { "role": "user", "content": user_payload }
-            ]
-        }))
-        .send()
-        .await
-        .map_err(|e| {
-            if is_en {
-                format!("Failed to connect to model endpoint: {}", e)
-            } else {
-                format!("连接大模型接口失败：{}", e)
-            }
-        })?;
+    let mut req_builder = client.post(&endpoint).json(&serde_json::json!({
+        "model": model,
+        "stream": true,
+        "temperature": 0.35,
+        "messages": [
+            { "role": "system", "content": ROLE_DRIVEN_SYSTEM_PROMPT },
+            { "role": "user", "content": user_payload }
+        ]
+    }));
+
+    if !req.api_key.trim().is_empty() {
+        req_builder = req_builder.bearer_auth(req.api_key.trim());
+    }
+
+    let resp = req_builder.send().await.map_err(|e| {
+        if is_en {
+            format!("Failed to connect to model endpoint: {}", e)
+        } else {
+            format!("连接大模型接口失败：{}", e)
+        }
+    })?;
 
     if !resp.status().is_success() {
         let status = resp.status();
         let body = resp.text().await.unwrap_or_default();
+        let code = status.as_u16();
+        let lower = body.to_lowercase();
+
+        if code == 402
+            || lower.contains("insufficient_balance")
+            || lower.contains("insufficient balance")
+        {
+            return Err(if is_en {
+                "ERR_402_BALANCE::API Key authenticated, but your DeepSeek Open Platform API balance is 0 (web chat is free, while API calls require prepaid balance). Top up your DeepSeek API account, switch to Zhipu Free GLM-4-Flash in Settings, or click below to generate right now via the built-in Expert Engine.".to_string()
+            } else {
+                "ERR_402_BALANCE::API 密钥验证已通过，但当前账户的开放平台 API 可用余额为 0（DeepSeek 网页对话免费，API 接口需在开放平台充值后扣费）。你可充值后重试，或点击下方按钮一键切换免费大模型 / 使用内置专家引擎立即生成。".to_string()
+            });
+        }
+
+        if code == 401 || lower.contains("authentication_error") || lower.contains("invalid_api_key") {
+            return Err(if is_en {
+                "API Key invalid or does not match the current API Base URL (401 Unauthorized). Please verify your key and endpoint in Settings.".to_string()
+            } else {
+                "API 密钥无效或与当前接口地址不匹配 (401 Unauthorized)，请检查密钥或在右上角设置中核对接口地址。".to_string()
+            });
+        }
+
+        if code == 429 {
+            return Err(if is_en {
+                "Rate limit reached (429 Too Many Requests). Please retry shortly or use the built-in Expert Engine.".to_string()
+            } else {
+                "请求过于频繁或达到并发上限 (429 Too Many Requests)，请稍后重试或使用内置专家引擎生成。".to_string()
+            });
+        }
+
         return Err(if is_en {
             format!("Model API error ({}): {}", status, body)
         } else {

@@ -7,6 +7,7 @@ import {
   AppLocale,
   ExpertId,
   KeyStrikePayload,
+  PerchGreetPayload,
   PetMotionState,
 } from '../../shared/types';
 
@@ -22,7 +23,6 @@ export const PetWindowApp: React.FC = () => {
   const [copiedPulseSeq, setCopiedPulseSeq] = useState<number>(0);
   const [bubbleText, setBubbleText] = useState<string | undefined>(undefined);
 
-  // 仅 P0 直接交互（AI 思考中 / 完成庆祝 / 摸头互动）拥有高优先级保护期
   const p0OverrideUntilRef = useRef<number>(0);
   const p0TimerRef = useRef<number | null>(null);
   const bubbleTimerRef = useRef<number | null>(null);
@@ -50,7 +50,7 @@ export const PetWindowApp: React.FC = () => {
     if (target !== 'thinking') {
       p0TimerRef.current = window.setTimeout(() => {
         p0OverrideUntilRef.current = 0;
-        setMotionState('idle');
+        setMotionState(prevRustStateRef.current === 'peeking' ? 'peeking' : 'idle');
         p0TimerRef.current = null;
       }, holdMs);
     }
@@ -76,23 +76,36 @@ export const PetWindowApp: React.FC = () => {
     });
 
     let unlistenStrike: (() => void) | null = null;
+    let unlistenGreet: (() => void) | null = null;
     let unlistenTick: (() => void) | null = null;
 
     if (isTauriRuntime()) {
       import('@tauri-apps/api/event')
         .then(async ({ listen }) => {
-          // 1) 45ms 实时逐键敲击脉冲：除非正在执行 AI 思考，否则立即切换至 typing 并驱动左右爪落键！
           unlistenStrike = await listen<KeyStrikePayload>(
             'sena://key-strike',
             (ev) => {
               setKeyStrike(ev.payload);
+              prevRustStateRef.current = ev.payload.state;
               if (Date.now() >= p0OverrideUntilRef.current) {
                 setMotionState(ev.payload.state);
               }
             }
           );
 
-          // 2) 450ms 状态机与剪贴板 Overlay 同步
+          unlistenGreet = await listen<PerchGreetPayload>(
+            'sena://perch-greet',
+            (ev) => {
+              if (Date.now() >= p0OverrideUntilRef.current) {
+                const dict = I18N_DICT[localeRef.current];
+                showTemporaryBubble(
+                  `${dict.bubblePeekPrefix}${ev.payload.appName}${dict.bubblePeekSuffix}`,
+                  2800
+                );
+              }
+            }
+          );
+
           unlistenTick = await listen<ActivitySnapshotPayload>(
             'sena://activity-tick',
             (ev) => {
@@ -133,6 +146,7 @@ export const PetWindowApp: React.FC = () => {
       if (bubbleTimerRef.current) window.clearTimeout(bubbleTimerRef.current);
       unsubBus();
       if (unlistenStrike) unlistenStrike();
+      if (unlistenGreet) unlistenGreet();
       if (unlistenTick) unlistenTick();
     };
   }, []);
@@ -149,7 +163,12 @@ export const PetWindowApp: React.FC = () => {
         window.removeEventListener('mousemove', onMove);
         window.removeEventListener('mouseup', onUp);
         const { getCurrentWindow } = await import('@tauri-apps/api/window');
+        const { invoke } = await import('@tauri-apps/api/core');
         await getCurrentWindow().startDragging();
+        // 拖拽结束后记录用户自定义新位置，并礼貌暂停自动飞跃 15 秒
+        window.setTimeout(() => {
+          void invoke('notify_user_dragged_pet').catch(() => {});
+        }, 120);
       }
     };
 

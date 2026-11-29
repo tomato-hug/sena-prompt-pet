@@ -27,6 +27,10 @@ const FW = 360;
 const FH = 440;
 const S = 2.0;
 
+// 翻墙扒边（Wall-Peeking）对齐线：逻辑 Y = 178 精确对齐外部输入框/对话框上边框！
+// Y <= 178 为框体上方探出的头、猫耳、水手领与摇摆狐尾；Y = 178..189 为自然搭过边框前侧的软萌肉爪与接触投影！
+const PEEK_RIM_Y = 178;
+
 const C = {
   lineOuter: [58, 46, 68, 1],
   lineSkin: [118, 72, 80, 1],
@@ -201,12 +205,18 @@ class Painter {
 // ============================================================================
 // 基础绘制组件（星月软垫、全息迷你键盘、双星应援棒、狐尾、百褶裙、水手宽袖、头部）
 // ============================================================================
-function drawCozyStarCushion(p, cx, cy, pressY = 0) {
+function drawCozyStarCushion(p, cx, cy, pressY = 0, visScale = 1.0) {
+  if (visScale <= 0.04) return;
+  p.save();
+  if (visScale < 0.999) {
+    p.translateRotate(cx, cy, 0, visScale, visScale);
+  }
+
   p.draw([{ op: 'OVAL', cx, cy: cy + 13, rx: 56, ry: 10.5 }], {
-    fill: [28, 34, 54, 0.13],
+    fill: [28, 34, 54, 0.13 * visScale],
   });
   p.draw([{ op: 'OVAL', cx, cy: cy + 12.5, rx: 40, ry: 6.8 }], {
-    fill: [28, 34, 54, 0.14],
+    fill: [28, 34, 54, 0.14 * visScale],
   });
 
   const rx = 50 + pressY * 0.45;
@@ -256,9 +266,9 @@ function drawCozyStarCushion(p, cx, cy, pressY = 0) {
       lw: 0.95,
     });
   }
+  p.restore();
 }
 
-// 青光星芒全息迷你键盘（支持 scaleOpen 0->1 平滑展开与左右击键高光波纹！）
 function drawHoloMiniKeyboard(p, cx, cy, scaleOpen = 1.0, hitSide = 0) {
   if (scaleOpen <= 0.03) return;
   p.save();
@@ -296,7 +306,6 @@ function drawHoloMiniKeyboard(p, cx, cy, scaleOpen = 1.0, hitSide = 0) {
     glow: { c: [56, 189, 248, 0.48], r: 5.5 },
   });
 
-  // 3x6 迷你发光键帽矩阵
   for (let row = 0; row < 2; row++) {
     const ry = ty + 3.2 + row * 4.8;
     const rw = lerp(topW - 8, botW - 10, (row + 0.4) / 2);
@@ -314,7 +323,6 @@ function drawHoloMiniKeyboard(p, cx, cy, scaleOpen = 1.0, hitSide = 0) {
     }
   }
 
-  // 击键瞬间的清脆星芒扩散波纹！
   if (hitSide !== 0) {
     const rxHit = cx + hitSide * 13.5;
     const ryHit = cy - 1.5;
@@ -329,12 +337,10 @@ function drawHoloMiniKeyboard(p, cx, cy, scaleOpen = 1.0, hitSide = 0) {
   p.restore();
 }
 
-// 双星芒应援荧光棒（用于心流热舞 Dancing！）
 function drawCheerStarWand(p, hx, hy, tiltDeg, scale = 1.0, rgb = [250, 204, 72, 1]) {
   if (scale <= 0.04) return;
   p.save();
   p.translateRotate(hx, hy, tiltDeg, scale, scale);
-  // 荧光棒握柄
   p.draw([{ op: 'RRECT', x: hx - 2.0, y: hy - 18, w: 4.0, h: 20, r: 1.8 }], {
     fill: C.white,
     stroke: C.lineOuter,
@@ -343,7 +349,6 @@ function drawCheerStarWand(p, hx, hy, tiltDeg, scale = 1.0, rgb = [250, 204, 72,
   p.draw([{ op: 'RRECT', x: hx - 2.4, y: hy - 6, w: 4.8, h: 3.2, r: 1.2 }], {
     fill: C.navyTop,
   });
-  // 顶端大发光五角/四角星头
   drawFourStarGem(p, hx, hy - 21, 0.92, rgb, 0);
   p.restore();
 }
@@ -744,6 +749,53 @@ function drawKawaiiHand(p, hx, hy, opts = {}) {
     ];
     p.draw(ops, { fill: C.skinTop, stroke: C.lineSkin, lw: 1.18 });
     p.draw([{ op: 'OVAL', cx: hx + 0.4, cy: hy + 2.6, rx: 3.0, ry: 1.4 }], { fill: [255, 128, 146, 0.4] });
+  } else if (pose === 'wall_grip') {
+    // 扒在对话框上沿的小肉爪：手指自然向下微扣越过边框，带立体接触投影，营造真实“翻墙扒框”景深感！
+    p.draw([{ op: 'OVAL', cx: hx, cy: hy + 3.6, rx: 7.4, ry: 3.2 }], {
+      fill: [20, 26, 44, 0.22],
+    });
+    const gripOps = [
+      { op: 'M', x: hx - 6.0, y: hy - 2.8 },
+      { op: 'Q', cx: hx, cy: hy - 5.6, x: hx + 6.0, y: hy - 2.8 },
+      { op: 'C', c1x: hx + 7.2, c1y: hy - 0.5, c2x: hx + 6.8, c2y: hy + 3.6, x: hx + 5.0, y: hy + 5.2 },
+      { op: 'Q', cx: hx + 3.8, cy: hy + 6.4, x: hx + 2.4, y: hy + 5.0 },
+      { op: 'Q', cx: hx + 1.2, cy: hy + 6.8, x: hx, y: hy + 5.2 },
+      { op: 'Q', cx: hx - 1.2, cy: hy + 6.8, x: hx - 2.4, y: hy + 5.0 },
+      { op: 'Q', cx: hx - 3.8, cy: hy + 6.4, x: hx - 5.0, y: hy + 5.2 },
+      { op: 'C', c1x: hx - 6.8, c1y: hy + 3.6, c2x: hx - 7.2, c2y: hy - 0.5, x: hx - 6.0, y: hy - 2.8 },
+      { op: 'Z' },
+    ];
+    p.draw(gripOps, {
+      grad: {
+        type: 'linear',
+        x1: hx,
+        y1: hy - 5,
+        x2: hx,
+        y2: hy + 6.5,
+        stops: [
+          { p: 0.0, c: C.skinTop },
+          { p: 0.72, c: [255, 234, 224, 1] },
+          { p: 1.0, c: [246, 206, 198, 1] },
+        ],
+      },
+      stroke: C.lineSkin,
+      lw: 1.22,
+    });
+    // 指节粉嫩红晕与指缝微刻画
+    p.draw([{ op: 'OVAL', cx: hx, cy: hy + 2.8, rx: 4.4, ry: 1.7 }], {
+      fill: [255, 128, 146, 0.38],
+    });
+    p.draw(
+      [
+        { op: 'M', x: hx - 2.3, y: hy + 2.0 },
+        { op: 'L', x: hx - 2.4, y: hy + 4.8 },
+        { op: 'M', x: hx, y: hy + 2.2 },
+        { op: 'L', x: hx, y: hy + 5.1 },
+        { op: 'M', x: hx + 2.3, y: hy + 2.0 },
+        { op: 'L', x: hx + 2.4, y: hy + 4.8 },
+      ],
+      { stroke: [168, 102, 110, 0.52], lw: 0.82 }
+    );
   } else if (pose === 'cup_star') {
     const ops = [
       { op: 'M', x: hx - 2.2, y: hy + 5.5 },
@@ -859,7 +911,7 @@ function drawSailorCollarAndBow(p, cx, topY, swayX = 0) {
 function drawKawaiiSenaHead(p, cx, cy, opts = {}) {
   const {
     tiltDeg = 0,
-    eyeMode = 'normal', // 'normal' | 'blink_half' | 'blink_closed' | 'happy_arc' | 'wink_right' | 'sparkle' | 'sleep'
+    eyeMode = 'normal',
     mouthMode = 'cat',
     earLDeg = 0,
     earRDeg = 0,
@@ -1377,7 +1429,7 @@ function drawFourStarGem(p, cx, cy, scale = 1.0, rgb = [253, 224, 132, 1], rotDe
 
 // ============================================================================
 // 参数化骨骼姿态引擎（RigPose + lerpRig）：
-// 确保任意状态的 A_Start[0] === Idle[0] 且 C_End[last] === Idle[0]，彻底根治切屏幕！
+// 确保任意状态的 A_Start[0] === Idle[0] 且 C_End[last] === Idle[0]！
 // ============================================================================
 const CX = 94;
 const CUSH_Y = 186;
@@ -1398,7 +1450,6 @@ function lerpArm(a, b, t) {
   return res;
 }
 
-// 预设标准手臂关键帧坐标（相对于 CX=94）
 function getPresetArms(preset, lDy = 0, rDy = 0) {
   if (preset === 'idle') {
     return {
@@ -1450,8 +1501,33 @@ function getPresetArms(preset, lDy = 0, rDy = 0) {
       }),
     };
   }
+  if (preset === 'peeking') {
+    // 翻墙扒边（Wall-Peeking）：衣袖置于头部后层不遮挡圆脸颊与渐变发梢，手爪在墙沿前景层搭过 Y=178 边框！
+    return {
+      armOrder: 'before_head',
+      left: makeArmSpec({
+        sx: CX - 20.5, sy: 123.5,
+        c1x: CX - 32.5, c1y: 129, c2x: CX - 34, c2y: 134 + lDy * 0.5,
+        ax: CX - 30.5, ay: 137.5 + lDy * 0.4,
+        bx: CX - 19.5, by: 136.5 + lDy * 0.4,
+        ic1x: CX - 18, ic1y: 132, ic2x: CX - 15.5, ic2y: 128,
+        isx: CX - 14, isy: 125,
+        hx: CX - 25.5, hy: 139.2 + lDy, hRot: -4, hScale: 1.0, hPose: 'wall_grip', hSide: 1,
+        handBeforeSleeve: false,
+      }),
+      right: makeArmSpec({
+        sx: CX + 20.5, sy: 123.5,
+        c1x: CX + 32.5, c1y: 129, c2x: CX + 34, c2y: 134 + rDy * 0.5,
+        ax: CX + 30.5, ay: 137.5 + rDy * 0.4,
+        bx: CX + 19.5, by: 136.5 + rDy * 0.4,
+        ic1x: CX + 18, ic1y: 132, ic2x: CX + 15.5, ic2y: 128,
+        isx: CX + 14, isy: 125,
+        hx: CX + 25.5, hy: 139.2 + rDy, hRot: 4, hScale: 1.0, hPose: 'wall_grip', hSide: -1,
+        handBeforeSleeve: false,
+      }),
+    };
+  }
   if (preset === 'dancing') {
-    // 高举双手挥舞双星芒应援棒！
     return {
       armOrder: 'after_head',
       left: makeArmSpec({
@@ -1586,18 +1662,8 @@ function getPresetArms(preset, lDy = 0, rDy = 0) {
   };
 }
 
-function drawParametricArm(p, arm, isLeft, bodyDy, capeGrad) {
+function drawParametricSleeveOnly(p, arm, bodyDy, capeGrad) {
   const dy = bodyDy;
-  const drawHand = () =>
-    drawKawaiiHand(p, arm.hx, arm.hy + dy, {
-      pose: arm.hPose,
-      side: arm.hSide,
-      rotDeg: arm.hRot,
-      scale: arm.hScale,
-    });
-
-  if (arm.handBeforeSleeve) drawHand();
-
   const cA = { x: arm.ax, y: arm.ay + dy };
   const cB = { x: arm.bx, y: arm.by + dy };
   const ops = [
@@ -1608,7 +1674,6 @@ function drawParametricArm(p, arm, isLeft, bodyDy, capeGrad) {
     { op: 'Z' },
   ];
 
-  // 保证袖口深蓝滚边始终向袖内方向延展
   const midX = (cA.x + cB.x) * 0.5;
   const midY = (cA.y + cB.y) * 0.5;
   const shoulderMidX = (arm.sx + arm.isx) * 0.5;
@@ -1623,7 +1688,20 @@ function drawParametricArm(p, arm, isLeft, bodyDy, capeGrad) {
   } else {
     drawSailorSleeve(p, ops, cB, cA, capeGrad);
   }
+}
 
+function drawParametricArm(p, arm, isLeft, bodyDy, capeGrad) {
+  const dy = bodyDy;
+  const drawHand = () =>
+    drawKawaiiHand(p, arm.hx, arm.hy + dy, {
+      pose: arm.hPose,
+      side: arm.hSide,
+      rotDeg: arm.hRot,
+      scale: arm.hScale,
+    });
+
+  if (arm.handBeforeSleeve) drawHand();
+  drawParametricSleeveOnly(p, arm, bodyDy, capeGrad);
   if (!arm.handBeforeSleeve) drawHand();
 }
 
@@ -1631,6 +1709,8 @@ function makeIdleNeutralRig() {
   const arms = getPresetArms('idle');
   return {
     bodyDy: 0,
+    peekBlend: 0,
+    peekHitSide: 0,
     skirtSwayX: 0,
     tailRootDeg: 0,
     tailMidShift: 0,
@@ -1671,6 +1751,8 @@ function makeIdleNeutralRig() {
 function lerpRig(rA, rB, t) {
   return {
     bodyDy: lerp(rA.bodyDy, rB.bodyDy, t),
+    peekBlend: lerp(rA.peekBlend ?? 0, rB.peekBlend ?? 0, t),
+    peekHitSide: t < 0.5 ? (rA.peekHitSide ?? 0) : (rB.peekHitSide ?? 0),
     skirtSwayX: lerp(rA.skirtSwayX, rB.skirtSwayX, t),
     tailRootDeg: lerp(rA.tailRootDeg, rB.tailRootDeg, t),
     tailMidShift: lerp(rA.tailMidShift, rB.tailMidShift, t),
@@ -1710,13 +1792,28 @@ function lerpRig(rA, rB, t) {
 
 function renderRigFrame(p, rig) {
   const dy = rig.bodyDy;
-  drawCozyStarCushion(p, CX, CUSH_Y, Math.max(0, dy * 0.6));
+  const peek = rig.peekBlend ?? 0;
+
+  // 1) 当 peekBlend -> 1 时，软垫快速收起，下半身被对话框上沿 (Y = PEEK_RIM_Y) 自然遮挡（躲在对话框后探头！）
+  if (peek < 0.65) {
+    drawCozyStarCushion(p, CX, CUSH_Y, Math.max(0, dy * 0.6), Math.max(0, 1 - peek * 1.55));
+  }
+
+  const wallClipBottom = lerp(220, PEEK_RIM_Y, easeOutCubic(Math.min(1, peek * 1.38)));
+  const useWallPeekMode = peek > 0.02;
+
+  if (useWallPeekMode) {
+    p.save();
+    p.clip([{ op: 'RRECT', x: 0, y: 0, w: 180, h: wallClipBottom, r: 0 }]);
+  }
 
   if (!rig.frontHugTail) {
+    const tailAx = lerp(71, 67, peek);
+    const tailAy = lerp(173 + dy * 0.35, PEEK_RIM_Y + 2, peek);
     drawPlushFoxTail(
       p,
-      71,
-      173 + dy * 0.35,
+      tailAx,
+      tailAy,
       rig.tailRootDeg,
       rig.tailMidShift,
       rig.tailTipShift,
@@ -1725,7 +1822,9 @@ function renderRigFrame(p, rig) {
     );
   }
 
-  drawCozySeatedLowerBody(p, CX, 169 + dy * 0.45, rig.skirtSwayX);
+  if (peek < 0.52) {
+    drawCozySeatedLowerBody(p, CX, 169 + dy * 0.45, rig.skirtSwayX);
+  }
 
   const capeGrad = {
     type: 'linear',
@@ -1740,24 +1839,33 @@ function renderRigFrame(p, rig) {
     ],
   };
 
+  const capeBotY = lerp(158 + dy * 0.5, PEEK_RIM_Y + 6, peek);
   const capeBody = [
     { op: 'M', x: CX - 20, y: 121 + dy },
     { op: 'L', x: CX + 20, y: 121 + dy },
-    { op: 'Q', cx: CX + 24.5, cy: 142 + dy, x: CX + 22.5, y: 158 + dy * 0.5 },
-    { op: 'Q', cx: CX, cy: 163 + dy * 0.5, x: CX - 22.5, y: 158 + dy * 0.5 },
+    { op: 'Q', cx: CX + 24.5, cy: 142 + dy, x: CX + 22.5, y: capeBotY },
+    { op: 'Q', cx: CX, cy: capeBotY + 5, x: CX - 22.5, y: capeBotY },
     { op: 'Z' },
   ];
 
   p.draw(capeBody, { grad: capeGrad });
   p.save();
   p.clip(capeBody);
-  p.draw(
-    [
-      { op: 'M', x: CX - 24, y: 156.2 + dy * 0.5 },
-      { op: 'Q', cx: CX, cy: 161.2 + dy * 0.5, x: CX + 24, y: 156.2 + dy * 0.5 },
-    ],
-    { stroke: C.navyTop, lw: 1.8 }
-  );
+  if (peek < 0.5) {
+    p.draw(
+      [
+        { op: 'M', x: CX - 24, y: 156.2 + dy * 0.5 },
+        { op: 'Q', cx: CX, cy: 161.2 + dy * 0.5, x: CX + 24, y: 156.2 + dy * 0.5 },
+      ],
+      { stroke: C.navyTop, lw: 1.8 }
+    );
+  } else {
+    // 身体贴靠在对话框上边框时的柔和环境闭塞接触阴影（Ambient Occlusion）
+    p.draw([{ op: 'RRECT', x: CX - 30, y: PEEK_RIM_Y - 4.5, w: 60, h: 6, r: 0 }], {
+      blend: 'multiply',
+      fill: [188, 178, 206, 0.45 * peek],
+    });
+  }
   p.restore();
   p.draw(capeBody, { stroke: C.lineOuter, lw: 1.42 });
 
@@ -1767,12 +1875,11 @@ function renderRigFrame(p, rig) {
     drawPlushFoxTail(p, CX - 4, 162 + dy * 0.6, 0, 0, 0, true, dy * 0.5);
   }
 
-  // 全息迷你键盘底层托板（画在手掌正下方，手掌敲在键面上！）
   if (rig.kbScale > 0.03) {
     drawHoloMiniKeyboard(p, CX, 173.5, rig.kbScale, rig.kbHitSide);
   }
 
-  const drawBothArms = () => {
+  const drawBothArmsInClip = () => {
     if (rig.wandScale > 0.04) {
       drawCheerStarWand(
         p,
@@ -1791,12 +1898,18 @@ function renderRigFrame(p, rig) {
         [96, 212, 255, 1]
       );
     }
-    drawParametricArm(p, rig.leftArm, true, dy, capeGrad);
-    drawParametricArm(p, rig.rightArm, false, dy, capeGrad);
+    if (peek > 0.45) {
+      // 翻墙模式下：衣袖在墙沿上方裁切，小肉爪留在墙沿外侧（搭过边框前景！）绘制
+      drawParametricSleeveOnly(p, rig.leftArm, dy, capeGrad);
+      drawParametricSleeveOnly(p, rig.rightArm, dy, capeGrad);
+    } else {
+      drawParametricArm(p, rig.leftArm, true, dy, capeGrad);
+      drawParametricArm(p, rig.rightArm, false, dy, capeGrad);
+    }
   };
 
   if (rig.armOrder === 'before_head') {
-    drawBothArms();
+    drawBothArmsInClip();
   }
 
   if (rig.chestStarScale > 0.04) {
@@ -1830,13 +1943,60 @@ function renderRigFrame(p, rig) {
   });
 
   if (rig.armOrder === 'after_head') {
-    drawBothArms();
+    drawBothArmsInClip();
+  }
+
+  if (useWallPeekMode) {
+    p.restore(); // 结束 Y <= PEEK_RIM_Y 墙后遮挡裁切！
+
+    // 在墙沿线 Y = PEEK_RIM_Y 绘制柔和接触高光与贴边微投影，让角色与输入框边框浑然一体！
+    p.draw(
+      [
+        { op: 'M', x: CX - 38, y: PEEK_RIM_Y },
+        { op: 'L', x: CX + 38, y: PEEK_RIM_Y },
+      ],
+      { stroke: [58, 46, 68, 0.28 * peek], lw: 1.1 }
+    );
+
+    if (peek > 0.45) {
+      // 搭在对话框边框正前方的两只软萌小肉爪（越过 Y=178 垂到 Y=186，真实翻墙感拉满！）
+      drawKawaiiHand(p, rig.leftArm.hx, rig.leftArm.hy + dy, {
+        pose: rig.leftArm.hPose,
+        side: rig.leftArm.hSide,
+        rotDeg: rig.leftArm.hRot,
+        scale: rig.leftArm.hScale,
+      });
+      drawKawaiiHand(p, rig.rightArm.hx, rig.rightArm.hy + dy, {
+        pose: rig.rightArm.hPose,
+        side: rig.rightArm.hSide,
+        rotDeg: rig.rightArm.hRot,
+        scale: rig.rightArm.hScale,
+      });
+
+      // 扒边伴写敲击时的边框星芒波纹！
+      if (rig.peekHitSide !== 0) {
+        const hitX = rig.peekHitSide < 0 ? rig.leftArm.hx : rig.rightArm.hx;
+        p.draw([{ op: 'OVAL', cx: hitX, cy: PEEK_RIM_Y + 0.5, rx: 10.5, ry: 3.6 }], {
+          stroke: [253, 224, 71, 0.92],
+          lw: 1.25,
+          glow: { c: [250, 204, 21, 0.78], r: 3.8 },
+        });
+        drawFourStarGem(
+          p,
+          hitX + rig.peekHitSide * 5.5,
+          PEEK_RIM_Y - 7.5,
+          0.52,
+          [250, 204, 21, 1],
+          15
+        );
+      }
+    }
   }
 
   if (rig.heartAlpha > 0.05) {
     const hp = rig.heartProgress;
     const hx = CX + 38 + Math.sin(hp * Math.PI * 2) * 2.2;
-    const hy = 56 - hp * 11;
+    const hy = 56 + dy * 0.7 - hp * 11;
     const hs = 0.95 * rig.heartAlpha;
     p.draw(
       [
@@ -1866,7 +2026,8 @@ function renderRigFrame(p, rig) {
   }
 
   if (rig.topStarScale > 0.05) {
-    drawFourStarGem(p, CX, 19 + dy * 0.6, rig.topStarScale, rig.topStarRgb, 0);
+    const starY = lerp(19 + dy * 0.6, 56, peek);
+    drawFourStarGem(p, CX, starY, rig.topStarScale, rig.topStarRgb, 0);
   }
 }
 
@@ -1907,7 +2068,6 @@ function buildTypingBaseRig(lDy = 0, rDy = 0, hitSide = 0) {
 }
 
 function buildTypingLoopRig(f, total = 16) {
-  // 0..3: 左手清脆击键脉冲！ 4..7: 待命微弹； 8..11: 右手清脆击键脉冲！ 12..15: 待命微弹
   const phase = (f / total) * Math.PI * 2;
   let lDy = -1.2;
   let rDy = -1.2;
@@ -1953,6 +2113,89 @@ function buildTypingLoopRig(f, total = 16) {
   r.earRDeg = earR;
   r.lookX = hitSide * 1.2;
   r.eyeMode = f === 14 ? 'blink_closed' : f === 13 || f === 15 ? 'blink_half' : 'normal';
+  return r;
+}
+
+// 翻墙扒边伴写（Wall-Peeking）：下巴微探在对话框上沿，两只小肉爪搭在边框前侧，敲字时交替轻拍框沿！
+function buildPeekingBaseRig(lDy = 0, rDy = 0, hitSide = 0) {
+  const r = makeIdleNeutralRig();
+  const arms = getPresetArms('peeking', lDy, rDy);
+  r.bodyDy = 40.0;
+  r.peekBlend = 1.0;
+  r.peekHitSide = hitSide;
+  r.headY = 101.2; // 实际 cy = 141.2，圆润下巴在 y=171.4，软萌贴近 y=178 框线！
+  r.lookY = 2.4; // 好奇地向下看着框里的光标和文字！
+  r.extraBlush = true;
+  r.earLDeg = -5.0;
+  r.earRDeg = 5.0;
+  r.armOrder = arms.armOrder;
+  r.leftArm = arms.left;
+  r.rightArm = arms.right;
+  r.topStarScale = 0.86;
+  r.topStarRgb = [110, 224, 252, 1];
+  return r;
+}
+
+function buildPeekingLoopRig(f, total = 16) {
+  // 0..3: 左爪轻拍对话框上沿！ 4..7: 扒框歪头偷看你的文字； 8..11: 右爪轻拍对话框上沿！ 12..15: 扒框眨眼呼吸
+  const phase = (f / total) * Math.PI * 2;
+  let lDy = 0;
+  let rDy = 0;
+  let hitSide = 0;
+  let tilt = Math.sin(phase) * 1.6;
+  let earL = -5.0;
+  let earR = 5.0;
+  let lookX = Math.sin(phase) * 1.8;
+
+  if (f === 0 || f === 1) {
+    lDy = f === 0 ? 1.8 : -3.2; // 先清脆拍框再轻抬回弹
+    rDy = 0;
+    hitSide = f === 0 ? -1 : 0;
+    tilt = -2.2;
+    earL = -10.5;
+    lookX = -1.4;
+  } else if (f === 2 || f === 3) {
+    lDy = f === 2 ? -1.2 : 0;
+    tilt = -1.0;
+    earL = -7.0;
+    lookX = -0.8;
+  } else if (f === 8 || f === 9) {
+    rDy = f === 8 ? 1.8 : -3.2;
+    lDy = 0;
+    hitSide = f === 8 ? 1 : 0;
+    tilt = 2.2;
+    earR = 10.5;
+    lookX = 1.4;
+  } else if (f === 10 || f === 11) {
+    rDy = f === 10 ? -1.2 : 0;
+    tilt = 1.0;
+    earR = 7.0;
+    lookX = 0.8;
+  }
+
+  const r = buildPeekingBaseRig(lDy, rDy, hitSide);
+  // 注意：身体微微探头呼吸，但手爪反方向补偿 dy，保证搭在框沿的小爪子稳稳扒住边框不悬空飘移！
+  const breath = Math.sin(phase * 2) * -0.9;
+  r.bodyDy = 40.0 + breath;
+  const compensatedArms = getPresetArms('peeking', lDy - breath, rDy - breath);
+  r.leftArm = compensatedArms.left;
+  r.rightArm = compensatedArms.right;
+
+  r.tailRootDeg = Math.sin(phase * 2 - 0.4) * 8.5 + 4.0;
+  r.tailMidShift = Math.sin(phase * 2 - 1.0) * 3.0;
+  r.tailTipShift = Math.sin(phase * 2 - 1.6) * 4.8;
+  r.headTiltDeg = tilt;
+  r.earLDeg = earL;
+  r.earRDeg = earR;
+  r.lookX = lookX;
+  r.eyeMode =
+    f === 0 || f === 8
+      ? 'sparkle'
+      : f === 14
+        ? 'blink_closed'
+        : f === 13 || f === 15
+          ? 'blink_half'
+          : 'normal';
   return r;
 }
 
@@ -2143,14 +2386,12 @@ function buildHappyLoopRig(f, total = 16) {
   return r;
 }
 
-// 单次自闭合微动作（首尾帧 100% 回归 IDLE_ZERO）：fidget_ear & pat_single
 function buildFidgetSingleRig(f, total = 12) {
   const u = f / (total - 1);
   const env = Math.sin(u * Math.PI);
   const r = makeIdleNeutralRig();
   r.bodyDy = -env * 1.4;
   r.headTiltDeg = Math.sin(u * Math.PI * 2) * 3.2 * env;
-  // 双耳灵动连续微抖两下！
   const twitch = Math.sin(u * Math.PI * 4) * 9.5 * env;
   r.earLDeg = -Math.abs(twitch) - env * 3;
   r.earRDeg = Math.abs(twitch) + env * 3;
@@ -2165,7 +2406,7 @@ function buildPatSingleRig(f, total = 14) {
   const target = buildHappyBaseRig();
   target.earLDeg = -14;
   target.earRDeg = 14;
-  target.headY = 92.8; // 被摸头时乖巧微缩脖子享受感
+  target.headY = 92.8;
   target.heartProgress = u;
   return lerpRig(IDLE_ZERO, target, easeInOutCubic(env));
 }
@@ -2192,7 +2433,6 @@ function bakeStrip(filename, frameCount, rigBuilderFn) {
   fs.unlinkSync(tmpJson);
 }
 
-// 清理旧图，烘焙全套 VPet 三段式 (Start -> Loop -> End) 无缝序列图！
 for (const oldFile of fs.readdirSync(OUT_DIR)) {
   if (oldFile.endsWith('.png')) {
     fs.unlinkSync(path.join(OUT_DIR, oldFile));
@@ -2200,6 +2440,7 @@ for (const oldFile of fs.readdirSync(OUT_DIR)) {
 }
 
 const TYPING_ZERO = buildTypingLoopRig(4, 16);
+const PEEKING_ZERO = buildPeekingLoopRig(4, 16);
 const DANCING_ZERO = buildDancingLoopRig(0, 16);
 const COOLDOWN_ZERO = buildCooldownLoopRig(0, 12);
 const BROWSING_ZERO = buildBrowsingLoopRig(0, 16);
@@ -2212,7 +2453,7 @@ bakeStrip('idle_loop.png', 16, buildIdleLoopRig);
 bakeStrip('fidget_single.png', 12, buildFidgetSingleRig);
 bakeStrip('pat_single.png', 14, buildPatSingleRig);
 
-// 2. Typing 三段式（含全息键盘平滑展开/收起 + 左右击键帧）
+// 2. Typing 三段式
 bakeStrip('typing_start.png', 6, (f, n) =>
   lerpRig(IDLE_ZERO, TYPING_ZERO, easeOutCubic(f / (n - 1)))
 );
@@ -2221,9 +2462,24 @@ bakeStrip('typing_end.png', 6, (f, n) =>
   lerpRig(TYPING_ZERO, IDLE_ZERO, easeInOutCubic(f / (n - 1)))
 );
 
-// 3. Typing -> Dancing 心流升档专属桥接片 + Dancing 三段式
+// 2B. Peeking 翻墙扒边伴写三段式 + Typing/Peeking 桥接！
+bakeStrip('peeking_start.png', 6, (f, n) =>
+  lerpRig(IDLE_ZERO, PEEKING_ZERO, easeOutCubic(f / (n - 1)))
+);
+bakeStrip('typing_to_peeking.png', 6, (f, n) =>
+  lerpRig(TYPING_ZERO, PEEKING_ZERO, easeOutCubic(f / (n - 1)))
+);
+bakeStrip('peeking_loop.png', 16, buildPeekingLoopRig);
+bakeStrip('peeking_end.png', 6, (f, n) =>
+  lerpRig(PEEKING_ZERO, IDLE_ZERO, easeInOutCubic(f / (n - 1)))
+);
+
+// 3. Typing -> Dancing 心流升档桥接 + Dancing 三段式
 bakeStrip('typing_to_dancing.png', 6, (f, n) =>
   lerpRig(TYPING_ZERO, DANCING_ZERO, easeOutCubic(f / (n - 1)))
+);
+bakeStrip('peeking_to_dancing.png', 6, (f, n) =>
+  lerpRig(PEEKING_ZERO, DANCING_ZERO, easeOutCubic(f / (n - 1)))
 );
 bakeStrip('dancing_start.png', 6, (f, n) =>
   lerpRig(IDLE_ZERO, DANCING_ZERO, easeOutCubic(f / (n - 1)))
@@ -2233,7 +2489,7 @@ bakeStrip('dancing_end.png', 6, (f, n) =>
   lerpRig(DANCING_ZERO, IDLE_ZERO, easeInOutCubic(f / (n - 1)))
 );
 
-// 4. Cooldown 俏皮 Wink 缓冲三段式（及 Typing/Dancing -> Cooldown 无缝收手桥接！）
+// 4. Cooldown Wink 缓冲三段式
 bakeStrip('typing_to_cooldown.png', 5, (f, n) =>
   lerpRig(TYPING_ZERO, COOLDOWN_ZERO, easeOutCubic(f / (n - 1)))
 );
@@ -2285,39 +2541,53 @@ bakeStrip('happy_end.png', 6, (f, n) =>
 
 if (process.argv.includes('--check')) {
   const previews = [
-    ['idle', buildIdleLoopRig(2, 16)],
-    ['type_start_mid', lerpRig(IDLE_ZERO, TYPING_ZERO, 0.5)],
-    ['type_hit_L', buildTypingLoopRig(0, 16)],
-    ['type_hit_R', buildTypingLoopRig(8, 16)],
-    ['dance', buildDancingLoopRig(3, 16)],
-    ['cooldown_wink', buildCooldownLoopRig(3, 12)],
-    ['browsing', buildBrowsingLoopRig(3, 16)],
-    ['thinking', buildThinkingLoopRig(3, 16)],
-    ['happy', buildHappyLoopRig(3, 16)],
+    ['peek_start_mid', lerpRig(IDLE_ZERO, PEEKING_ZERO, 0.5), true],
+    ['peek_hover', buildPeekingLoopRig(5, 16), true],
+    ['peek_tap_L', buildPeekingLoopRig(0, 16), true],
+    ['peek_tap_R', buildPeekingLoopRig(8, 16), true],
+    ['peek_blink', buildPeekingLoopRig(14, 16), true],
+    ['idle_ref', buildIdleLoopRig(2, 16), false],
   ];
   const cols = previews.length;
   const sheetCmds = [
     {
       cmd: 'draw',
       path: [{ op: 'RRECT', x: 0, y: 0, w: FW * cols, h: FH, r: 0 }],
-      fill: [244, 246, 250, 1],
+      fill: [241, 245, 249, 1],
     },
     {
       cmd: 'draw',
       path: [{ op: 'RRECT', x: 0, y: FH, w: FW * cols, h: FH, r: 0 }],
-      fill: [24, 28, 42, 1],
+      fill: [17, 24, 39, 1],
     },
   ];
-  previews.forEach(([, rig], idx) => {
+  previews.forEach(([, rig, drawMockDialog], idx) => {
     const fpL = new Painter(idx * 180, 0);
+    if (drawMockDialog) {
+      // 模拟浅色 Claude / WorkBuddy 输入框上沿 (Y = 178..218)
+      fpL.draw([{ op: 'RRECT', x: 10, y: PEEK_RIM_Y, w: 160, h: 38, r: 10 }], {
+        fill: [255, 255, 255, 1],
+        stroke: [148, 163, 184, 0.85],
+        lw: 1.4,
+      });
+    }
     renderRigFrame(fpL, rig);
     sheetCmds.push(...fpL.cmds);
+
     const fpD = new Painter(idx * 180, 220);
+    if (drawMockDialog) {
+      // 模拟深色 Codex / Cursor 输入框上沿 (Y = 178..218)
+      fpD.draw([{ op: 'RRECT', x: 10, y: PEEK_RIM_Y, w: 160, h: 38, r: 10 }], {
+        fill: [30, 41, 59, 1],
+        stroke: [71, 85, 105, 0.95],
+        lw: 1.4,
+      });
+    }
     renderRigFrame(fpD, rig);
     sheetCmds.push(...fpD.cmds);
   });
-  const tmpJson = '/tmp/sena_v4_check.json';
-  const outPng = path.join(OUT_DIR, '_v4_check.png');
+  const tmpJson = '/tmp/sena_v5_peek_check.json';
+  const outPng = path.join(OUT_DIR, '_v5_peek_check.png');
   fs.writeFileSync(
     tmpJson,
     JSON.stringify({ width: FW * cols, height: FH * 2, supersample: 2, commands: sheetCmds })
@@ -2326,4 +2596,4 @@ if (process.argv.includes('--check')) {
   fs.unlinkSync(tmpJson);
 }
 
-console.log('ALL_V4_THREE_STAGE_SPRITES_BAKED_OK');
+console.log('ALL_V5_PEEKING_AND_THREE_STAGE_SPRITES_BAKED_OK');

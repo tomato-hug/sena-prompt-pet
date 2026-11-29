@@ -27,8 +27,11 @@ import {
   saveCustomPersonas,
 } from '../shared/personas';
 import {
+  compileBuiltInRolePrompt,
   DEFAULT_MODEL_SETTINGS,
+  isKeylessModelSettings,
   loadModelSettings,
+  MODEL_PROVIDER_PRESETS,
   runRolePromptOptimization,
   saveModelSettings,
 } from '../shared/promptService';
@@ -38,6 +41,7 @@ import {
   ExpertPersona,
   ExpertSelection,
   ModelSettings,
+  PerchSettingsStatus,
 } from '../shared/types';
 
 export interface PromptOptimizerPanelProps {
@@ -50,6 +54,8 @@ export interface PromptOptimizerPanelProps {
   onOptimizeDone?: (activeExpert: ExpertId) => void;
   onPromptCopied?: () => void;
 }
+
+const ERR_402_PREFIX = 'ERR_402_BALANCE::';
 
 export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
   pointerSide = 'right',
@@ -80,11 +86,16 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
   );
   const [showSettings, setShowSettings] = useState(false);
 
-  // 全局快捷键配置状态
   const [shortcutInput, setShortcutInput] = useState('Alt+Space');
   const [shortcutSavedTip, setShortcutSavedTip] = useState(false);
 
-  // 自定义专业角色弹层状态
+  // 翻墙扒边伴写与辅助功能精准坐标状态
+  const [perchStatus, setPerchStatus] = useState<PerchSettingsStatus>({
+    autoPerchEnabled: true,
+    accessibilityTrusted: false,
+    currentlyPerched: false,
+  });
+
   const [showRoleEditor, setShowRoleEditor] = useState(false);
   const [editingRoleId, setEditingRoleId] = useState<string | null>(null);
   const [roleNameDraft, setRoleNameDraft] = useState('');
@@ -97,7 +108,6 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
 
   const allRoles = useMemo(() => getAllPersonas(customRoles), [customRoles]);
 
-  // 当前实际生效的专业角色（auto 时随用户输入实时匹配对应领域专家）
   const effectiveRole: ExpertPersona = useMemo(() => {
     if (selectedRole === 'auto') {
       return detectBestExpertRole(rawInput, customRoles);
@@ -105,7 +115,6 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
     return resolvePersona(selectedRole, customRoles);
   }, [selectedRole, rawInput, customRoles]);
 
-  // 监听跨窗口语言与角色同步
   useEffect(() => {
     return petBridge.subscribe((msg) => {
       if (msg.type === 'LOCALE_CHANGED' && msg.locale) {
@@ -116,7 +125,6 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
     });
   }, []);
 
-  // 读取当前快捷键状态并同步语言至托盘菜单
   useEffect(() => {
     if (!isTauriRuntime()) return;
     import('@tauri-apps/api/core')
@@ -126,11 +134,12 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
           'get_global_shortcut_status'
         );
         if (res?.shortcut) setShortcutInput(res.shortcut);
+        const perch = await invoke<PerchSettingsStatus>('get_perch_settings');
+        if (perch) setPerchStatus(perch);
       })
       .catch(() => {});
-  }, [locale]);
+  }, [locale, showSettings]);
 
-  // 唤出面板时自动聚焦输入框，Esc 快捷收起
   useEffect(() => {
     if (focusSignal > 0 && textareaRef.current) {
       textareaRef.current.focus();
@@ -160,9 +169,27 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
       saveModelSettings(next);
       return next;
     });
-    if (patch.apiKey !== undefined && patch.apiKey.trim()) {
-      setErrorMsg(null);
+    setErrorMsg(null);
+  };
+
+  const handleToggleAutoPerch = async (enabled: boolean) => {
+    setPerchStatus((prev) => ({ ...prev, autoPerchEnabled: enabled }));
+    if (isTauriRuntime()) {
+      const { invoke } = await import('@tauri-apps/api/core');
+      const res = await invoke<PerchSettingsStatus>('set_auto_perch_enabled', {
+        enabled,
+      }).catch(() => null);
+      if (res) setPerchStatus(res);
     }
+  };
+
+  const handleGrantAccessibility = async () => {
+    if (!isTauriRuntime()) return;
+    const { invoke } = await import('@tauri-apps/api/core');
+    const res = await invoke<PerchSettingsStatus>(
+      'request_accessibility_permission'
+    ).catch(() => null);
+    if (res) setPerchStatus(res);
   };
 
   const handlePasteFromClipboard = async () => {
@@ -178,6 +205,24 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
     }
   };
 
+  const handleInstantLocalGenerate = () => {
+    const cleanInput = rawInput.trim();
+    if (!cleanInput) {
+      setErrorMsg(t.emptyInputHint);
+      textareaRef.current?.focus();
+      return;
+    }
+    const built = compileBuiltInRolePrompt({
+      rawInput: cleanInput,
+      role: effectiveRole,
+      locale,
+    });
+    setOptimizedPrompt(built);
+    setErrorMsg(null);
+    setCopied(false);
+    onOptimizeDone?.(effectiveRole.id);
+  };
+
   const handleGenerate = async () => {
     const cleanInput = rawInput.trim();
     if (!cleanInput) {
@@ -186,7 +231,8 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
       return;
     }
 
-    if (!settings.apiKey.trim()) {
+    const keyless = isKeylessModelSettings(settings);
+    if (!keyless && !settings.apiKey.trim()) {
       setErrorMsg(t.missingApiKeyHint);
       apiKeyInputRef.current?.focus();
       return;
@@ -299,7 +345,12 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
   const activeAccent = effectiveRole.accentHex;
   const activeBorder = effectiveRole.accentBorder;
   const activeSoftBg = effectiveRole.accentSoftBg;
-  const needsApiKeyInline = !settings.apiKey.trim();
+  const isKeyless = isKeylessModelSettings(settings);
+  const needsApiKeyInline = !isKeyless && !settings.apiKey.trim();
+  const is402Error = Boolean(errorMsg && errorMsg.startsWith(ERR_402_PREFIX));
+  const displayErrorText = is402Error
+    ? errorMsg!.slice(ERR_402_PREFIX.length)
+    : errorMsg;
 
   return (
     <div
@@ -310,7 +361,6 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
         ['--role-soft-bg' as string]: activeSoftBg,
       }}
     >
-      {/* 指向星奈的磨砂小尖角 */}
       <div
         className={`sena-panel-pointer ${
           pointerSide === 'left' ? 'is-left' : 'is-right'
@@ -363,7 +413,7 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
         </div>
       </header>
 
-      {/* 2. 可折叠大模型接口设置抽屉（默认 deepseek-flash + 支持任意自定义大模型） */}
+      {/* 2. 可折叠设置抽屉：模型预设切换 + 输入框翻墙伴写设置 + 快捷键 */}
       {showSettings && (
         <section className="sena-drawer-card">
           <div className="sena-drawer-header">
@@ -383,18 +433,48 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
             </button>
           </div>
 
+          {/* 一键模型预设胶囊：DeepSeek / 智谱免费 GLM-4-Flash / 内置免 Key 专家引擎 */}
           <div className="sena-field-group">
-            <label>API Key</label>
-            <input
-              type="password"
-              value={settings.apiKey}
-              onChange={(e) =>
-                updateAndPersistSettings({ apiKey: e.target.value })
-              }
-              placeholder={t.apiKeyPlaceholder}
-              className="sena-text-input"
-            />
+            <label>{t.providerPresetLabel}</label>
+            <div className="sena-preset-pills">
+              {MODEL_PROVIDER_PRESETS.map((preset) => {
+                const active =
+                  settings.modelName === preset.modelName &&
+                  settings.apiBaseUrl === preset.apiBaseUrl;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    className={`sena-preset-pill ${active ? 'is-selected' : ''}`}
+                    onClick={() =>
+                      updateAndPersistSettings({
+                        apiBaseUrl: preset.apiBaseUrl,
+                        modelName: preset.modelName,
+                      })
+                    }
+                    title={locale === 'en' ? preset.hintEn : preset.hintZh}
+                  >
+                    {locale === 'en' ? preset.labelEn : preset.labelZh}
+                  </button>
+                );
+              })}
+            </div>
           </div>
+
+          {!isKeyless && (
+            <div className="sena-field-group">
+              <label>API Key</label>
+              <input
+                type="password"
+                value={settings.apiKey}
+                onChange={(e) =>
+                  updateAndPersistSettings({ apiKey: e.target.value })
+                }
+                placeholder={t.apiKeyPlaceholder}
+                className="sena-text-input"
+              />
+            </div>
+          )}
 
           <div className="sena-grid-2">
             <div className="sena-field-group">
@@ -426,29 +506,62 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
           <p className="sena-helper-note">{t.customModelHint}</p>
 
           {isTauriRuntime() && (
-            <div className="sena-shortcut-row">
-              <label>{t.shortcutLabel}</label>
-              <div className="sena-shortcut-controls">
-                <input
-                  type="text"
-                  value={shortcutInput}
-                  onChange={(e) => setShortcutInput(e.target.value)}
-                  className="sena-text-input"
-                />
-                <button
-                  type="button"
-                  className="sena-mini-btn"
-                  onClick={() => void handleApplyShortcut()}
-                >
-                  {shortcutSavedTip ? t.shortcutApplied : t.shortcutApplyBtn}
-                </button>
+            <>
+              {/* 输入框翻墙扒边伴写开关与辅助功能精准识别授权 */}
+              <div className="sena-perch-box">
+                <div className="sena-perch-row">
+                  <label className="sena-checkbox-label">
+                    <input
+                      type="checkbox"
+                      checked={perchStatus.autoPerchEnabled}
+                      onChange={(e) =>
+                        void handleToggleAutoPerch(e.target.checked)
+                      }
+                    />
+                    <span>{t.perchToggleLabel}</span>
+                  </label>
+
+                  {perchStatus.accessibilityTrusted ? (
+                    <span className="sena-ax-ok-badge">
+                      {t.perchAxGrantedBadge}
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      className="sena-mini-btn"
+                      onClick={() => void handleGrantAccessibility()}
+                    >
+                      {t.perchAxGrantBtn}
+                    </button>
+                  )}
+                </div>
+                <p className="sena-helper-note">{t.perchHelperHint}</p>
               </div>
-            </div>
+
+              <div className="sena-shortcut-row">
+                <label>{t.shortcutLabel}</label>
+                <div className="sena-shortcut-controls">
+                  <input
+                    type="text"
+                    value={shortcutInput}
+                    onChange={(e) => setShortcutInput(e.target.value)}
+                    className="sena-text-input"
+                  />
+                  <button
+                    type="button"
+                    className="sena-mini-btn"
+                    onClick={() => void handleApplyShortcut()}
+                  >
+                    {shortcutSavedTip ? t.shortcutApplied : t.shortcutApplyBtn}
+                  </button>
+                </div>
+              </div>
+            </>
           )}
         </section>
       )}
 
-      {/* 3. 核心：专业角色设定选择栏（支持智能匹配、6 大内置专家角色与自定义角色） */}
+      {/* 3. 核心：专业角色设定选择栏 */}
       <section className="sena-role-section">
         <div className="sena-role-meta-row">
           <span className="sena-section-label">{t.roleBarLabel}</span>
@@ -508,7 +621,6 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
         </div>
       </section>
 
-      {/* 自定义专业角色轻量化编辑卡 */}
       {showRoleEditor && (
         <section className="sena-drawer-card">
           <div className="sena-drawer-header">
@@ -596,7 +708,7 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
         </section>
       )}
 
-      {/* 4. 首次未填密钥时直接展示单行 API Key 粘贴条（粘贴后自动收起，零门槛接入 deepseek-flash） */}
+      {/* 4. 首次未填密钥时展示快捷粘贴条 */}
       {needsApiKeyInline && !showSettings && (
         <div className="sena-inline-key-bar">
           <div className="sena-inline-key-label">
@@ -616,7 +728,7 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
         </div>
       )}
 
-      {/* 5. 极简输入区 + 一键生成按钮 */}
+      {/* 5. 极简输入区 + 一键生成 */}
       <div className="sena-input-card">
         <textarea
           ref={textareaRef}
@@ -668,7 +780,30 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
         </div>
       </div>
 
-      {errorMsg && <div className="sena-error-bar">{errorMsg}</div>}
+      {/* 错误提示（针对 402 余额不足提供一键本地专家生成与免费接口切换快捷救援按钮！） */}
+      {displayErrorText && (
+        <div className={`sena-error-bar ${is402Error ? 'is-402-guide' : ''}`}>
+          <div>{displayErrorText}</div>
+          {is402Error && (
+            <div className="sena-error-actions">
+              <button
+                type="button"
+                className="sena-rescue-btn is-primary"
+                onClick={handleInstantLocalGenerate}
+              >
+                {t.balance402UseLocalBtn}
+              </button>
+              <button
+                type="button"
+                className="sena-rescue-btn"
+                onClick={() => setShowSettings(true)}
+              >
+                {t.balance402SwitchApiBtn}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
 
       <button
         type="button"

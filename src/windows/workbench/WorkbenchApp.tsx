@@ -14,6 +14,7 @@ import {
 
 const PREVIEW_STATES: PetMotionState[] = [
   'idle',
+  'peeking',
   'typing',
   'dancing',
   'cooldown',

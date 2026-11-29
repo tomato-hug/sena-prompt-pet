@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-/// 停手防抖阈值（750ms 无按键后从 Typing 平滑转入 Cooldown Wink）
+/// 停手防抖阈值（750ms 无按键后从桌面 Typing 平滑转入 Cooldown Wink）
 const TYPING_RELEASE_DEBOUNCE_SECS: f32 = 0.75;
 /// Typing 最短保持时间（800ms，避免敲单键只闪 1 帧）
 const MIN_TYPING_DWELL_SECS: f32 = 0.80;
@@ -12,12 +12,12 @@ const MIN_TYPING_DWELL_SECS: f32 = 0.80;
 const DANCE_SUSTAINED_TYPING_SECS: f32 = 18.0;
 const DANCE_HIGH_KPM_THRESHOLD: f32 = 95.0;
 const DANCE_HIGH_KPM_HOLD_SECS: f32 = 4.0;
-/// 热舞最短播放时长（5.0秒）与退出后的冷却时间（25.0秒），彻底杜绝刚跳两下就切走或反复抽风！
+/// 热舞最短播放时长（5.0秒）与退出后的冷却时间（25.0秒）
 const MIN_DANCE_DWELL_SECS: f32 = 5.0;
 const DANCE_COOLDOWN_SECS: f32 = 25.0;
 /// Cooldown Wink 缓冲收尾时长（1.45秒后回归 Idle 中枢）
 const COOLDOWN_DURATION_SECS: f32 = 1.45;
-/// 鼠标浏览伴读最短停留（5.0秒）与冷却时间（10.0秒）；注意：一旦按键盘可 0ms 立即抢占！
+/// 鼠标浏览伴读最短停留（5.0秒）与冷却时间（10.0秒）；一旦按键盘可 0ms 立即抢占
 const MIN_BROWSING_DWELL_SECS: f32 = 5.0;
 const BROWSING_COOLDOWN_SECS: f32 = 10.0;
 /// 久置进入抱尾打盹阈值（60秒无任何键鼠活动）
@@ -79,6 +79,7 @@ fn read_macos_ambient_counters() -> (u32, u32, isize) {
 pub enum BaseActivityState {
     Idle,
     Typing,
+    Peeking,
     Dancing,
     Cooldown,
     Browsing,
@@ -113,6 +114,7 @@ struct SensorInner {
 
     state: BaseActivityState,
     state_entered_at: Instant,
+    perching_active: bool,
 
     sustained_typing_secs: f32,
     high_kpm_secs: f32,
@@ -139,7 +141,6 @@ struct SensorInner {
 
 impl SensorInner {
     fn next_jitter_secs(&mut self, min_s: f32, max_s: f32) -> f32 {
-        // 轻量 xorshift64 伪随机抖动，生成 35s~55s 自然随机间隔
         let mut x = self.rng_state;
         x ^= x << 13;
         x ^= x >> 7;
@@ -175,6 +176,7 @@ impl KeystrokeSensor {
                 next_left_hand: true,
                 state: BaseActivityState::Idle,
                 state_entered_at: now,
+                perching_active: false,
                 sustained_typing_secs: 0.0,
                 high_kpm_secs: 0.0,
                 recent_browse_ops: 0.0,
@@ -207,7 +209,22 @@ impl KeystrokeSensor {
         }
     }
 
-    /// 45ms 高频按键边缘检测（BongoCat 同款即时响应：零驻留锁阻断，有按键立即抢占 P2/P3 并交替挥爪！）
+    /// 同步是否正趴在外部输入框/对话框上沿（翻墙扒边模式）
+    pub fn set_perching_active(&self, active: bool) -> BaseActivityState {
+        let now = Instant::now();
+        let mut guard = self.inner.lock().unwrap();
+        guard.perching_active = active;
+        if active {
+            if guard.state != BaseActivityState::Peeking {
+                guard.set_state(BaseActivityState::Peeking, now);
+            }
+        } else if guard.state == BaseActivityState::Peeking {
+            guard.set_state(BaseActivityState::Idle, now);
+        }
+        guard.state
+    }
+
+    /// 45ms 高频按键边缘检测（即时响应敲键，支持桌面全息键盘 Typing 与扒边伴写 Peeking 双模式交替挥爪）
     pub fn tick_fast_45ms(&self) -> Option<KeyStrikeEvent> {
         let mut delta_keys = self.pending_pulses.swap(0, Ordering::Relaxed);
         let mut guard = self.inner.lock().ok()?;
@@ -233,8 +250,11 @@ impl KeystrokeSensor {
         guard.last_typing_at = Some(now);
         guard.window_key_accum = guard.window_key_accum.saturating_add(delta_keys);
 
-        // P1 实时按键抢占所有低优先级状态 (Idle / Cooldown / Browsing / Fidget / Sleepy -> Typing)
-        if guard.state != BaseActivityState::Typing && guard.state != BaseActivityState::Dancing {
+        if guard.perching_active {
+            guard.set_state(BaseActivityState::Peeking, now);
+        } else if guard.state != BaseActivityState::Typing
+            && guard.state != BaseActivityState::Dancing
+        {
             if guard.state == BaseActivityState::Browsing {
                 guard.browsing_cooldown_until =
                     Some(now + Duration::from_secs_f32(BROWSING_COOLDOWN_SECS));
@@ -258,7 +278,7 @@ impl KeystrokeSensor {
         })
     }
 
-    /// 450ms 状态机矩阵与冷却/防抖更新（严格执行合法转移矩阵与最短驻留规范）
+    /// 450ms 状态机矩阵与冷却/防抖更新
     pub fn tick_state_450ms(&self) -> ActivitySnapshot {
         let now = Instant::now();
         let dt_secs = 0.45_f32;
@@ -296,7 +316,6 @@ impl KeystrokeSensor {
                             .map(|t| now < t)
                             .unwrap_or(false);
                         if !is_self {
-                            // 仅作为 Overlay Track 脉冲上报，绝不覆写全身状态机！
                             clipboard_just_copied = true;
                         }
                     }
@@ -305,13 +324,11 @@ impl KeystrokeSensor {
             }
         }
 
-        // 衰减近期滚轮/点击计数
         guard.recent_browse_ops = (guard.recent_browse_ops - dt_secs * 1.4).max(0.0);
 
         let key_pulses = guard.window_key_accum;
         guard.window_key_accum = 0;
 
-        // 450ms 窗口换算瞬时每分钟敲击率 (pulses * 133.3)
         let instant_kpm = (key_pulses as f32) * (60.0 / dt_secs);
         let alpha = 0.30_f32;
         guard.ewma_kpm = guard.ewma_kpm * (1.0 - alpha) + instant_kpm * alpha;
@@ -347,82 +364,85 @@ impl KeystrokeSensor {
             .map(|t| now >= t)
             .unwrap_or(true);
 
-        match guard.state {
-            BaseActivityState::Idle => {
-                // Idle 中枢合法后继：Sleepy / Browsing / Fidget（Typing 已由 45ms 快速通道即时抢占）
-                if any_idle_secs >= SLEEPY_IDLE_THRESHOLD_SECS && dwell_secs >= 3.0 {
-                    guard.set_state(BaseActivityState::Sleepy, now);
-                } else if typing_idle_secs >= 3.5
-                    && dwell_secs >= 3.0
-                    && browse_off_cooldown
-                    && guard.recent_browse_ops >= 3.0
-                {
-                    guard.set_state(BaseActivityState::Browsing, now);
-                } else if now >= guard.next_fidget_at && dwell_secs >= 4.0 && any_idle_secs >= 6.0 {
-                    let jitter = guard.next_jitter_secs(35.0, 55.0);
-                    guard.next_fidget_at = now + Duration::from_secs_f32(jitter);
-                    guard.set_state(BaseActivityState::Fidget, now);
-                }
-            }
-
-            BaseActivityState::Typing => {
-                // 1) 满足心流阈值且无冷却 -> 升级进入 Dancing（严禁从 Idle 直跳，只允许从 Typing 升档！）
-                if dance_off_cooldown
-                    && (guard.sustained_typing_secs >= DANCE_SUSTAINED_TYPING_SECS
-                        || guard.high_kpm_secs >= DANCE_HIGH_KPM_HOLD_SECS)
-                {
-                    guard.set_state(BaseActivityState::Dancing, now);
-                }
-                // 2) 停止敲击满 750ms 防抖且播满 800ms 最短时长 -> 转入 Cooldown Wink 缓冲
-                else if typing_idle_secs >= TYPING_RELEASE_DEBOUNCE_SECS
-                    && dwell_secs >= MIN_TYPING_DWELL_SECS
-                {
-                    guard.set_state(BaseActivityState::Cooldown, now);
-                }
-            }
-
-            BaseActivityState::Dancing => {
-                // 最短播放 5.0 秒；停手后转入 Cooldown 并开启 25 秒防抽风冷却期
-                if typing_idle_secs >= 1.0 && (dwell_secs >= MIN_DANCE_DWELL_SECS || typing_idle_secs >= 2.5) {
-                    guard.dance_cooldown_until =
-                        Some(now + Duration::from_secs_f32(DANCE_COOLDOWN_SECS));
-                    guard.sustained_typing_secs = 0.0;
-                    guard.high_kpm_secs = 0.0;
-                    guard.set_state(BaseActivityState::Cooldown, now);
-                } else if dwell_secs >= MIN_DANCE_DWELL_SECS && guard.ewma_kpm < 38.0 {
-                    guard.dance_cooldown_until =
-                        Some(now + Duration::from_secs_f32(DANCE_COOLDOWN_SECS));
-                    guard.sustained_typing_secs = 4.0;
-                    guard.high_kpm_secs = 0.0;
-                    guard.set_state(BaseActivityState::Typing, now);
-                }
-            }
-
-            BaseActivityState::Cooldown => {
-                if dwell_secs >= COOLDOWN_DURATION_SECS {
+        if guard.perching_active {
+            guard.set_state(BaseActivityState::Peeking, now);
+        } else {
+            match guard.state {
+                BaseActivityState::Peeking => {
                     guard.set_state(BaseActivityState::Idle, now);
                 }
-            }
 
-            BaseActivityState::Browsing => {
-                if dwell_secs >= MIN_BROWSING_DWELL_SECS && guard.recent_browse_ops < 1.0 {
-                    guard.browsing_cooldown_until =
-                        Some(now + Duration::from_secs_f32(BROWSING_COOLDOWN_SECS));
-                    guard.set_state(BaseActivityState::Idle, now);
+                BaseActivityState::Idle => {
+                    if any_idle_secs >= SLEEPY_IDLE_THRESHOLD_SECS && dwell_secs >= 3.0 {
+                        guard.set_state(BaseActivityState::Sleepy, now);
+                    } else if typing_idle_secs >= 3.5
+                        && dwell_secs >= 3.0
+                        && browse_off_cooldown
+                        && guard.recent_browse_ops >= 3.0
+                    {
+                        guard.set_state(BaseActivityState::Browsing, now);
+                    } else if now >= guard.next_fidget_at && dwell_secs >= 4.0 && any_idle_secs >= 6.0 {
+                        let jitter = guard.next_jitter_secs(35.0, 55.0);
+                        guard.next_fidget_at = now + Duration::from_secs_f32(jitter);
+                        guard.set_state(BaseActivityState::Fidget, now);
+                    }
                 }
-            }
 
-            BaseActivityState::Fidget => {
-                // 单次微动作播满 1.1s 自动归位 Idle
-                if dwell_secs >= 1.1 {
-                    guard.set_state(BaseActivityState::Idle, now);
+                BaseActivityState::Typing => {
+                    if dance_off_cooldown
+                        && (guard.sustained_typing_secs >= DANCE_SUSTAINED_TYPING_SECS
+                            || guard.high_kpm_secs >= DANCE_HIGH_KPM_HOLD_SECS)
+                    {
+                        guard.set_state(BaseActivityState::Dancing, now);
+                    } else if typing_idle_secs >= TYPING_RELEASE_DEBOUNCE_SECS
+                        && dwell_secs >= MIN_TYPING_DWELL_SECS
+                    {
+                        guard.set_state(BaseActivityState::Cooldown, now);
+                    }
                 }
-            }
 
-            BaseActivityState::Sleepy => {
-                // 任意鼠标移动/滚轮立即柔和唤醒回 Idle（若是按键则 45ms 通道已直接切 Typing）
-                if any_idle_secs < 1.5 {
-                    guard.set_state(BaseActivityState::Idle, now);
+                BaseActivityState::Dancing => {
+                    if typing_idle_secs >= 1.0
+                        && (dwell_secs >= MIN_DANCE_DWELL_SECS || typing_idle_secs >= 2.5)
+                    {
+                        guard.dance_cooldown_until =
+                            Some(now + Duration::from_secs_f32(DANCE_COOLDOWN_SECS));
+                        guard.sustained_typing_secs = 0.0;
+                        guard.high_kpm_secs = 0.0;
+                        guard.set_state(BaseActivityState::Cooldown, now);
+                    } else if dwell_secs >= MIN_DANCE_DWELL_SECS && guard.ewma_kpm < 38.0 {
+                        guard.dance_cooldown_until =
+                            Some(now + Duration::from_secs_f32(DANCE_COOLDOWN_SECS));
+                        guard.sustained_typing_secs = 4.0;
+                        guard.high_kpm_secs = 0.0;
+                        guard.set_state(BaseActivityState::Typing, now);
+                    }
+                }
+
+                BaseActivityState::Cooldown => {
+                    if dwell_secs >= COOLDOWN_DURATION_SECS {
+                        guard.set_state(BaseActivityState::Idle, now);
+                    }
+                }
+
+                BaseActivityState::Browsing => {
+                    if dwell_secs >= MIN_BROWSING_DWELL_SECS && guard.recent_browse_ops < 1.0 {
+                        guard.browsing_cooldown_until =
+                            Some(now + Duration::from_secs_f32(BROWSING_COOLDOWN_SECS));
+                        guard.set_state(BaseActivityState::Idle, now);
+                    }
+                }
+
+                BaseActivityState::Fidget => {
+                    if dwell_secs >= 1.1 {
+                        guard.set_state(BaseActivityState::Idle, now);
+                    }
+                }
+
+                BaseActivityState::Sleepy => {
+                    if any_idle_secs < 1.5 {
+                        guard.set_state(BaseActivityState::Idle, now);
+                    }
                 }
             }
         }

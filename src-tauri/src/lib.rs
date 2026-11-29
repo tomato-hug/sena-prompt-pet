@@ -1,8 +1,9 @@
 pub mod input_sensor;
 pub mod prompt_engine;
 pub mod window_manager;
+pub mod window_perch;
 
-use input_sensor::{ActivitySnapshot, KeystrokeSensor};
+use input_sensor::{ActivitySnapshot, BaseActivityState, KeystrokeSensor};
 use prompt_engine::{OptimizeRequest, OptimizeStreamChunk};
 use serde::Serialize;
 use std::str::FromStr;
@@ -14,6 +15,7 @@ use tauri::{
 };
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 use window_manager::{compute_popup_anchor, AlphaMask32, PopupPlacement};
+use window_perch::{PerchController, PerchSettingsStatus};
 
 pub const DEFAULT_GLOBAL_SHORTCUT: &str = "Alt+Space";
 
@@ -25,6 +27,12 @@ pub struct ShortcutStatus {
     pub error: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PerchGreetPayload {
+    pub app_name: String,
+}
+
 pub struct TrayMenuItems {
     pub toggle: MenuItem<Wry>,
     pub reset: MenuItem<Wry>,
@@ -33,11 +41,24 @@ pub struct TrayMenuItems {
 
 pub struct SharedAppState {
     pub sensor: Arc<KeystrokeSensor>,
+    pub perch: Arc<Mutex<PerchController>>,
     pub alpha_mask: Mutex<AlphaMask32>,
     pub pinned: Mutex<bool>,
     pub active_shortcut: Mutex<String>,
     pub shortcut_error: Mutex<Option<String>>,
     pub tray_items: Mutex<Option<TrayMenuItems>>,
+}
+
+fn apply_pet_logical_position(app: &AppHandle, logical_x: f64, logical_y: f64) {
+    if let Some(pet_win) = app.get_webview_window("pet") {
+        let scale = pet_win.scale_factor().unwrap_or(2.0);
+        let phys_x = (logical_x * scale).round() as i32;
+        let phys_y = (logical_y * scale).round() as i32;
+        let _ = pet_win.set_position(tauri::Position::Physical(tauri::PhysicalPosition {
+            x: phys_x,
+            y: phys_y,
+        }));
+    }
 }
 
 fn sync_optimizer_position_to_pet(app: &AppHandle) -> Result<PopupPlacement, String> {
@@ -165,6 +186,67 @@ fn mark_self_clipboard_copy(state: State<'_, SharedAppState>) {
 }
 
 #[tauri::command]
+fn notify_user_dragged_pet(app: AppHandle, state: State<'_, SharedAppState>) {
+    if let Some(pet_win) = app.get_webview_window("pet") {
+        if let Ok(pos) = pet_win.outer_position() {
+            let scale = pet_win.scale_factor().unwrap_or(2.0);
+            let lx = (pos.x as f64) / scale;
+            let ly = (pos.y as f64) / scale;
+            if let Ok(mut perch_guard) = state.perch.lock() {
+                perch_guard.on_user_manual_drag(lx, ly);
+            }
+            state.sensor.set_perching_active(false);
+            let _ = app.emit("sena://activity-tick", &state.sensor.snapshot());
+        }
+    }
+}
+
+#[tauri::command]
+fn get_perch_settings(state: State<'_, SharedAppState>) -> PerchSettingsStatus {
+    state
+        .perch
+        .lock()
+        .map(|g| g.status())
+        .unwrap_or(PerchSettingsStatus {
+            auto_perch_enabled: true,
+            accessibility_trusted: false,
+            currently_perched: false,
+            target_app: None,
+            target_source: None,
+        })
+}
+
+#[tauri::command]
+fn set_auto_perch_enabled(
+    app: AppHandle,
+    state: State<'_, SharedAppState>,
+    enabled: bool,
+) -> PerchSettingsStatus {
+    let status = if let Ok(mut g) = state.perch.lock() {
+        g.set_auto_perch_enabled(enabled);
+        let perched = g.is_perched();
+        state.sensor.set_perching_active(perched);
+        g.status()
+    } else {
+        PerchSettingsStatus {
+            auto_perch_enabled: enabled,
+            accessibility_trusted: false,
+            currently_perched: false,
+            target_app: None,
+            target_source: None,
+        }
+    };
+    let _ = app.emit("sena://activity-tick", &state.sensor.snapshot());
+    status
+}
+
+#[tauri::command]
+fn request_accessibility_permission(state: State<'_, SharedAppState>) -> PerchSettingsStatus {
+    let _ = window_perch::request_macos_accessibility_prompt();
+    get_perch_settings(state)
+}
+
+#[tauri::command]
 fn set_app_locale(state: State<'_, SharedAppState>, locale: String) -> Result<(), String> {
     let is_en = locale == "en";
     if let Ok(guard) = state.tray_items.lock() {
@@ -264,13 +346,19 @@ fn dock_pet_bottom_right(app: &AppHandle) {
             let margin_x = (36.0 * scale) as i32;
             let margin_bottom = (92.0 * scale) as i32;
 
-            let target_x = m_pos.x + (m_size.width as i32) - pet_phys_w - margin_x;
-            let target_y = m_pos.y + (m_size.height as i32) - pet_phys_h - margin_bottom;
+            let target_x = (m_pos.x + (m_size.width as i32) - pet_phys_w - margin_x).max(m_pos.x + 20);
+            let target_y = (m_pos.y + (m_size.height as i32) - pet_phys_h - margin_bottom).max(m_pos.y + 40);
 
             let _ = pet_win.set_position(tauri::Position::Physical(tauri::PhysicalPosition {
-                x: target_x.max(m_pos.x + 20),
-                y: target_y.max(m_pos.y + 40),
+                x: target_x,
+                y: target_y,
             }));
+
+            let state = app.state::<SharedAppState>();
+            if let Ok(mut perch_g) = state.perch.lock() {
+                perch_g.set_home_logical_pos((target_x as f64) / scale, (target_y as f64) / scale);
+            }
+            state.sensor.set_perching_active(false);
         }
         let _ = pet_win.show();
     }
@@ -282,6 +370,8 @@ fn dock_pet_bottom_right(app: &AppHandle) {
 pub fn run() {
     let sensor = Arc::new(KeystrokeSensor::new());
     let sensor_for_loop = Arc::clone(&sensor);
+    let perch = Arc::new(Mutex::new(PerchController::new()));
+    let perch_for_loop = Arc::clone(&perch);
 
     tauri::Builder::default()
         .plugin(
@@ -295,6 +385,7 @@ pub fn run() {
         )
         .manage(SharedAppState {
             sensor,
+            perch,
             alpha_mask: Mutex::new(AlphaMask32::default_center_box()),
             pinned: Mutex::new(false),
             active_shortcut: Mutex::new(DEFAULT_GLOBAL_SHORTCUT.to_string()),
@@ -367,17 +458,69 @@ pub fn run() {
             }
             let _ = tray_builder.build(app)?;
 
-            // 双速感知循环：每 45ms 零开销检测实时敲击脉冲，每 10 个子周期 (450ms) 更新状态机与剪贴板 Overlay
+            // 三频协同主循环（基础步长 22.5ms ~44Hz）：
+            // - 每步 (22.5ms)：仅在窗口飞跃吸附/归位期间推进抛物线插值（静止时零开销）
+            // - 每 2 步 (45ms)：毫秒级检测键盘敲击，识别外部输入框/窗口上沿并触发扒边伴写或桌面敲键
+            // - 每 20 步 (450ms)：维护窗口跟随/12s停手归位、状态机转移与剪贴板 Overlay 同步
             tauri::async_runtime::spawn(async move {
-                let mut interval = tokio::time::interval(std::time::Duration::from_millis(45));
-                let mut sub_step: u32 = 0;
+                let mut interval = tokio::time::interval(std::time::Duration::from_micros(22_500));
+                let mut step_idx: u32 = 0;
+
                 loop {
                     interval.tick().await;
-                    if let Some(strike) = sensor_for_loop.tick_fast_45ms() {
-                        let _ = handle.emit("sena://key-strike", &strike);
+                    step_idx = (step_idx + 1) % 20;
+
+                    let next_flight_pos = perch_for_loop
+                        .lock()
+                        .ok()
+                        .and_then(|mut g| g.step_flight(0.0225));
+                    if let Some((lx, ly)) = next_flight_pos {
+                        apply_pet_logical_position(&handle, lx, ly);
                     }
-                    sub_step = (sub_step + 1) % 10;
-                    if sub_step == 0 {
+
+                    if step_idx % 2 == 0 {
+                        if let Some(mut strike) = sensor_for_loop.tick_fast_45ms() {
+                            let opt_visible = handle
+                                .get_webview_window("optimizer")
+                                .and_then(|w| w.is_visible().ok())
+                                .unwrap_or(false);
+
+                            let mut greeted_app: Option<String> = None;
+                            let mut is_perched = false;
+                            if let Ok(mut perch_g) = perch_for_loop.lock() {
+                                greeted_app = perch_g.on_keystroke_activity(opt_visible);
+                                is_perched = perch_g.is_perched();
+                            }
+                            let eff_state = sensor_for_loop.set_perching_active(is_perched);
+                            if is_perched {
+                                strike.state = BaseActivityState::Peeking;
+                            } else {
+                                strike.state = eff_state;
+                            }
+
+                            let _ = handle.emit("sena://key-strike", &strike);
+                            if let Some(app_name) = greeted_app {
+                                let _ = handle.emit(
+                                    "sena://perch-greet",
+                                    &PerchGreetPayload { app_name },
+                                );
+                            }
+                        }
+                    }
+
+                    if step_idx == 0 {
+                        let opt_visible = handle
+                            .get_webview_window("optimizer")
+                            .and_then(|w| w.is_visible().ok())
+                            .unwrap_or(false);
+
+                        let mut is_perched = false;
+                        if let Ok(mut perch_g) = perch_for_loop.lock() {
+                            perch_g.maintain_450ms(opt_visible);
+                            is_perched = perch_g.is_perched();
+                        }
+                        sensor_for_loop.set_perching_active(is_perched);
+
                         let snapshot = sensor_for_loop.tick_state_450ms();
                         let _ = handle.emit("sena://activity-tick", &snapshot);
                     }
@@ -389,6 +532,10 @@ pub fn run() {
             record_activity_pulse,
             get_activity_snapshot,
             mark_self_clipboard_copy,
+            notify_user_dragged_pet,
+            get_perch_settings,
+            set_auto_perch_enabled,
+            request_accessibility_permission,
             set_app_locale,
             update_alpha_mask,
             set_pet_click_through,
