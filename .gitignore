@@ -1,0 +1,8 @@
+node_modules/
+dist/
+target/
+bin/
+SenaPromptPet.app/
+.DS_Store
+._*
+*.log
