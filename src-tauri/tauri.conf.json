@@ -30,12 +30,14 @@
         "title": "星奈 · 提示词优化",
         "url": "optimizer.html",
         "width": 412,
-        "height": 476,
+        "height": 480,
+        "minWidth": 340,
+        "minHeight": 360,
         "visible": false,
         "transparent": true,
         "decorations": false,
         "alwaysOnTop": true,
-        "resizable": false,
+        "resizable": true,
         "shadow": false,
         "skipTaskbar": true
       }

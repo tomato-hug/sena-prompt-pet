@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Activity,
   Check,
   ClipboardPaste,
   Copy,
@@ -7,7 +8,6 @@ import {
   Pencil,
   Pin,
   Plus,
-  RotateCcw,
   Settings,
   Sparkles,
   Trash2,
@@ -27,42 +27,48 @@ import {
   saveCustomPersonas,
 } from '../shared/personas';
 import {
-  compileBuiltInRolePrompt,
-  DEFAULT_MODEL_SETTINGS,
-  isKeylessModelSettings,
+  DEFAULT_DEEPSEEK_MODEL,
   loadModelSettings,
-  MODEL_PROVIDER_PRESETS,
+  resolveActiveEndpoint,
   runRolePromptOptimization,
   saveModelSettings,
+  testModelConnection,
 } from '../shared/promptService';
 import {
   AppLocale,
+  ConnectionTestResult,
   ExpertId,
   ExpertPersona,
   ExpertSelection,
+  ModelProviderMode,
   ModelSettings,
   PerchSettingsStatus,
+  PointerSide,
 } from '../shared/types';
 
 export interface PromptOptimizerPanelProps {
-  pointerSide?: 'right' | 'left';
+  pointerSide?: PointerSide;
   pinned: boolean;
   focusSignal?: number;
+  onHeaderDragStart?: (e: React.MouseEvent) => void;
+  onResizeCornerMouseDown?: (e: React.MouseEvent) => void;
   onTogglePin: () => void;
   onClose: () => void;
+  onAutoCollapseAfterCopy?: () => void;
   onThinkingStart?: (activeExpert: ExpertId) => void;
   onOptimizeDone?: (activeExpert: ExpertId) => void;
   onPromptCopied?: () => void;
 }
 
-const ERR_402_PREFIX = 'ERR_402_BALANCE::';
-
 export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
   pointerSide = 'right',
   pinned,
   focusSignal = 0,
+  onHeaderDragStart,
+  onResizeCornerMouseDown,
   onTogglePin,
   onClose,
+  onAutoCollapseAfterCopy,
   onThinkingStart,
   onOptimizeDone,
   onPromptCopied,
@@ -75,6 +81,10 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
   const [customRoles, setCustomRoles] = useState<ExpertPersona[]>(() =>
     loadCustomPersonas()
   );
+  const [llmMatchedRole, setLlmMatchedRole] = useState<{
+    id: ExpertId;
+    title: string;
+  } | null>(null);
 
   const [optimizedPrompt, setOptimizedPrompt] = useState('');
   const [isGenerating, setIsGenerating] = useState(false);
@@ -85,11 +95,13 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
     loadModelSettings()
   );
   const [showSettings, setShowSettings] = useState(false);
+  const [isTestingConn, setIsTestingConn] = useState(false);
+  const [connTestResult, setConnTestResult] =
+    useState<ConnectionTestResult | null>(null);
 
   const [shortcutInput, setShortcutInput] = useState('Alt+Space');
   const [shortcutSavedTip, setShortcutSavedTip] = useState(false);
 
-  // 翻墙扒边伴写与辅助功能精准坐标状态
   const [perchStatus, setPerchStatus] = useState<PerchSettingsStatus>({
     autoPerchEnabled: true,
     accessibilityTrusted: false,
@@ -105,15 +117,27 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const apiKeyInputRef = useRef<HTMLInputElement | null>(null);
+  const copyCollapseTimerRef = useRef<number | null>(null);
 
   const allRoles = useMemo(() => getAllPersonas(customRoles), [customRoles]);
 
   const effectiveRole: ExpertPersona = useMemo(() => {
     if (selectedRole === 'auto') {
+      if (llmMatchedRole) {
+        return resolvePersona(llmMatchedRole.id, customRoles);
+      }
       return detectBestExpertRole(rawInput, customRoles);
     }
     return resolvePersona(selectedRole, customRoles);
-  }, [selectedRole, rawInput, customRoles]);
+  }, [selectedRole, llmMatchedRole, rawInput, customRoles]);
+
+  useEffect(() => {
+    return () => {
+      if (copyCollapseTimerRef.current) {
+        window.clearTimeout(copyCollapseTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     return petBridge.subscribe((msg) => {
@@ -169,7 +193,41 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
       saveModelSettings(next);
       return next;
     });
+    setConnTestResult(null);
     setErrorMsg(null);
+  };
+
+  const handleSwitchProviderMode = (mode: ModelProviderMode) => {
+    updateAndPersistSettings({ providerMode: mode });
+  };
+
+  const handleTestConnection = async () => {
+    const ep = resolveActiveEndpoint(settings);
+    if (!ep.isComplete) {
+      setConnTestResult({
+        ok: false,
+        latencyMs: 0,
+        message:
+          settings.providerMode === 'custom'
+            ? t.missingCustomFieldsHint
+            : t.missingDeepseekKeyHint,
+      });
+      return;
+    }
+    setIsTestingConn(true);
+    setConnTestResult(null);
+    try {
+      const res = await testModelConnection(settings, locale);
+      setConnTestResult(res);
+    } catch (err) {
+      setConnTestResult({
+        ok: false,
+        latencyMs: 0,
+        message: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setIsTestingConn(false);
+    }
   };
 
   const handleToggleAutoPerch = async (enabled: boolean) => {
@@ -205,24 +263,6 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
     }
   };
 
-  const handleInstantLocalGenerate = () => {
-    const cleanInput = rawInput.trim();
-    if (!cleanInput) {
-      setErrorMsg(t.emptyInputHint);
-      textareaRef.current?.focus();
-      return;
-    }
-    const built = compileBuiltInRolePrompt({
-      rawInput: cleanInput,
-      role: effectiveRole,
-      locale,
-    });
-    setOptimizedPrompt(built);
-    setErrorMsg(null);
-    setCopied(false);
-    onOptimizeDone?.(effectiveRole.id);
-  };
-
   const handleGenerate = async () => {
     const cleanInput = rawInput.trim();
     if (!cleanInput) {
@@ -231,10 +271,15 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
       return;
     }
 
-    const keyless = isKeylessModelSettings(settings);
-    if (!keyless && !settings.apiKey.trim()) {
-      setErrorMsg(t.missingApiKeyHint);
-      apiKeyInputRef.current?.focus();
+    const ep = resolveActiveEndpoint(settings);
+    if (!ep.isComplete) {
+      if (settings.providerMode === 'custom') {
+        setErrorMsg(t.missingCustomFieldsHint);
+        setShowSettings(true);
+      } else {
+        setErrorMsg(t.missingDeepseekKeyHint);
+        apiKeyInputRef.current?.focus();
+      }
       return;
     }
 
@@ -242,20 +287,36 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
     setErrorMsg(null);
     setCopied(false);
     setOptimizedPrompt('');
-    onThinkingStart?.(effectiveRole.id);
+    if (selectedRole === 'auto') {
+      setLlmMatchedRole(null);
+    }
+
+    let finalExpertId: ExpertId = effectiveRole.id;
+    onThinkingStart?.(finalExpertId);
 
     try {
       const finalPrompt = await runRolePromptOptimization({
         rawInput: cleanInput,
+        isAutoRole: selectedRole === 'auto',
         role: effectiveRole,
+        allRoles,
         locale,
         settings,
+        onRoleMatched: (roleId, roleTitle) => {
+          const resolved = resolvePersona(roleId, customRoles);
+          finalExpertId = resolved.id;
+          setLlmMatchedRole({
+            id: resolved.id,
+            title: roleTitle || getPersonaRoleTitle(resolved, locale),
+          });
+          onThinkingStart?.(resolved.id);
+        },
         onUpdate: (partial) => {
           setOptimizedPrompt(partial);
         },
       });
       setOptimizedPrompt(finalPrompt);
-      onOptimizeDone?.(effectiveRole.id);
+      onOptimizeDone?.(finalExpertId);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
     } finally {
@@ -263,19 +324,48 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
     }
   };
 
-  const handleCopyOptimized = async () => {
-    if (!optimizedPrompt.trim()) return;
+  const handleCopyOptimized = async (e: React.MouseEvent) => {
+    const text = optimizedPrompt.trim();
+    if (!text) return;
+
+    const keepWindowOpen = pinned || e.altKey || !isTauriRuntime();
+    if (copyCollapseTimerRef.current) {
+      window.clearTimeout(copyCollapseTimerRef.current);
+      copyCollapseTimerRef.current = null;
+    }
+
     try {
       if (isTauriRuntime()) {
+        // 直接走 Rust 原生 NSPasteboard 原子写入 + 自复制防回环标记，彻底绕过 WKWebView 剪贴板权限拒绝
         const { invoke } = await import('@tauri-apps/api/core');
-        await invoke('mark_self_clipboard_copy').catch(() => {});
+        await invoke('copy_prompt_to_clipboard', { text });
+      } else {
+        await navigator.clipboard.writeText(text);
       }
-      await navigator.clipboard.writeText(optimizedPrompt);
+
       setCopied(true);
+      setErrorMsg(null);
       onPromptCopied?.();
-      window.setTimeout(() => setCopied(false), 2200);
-    } catch {
-      // ignore clipboard error
+
+      if (!keepWindowOpen && onAutoCollapseAfterCopy) {
+        copyCollapseTimerRef.current = window.setTimeout(() => {
+          setCopied(false);
+          onAutoCollapseAfterCopy();
+          copyCollapseTimerRef.current = null;
+        }, 160);
+      } else {
+        copyCollapseTimerRef.current = window.setTimeout(() => {
+          setCopied(false);
+          copyCollapseTimerRef.current = null;
+        }, 1800);
+      }
+    } catch (err) {
+      setCopied(false);
+      setErrorMsg(
+        err instanceof Error && err.message
+          ? `${t.copyFailedHint} (${err.message})`
+          : t.copyFailedHint
+      );
     }
   };
 
@@ -312,6 +402,7 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
     setCustomRoles(nextList);
     saveCustomPersonas(nextList);
     setSelectedRole(built.id);
+    setLlmMatchedRole(null);
     setShowRoleEditor(false);
     petBridge.emit({ type: 'PERSONAS_UPDATED' });
   };
@@ -342,15 +433,51 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
     }
   };
 
+  const handleHeaderMouseDown = (e: React.MouseEvent<HTMLElement>) => {
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('button, input, textarea, a, label')) return;
+    onHeaderDragStart?.(e);
+  };
+
+  const activeEndpoint = resolveActiveEndpoint(settings);
   const activeAccent = effectiveRole.accentHex;
   const activeBorder = effectiveRole.accentBorder;
   const activeSoftBg = effectiveRole.accentSoftBg;
-  const isKeyless = isKeylessModelSettings(settings);
-  const needsApiKeyInline = !isKeyless && !settings.apiKey.trim();
-  const is402Error = Boolean(errorMsg && errorMsg.startsWith(ERR_402_PREFIX));
-  const displayErrorText = is402Error
-    ? errorMsg!.slice(ERR_402_PREFIX.length)
-    : errorMsg;
+
+  const needsInlineDeepseekKey =
+    settings.providerMode === 'deepseek' &&
+    !settings.deepseekApiKey.trim() &&
+    !showSettings;
+  const needsInlineCustomPrompt =
+    settings.providerMode === 'custom' &&
+    !activeEndpoint.isComplete &&
+    !showSettings;
+
+  const roleBadgeText = useMemo(() => {
+    if (selectedRole === 'auto') {
+      if (isGenerating && !llmMatchedRole) {
+        return t.autoMatchingBadge;
+      }
+      if (llmMatchedRole?.title) {
+        return `${t.autoMatchedPrefix}${llmMatchedRole.title}`;
+      }
+      return `${t.autoMatchedPrefix}${getPersonaRoleTitle(effectiveRole, locale)}`;
+    }
+    return getPersonaRoleTitle(effectiveRole, locale);
+  }, [
+    selectedRole,
+    isGenerating,
+    llmMatchedRole,
+    effectiveRole,
+    locale,
+    t.autoMatchingBadge,
+    t.autoMatchedPrefix,
+  ]);
+
+  const activeModelDisplay =
+    settings.providerMode === 'custom'
+      ? settings.customModelName.trim() || t.modeCustomLabel
+      : DEFAULT_DEEPSEEK_MODEL;
 
   return (
     <div
@@ -361,20 +488,22 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
         ['--role-soft-bg' as string]: activeSoftBg,
       }}
     >
-      <div
-        className={`sena-panel-pointer ${
-          pointerSide === 'left' ? 'is-left' : 'is-right'
-        }`}
-      />
+      {pointerSide !== 'none' && (
+        <div
+          className={`sena-panel-pointer ${
+            pointerSide === 'left' ? 'is-left' : 'is-right'
+          }`}
+        />
+      )}
 
-      {/* 1. 极简顶部标题栏 */}
-      <header className="sena-header">
-        <div className="sena-title-wrap">
-          <div className="sena-title-row">
-            <Sparkles size={14} color={activeAccent} />
-            <span className="sena-title">{t.panelTitle}</span>
-          </div>
-          <span className="sena-subtitle">{t.panelSubtitle}</span>
+      {/* 1. 极简可拖拽顶部标题栏 */}
+      <header
+        className={`sena-header ${onHeaderDragStart ? 'is-draggable' : ''}`}
+        onMouseDown={handleHeaderMouseDown}
+      >
+        <div className="sena-title-row">
+          <Sparkles size={14} color={activeAccent} />
+          <span className="sena-title">{t.panelTitle}</span>
         </div>
 
         <div className="sena-header-actions">
@@ -413,101 +542,115 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
         </div>
       </header>
 
-      {/* 2. 可折叠设置抽屉：模型预设切换 + 输入框翻墙伴写设置 + 快捷键 */}
+      {/* 2. 设置抽屉：仅保留「默认 DeepSeek」与「自定义」两项 + 连通测试 + 跟随外部输入框 + 快捷键 */}
       {showSettings && (
         <section className="sena-drawer-card">
           <div className="sena-drawer-header">
             <span>{t.apiSettingsTitle}</span>
             <button
               type="button"
+              disabled={isTestingConn}
               className="sena-text-link"
-              onClick={() =>
-                updateAndPersistSettings({
-                  apiBaseUrl: DEFAULT_MODEL_SETTINGS.apiBaseUrl,
-                  modelName: DEFAULT_MODEL_SETTINGS.modelName,
-                })
-              }
+              onClick={() => void handleTestConnection()}
             >
-              <RotateCcw size={11} />
-              <span>{t.resetDefaultModelBtn}</span>
+              <Activity size={11} />
+              <span>{isTestingConn ? t.testingConnBtn : t.testConnBtn}</span>
             </button>
           </div>
 
-          {/* 一键模型预设胶囊：DeepSeek / 智谱免费 GLM-4-Flash / 内置免 Key 专家引擎 */}
-          <div className="sena-field-group">
-            <label>{t.providerPresetLabel}</label>
-            <div className="sena-preset-pills">
-              {MODEL_PROVIDER_PRESETS.map((preset) => {
-                const active =
-                  settings.modelName === preset.modelName &&
-                  settings.apiBaseUrl === preset.apiBaseUrl;
-                return (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    className={`sena-preset-pill ${active ? 'is-selected' : ''}`}
-                    onClick={() =>
-                      updateAndPersistSettings({
-                        apiBaseUrl: preset.apiBaseUrl,
-                        modelName: preset.modelName,
-                      })
-                    }
-                    title={locale === 'en' ? preset.hintEn : preset.hintZh}
-                  >
-                    {locale === 'en' ? preset.labelEn : preset.labelZh}
-                  </button>
-                );
-              })}
-            </div>
+          <div className="sena-segmented-tabs">
+            <button
+              type="button"
+              className={`sena-seg-tab ${
+                settings.providerMode === 'deepseek' ? 'is-active' : ''
+              }`}
+              onClick={() => handleSwitchProviderMode('deepseek')}
+            >
+              {t.modeDeepseekLabel}
+            </button>
+            <button
+              type="button"
+              className={`sena-seg-tab ${
+                settings.providerMode === 'custom' ? 'is-active' : ''
+              }`}
+              onClick={() => handleSwitchProviderMode('custom')}
+            >
+              {t.modeCustomLabel}
+            </button>
           </div>
 
-          {!isKeyless && (
+          {settings.providerMode === 'deepseek' ? (
             <div className="sena-field-group">
-              <label>API Key</label>
+              <label>API Key ({DEFAULT_DEEPSEEK_MODEL})</label>
               <input
                 type="password"
-                value={settings.apiKey}
+                value={settings.deepseekApiKey}
                 onChange={(e) =>
-                  updateAndPersistSettings({ apiKey: e.target.value })
+                  updateAndPersistSettings({ deepseekApiKey: e.target.value })
                 }
                 placeholder={t.apiKeyPlaceholder}
                 className="sena-text-input"
               />
             </div>
+          ) : (
+            <>
+              <div className="sena-grid-2">
+                <div className="sena-field-group">
+                  <label>{t.modelNameLabel}</label>
+                  <input
+                    type="text"
+                    value={settings.customModelName}
+                    onChange={(e) =>
+                      updateAndPersistSettings({
+                        customModelName: e.target.value,
+                      })
+                    }
+                    placeholder={t.customModelPlaceholder}
+                    className="sena-text-input"
+                  />
+                </div>
+                <div className="sena-field-group">
+                  <label>{t.apiBaseUrlLabel}</label>
+                  <input
+                    type="text"
+                    value={settings.customBaseUrl}
+                    onChange={(e) =>
+                      updateAndPersistSettings({
+                        customBaseUrl: e.target.value,
+                      })
+                    }
+                    placeholder={t.customBaseUrlPlaceholder}
+                    className="sena-text-input"
+                  />
+                </div>
+              </div>
+              <div className="sena-field-group">
+                <label>API Key</label>
+                <input
+                  type="password"
+                  value={settings.customApiKey}
+                  onChange={(e) =>
+                    updateAndPersistSettings({ customApiKey: e.target.value })
+                  }
+                  placeholder={t.apiKeyPlaceholder}
+                  className="sena-text-input"
+                />
+              </div>
+            </>
           )}
 
-          <div className="sena-grid-2">
-            <div className="sena-field-group">
-              <label>{t.modelNameLabel}</label>
-              <input
-                type="text"
-                value={settings.modelName}
-                onChange={(e) =>
-                  updateAndPersistSettings({ modelName: e.target.value })
-                }
-                placeholder={t.modelNamePlaceholder}
-                className="sena-text-input"
-              />
+          {connTestResult && (
+            <div
+              className={`sena-conn-status ${
+                connTestResult.ok ? 'is-ok' : 'is-err'
+              }`}
+            >
+              {connTestResult.message}
             </div>
-            <div className="sena-field-group">
-              <label>{t.apiBaseUrlLabel}</label>
-              <input
-                type="text"
-                value={settings.apiBaseUrl}
-                onChange={(e) =>
-                  updateAndPersistSettings({ apiBaseUrl: e.target.value })
-                }
-                placeholder={t.apiBaseUrlPlaceholder}
-                className="sena-text-input"
-              />
-            </div>
-          </div>
-
-          <p className="sena-helper-note">{t.customModelHint}</p>
+          )}
 
           {isTauriRuntime() && (
             <>
-              {/* 输入框翻墙扒边伴写开关与辅助功能精准识别授权 */}
               <div className="sena-perch-box">
                 <div className="sena-perch-row">
                   <label className="sena-checkbox-label">
@@ -561,13 +704,12 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
         </section>
       )}
 
-      {/* 3. 核心：专业角色设定选择栏 */}
+      {/* 3. 专业角色选择栏（默认「智能匹配」由本应用模型在同一次请求内完成推导与提示词生成） */}
       <section className="sena-role-section">
         <div className="sena-role-meta-row">
           <span className="sena-section-label">{t.roleBarLabel}</span>
           <span className="sena-active-role-badge">
-            {selectedRole === 'auto' ? t.autoMatchedPrefix : ''}
-            {getPersonaRoleTitle(effectiveRole, locale)}
+            {roleBadgeText}
             {effectiveRole.isCustom && selectedRole === effectiveRole.id && (
               <button
                 type="button"
@@ -599,7 +741,10 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
                 key={role.id}
                 type="button"
                 className={`sena-role-pill ${isSel ? 'is-selected' : ''}`}
-                onClick={() => setSelectedRole(role.id)}
+                onClick={() => {
+                  setSelectedRole(role.id);
+                  setLlmMatchedRole(null);
+                }}
               >
                 <span
                   className="sena-role-dot"
@@ -708,19 +853,19 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
         </section>
       )}
 
-      {/* 4. 首次未填密钥时展示快捷粘贴条 */}
-      {needsApiKeyInline && !showSettings && (
+      {/* 4. 首次未填密钥时展示极简输入框 */}
+      {needsInlineDeepseekKey && (
         <div className="sena-inline-key-bar">
           <div className="sena-inline-key-label">
             <KeyRound size={12} color={activeAccent} />
-            <span>{t.apiKeyBannerTitle}</span>
+            <span>{t.apiKeyBannerDeepseek}</span>
           </div>
           <input
             ref={apiKeyInputRef}
             type="password"
-            value={settings.apiKey}
+            value={settings.deepseekApiKey}
             onChange={(e) =>
-              updateAndPersistSettings({ apiKey: e.target.value })
+              updateAndPersistSettings({ deepseekApiKey: e.target.value })
             }
             placeholder={t.apiKeyPlaceholder}
             className="sena-text-input"
@@ -728,8 +873,24 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
         </div>
       )}
 
-      {/* 5. 极简输入区 + 一键生成 */}
-      <div className="sena-input-card">
+      {needsInlineCustomPrompt && (
+        <div
+          className="sena-inline-key-bar is-clickable"
+          onClick={() => setShowSettings(true)}
+        >
+          <div className="sena-inline-key-label">
+            <KeyRound size={12} color={activeAccent} />
+            <span>{t.missingCustomFieldsHint}</span>
+          </div>
+        </div>
+      )}
+
+      {/* 5. 输入框区 + 生成按钮 */}
+      <div
+        className={`sena-input-card ${
+          !optimizedPrompt && !isGenerating ? 'is-expanded' : ''
+        }`}
+      >
         <textarea
           ref={textareaRef}
           value={rawInput}
@@ -744,7 +905,7 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
             }
           }}
           placeholder={t.inputPlaceholder}
-          rows={optimizedPrompt ? 3 : 4}
+          rows={optimizedPrompt || isGenerating ? 3 : 5}
           className="sena-main-textarea"
         />
 
@@ -765,6 +926,7 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
                 onClick={() => {
                   setRawInput('');
                   setOptimizedPrompt('');
+                  setLlmMatchedRole(null);
                   setErrorMsg(null);
                   textareaRef.current?.focus();
                 }}
@@ -774,34 +936,13 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
             )}
           </div>
 
-          <span className="sena-model-tag">
-            {settings.modelName || 'deepseek-flash'}
-          </span>
+          <span className="sena-model-tag">{activeModelDisplay}</span>
         </div>
       </div>
 
-      {/* 错误提示（针对 402 余额不足提供一键本地专家生成与免费接口切换快捷救援按钮！） */}
-      {displayErrorText && (
-        <div className={`sena-error-bar ${is402Error ? 'is-402-guide' : ''}`}>
-          <div>{displayErrorText}</div>
-          {is402Error && (
-            <div className="sena-error-actions">
-              <button
-                type="button"
-                className="sena-rescue-btn is-primary"
-                onClick={handleInstantLocalGenerate}
-              >
-                {t.balance402UseLocalBtn}
-              </button>
-              <button
-                type="button"
-                className="sena-rescue-btn"
-                onClick={() => setShowSettings(true)}
-              >
-                {t.balance402SwitchApiBtn}
-              </button>
-            </div>
-          )}
+      {errorMsg && (
+        <div className="sena-error-bar">
+          <div>{errorMsg}</div>
         </div>
       )}
 
@@ -814,19 +955,17 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
         {isGenerating ? t.generatingBtn : t.generateBtn}
       </button>
 
-      {/* 6. 优化结果区 + 一键复制发送给 AI */}
+      {/* 6. 优化结果区（自适应窗口缩放高度 + 原生剪贴板复制与自动收敛） */}
       {(optimizedPrompt || isGenerating) && (
         <section className="sena-output-card">
           <div className="sena-output-header">
-            <div className="sena-output-title-group">
-              <span className="sena-section-label">{t.outputLabel}</span>
-              <span className="sena-ai-ready-pill">{t.outputTargetBadge}</span>
-            </div>
+            <span className="sena-section-label">{t.outputLabel}</span>
 
             <button
               type="button"
               disabled={!optimizedPrompt || isGenerating}
-              onClick={() => void handleCopyOptimized()}
+              onClick={(e) => void handleCopyOptimized(e)}
+              title={t.copyHoldAltTip}
               className={`sena-copy-btn ${copied ? 'is-copied' : ''}`}
             >
               {copied ? <Check size={13} /> : <Copy size={13} />}
@@ -835,9 +974,19 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
           </div>
 
           <pre className="sena-output-pre">
-            {optimizedPrompt || (locale === 'en' ? 'Generating…' : '正在生成…')}
+            {optimizedPrompt ||
+              (locale === 'en' ? 'Generating…' : '正在生成…')}
           </pre>
         </section>
+      )}
+
+      {/* 右下角可视化缩放手柄 */}
+      {onResizeCornerMouseDown && (
+        <div
+          className="sena-resize-grip"
+          onMouseDown={onResizeCornerMouseDown}
+          title="拖拽缩放窗口"
+        />
       )}
     </div>
   );

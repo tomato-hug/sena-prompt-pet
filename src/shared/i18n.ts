@@ -20,7 +20,6 @@ export function saveAppLocale(locale: AppLocale): void {
 export interface UiDictionary {
   appName: string;
   panelTitle: string;
-  panelSubtitle: string;
   langToggleLabel: string;
   pinTip: string;
   unpinTip: string;
@@ -30,6 +29,7 @@ export interface UiDictionary {
   roleBarLabel: string;
   autoRoleLabel: string;
   autoMatchedPrefix: string;
+  autoMatchingBadge: string;
   addCustomRoleBtn: string;
   customRoleModalTitleNew: string;
   customRoleModalTitleEdit: string;
@@ -39,47 +39,45 @@ export interface UiDictionary {
   customRoleSpecPlaceholder: string;
   customRoleKeywordsLabel: string;
   customRoleKeywordsPlaceholder: string;
-  customRoleColorLabel: string;
   saveRoleBtn: string;
   deleteRoleBtn: string;
   cancelBtn: string;
 
-  apiKeyBannerTitle: string;
+  apiKeyBannerDeepseek: string;
+  apiKeyBannerCustom: string;
   apiKeyPlaceholder: string;
-  apiKeySavedBadge: string;
   apiSettingsTitle: string;
-  providerPresetLabel: string;
+  modeDeepseekLabel: string;
+  modeCustomLabel: string;
   modelNameLabel: string;
-  modelNamePlaceholder: string;
+  customModelPlaceholder: string;
   apiBaseUrlLabel: string;
-  apiBaseUrlPlaceholder: string;
-  resetDefaultModelBtn: string;
-  customModelHint: string;
+  customBaseUrlPlaceholder: string;
+  testConnBtn: string;
+  testingConnBtn: string;
   shortcutLabel: string;
   shortcutApplyBtn: string;
   shortcutApplied: string;
 
-  perchSectionLabel: string;
   perchToggleLabel: string;
   perchAxGrantedBadge: string;
   perchAxGrantBtn: string;
   perchHelperHint: string;
-
-  balance402UseLocalBtn: string;
-  balance402SwitchApiBtn: string;
 
   inputPlaceholder: string;
   pasteBtn: string;
   clearBtn: string;
   generateBtn: string;
   generatingBtn: string;
-  missingApiKeyHint: string;
+  missingDeepseekKeyHint: string;
+  missingCustomFieldsHint: string;
   emptyInputHint: string;
 
   outputLabel: string;
-  outputTargetBadge: string;
   copyBtn: string;
   copiedBtn: string;
+  copyHoldAltTip: string;
+  copyFailedHint: string;
 
   bubbleThinking: string;
   bubbleDone: string;
@@ -102,193 +100,182 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
   'zh-CN': {
     appName: '星奈 · 提示词优化助手',
     panelTitle: '提示词专业优化',
-    panelSubtitle: '注入专家角色设定 · 生成直接发给 AI 执行的指令',
     langToggleLabel: 'EN',
-    pinTip: '固定面板',
+    pinTip: '固定窗口（复制后不自动收起）',
     unpinTip: '取消固定',
-    settingsTip: '模型、伴写吸附与快捷键设置',
-    closeTip: '收起面板',
+    settingsTip: '设置',
+    closeTip: '收起窗口',
 
     roleBarLabel: '专业角色',
     autoRoleLabel: '✦ 智能匹配',
     autoMatchedPrefix: '自动匹配：',
+    autoMatchingBadge: '正在匹配角色…',
     addCustomRoleBtn: '+ 自定义',
-    customRoleModalTitleNew: '新增自定义专业角色',
-    customRoleModalTitleEdit: '编辑自定义专业角色',
+    customRoleModalTitleNew: '新增自定义角色',
+    customRoleModalTitleEdit: '编辑自定义角色',
     customRoleNameLabel: '角色名称',
-    customRoleNamePlaceholder: '例如：小红书爆款策划 / 硬件结构工程师',
-    customRoleSpecLabel: '角色设定与提示词优化准则',
-    customRoleSpecPlaceholder:
-      '描述该角色的专业视角、方法论以及需要为 AI 明确哪些执行标准与输出结构…',
-    customRoleKeywordsLabel: '智能匹配触发词（可选，逗号分隔）',
+    customRoleNamePlaceholder: '例如：硬件结构工程师 / 技术文档主笔',
+    customRoleSpecLabel: '角色设定与优化准则',
+    customRoleSpecPlaceholder: '简述该角色的专业视角、执行要求与输出标准…',
+    customRoleKeywordsLabel: '匹配关键词（可选，逗号分隔）',
     customRoleKeywordsPlaceholder: '例如：结构, 公差, 模具, CAD',
-    customRoleColorLabel: '专属主题色',
-    saveRoleBtn: '保存角色',
+    saveRoleBtn: '保存',
     deleteRoleBtn: '删除',
     cancelBtn: '取消',
 
-    apiKeyBannerTitle: '粘贴 API Key 即可使用（默认 deepseek-flash，也支持免密钥内置引擎）',
-    apiKeyPlaceholder: '直接粘贴 sk-... 密钥（自动保存在本地）',
-    apiKeySavedBadge: '已就绪',
-    apiSettingsTitle: '大模型接口设置（支持 DeepSeek、免费大模型与内置离线引擎）',
-    providerPresetLabel: '快速切换模型方案',
-    modelNameLabel: '模型名称 (Model ID)',
-    modelNamePlaceholder: 'deepseek-flash',
-    apiBaseUrlLabel: '接口地址 (API Base URL)',
-    apiBaseUrlPlaceholder: 'https://api.deepseek.com',
-    resetDefaultModelBtn: '恢复默认 deepseek-flash',
-    customModelHint:
-      '默认接入 deepseek-flash；若遇到 402 余额不足，可前往 DeepSeek 开放平台充值，或一键切换至智谱免费模型 glm-4-flash / 内置专家引擎。',
+    apiKeyBannerDeepseek: '配置 DeepSeek API Key',
+    apiKeyBannerCustom: '配置自定义模型密钥',
+    apiKeyPlaceholder: '粘贴 sk-...（本地保存）',
+    apiSettingsTitle: '模型接口',
+    modeDeepseekLabel: '默认 DeepSeek',
+    modeCustomLabel: '自定义',
+    modelNameLabel: '模型标识 (Model ID)',
+    customModelPlaceholder: '例如：gpt-4o-mini / qwen-plus',
+    apiBaseUrlLabel: '接口地址 (Base URL)',
+    customBaseUrlPlaceholder: 'https://api.example.com/v1',
+    testConnBtn: '测试连接',
+    testingConnBtn: '测试中…',
     shortcutLabel: '全局唤出快捷键',
     shortcutApplyBtn: '更新',
     shortcutApplied: '已生效',
 
-    perchSectionLabel: '输入框翻墙扒边伴写（Claude / Codex / WorkBuddy 等）',
-    perchToggleLabel: '打字时自动趴在输入框 / 对话框上沿陪写',
-    perchAxGrantedBadge: '✓ 已开启输入框精准坐标识别',
-    perchAxGrantBtn: '授权输入框级精准定位',
-    perchHelperHint:
-      '默认支持直接识别浮动对话框上边框；授权 macOS 辅助功能后，即使全屏使用 Claude、Codex、WorkBuddy 也能精准趴在内部输入框上沿！',
+    perchToggleLabel: '跟随外部输入框',
+    perchAxGrantedBadge: '辅助功能已授权',
+    perchAxGrantBtn: '前往开启权限',
+    perchHelperHint: '需授权「辅助功能」以读取外部输入框位置（不读取输入内容）。',
 
-    balance402UseLocalBtn: '✦ 用内置专家引擎立即生成（免充值）',
-    balance402SwitchApiBtn: '切换免费大模型接口 ⚙',
-
-    inputPlaceholder:
-      '复制或输入你的原始想法（如：写一个贪吃蛇网页游戏 / 分析竞品定价策略），点击下方按钮生成直接发送给 AI 的专业提示词…',
+    inputPlaceholder: '输入或粘贴原始需求（⌘ + Enter 生成）…',
     pasteBtn: '粘贴',
     clearBtn: '清空',
-    generateBtn: '✦ 生成优化后的提示词',
-    generatingBtn: '正在以专业角色重构提示词…',
-    missingApiKeyHint: '请先粘贴 API 密钥，或在右上角设置中切换为「内置专家引擎（免 Key）」',
-    emptyInputHint: '请先输入或粘贴需要优化的文字内容',
+    generateBtn: '生成优化提示词',
+    generatingBtn: '生成中…',
+    missingDeepseekKeyHint: '请先填写 DeepSeek API Key',
+    missingCustomFieldsHint: '请完整填写自定义接口的 Base URL、Model ID 与 API Key',
+    emptyInputHint: '请先输入或粘贴需要优化的内容',
 
-    outputLabel: '优化后提示词',
-    outputTargetBadge: '可直接发送给 AI 执行',
+    outputLabel: '优化结果',
     copyBtn: '复制提示词',
-    copiedBtn: '已复制，可粘贴发送给 AI ✓',
+    copiedBtn: '已复制 ✓',
+    copyHoldAltTip: '点击复制并回到原窗口（按住 Option 点击可保留窗口）',
+    copyFailedHint: '写入系统剪贴板失败，请手动选中复制',
 
-    bubbleThinking: '✦ 正在注入专业角色设定…',
-    bubbleDone: '✦ 优化好啦，复制发给 AI 吧！',
-    bubbleCopiedPrompt: '✦ 已复制！快发给 AI 执行吧～',
-    bubbleSystemCopied: '捕捉到复制内容 ✦ 点我优化提示词',
-    bubblePat: '嘿嘿～需要帮写给 AI 的提示词随时叫我 ✦',
+    bubbleThinking: '✦ 正在优化提示词…',
+    bubbleDone: '✦ 优化完成！',
+    bubbleCopiedPrompt: '✦ 已复制提示词～',
+    bubbleSystemCopied: '已复制文本 ✦ 点我优化提示词',
+    bubblePat: '嘿嘿～随时点我优化提示词 ✦',
     bubbleDanceCheer: '✦ 心流全开！敲击节奏超棒～',
-    bubblePeekPrefix: '✦ 扒在 ',
-    bubblePeekSuffix: ' 边看你输入～',
+    bubblePeekPrefix: '✦ 陪你在 ',
+    bubblePeekSuffix: ' 输入～',
 
-    wbTitle: '星奈 · 翻墙扒边伴写与三段式状态机预览台',
-    wbRatePrefix: '当前状态：',
-    wbFlipSide: '切换左右停靠',
-    wbHitbox: '显示点击遮罩',
-    wbCollapsedHint: '面板已收起 — 点击身旁的「星奈」即可唤出提示词优化面板 ✦',
+    wbTitle: '星奈 · 动作状态预览台',
+    wbRatePrefix: '状态：',
+    wbFlipSide: '切换停靠方向',
+    wbHitbox: '显示碰撞区',
+    wbCollapsedHint: '窗口已收起 — 点击「星奈」唤出提示词优化窗口',
     motionLabels: {
       idle: '待机正坐',
       typing: '桌面敲键',
-      peeking: '翻墙扒边',
+      peeking: '扒边伴写',
       dancing: '心流热舞',
       cooldown: 'Wink 收尾',
       browsing: '鼠标托腮',
       fidget: '灵动抖耳',
       sleepy: '抱尾打盹',
       pat: '摸头互动',
-      thinking: '角色重构',
+      thinking: '生成中',
       happy: '完成欢呼',
     },
   },
 
   en: {
-    appName: 'Sena · AI Prompt Optimizer',
+    appName: 'Sena · Prompt Optimizer',
     panelTitle: 'Prompt Optimizer',
-    panelSubtitle: 'Role-driven optimization · Ready to send straight to AI',
     langToggleLabel: '简',
-    pinTip: 'Pin panel',
-    unpinTip: 'Unpin panel',
-    settingsTip: 'Model, Input-Box Perch & Shortcut Settings',
-    closeTip: 'Hide panel',
+    pinTip: 'Pin window (keep open after copy)',
+    unpinTip: 'Unpin window',
+    settingsTip: 'Settings',
+    closeTip: 'Hide window',
 
     roleBarLabel: 'Expert Role',
-    autoRoleLabel: '✦ Auto Role',
+    autoRoleLabel: '✦ Auto Match',
     autoMatchedPrefix: 'Matched: ',
+    autoMatchingBadge: 'Matching role…',
     addCustomRoleBtn: '+ Custom',
-    customRoleModalTitleNew: 'New Custom Expert Role',
-    customRoleModalTitleEdit: 'Edit Custom Expert Role',
+    customRoleModalTitleNew: 'New Custom Role',
+    customRoleModalTitleEdit: 'Edit Custom Role',
     customRoleNameLabel: 'Role Name',
-    customRoleNamePlaceholder: 'e.g. Data Engineer / Legal Reviewer',
-    customRoleSpecLabel: 'Role Persona & Optimization Guidelines',
-    customRoleSpecPlaceholder:
-      'Describe the expert role identity, domain standards, and execution rules to inject into the AI prompt…',
-    customRoleKeywordsLabel: 'Auto-match keywords (optional, comma-separated)',
-    customRoleKeywordsPlaceholder: 'e.g. pipeline, schema, spark, etl',
-    customRoleColorLabel: 'Accent Color',
-    saveRoleBtn: 'Save Role',
+    customRoleNamePlaceholder: 'e.g. Systems Engineer / Legal Reviewer',
+    customRoleSpecLabel: 'Role Guidelines',
+    customRoleSpecPlaceholder: 'Describe domain standards and execution constraints…',
+    customRoleKeywordsLabel: 'Match keywords (optional, comma-separated)',
+    customRoleKeywordsPlaceholder: 'e.g. schema, pipeline, latency',
+    saveRoleBtn: 'Save',
     deleteRoleBtn: 'Delete',
     cancelBtn: 'Cancel',
 
-    apiKeyBannerTitle: 'Paste API Key to start (Default: deepseek-flash)',
-    apiKeyPlaceholder: 'Paste your sk-... API key here (saved locally)',
-    apiKeySavedBadge: 'Ready',
-    apiSettingsTitle: 'LLM Settings (DeepSeek, Free APIs & Built-in Expert Engine)',
-    providerPresetLabel: 'Quick Model Presets',
+    apiKeyBannerDeepseek: 'DeepSeek API Key',
+    apiKeyBannerCustom: 'Custom Model API Key',
+    apiKeyPlaceholder: 'Paste sk-... (saved locally)',
+    apiSettingsTitle: 'Model API',
+    modeDeepseekLabel: 'Default DeepSeek',
+    modeCustomLabel: 'Custom',
     modelNameLabel: 'Model ID',
-    modelNamePlaceholder: 'deepseek-flash',
-    apiBaseUrlLabel: 'API Base URL',
-    apiBaseUrlPlaceholder: 'https://api.deepseek.com',
-    resetDefaultModelBtn: 'Reset to deepseek-flash',
-    customModelHint:
-      'Defaults to deepseek-flash. If you see 402 Insufficient Balance, top up DeepSeek Open Platform or switch to Free GLM-4-Flash / Built-in Expert Engine.',
+    customModelPlaceholder: 'e.g. gpt-4o-mini / claude-3-5-haiku',
+    apiBaseUrlLabel: 'Base URL',
+    customBaseUrlPlaceholder: 'https://api.example.com/v1',
+    testConnBtn: 'Test Connection',
+    testingConnBtn: 'Testing…',
     shortcutLabel: 'Global Shortcut',
     shortcutApplyBtn: 'Apply',
     shortcutApplied: 'Saved',
 
-    perchSectionLabel: 'Wall-Peek Companion on Input Boxes (Claude / Codex / WorkBuddy)',
-    perchToggleLabel: 'Auto-perch onto input box / dialog top edge while typing',
-    perchAxGrantedBadge: '✓ Exact Input-Box Tracking Active',
-    perchAxGrantBtn: 'Enable Exact Input-Box Tracking',
+    perchToggleLabel: 'Follow External Input Box',
+    perchAxGrantedBadge: 'Accessibility Granted',
+    perchAxGrantBtn: 'Grant Permission',
     perchHelperHint:
-      'Tracks floating dialog rims out-of-the-box; grant macOS Accessibility to snap right onto inner input boxes even in fullscreen Claude, Codex, or WorkBuddy.',
+      'Requires Accessibility permission to locate external input boxes (never reads text).',
 
-    balance402UseLocalBtn: '✦ Generate Now via Built-in Expert (Free)',
-    balance402SwitchApiBtn: 'Switch Free Model API ⚙',
-
-    inputPlaceholder:
-      'Paste or type your raw idea here, then click Optimize to generate a structured, role-driven prompt ready to send to any AI…',
+    inputPlaceholder: 'Type or paste your request (⌘ + Enter to generate)…',
     pasteBtn: 'Paste',
     clearBtn: 'Clear',
-    generateBtn: '✦ Optimize Prompt for AI',
-    generatingBtn: 'Optimizing with expert role…',
-    missingApiKeyHint: 'Please paste your API key, or switch to the keyless Built-in Expert Engine in Settings',
-    emptyInputHint: 'Please enter or paste text to optimize',
+    generateBtn: 'Generate Prompt',
+    generatingBtn: 'Generating…',
+    missingDeepseekKeyHint: 'Please enter your DeepSeek API Key',
+    missingCustomFieldsHint: 'Please fill in Base URL, Model ID, and API Key',
+    emptyInputHint: 'Please enter or paste text first',
 
     outputLabel: 'Optimized Prompt',
-    outputTargetBadge: 'Ready to send to AI',
-    copyBtn: 'Copy Prompt',
-    copiedBtn: 'Copied! Ready to paste into AI ✓',
+    copyBtn: 'Copy',
+    copiedBtn: 'Copied ✓',
+    copyHoldAltTip: 'Copy & return focus (hold Option to keep window open)',
+    copyFailedHint: 'Clipboard write failed — please select and copy manually',
 
-    bubbleThinking: '✦ Crafting expert AI prompt…',
-    bubbleDone: '✦ Prompt ready to send to AI!',
-    bubbleCopiedPrompt: '✦ Copied! Paste it into your AI~',
-    bubbleSystemCopied: 'Copied text detected ✦ Click me to optimize',
-    bubblePat: 'Hehe~ Click me anytime to craft AI prompts ✦',
-    bubbleDanceCheer: '✦ Full flow! Awesome typing rhythm~',
-    bubblePeekPrefix: '✦ Peeking over ',
+    bubbleThinking: '✦ Optimizing prompt…',
+    bubbleDone: '✦ Prompt ready!',
+    bubbleCopiedPrompt: '✦ Copied to clipboard~',
+    bubbleSystemCopied: 'Text copied ✦ Click me to optimize',
+    bubblePat: 'Hehe~ Click me anytime to optimize prompts ✦',
+    bubbleDanceCheer: '✦ Full flow! Great typing rhythm~',
+    bubblePeekPrefix: '✦ Typing in ',
     bubblePeekSuffix: ' with you~',
 
-    wbTitle: 'Sena · Wall-Peeking & 3-Stage FSM Preview',
+    wbTitle: 'Sena · Motion State Preview',
     wbRatePrefix: 'State: ',
-    wbFlipSide: 'Flip Dock Side',
-    wbHitbox: 'Hitbox Grid',
-    wbCollapsedHint: 'Panel hidden — click Sena to open the Prompt Optimizer ✦',
+    wbFlipSide: 'Flip Side',
+    wbHitbox: 'Hitbox',
+    wbCollapsedHint: 'Window hidden — click Sena to open the Prompt Optimizer',
     motionLabels: {
       idle: 'Idle Hub',
       typing: 'Desk Typing',
-      peeking: 'Wall Peek',
+      peeking: 'Input Perch',
       dancing: 'Flow Dance',
       cooldown: 'Wink Cooldown',
       browsing: 'Mouse Browse',
       fidget: 'Ear Fidget',
       sleepy: 'Sleepy Nap',
       pat: 'Head Pat',
-      thinking: 'AI Thinking',
+      thinking: 'Generating',
       happy: 'Happy Done',
     },
   },

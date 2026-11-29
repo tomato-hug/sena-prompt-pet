@@ -35,10 +35,10 @@ const CLIP_MANIFEST: Record<string, ClipSpec> = {
   typing_loop: { frames: 16, fps: 22, loop: true },
   typing_end: { frames: 6, fps: 26, loop: false },
 
-  peeking_start: { frames: 6, fps: 26, loop: false },
+  peeking_start: { frames: 8, fps: 24, loop: false },
   typing_to_peeking: { frames: 6, fps: 26, loop: false },
-  peeking_loop: { frames: 16, fps: 22, loop: true },
-  peeking_end: { frames: 6, fps: 24, loop: false },
+  peeking_loop: { frames: 24, fps: 20, loop: true },
+  peeking_end: { frames: 7, fps: 24, loop: false },
   peeking_to_dancing: { frames: 6, fps: 24, loop: false },
 
   typing_to_dancing: { frames: 6, fps: 24, loop: false },
@@ -126,17 +126,33 @@ function isStrikeInteractiveClip(clipName: string): boolean {
   return clipName === 'typing_loop' || clipName === 'peeking_loop';
 }
 
+function configureStrikeFrames(
+  clipName: string,
+  hand: 'left' | 'right'
+): { start: number; end: number; nextAmbientCursor: number } {
+  if (clipName === 'peeking_loop') {
+    // 24 帧贴边精修序列：0..4 左爪轻拍框沿，12..16 右爪轻拍微笑，5..11 扫读摆尾，17..23 抖耳眨眼
+    return hand === 'left'
+      ? { start: 0, end: 4.92, nextAmbientCursor: 0 }
+      : { start: 12, end: 16.92, nextAmbientCursor: 7 };
+  }
+  return hand === 'left'
+    ? { start: 0, end: 3.95, nextAmbientCursor: 0 }
+    : { start: 8, end: 11.95, nextAmbientCursor: 0 };
+}
+
 function buildTransitionQueue(
   fromState: PetMotionState,
   toState: PetMotionState
 ): QueuedClip[] {
   if (fromState === toState) return [];
 
-  const speedMul = toState === 'typing' || toState === 'peeking' ? 1.35 : 1.0;
+  const speedMul =
+    toState === 'peeking' ? 1.08 : toState === 'typing' ? 1.35 : 1.0;
 
   if (fromState === 'typing' && toState === 'peeking') {
     return [
-      { clip: 'typing_to_peeking', speedMul: 1.2 },
+      { clip: 'typing_to_peeking', speedMul: 1.15 },
       { clip: 'peeking_loop', speedMul: 1.0 },
     ];
   }
@@ -219,6 +235,7 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
   const activeClipRef = useRef<QueuedClip>({ clip: 'idle_loop', speedMul: 1.0 });
   const clipQueueRef = useRef<QueuedClip[]>([]);
   const frameFloatRef = useRef<number>(0);
+  const peekAmbientCursorRef = useRef<number>(0);
 
   const pendingStrikeHandRef = useRef<'left' | 'right' | null>(null);
   const strikeBurstEndFrameRef = useRef<number | null>(null);
@@ -230,7 +247,6 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
   const lastCopiedSeqRef = useRef<number>(0);
   const clickThroughRef = useRef<boolean>(false);
 
-  // 预加载全部 32 组三段式高清序列图
   useEffect(() => {
     let count = 0;
     ALL_CLIP_NAMES.forEach((name) => {
@@ -258,16 +274,16 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
       activeClipRef.current = first;
       clipQueueRef.current = rest;
       frameFloatRef.current = 0;
+      peekAmbientCursorRef.current = 0;
       strikeBurstEndFrameRef.current = null;
       springBounceRef.current = Math.max(springBounceRef.current, 0.014);
     }
   }, [motionState]);
 
-  // 响应 45ms 实时逐键敲击脉冲（同时支持桌面全息键盘 typing_loop 与翻墙扒边拍框 peeking_loop！）
   useEffect(() => {
     if (!keyStrike || keyStrike.seq === lastStrikeSeqRef.current) return;
     lastStrikeSeqRef.current = keyStrike.seq;
-    springBounceRef.current = 0.016;
+    springBounceRef.current = 0.014;
 
     const isPeek =
       logicalStateRef.current === 'peeking' ||
@@ -277,25 +293,27 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
       sparklesRef.current.push({
         x: isPeek
           ? hand === 'left'
-            ? 68
-            : 120
+            ? 66
+            : 122
           : hand === 'left'
             ? 78
             : 110,
         y: isPeek ? 177 : 168,
         vx: (hand === 'left' ? -1 : 1) * (7 + Math.random() * 9),
-        vy: -(15 + Math.random() * 12),
-        size: 1.7 + Math.random() * 1.1,
+        vy: -(14 + Math.random() * 11),
+        size: 1.6 + Math.random() * 1.1,
         life: 0,
-        maxLife: 0.44,
+        maxLife: 0.42,
         color: '#FDE047',
       });
     };
 
-    if (isStrikeInteractiveClip(activeClipRef.current.clip)) {
-      const startFrame = keyStrike.hand === 'left' ? 0 : 8;
-      frameFloatRef.current = startFrame;
-      strikeBurstEndFrameRef.current = startFrame + 3.95;
+    const curClip = activeClipRef.current.clip;
+    if (isStrikeInteractiveClip(curClip)) {
+      const cfg = configureStrikeFrames(curClip, keyStrike.hand);
+      frameFloatRef.current = cfg.start;
+      strikeBurstEndFrameRef.current = cfg.end;
+      peekAmbientCursorRef.current = cfg.nextAmbientCursor;
       spawnKeySpark(keyStrike.hand);
     } else {
       pendingStrikeHandRef.current = keyStrike.hand;
@@ -383,8 +401,14 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
           if (frameFloatRef.current >= strikeBurstEndFrameRef.current) {
             strikeBurstEndFrameRef.current = null;
           }
+        } else if (curQueued.clip === 'peeking_loop') {
+          // 停手阅读间隙：在 14 帧贴边呼吸细节帧（5..11 目光随字扫读+三节狐尾摆动，17..23 右耳微颤+自然眨眼）之间连贯流转
+          peekAmbientCursorRef.current =
+            (peekAmbientCursorRef.current + dt * 11.2) % 14.0;
+          const c = peekAmbientCursorRef.current;
+          frameFloatRef.current = c < 7.0 ? 5.0 + c : 17.0 + (c - 7.0);
         } else {
-          // 停手间隙在待命呼吸帧 (4..7) 柔和停留，扒在框沿好奇注视你的光标而不空敲！
+          // 桌面 typing_loop 停手间隙在待命呼吸帧 (4..7) 柔和停留
           const hoverOffset = ((frameFloatRef.current - 4) + dt * 9.5) % 4.0;
           frameFloatRef.current = 4.0 + Math.max(0, hoverOffset);
         }
@@ -397,16 +421,19 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
           } else if (clipQueueRef.current.length > 0) {
             const nextClip = clipQueueRef.current.shift()!;
             activeClipRef.current = nextClip;
-            frameFloatRef.current = 0;
+            frameFloatRef.current =
+              nextClip.clip === 'peeking_loop' ? 5.0 : 0.0;
+            peekAmbientCursorRef.current = 0;
             if (
               isStrikeInteractiveClip(nextClip.clip) &&
               pendingStrikeHandRef.current
             ) {
               const h = pendingStrikeHandRef.current;
               pendingStrikeHandRef.current = null;
-              const startF = h === 'left' ? 0 : 8;
-              frameFloatRef.current = startF;
-              strikeBurstEndFrameRef.current = startF + 3.95;
+              const cfg = configureStrikeFrames(nextClip.clip, h);
+              frameFloatRef.current = cfg.start;
+              strikeBurstEndFrameRef.current = cfg.end;
+              peekAmbientCursorRef.current = cfg.nextAmbientCursor;
             }
           } else {
             activeClipRef.current = { clip: 'idle_loop', speedMul: 1.0 };
@@ -538,7 +565,7 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
       if (hasCopyGlow) {
         const remain = (copiedGlowUntilRef.current - now) / 2600;
         const pulseR = 11 + (1 - remain) * 14;
-        const starCy = isPeekingNow ? 56 : 19;
+        const starCy = isPeekingNow ? 64 : 19;
         ctx.save();
         ctx.strokeStyle = `rgba(250, 204, 21, ${(remain * 0.85).toFixed(3)})`;
         ctx.lineWidth = 1.6;
@@ -574,7 +601,7 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
     return () => cancelAnimationFrame(rafId);
   }, [customPack, persona.accentSoftBg, spritesReady]);
 
-  // 翻墙扒边模式下：Y > 177 的区域（即搭过外部输入框上边框的小指尖与下方空白）100% 鼠标穿透，绝不阻挡点击输入框！
+  // 扒边伴写模式下：Y > 177 的区域（即搭过外部输入框上边框的小指尖与下方透明区）100% 鼠标穿透，不阻挡点击输入框
   const isOpaqueHit = (x: number, y: number): boolean => {
     if (logicalStateRef.current === 'peeking') {
       const inPeekBody = x >= 44 && x <= 144 && y >= 62 && y <= 177;
@@ -643,7 +670,7 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
         <div
           style={{
             position: 'absolute',
-            top: isPeekingLayout ? 36 : 2,
+            top: isPeekingLayout ? 38 : 2,
             left: '50%',
             transform: 'translateX(-50%)',
             whiteSpace: 'nowrap',

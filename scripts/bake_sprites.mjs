@@ -750,51 +750,84 @@ function drawKawaiiHand(p, hx, hy, opts = {}) {
     p.draw(ops, { fill: C.skinTop, stroke: C.lineSkin, lw: 1.18 });
     p.draw([{ op: 'OVAL', cx: hx + 0.4, cy: hy + 2.6, rx: 3.0, ry: 1.4 }], { fill: [255, 128, 146, 0.4] });
   } else if (pose === 'wall_grip') {
-    // 扒在对话框上沿的小肉爪：手指自然向下微扣越过边框，带立体接触投影，营造真实“翻墙扒框”景深感！
-    p.draw([{ op: 'OVAL', cx: hx, cy: hy + 3.6, rx: 7.4, ry: 3.2 }], {
-      fill: [20, 26, 44, 0.22],
+    // 升级版前臂枕框 + 翻墙扒边小肉爪：带蓬松水手袖口压边、拇指肉垫、四指微扣立体阴影与拍框弹性形变！
+    p.draw([{ op: 'OVAL', cx: hx, cy: hy + 3.8, rx: 8.6, ry: 3.4 }], {
+      fill: [18, 24, 42, 0.24],
     });
+    // 搭在框沿上的软萌水手袖口压边
+    const cuffPillow = [
+      { op: 'M', x: hx - 8.4, y: hy - 2.2 },
+      { op: 'C', c1x: hx - 8.8, c1y: hy - 6.8, c2x: hx + 8.8, c2y: hy - 6.8, x: hx + 8.4, y: hy - 2.2 },
+      { op: 'Q', cx: hx, cy: hy - 0.6, x: hx - 8.4, y: hy - 2.2 },
+      { op: 'Z' },
+    ];
+    p.draw(cuffPillow, {
+      fill: C.capeLight,
+      stroke: C.lineOuter,
+      lw: 1.18,
+    });
+    p.save();
+    p.clip(cuffPillow);
+    p.draw(
+      [
+        { op: 'M', x: hx - 8.8, y: hy - 3.3 },
+        { op: 'Q', cx: hx, cy: hy - 1.9, x: hx + 8.8, y: hy - 3.3 },
+      ],
+      { stroke: C.navyTop, lw: 2.3 }
+    );
+    p.draw(
+      [
+        { op: 'M', x: hx - 8.4, y: hy - 3.3 },
+        { op: 'Q', cx: hx, cy: hy - 1.9, x: hx + 8.4, y: hy - 3.3 },
+      ],
+      { stroke: C.sailorStripe, lw: 0.72 }
+    );
+    p.restore();
+
+    // 向前搭过边框的四指软萌小肉爪
     const gripOps = [
-      { op: 'M', x: hx - 6.0, y: hy - 2.8 },
-      { op: 'Q', cx: hx, cy: hy - 5.6, x: hx + 6.0, y: hy - 2.8 },
-      { op: 'C', c1x: hx + 7.2, c1y: hy - 0.5, c2x: hx + 6.8, c2y: hy + 3.6, x: hx + 5.0, y: hy + 5.2 },
-      { op: 'Q', cx: hx + 3.8, cy: hy + 6.4, x: hx + 2.4, y: hy + 5.0 },
-      { op: 'Q', cx: hx + 1.2, cy: hy + 6.8, x: hx, y: hy + 5.2 },
-      { op: 'Q', cx: hx - 1.2, cy: hy + 6.8, x: hx - 2.4, y: hy + 5.0 },
-      { op: 'Q', cx: hx - 3.8, cy: hy + 6.4, x: hx - 5.0, y: hy + 5.2 },
-      { op: 'C', c1x: hx - 6.8, c1y: hy + 3.6, c2x: hx - 7.2, c2y: hy - 0.5, x: hx - 6.0, y: hy - 2.8 },
+      { op: 'M', x: hx - 6.6, y: hy - 2.2 },
+      { op: 'Q', cx: hx, cy: hy - 4.8, x: hx + 6.6, y: hy - 2.2 },
+      { op: 'C', c1x: hx + 7.8, c1y: hy + 0.2, c2x: hx + 7.4, c2y: hy + 3.9, x: hx + 5.4, y: hy + 5.5 },
+      { op: 'Q', cx: hx + 4.0, cy: hy + 6.8, x: hx + 2.6, y: hy + 5.3 },
+      { op: 'Q', cx: hx + 1.3, cy: hy + 7.2, x: hx, y: hy + 5.5 },
+      { op: 'Q', cx: hx - 1.3, cy: hy + 7.2, x: hx - 2.6, y: hy + 5.3 },
+      { op: 'Q', cx: hx - 4.0, cy: hy + 6.8, x: hx - 5.4, y: hy + 5.5 },
+      { op: 'C', c1x: hx - 7.4, c1y: hy + 3.9, c2x: hx - 7.8, c2y: hy + 0.2, x: hx - 6.6, y: hy - 2.2 },
       { op: 'Z' },
     ];
     p.draw(gripOps, {
       grad: {
         type: 'linear',
         x1: hx,
-        y1: hy - 5,
+        y1: hy - 4.5,
         x2: hx,
-        y2: hy + 6.5,
+        y2: hy + 6.8,
         stops: [
           { p: 0.0, c: C.skinTop },
-          { p: 0.72, c: [255, 234, 224, 1] },
-          { p: 1.0, c: [246, 206, 198, 1] },
+          { p: 0.68, c: [255, 234, 224, 1] },
+          { p: 1.0, c: [244, 198, 192, 1] },
         ],
       },
       stroke: C.lineSkin,
       lw: 1.22,
     });
-    // 指节粉嫩红晕与指缝微刻画
-    p.draw([{ op: 'OVAL', cx: hx, cy: hy + 2.8, rx: 4.4, ry: 1.7 }], {
-      fill: [255, 128, 146, 0.38],
+    p.draw([{ op: 'OVAL', cx: hx, cy: hy + 2.9, rx: 4.9, ry: 1.85 }], {
+      fill: [255, 124, 144, 0.42],
+    });
+    p.draw([{ op: 'OVAL', cx: hx - 1.8, cy: hy + 0.2, rx: 2.2, ry: 0.9 }], {
+      fill: [255, 255, 255, 0.55],
     });
     p.draw(
       [
-        { op: 'M', x: hx - 2.3, y: hy + 2.0 },
-        { op: 'L', x: hx - 2.4, y: hy + 4.8 },
-        { op: 'M', x: hx, y: hy + 2.2 },
-        { op: 'L', x: hx, y: hy + 5.1 },
-        { op: 'M', x: hx + 2.3, y: hy + 2.0 },
-        { op: 'L', x: hx + 2.4, y: hy + 4.8 },
+        { op: 'M', x: hx - 2.5, y: hy + 2.1 },
+        { op: 'L', x: hx - 2.6, y: hy + 5.1 },
+        { op: 'M', x: hx, y: hy + 2.3 },
+        { op: 'L', x: hx, y: hy + 5.4 },
+        { op: 'M', x: hx + 2.5, y: hy + 2.1 },
+        { op: 'L', x: hx + 2.6, y: hy + 5.1 },
       ],
-      { stroke: [168, 102, 110, 0.52], lw: 0.82 }
+      { stroke: [164, 96, 106, 0.55], lw: 0.85 }
     );
   } else if (pose === 'cup_star') {
     const ops = [
@@ -2026,7 +2059,7 @@ function renderRigFrame(p, rig) {
   }
 
   if (rig.topStarScale > 0.05) {
-    const starY = lerp(19 + dy * 0.6, 56, peek);
+    const starY = lerp(19 + dy * 0.6, Math.max(46, rig.headY + dy - 84), peek);
     drawFourStarGem(p, CX, starY, rig.topStarScale, rig.topStarRgb, 0);
   }
 }
@@ -2116,18 +2149,21 @@ function buildTypingLoopRig(f, total = 16) {
   return r;
 }
 
-// 翻墙扒边伴写（Wall-Peeking）：下巴微探在对话框上沿，两只小肉爪搭在边框前侧，敲字时交替轻拍框沿！
+// 升级版翻墙扒边伴写（Wall-Peeking V2）：
+// - Start (8帧)：双手先扒住上边框 Y=178，随后猫耳与脑袋从框后灵动探出并带微弹跟随！
+// - Loop (24帧)：0..4 左爪拍框 + 5..11 趴框视线扫读与三节狐尾柔波 + 12..16 右爪拍框微笑 + 17..23 抖耳眨眼呼吸！
+// - End (7帧)：乖巧缩头回落框后，衔接飞回原位！
 function buildPeekingBaseRig(lDy = 0, rDy = 0, hitSide = 0) {
   const r = makeIdleNeutralRig();
   const arms = getPresetArms('peeking', lDy, rDy);
-  r.bodyDy = 40.0;
+  r.bodyDy = 40.2;
   r.peekBlend = 1.0;
   r.peekHitSide = hitSide;
-  r.headY = 101.2; // 实际 cy = 141.2，圆润下巴在 y=171.4，软萌贴近 y=178 框线！
-  r.lookY = 2.4; // 好奇地向下看着框里的光标和文字！
+  r.headY = 101.6;
+  r.lookY = 2.55;
   r.extraBlush = true;
-  r.earLDeg = -5.0;
-  r.earRDeg = 5.0;
+  r.earLDeg = -5.5;
+  r.earRDeg = 5.5;
   r.armOrder = arms.armOrder;
   r.leftArm = arms.left;
   r.rightArm = arms.right;
@@ -2136,66 +2172,154 @@ function buildPeekingBaseRig(lDy = 0, rDy = 0, hitSide = 0) {
   return r;
 }
 
-function buildPeekingLoopRig(f, total = 16) {
-  // 0..3: 左爪轻拍对话框上沿！ 4..7: 扒框歪头偷看你的文字； 8..11: 右爪轻拍对话框上沿！ 12..15: 扒框眨眼呼吸
+function buildPeekingClimbStartRig(f, total = 8) {
+  const u = f / (total - 1);
+  // 0..1: 小爪子先扒上框沿，脑袋还在框后蓄力；2..5: 探头跃出并带 2.6px 灵动超调；6..7: 软萌落定在手臂上
+  const climbCurve =
+    u < 0.22
+      ? u / 0.22 * 0.25
+      : u < 0.72
+        ? 0.25 + easeOutCubic((u - 0.22) / 0.5) * 0.86
+        : 1.11 - ((u - 0.72) / 0.28) * 0.11;
+  const bodyOffset = lerp(68.0, 40.2, climbCurve);
+  const pawSettle = u < 0.35 ? lerp(3.5, 0, easeOutCubic(u / 0.35)) : 0;
+  const r = buildPeekingBaseRig(0, 0, 0);
+  r.bodyDy = bodyOffset;
+  r.peekBlend = 1.0;
+  // 手爪始终锁死在 Y = 178 框沿上（补偿身体攀升位移），形成真正“双手撑框探出脑袋”的物理支撑感！
+  const comp = 40.2 - bodyOffset + pawSettle;
+  const arms = getPresetArms('peeking', comp, comp);
+  r.leftArm = arms.left;
+  r.rightArm = arms.right;
+  r.earLDeg = lerp(-15, -5.5, Math.min(1, u * 1.25));
+  r.earRDeg = lerp(15, 5.5, Math.min(1, u * 1.25));
+  r.headTiltDeg = Math.sin(u * Math.PI) * -2.6;
+  r.tailRootDeg = lerp(-14, 4, easeOutCubic(u));
+  r.eyeMode = u > 0.45 && u < 0.82 ? 'sparkle' : 'normal';
+  r.mouthMode = u > 0.5 && u < 0.85 ? 'smile_open' : 'cat';
+  return r;
+}
+
+function buildPeekingDuckEndRig(f, total = 7) {
+  const u = f / (total - 1);
+  if (f === total - 1) {
+    return makeIdleNeutralRig();
+  }
+  // 先轻微抬头蓄力再缩回框后
+  const duckT = u < 0.2 ? -0.06 * (u / 0.2) : easeInOutCubic((u - 0.2) / 0.8);
+  const bodyOffset = lerp(40.2, 66.0, duckT);
+  const r = buildPeekingBaseRig(0, 0, 0);
+  r.bodyDy = bodyOffset;
+  r.peekBlend = u > 0.82 ? 1.0 - (u - 0.82) / 0.18 : 1.0;
+  const comp = 40.2 - bodyOffset;
+  const arms = getPresetArms('peeking', comp, comp);
+  r.leftArm = arms.left;
+  r.rightArm = arms.right;
+  r.earLDeg = lerp(-5.5, -14, Math.max(0, duckT));
+  r.earRDeg = lerp(5.5, 14, Math.max(0, duckT));
+  r.eyeMode = u > 0.35 ? 'blink_half' : 'normal';
+  return r;
+}
+
+function buildPeekingLoopRig(f, total = 24) {
+  // 24帧高细节贴边伴写循环：
+  // 0..4: 左爪蓄力轻拍框沿 + 左耳微抖；
+  // 5..11: 趴在袖口上目光左右扫读输入框文字 + 三节狐尾柔波摇摆；
+  // 12..16: 右爪蓄力轻拍框沿 + 开心微笑；
+  // 17..23: 歪头呼吸 + 右耳灵动抖动 + 自然柔和眨眼！
   const phase = (f / total) * Math.PI * 2;
   let lDy = 0;
   let rDy = 0;
+  let lScale = 1.0;
+  let rScale = 1.0;
   let hitSide = 0;
-  let tilt = Math.sin(phase) * 1.6;
-  let earL = -5.0;
-  let earR = 5.0;
-  let lookX = Math.sin(phase) * 1.8;
+  let tilt = Math.sin(phase) * 2.1;
+  let headXShift = Math.sin(phase) * 1.1;
+  let earL = -5.5 + Math.sin(phase * 2) * -1.4;
+  let earR = 5.5 + Math.sin(phase * 2) * 1.4;
+  let lookX = Math.sin(phase) * 2.2;
+  let eyeMode = 'normal';
+  let mouthMode = 'cat';
 
-  if (f === 0 || f === 1) {
-    lDy = f === 0 ? 1.8 : -3.2; // 先清脆拍框再轻抬回弹
-    rDy = 0;
-    hitSide = f === 0 ? -1 : 0;
-    tilt = -2.2;
-    earL = -10.5;
-    lookX = -1.4;
-  } else if (f === 2 || f === 3) {
-    lDy = f === 2 ? -1.2 : 0;
-    tilt = -1.0;
-    earL = -7.0;
-    lookX = -0.8;
-  } else if (f === 8 || f === 9) {
-    rDy = f === 8 ? 1.8 : -3.2;
-    lDy = 0;
-    hitSide = f === 8 ? 1 : 0;
-    tilt = 2.2;
-    earR = 10.5;
-    lookX = 1.4;
-  } else if (f === 10 || f === 11) {
-    rDy = f === 10 ? -1.2 : 0;
-    tilt = 1.0;
-    earR = 7.0;
-    lookX = 0.8;
+  if (f === 0) {
+    lDy = -3.6; // 抬左爪蓄力
+    tilt = -2.4;
+    earL = -11.5;
+    lookX = -1.8;
+    eyeMode = 'sparkle';
+  } else if (f === 1) {
+    lDy = 1.9; // 清脆落爪拍框！
+    lScale = 1.06;
+    hitSide = -1;
+    tilt = -2.8;
+    earL = -12.5;
+    lookX = -2.0;
+    eyeMode = 'sparkle';
+  } else if (f === 2 || f === 3 || f === 4) {
+    lDy = f === 2 ? -1.5 : f === 3 ? -0.5 : 0;
+    tilt = lerp(-2.2, -0.6, (f - 2) / 2);
+    earL = lerp(-9.5, -5.8, (f - 2) / 2);
+    lookX = -1.3;
+  } else if (f >= 5 && f <= 11) {
+    // 趴框专注扫读你正在输入的文字
+    const readU = (f - 5) / 6;
+    lookX = lerp(-1.8, 2.1, easeInOutCubic(readU));
+    headXShift = lerp(-0.9, 1.2, easeInOutCubic(readU));
+    tilt = lerp(-1.4, 1.9, easeInOutCubic(readU));
+  } else if (f === 12) {
+    rDy = -3.6; // 抬右爪蓄力
+    tilt = 2.4;
+    earR = 11.5;
+    lookX = 1.8;
+    eyeMode = 'sparkle';
+  } else if (f === 13) {
+    rDy = 1.9; // 右爪清脆拍框 + 开心露齿猫猫笑！
+    rScale = 1.06;
+    hitSide = 1;
+    tilt = 2.8;
+    earR = 12.5;
+    lookX = 2.0;
+    eyeMode = 'sparkle';
+    mouthMode = 'smile_open';
+  } else if (f === 14 || f === 15 || f === 16) {
+    rDy = f === 14 ? -1.5 : f === 15 ? -0.5 : 0;
+    tilt = lerp(2.2, 0.6, (f - 14) / 2);
+    earR = lerp(9.5, 5.8, (f - 14) / 2);
+    lookX = 1.2;
+    if (f === 14) mouthMode = 'smile_open';
+  } else {
+    // 17..23: 乖巧趴框抖耳 + 眨眼休息
+    const restU = (f - 17) / 6;
+    lookX = lerp(1.0, -0.8, restU);
+    if (f === 18 || f === 19) {
+      earR = f === 18 ? 13.5 : 9.2; // 俏皮单侧抖耳细节！
+    }
+    if (f === 20 || f === 22) eyeMode = 'blink_half';
+    if (f === 21) eyeMode = 'blink_closed';
   }
 
   const r = buildPeekingBaseRig(lDy, rDy, hitSide);
-  // 注意：身体微微探头呼吸，但手爪反方向补偿 dy，保证搭在框沿的小爪子稳稳扒住边框不悬空飘移！
-  const breath = Math.sin(phase * 2) * -0.9;
-  r.bodyDy = 40.0 + breath;
+  const breath = Math.sin(phase * 2) * -1.05;
+  r.bodyDy = 40.2 + breath;
   const compensatedArms = getPresetArms('peeking', lDy - breath, rDy - breath);
+  compensatedArms.left.hScale = lScale;
+  compensatedArms.right.hScale = rScale;
   r.leftArm = compensatedArms.left;
   r.rightArm = compensatedArms.right;
 
-  r.tailRootDeg = Math.sin(phase * 2 - 0.4) * 8.5 + 4.0;
-  r.tailMidShift = Math.sin(phase * 2 - 1.0) * 3.0;
-  r.tailTipShift = Math.sin(phase * 2 - 1.6) * 4.8;
+  r.headX = CX + headXShift;
+  r.headY = 101.6 + (f >= 19 && f <= 22 ? 0.6 : 0);
+  r.hairLagX = -headXShift * 0.7;
+  // 三关节相位差丝滑摆尾（根部 -> 中段 -> 尾尖依次滞后，告别僵硬棍状摆动！）
+  r.tailRootDeg = Math.sin(phase * 2) * 9.5 + 4.5;
+  r.tailMidShift = Math.sin(phase * 2 - 0.85) * 3.8;
+  r.tailTipShift = Math.sin(phase * 2 - 1.65) * 6.2;
   r.headTiltDeg = tilt;
   r.earLDeg = earL;
   r.earRDeg = earR;
   r.lookX = lookX;
-  r.eyeMode =
-    f === 0 || f === 8
-      ? 'sparkle'
-      : f === 14
-        ? 'blink_closed'
-        : f === 13 || f === 15
-          ? 'blink_half'
-          : 'normal';
+  r.eyeMode = eyeMode;
+  r.mouthMode = mouthMode;
   return r;
 }
 
@@ -2440,7 +2564,7 @@ for (const oldFile of fs.readdirSync(OUT_DIR)) {
 }
 
 const TYPING_ZERO = buildTypingLoopRig(4, 16);
-const PEEKING_ZERO = buildPeekingLoopRig(4, 16);
+const PEEKING_ZERO = buildPeekingLoopRig(5, 24);
 const DANCING_ZERO = buildDancingLoopRig(0, 16);
 const COOLDOWN_ZERO = buildCooldownLoopRig(0, 12);
 const BROWSING_ZERO = buildBrowsingLoopRig(0, 16);
@@ -2462,17 +2586,13 @@ bakeStrip('typing_end.png', 6, (f, n) =>
   lerpRig(TYPING_ZERO, IDLE_ZERO, easeInOutCubic(f / (n - 1)))
 );
 
-// 2B. Peeking 翻墙扒边伴写三段式 + Typing/Peeking 桥接！
-bakeStrip('peeking_start.png', 6, (f, n) =>
-  lerpRig(IDLE_ZERO, PEEKING_ZERO, easeOutCubic(f / (n - 1)))
-);
+// 2B. Peeking 翻墙扒边伴写高细节三段式（8帧攀爬探头 -> 24帧扫读拍框抖耳 -> 7帧缩头归位）
+bakeStrip('peeking_start.png', 8, buildPeekingClimbStartRig);
 bakeStrip('typing_to_peeking.png', 6, (f, n) =>
   lerpRig(TYPING_ZERO, PEEKING_ZERO, easeOutCubic(f / (n - 1)))
 );
-bakeStrip('peeking_loop.png', 16, buildPeekingLoopRig);
-bakeStrip('peeking_end.png', 6, (f, n) =>
-  lerpRig(PEEKING_ZERO, IDLE_ZERO, easeInOutCubic(f / (n - 1)))
-);
+bakeStrip('peeking_loop.png', 24, buildPeekingLoopRig);
+bakeStrip('peeking_end.png', 7, buildPeekingDuckEndRig);
 
 // 3. Typing -> Dancing 心流升档桥接 + Dancing 三段式
 bakeStrip('typing_to_dancing.png', 6, (f, n) =>
@@ -2541,12 +2661,12 @@ bakeStrip('happy_end.png', 6, (f, n) =>
 
 if (process.argv.includes('--check')) {
   const previews = [
-    ['peek_start_mid', lerpRig(IDLE_ZERO, PEEKING_ZERO, 0.5), true],
-    ['peek_hover', buildPeekingLoopRig(5, 16), true],
-    ['peek_tap_L', buildPeekingLoopRig(0, 16), true],
-    ['peek_tap_R', buildPeekingLoopRig(8, 16), true],
-    ['peek_blink', buildPeekingLoopRig(14, 16), true],
-    ['idle_ref', buildIdleLoopRig(2, 16), false],
+    ['climb_f1', buildPeekingClimbStartRig(1, 8), true],
+    ['climb_f4_pop', buildPeekingClimbStartRig(4, 8), true],
+    ['peek_read_L', buildPeekingLoopRig(6, 24), true],
+    ['peek_tap_L', buildPeekingLoopRig(1, 24), true],
+    ['peek_tap_R_smile', buildPeekingLoopRig(13, 24), true],
+    ['peek_ear_blink', buildPeekingLoopRig(20, 24), true],
   ];
   const cols = previews.length;
   const sheetCmds = [

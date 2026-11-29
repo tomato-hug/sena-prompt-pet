@@ -1,19 +1,13 @@
 use serde::Serialize;
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::ffi::{c_char, c_void, CString};
 use std::ptr;
 use std::time::{Duration, Instant};
 
-/// 星奈画布尺寸：180 x 220 (逻辑点)
-/// 在 `peeking` 动画中：
-/// - 角色下巴与身体中轴位于 X = 94.0
-/// - 对话框/输入框上沿对齐线位于 Y = 178.0（Y=178..188 为搭过边框前侧的软萌肉爪）
 pub const PET_RIM_ANCHOR_X: f64 = 94.0;
 pub const PET_RIM_ANCHOR_Y: f64 = 178.0;
 
-/// 停止打字后继续趴在框沿陪伴的停留时长（12秒，避免思考句子停顿几秒就频繁跳上跳下）
 const PERCH_HOLD_AFTER_TYPING_SECS: f32 = 12.0;
-/// 用户手动拖拽星奈后的礼貌避让时长（15秒内不自动飞走，尊重用户摆放意图）
 const MANUAL_DRAG_PAUSE_SECS: f32 = 15.0;
 
 #[derive(Debug, Clone, Serialize)]
@@ -31,7 +25,7 @@ pub struct DetectedRimTarget {
     pub win_logical_x: f64,
     pub win_logical_y: f64,
     pub app_name: String,
-    pub source: &'static str, // "input_box" | "window_rim"
+    pub source: &'static str,
 }
 
 #[cfg(target_os = "macos")]
@@ -52,8 +46,6 @@ mod macos_ax {
     const K_AX_ERROR_SUCCESS: i32 = 0;
     const K_AX_VALUE_CGPOINT_TYPE: u32 = 1;
     const K_AX_VALUE_CGSIZE_TYPE: u32 = 2;
-
-    // CGWindowListOption: OnScreenOnly (1) | ExcludeDesktopElements (16)
     const CG_WINDOW_LIST_OPTS: u32 = (1 << 0) | (1 << 4);
 
     #[repr(C)]
@@ -84,6 +76,7 @@ mod macos_ax {
         static kCFTypeDictionaryValueCallBacks: c_void;
 
         fn CFRelease(cf: CFTypeRef);
+        fn CFRetain(cf: CFTypeRef) -> CFTypeRef;
         fn CFStringCreateWithCString(
             alloc: *const c_void,
             c_str: *const c_char,
@@ -116,6 +109,9 @@ mod macos_ax {
             the_type: i32,
             value_ptr: *mut c_void,
         ) -> bool;
+        fn CFBooleanGetValue(boolean: CFBooleanRef) -> bool;
+        fn CFGetTypeID(cf: CFTypeRef) -> usize;
+        fn CFBooleanGetTypeID() -> usize;
     }
 
     #[link(name = "CoreGraphics", kind = "framework")]
@@ -152,6 +148,14 @@ mod macos_ax {
             if !self.0.is_null() {
                 unsafe { CFRelease(self.0) };
             }
+        }
+    }
+
+    unsafe fn retain_guard(ptr: CFTypeRef) -> Option<CfGuard> {
+        if ptr.is_null() {
+            None
+        } else {
+            Some(CfGuard(CFRetain(ptr)))
         }
     }
 
@@ -202,6 +206,15 @@ mod macos_ax {
     unsafe fn read_ax_string(elem: AXUIElementRef, attr: &str) -> Option<String> {
         let val = copy_ax_attr(elem, attr)?;
         cfstring_to_rust(val.0)
+    }
+
+    unsafe fn read_ax_bool(elem: AXUIElementRef, attr: &str) -> Option<bool> {
+        let val = copy_ax_attr(elem, attr)?;
+        if CFGetTypeID(val.0) == CFBooleanGetTypeID() {
+            Some(CFBooleanGetValue(val.0))
+        } else {
+            None
+        }
     }
 
     unsafe fn read_ax_rect(elem: AXUIElementRef) -> Option<CGRect> {
@@ -270,6 +283,8 @@ mod macos_ax {
                 | "spotlight"
                 | "loginwindow"
                 | "screencaptureui"
+                | "finder"
+                | "访达"
         )
     }
 
@@ -316,12 +331,15 @@ mod macos_ax {
             "telegram",
             "notion",
             "obsidian",
+            "notes",
+            "备忘录",
+            "textedit",
+            "文本编辑",
         ];
         KEYWORDS.iter().any(|kw| lower.contains(kw))
     }
 
-    /// 顶层窗口快照（完全无需特殊权限即可读取前台活动窗口名称、PID 与边框坐标）
-    fn find_frontmost_external_window(our_pid: i32) -> Option<(i32, String, CGRect)> {
+    pub fn find_frontmost_external_window(our_pid: i32) -> Option<(i32, String, CGRect)> {
         unsafe {
             let arr = CGWindowListCopyWindowInfo(CG_WINDOW_LIST_OPTS, 0);
             if arr.is_null() {
@@ -341,7 +359,6 @@ mod macos_ax {
                     continue;
                 }
 
-                // 仅检查常规桌面应用窗口层级 (layer == 0)
                 let layer_num = CFDictionaryGetValue(dict, k_layer.0);
                 if layer_num.is_null() {
                     continue;
@@ -396,7 +413,135 @@ mod macos_ax {
         }
     }
 
-    /// 尝试通过 macOS Accessibility 精准定位当前焦点输入框（支持 Electron/Web/原生输入框及外层圆角卡片上沿对齐）
+    /// 提前预热目标 Electron/Chromium 应用的无障碍节点树（解决首次敲键时 AX 树尚未异步构建完毕导致返回空的问题）
+    pub fn prewarm_electron_ax_tree(pid: i32, activated_ax_pids: &mut HashSet<i32>) {
+        if !is_accessibility_trusted() || activated_ax_pids.contains(&pid) {
+            return;
+        }
+        unsafe {
+            let app_el = AXUIElementCreateApplication(pid);
+            if !app_el.is_null() {
+                let _g = CfGuard(app_el);
+                if let Some(k_manual) = make_cfstring("AXManualAccessibility") {
+                    let _ = AXUIElementSetAttributeValue(app_el, k_manual.0, kCFBooleanTrue);
+                }
+                if let Some(k_enhanced) = make_cfstring("AXEnhancedUserInterface") {
+                    let _ = AXUIElementSetAttributeValue(app_el, k_enhanced.0, kCFBooleanTrue);
+                }
+                activated_ax_pids.insert(pid);
+            }
+        }
+    }
+
+    unsafe fn is_editable_composer_node(elem: AXUIElementRef) -> Option<CGRect> {
+        let role = read_ax_string(elem, "AXRole").unwrap_or_default();
+        let subrole = read_ax_string(elem, "AXSubrole").unwrap_or_default();
+        let is_text_role = matches!(
+            role.as_str(),
+            "AXTextArea" | "AXTextField" | "AXSearchField" | "AXComboBox"
+        );
+        let is_editable_attr = read_ax_bool(elem, "AXEditable").unwrap_or(false);
+        let has_sel_range = copy_ax_attr(elem, "AXSelectedTextRange").is_some();
+        let dom_classes = read_ax_string(elem, "AXDOMClassList").unwrap_or_default();
+
+        let qualifies = is_text_role
+            || is_editable_attr
+            || subrole.contains("Editable")
+            || dom_classes.contains("ProseMirror")
+            || (role == "AXGroup" && has_sel_range);
+
+        if !qualifies {
+            return None;
+        }
+
+        let rect = read_ax_rect(elem)?;
+        if rect.size.width >= 115.0 && rect.size.height >= 18.0 && rect.size.height <= 410.0 {
+            Some(rect)
+        } else {
+            None
+        }
+    }
+
+    /// 当外层容器是 AXWebArea 或大尺寸 AXGroup（如 Claude / WorkBuddy 的 Electron WebView）时，
+    /// 向下执行有界广度优先搜索（最多检查 180 个节点），精准定位内部真实的底部/中部可编辑输入框！
+    unsafe fn search_composer_in_subtree(root: AXUIElementRef) -> Option<(CfGuard, CGRect)> {
+        let mut queue: VecDeque<(CfGuard, usize)> = VecDeque::new();
+        if let Some(rg) = retain_guard(root) {
+            queue.push_back((rg, 0));
+        }
+
+        let mut visited = 0usize;
+        let mut best_fallback: Option<(CfGuard, CGRect)> = None;
+
+        while let Some((node, depth)) = queue.pop_front() {
+            visited += 1;
+            if visited > 180 {
+                break;
+            }
+
+            if depth > 0 {
+                if let Some(rect) = is_editable_composer_node(node.0) {
+                    let is_focused = read_ax_bool(node.0, "AXFocused").unwrap_or(false);
+                    if is_focused {
+                        return Some((node, rect));
+                    }
+                    // 优先选更靠窗口下半部的聊天输入栏（如 Claude / WorkBuddy 底部 Composer）
+                    let replace = match &best_fallback {
+                        None => true,
+                        Some((_, prev_r)) => rect.origin.y >= prev_r.origin.y,
+                    };
+                    if replace {
+                        if let Some(cloned) = retain_guard(node.0) {
+                            best_fallback = Some((cloned, rect));
+                        }
+                    }
+                }
+            }
+
+            if depth >= 9 {
+                continue;
+            }
+
+            if let Some(children_arr) = copy_ax_attr(node.0, "AXChildren") {
+                let n = CFArrayGetCount(children_arr.0).min(28);
+                for idx in 0..n {
+                    let child_ptr = CFArrayGetValueAtIndex(children_arr.0, idx);
+                    if let Some(cg) = retain_guard(child_ptr) {
+                        queue.push_back((cg, depth + 1));
+                    }
+                }
+            }
+        }
+
+        best_fallback
+    }
+
+    unsafe fn snap_to_outer_composer_card(elem: AXUIElementRef, mut rect: CGRect) -> CGRect {
+        let mut cur_parent = copy_ax_attr(elem, "AXParent");
+        for _ in 0..3 {
+            let Some(parent_guard) = cur_parent else {
+                break;
+            };
+            if let Some(p_rect) = read_ax_rect(parent_guard.0) {
+                let dy_top = rect.origin.y - p_rect.origin.y;
+                let dw = p_rect.size.width - rect.size.width;
+                let dh = p_rect.size.height - rect.size.height;
+                if dy_top >= 0.0
+                    && dy_top <= 34.0
+                    && dw >= -4.0
+                    && dw <= 210.0
+                    && dh >= 0.0
+                    && dh <= 96.0
+                    && p_rect.size.height <= 380.0
+                {
+                    rect = p_rect;
+                }
+            }
+            cur_parent = copy_ax_attr(parent_guard.0, "AXParent");
+        }
+        rect
+    }
+
     fn query_focused_input_box(
         pid: i32,
         activated_ax_pids: &mut HashSet<i32>,
@@ -404,6 +549,8 @@ mod macos_ax {
         if !is_accessibility_trusted() {
             return None;
         }
+        prewarm_electron_ax_tree(pid, activated_ax_pids);
+
         unsafe {
             let app_el = AXUIElementCreateApplication(pid);
             if app_el.is_null() {
@@ -411,15 +558,7 @@ mod macos_ax {
             }
             let _app_guard = CfGuard(app_el);
 
-            // 唤醒 Chromium / Electron 应用（Claude、Codex、WorkBuddy、Cursor、VS Code）的无障碍节点树
-            if !activated_ax_pids.contains(&pid) {
-                if let Some(k_manual) = make_cfstring("AXManualAccessibility") {
-                    let _ = AXUIElementSetAttributeValue(app_el, k_manual.0, kCFBooleanTrue);
-                }
-                activated_ax_pids.insert(pid);
-            }
-
-            let focused = copy_ax_attr(app_el, "AXFocusedUIElement").or_else(|| {
+            let focused_opt = copy_ax_attr(app_el, "AXFocusedUIElement").or_else(|| {
                 let sys = AXUIElementCreateSystemWide();
                 if sys.is_null() {
                     None
@@ -427,59 +566,37 @@ mod macos_ax {
                     let _sys_g = CfGuard(sys);
                     copy_ax_attr(sys, "AXFocusedUIElement")
                 }
-            })?;
+            });
 
-            let role = read_ax_string(focused.0, "AXRole").unwrap_or_default();
-            let subrole = read_ax_string(focused.0, "AXSubrole").unwrap_or_default();
-
-            let is_direct_text_role = matches!(
-                role.as_str(),
-                "AXTextArea" | "AXTextField" | "AXSearchField" | "AXComboBox"
-            );
-            let has_text_selection = copy_ax_attr(focused.0, "AXSelectedTextRange").is_some();
-            let is_editable_web_group =
-                subrole.contains("Editable") || has_text_selection || role == "AXWebArea";
-
-            if !is_direct_text_role && !is_editable_web_group {
-                return None;
-            }
-
-            let mut best_rect = read_ax_rect(focused.0)?;
-            if best_rect.size.width < 110.0 || best_rect.size.height < 18.0 {
-                return None;
-            }
-
-            // 向上回溯最多 3 层父容器：若外层圆角输入卡片紧包文本区（如 Claude / ChatGPT / WorkBuddy 底部胶囊输入框），
-            // 自动吸附到外层卡片的真实视觉上边框，避免小肉爪悬在输入框内部留白处！
-            let mut cur_parent = copy_ax_attr(focused.0, "AXParent");
-            for _ in 0..3 {
-                let Some(parent_guard) = cur_parent else {
-                    break;
-                };
-                if let Some(p_rect) = read_ax_rect(parent_guard.0) {
-                    let dy_top = best_rect.origin.y - p_rect.origin.y;
-                    let dw = p_rect.size.width - best_rect.size.width;
-                    let dh = p_rect.size.height - best_rect.size.height;
-                    if dy_top >= 0.0
-                        && dy_top <= 30.0
-                        && dw >= -4.0
-                        && dw <= 190.0
-                        && dh >= 0.0
-                        && dh <= 88.0
-                        && p_rect.size.height <= 360.0
-                    {
-                        best_rect = p_rect;
+            if let Some(focused) = focused_opt {
+                // 1) 直接命中可编辑输入框节点
+                if let Some(direct_rect) = is_editable_composer_node(focused.0) {
+                    let snapped = snap_to_outer_composer_card(focused.0, direct_rect);
+                    if snapped.origin.y >= 136.0 {
+                        return Some(snapped);
                     }
                 }
-                cur_parent = copy_ax_attr(parent_guard.0, "AXParent");
+
+                // 2) 若焦点落在 AXWebArea 或大尺寸外层容器，向下深搜内部真实输入栏！
+                if let Some((inner_node, inner_rect)) = search_composer_in_subtree(focused.0) {
+                    let snapped = snap_to_outer_composer_card(inner_node.0, inner_rect);
+                    if snapped.origin.y >= 136.0 {
+                        return Some(snapped);
+                    }
+                }
             }
 
-            // 过滤掉全屏巨型代码编辑区（高度 > 430pt 的通常是整页文档或编辑器主区，交由窗口上沿逻辑判断）
-            if best_rect.size.height <= 430.0 && best_rect.origin.y >= 136.0 {
-                Some(best_rect)
-            } else {
-                None
+            // 3) 若应用尚未把焦点下发到子元素，从 AXFocusedWindow 向下扫描一次活跃 Composer
+            if let Some(foc_win) = copy_ax_attr(app_el, "AXFocusedWindow") {
+                if let Some((inner_node, inner_rect)) = search_composer_in_subtree(foc_win.0) {
+                    let snapped = snap_to_outer_composer_card(inner_node.0, inner_rect);
+                    if snapped.origin.y >= 136.0 {
+                        return Some(snapped);
+                    }
+                }
             }
+
+            None
         }
     }
 
@@ -489,11 +606,10 @@ mod macos_ax {
     ) -> Option<DetectedRimTarget> {
         let (pid, owner_name, win_rect) = find_frontmost_external_window(our_pid)?;
 
-        // 第一优先级：精准贴合焦点输入框上边框（兼容最大化与浮动窗口内的底部/中部输入框！）
+        // 第一优先级：通过 AX 定位精确输入框上边框（覆盖全屏/最大化/普通窗口下的 Claude、WorkBuddy、Codex 等）
         if let Some(input_rect) = query_focused_input_box(pid, activated_ax_pids) {
             let min_cx = input_rect.origin.x + 74.0;
             let max_cx = (input_rect.origin.x + input_rect.size.width - 74.0).max(min_cx);
-            // 停在输入框偏右侧 72% 处，绝不遮挡左侧起始光标与正在输入的文字
             let target_cx = (input_rect.origin.x + input_rect.size.width * 0.72).clamp(min_cx, max_cx);
             let target_rim_y = input_rect.origin.y;
 
@@ -505,9 +621,11 @@ mod macos_ax {
             });
         }
 
-        // 第二优先级：零权限窗口上边框贴合（当对话框/应用窗口顶部留有空间 y >= 136pt 时，直接扒在对话框上沿翻墙看你！）
+        // 第二优先级：若为顶部空间充裕（y >= 136pt）的浮动对话框窗口，贴附对话框上边框；
+        // 若不支持（如未授权辅助功能且窗口贴近屏幕顶端 / 自绘无 AX 节点应用），严格按用户确认策略返回 None，留在原地敲全息键盘！
         if win_rect.origin.y >= 136.0
-            && (is_ai_or_chat_companion_app(&owner_name) || win_rect.size.width <= 1680.0)
+            && win_rect.size.height <= 780.0
+            && is_ai_or_chat_companion_app(&owner_name)
         {
             let min_cx = win_rect.origin.x + 88.0;
             let max_cx = (win_rect.origin.x + win_rect.size.width - 110.0).max(min_cx);
@@ -591,10 +709,6 @@ impl PerchController {
         self.active_target.is_some()
     }
 
-    pub fn is_flying(&self) -> bool {
-        self.flight_target_pos.is_some() && self.flight_progress < 1.0
-    }
-
     pub fn status(&self) -> PerchSettingsStatus {
         #[cfg(target_os = "macos")]
         let trusted = macos_ax::is_accessibility_trusted();
@@ -606,15 +720,12 @@ impl PerchController {
             accessibility_trusted: trusted,
             currently_perched: self.active_target.is_some(),
             target_app: self.active_target.as_ref().map(|t| t.app_name.clone()),
-            target_source: self
-                .active_target
-                .as_ref()
-                .map(|t| t.source.to_string()),
+            target_source: self.active_target.as_ref().map(|t| t.source.to_string()),
         }
     }
 
     fn start_flight_to(&mut self, tx: f64, ty: f64) {
-        if let Some(( prev_tx, prev_ty )) = self.flight_target_pos {
+        if let Some((prev_tx, prev_ty)) = self.flight_target_pos {
             if (prev_tx - tx).hypot(prev_ty - ty) < 3.5 {
                 return;
             }
@@ -623,7 +734,10 @@ impl PerchController {
                 return;
             }
         }
-        let start = self.current_logical_pos.or(self.home_logical_pos).unwrap_or((tx, ty));
+        let start = self
+            .current_logical_pos
+            .or(self.home_logical_pos)
+            .unwrap_or((tx, ty));
         self.flight_start_pos = Some(start);
         self.flight_target_pos = Some((tx, ty));
         self.flight_progress = 0.0;
@@ -636,7 +750,6 @@ impl PerchController {
         }
     }
 
-    /// 当检测到用户敲击键盘时触发：探测当前输入框或窗口上沿并开启丝滑飞跃吸附（返回新吸附的应用名用于气泡问候）
     pub fn on_keystroke_activity(&mut self, optimizer_visible: bool) -> Option<String> {
         let now = Instant::now();
         self.last_typing_at = Some(now);
@@ -650,10 +763,9 @@ impl PerchController {
             }
         }
 
-        // 节流窗口探测（每 280ms 最多探测一次，确保高频打字零 CPU 负担）
         let should_probe = self
             .last_probe_at
-            .map(|t| now.duration_since(t) >= Duration::from_millis(280))
+            .map(|t| now.duration_since(t) >= Duration::from_millis(240))
             .unwrap_or(true);
         if !should_probe {
             return None;
@@ -674,14 +786,26 @@ impl PerchController {
                 self.start_flight_to(target.win_logical_x, target.win_logical_y);
                 self.active_target = Some(target);
                 return greeted_app;
+            } else if self.active_target.is_some() {
+                // 切换到了不支持贴边的窗口打字 -> 平滑回原位敲击全息键盘
+                self.release_to_home();
             }
         }
 
         None
     }
 
-    /// 定期维护（每 450ms 调用）：跟踪目标窗口移动，或在停手满 12s / 切换走窗口时平滑飞回原位软垫
     pub fn maintain_450ms(&mut self, optimizer_visible: bool) {
+        #[cfg(target_os = "macos")]
+        {
+            // 后台预热前台 Electron 应用无障碍树（如刚切换到 Claude / WorkBuddy 时提前完成建树）
+            if self.auto_perch_enabled && self.active_target.is_none() {
+                if let Some((pid, _, _)) = macos_ax::find_frontmost_external_window(self.our_pid) {
+                    macos_ax::prewarm_electron_ax_tree(pid, &mut self.activated_ax_pids);
+                }
+            }
+        }
+
         if self.active_target.is_none() {
             return;
         }
@@ -696,7 +820,6 @@ impl PerchController {
             return;
         }
 
-        // 若星奈自己的提示词面板正打开，保持在当前位置方便用户直接对照复制，不乱飞
         if optimizer_visible {
             return;
         }
@@ -709,25 +832,21 @@ impl PerchController {
                     self.active_target = Some(updated);
                 }
                 None => {
-                    // 目标窗口已关闭、最小化或切回桌面 -> 平滑归位
                     self.release_to_home();
                 }
             }
         }
     }
 
-    /// 推进飞跃插值（带轻盈抛物线微跃弧度，消除生硬平移感！返回下一帧逻辑窗口坐标）
     pub fn step_flight(&mut self, dt_secs: f64) -> Option<(f64, f64)> {
         let (sx, sy) = self.flight_start_pos?;
         let (tx, ty) = self.flight_target_pos?;
 
-        // 约 280ms 完成一次轻盈跃迁
-        let duration = 0.28_f64;
+        let duration = 0.22_f64;
         self.flight_progress = (self.flight_progress + dt_secs / duration).min(1.0);
         let p = self.flight_progress;
-        // Cubic ease-out 缓动 + 14pt 轻巧跳跃抛物线弧度
         let ease = 1.0 - (1.0 - p).powi(3);
-        let hop_arc = -14.0 * 4.0 * p * (1.0 - p);
+        let hop_arc = -12.0 * 4.0 * p * (1.0 - p);
 
         let nx = sx + (tx - sx) * ease;
         let ny = sy + (ty - sy) * ease + hop_arc;

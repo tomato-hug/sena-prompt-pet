@@ -35,24 +35,103 @@ body,
   }
 }
 
-.sena-glass-panel {
+/* 独立提示词窗口 100vw × 100vh 自适应容器与八向边缘缩放热区 */
+.sena-optimizer-viewport {
   position: relative;
-  width: 386px;
-  max-height: 460px;
+  width: 100vw;
+  height: 100vh;
+  padding: 6px 9px;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
-  gap: 9px;
-  padding: 13px 14px;
-  border-radius: 20px;
+}
+
+.sena-resize-zone {
+  position: fixed;
+  z-index: 40;
+}
+.sena-resize-zone.is-n {
+  top: 0;
+  left: 12px;
+  right: 12px;
+  height: 6px;
+  cursor: ns-resize;
+}
+.sena-resize-zone.is-s {
+  bottom: 0;
+  left: 12px;
+  right: 12px;
+  height: 6px;
+  cursor: ns-resize;
+}
+.sena-resize-zone.is-w {
+  left: 0;
+  top: 12px;
+  bottom: 12px;
+  width: 7px;
+  cursor: ew-resize;
+}
+.sena-resize-zone.is-e {
+  right: 0;
+  top: 12px;
+  bottom: 12px;
+  width: 7px;
+  cursor: ew-resize;
+}
+.sena-resize-zone.is-nw {
+  top: 0;
+  left: 0;
+  width: 12px;
+  height: 12px;
+  cursor: nwse-resize;
+}
+.sena-resize-zone.is-ne {
+  top: 0;
+  right: 0;
+  width: 12px;
+  height: 12px;
+  cursor: nesw-resize;
+}
+.sena-resize-zone.is-sw {
+  bottom: 0;
+  left: 0;
+  width: 12px;
+  height: 12px;
+  cursor: nesw-resize;
+}
+.sena-resize-zone.is-se {
+  bottom: 0;
+  right: 0;
+  width: 16px;
+  height: 16px;
+  cursor: nwse-resize;
+}
+
+.sena-glass-panel {
+  position: relative;
+  width: 396px;
+  max-height: 520px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 13px;
+  border-radius: 18px;
   background: rgba(255, 253, 249, 0.96);
   backdrop-filter: blur(22px) saturate(145%);
   -webkit-backdrop-filter: blur(22px) saturate(145%);
   border: 1.4px solid var(--role-border);
   box-shadow:
-    0 16px 38px rgba(15, 23, 42, 0.16),
+    0 14px 34px rgba(15, 23, 42, 0.16),
     0 2px 8px rgba(15, 23, 42, 0.06),
     inset 0 1px 0 rgba(255, 255, 255, 0.9);
   overflow-y: auto;
+}
+
+.sena-optimizer-viewport .sena-glass-panel {
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  flex: 1 1 auto;
 }
 
 .sena-glass-panel::-webkit-scrollbar {
@@ -87,15 +166,18 @@ body,
 
 .sena-header {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 8px;
+  flex-shrink: 0;
+  user-select: none;
 }
 
-.sena-title-wrap {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+.sena-header.is-draggable {
+  cursor: grab;
+}
+.sena-header.is-draggable:active {
+  cursor: grabbing;
 }
 
 .sena-title-row {
@@ -105,15 +187,10 @@ body,
 }
 
 .sena-title {
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 700;
   color: #1e293b;
   letter-spacing: -0.01em;
-}
-
-.sena-subtitle {
-  font-size: 11px;
-  color: #64748b;
 }
 
 .sena-header-actions {
@@ -165,7 +242,7 @@ body,
   color: var(--role-accent);
 }
 
-/* 专业角色设定选择条 */
+/* 专业角色选择栏 */
 .sena-role-section {
   display: flex;
   flex-direction: column;
@@ -174,6 +251,7 @@ body,
   border-radius: 12px;
   background: rgba(248, 250, 252, 0.85);
   border: 1px solid rgba(226, 232, 240, 0.95);
+  flex-shrink: 0;
 }
 
 .sena-role-meta-row {
@@ -196,7 +274,7 @@ body,
   font-size: 10.5px;
   font-weight: 600;
   color: var(--role-accent);
-  max-width: 258px;
+  max-width: 260px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -255,7 +333,7 @@ body,
   border-radius: 99px;
 }
 
-/* 设置抽屉与首次 API Key 快捷粘贴栏 */
+/* 设置抽屉与双模式切换 */
 .sena-inline-key-bar {
   display: flex;
   flex-direction: column;
@@ -264,6 +342,11 @@ body,
   border-radius: 11px;
   background: var(--role-soft-bg);
   border: 1px solid var(--role-border);
+  flex-shrink: 0;
+}
+
+.sena-inline-key-bar.is-clickable {
+  cursor: pointer;
 }
 
 .sena-inline-key-label {
@@ -283,6 +366,7 @@ body,
   border-radius: 12px;
   background: #f8fafc;
   border: 1px solid rgba(203, 213, 225, 0.85);
+  flex-shrink: 0;
 }
 
 .sena-drawer-header {
@@ -292,6 +376,53 @@ body,
   font-size: 11.5px;
   font-weight: 700;
   color: #334155;
+}
+
+.sena-segmented-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 9px;
+  background: rgba(226, 232, 240, 0.72);
+}
+
+.sena-seg-tab {
+  padding: 4.5px 8px;
+  border-radius: 7px;
+  border: none;
+  background: transparent;
+  color: #475569;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 140ms ease;
+}
+
+.sena-seg-tab.is-active {
+  background: #ffffff;
+  color: #0f172a;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.08);
+}
+
+.sena-conn-status {
+  padding: 5px 8px;
+  border-radius: 7px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.38;
+}
+
+.sena-conn-status.is-ok {
+  background: rgba(16, 185, 129, 0.12);
+  color: #047857;
+  border: 1px solid rgba(16, 185, 129, 0.35);
+}
+
+.sena-conn-status.is-err {
+  background: rgba(254, 226, 226, 0.85);
+  color: #b91c1c;
+  border: 1px solid rgba(248, 113, 113, 0.42);
 }
 
 .sena-text-link {
@@ -304,6 +435,11 @@ body,
   font-size: 11px;
   font-weight: 600;
   cursor: pointer;
+}
+
+.sena-text-link:disabled {
+  opacity: 0.55;
+  cursor: wait;
 }
 
 .sena-text-link.is-danger {
@@ -404,7 +540,7 @@ body,
   transform: scale(1.12);
 }
 
-/* 输入框区 */
+/* 输入框区（未生成结果时随窗口拉高自适应伸展） */
 .sena-input-card {
   display: flex;
   flex-direction: column;
@@ -413,6 +549,12 @@ body,
   background: #ffffff;
   padding: 8px 10px 6px;
   transition: border-color 150ms ease;
+  flex-shrink: 0;
+}
+
+.sena-optimizer-viewport .sena-input-card.is-expanded {
+  flex: 1 1 auto;
+  min-height: 108px;
 }
 
 .sena-input-card:focus-within {
@@ -421,6 +563,7 @@ body,
 
 .sena-main-textarea {
   width: 100%;
+  flex: 1 1 auto;
   border: none;
   outline: none;
   resize: none;
@@ -478,7 +621,7 @@ body,
 .sena-error-bar {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
   padding: 7px 9px;
   border-radius: 9px;
   background: rgba(254, 226, 226, 0.85);
@@ -486,59 +629,7 @@ body,
   color: #b91c1c;
   font-size: 11.5px;
   line-height: 1.42;
-}
-
-.sena-error-bar.is-402-guide {
-  background: rgba(254, 243, 199, 0.92);
-  border-color: rgba(245, 158, 11, 0.52);
-  color: #92400e;
-}
-
-.sena-error-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 2px;
-}
-
-.sena-rescue-btn {
-  padding: 4.5px 9px;
-  border-radius: 7px;
-  border: 1px solid rgba(217, 119, 6, 0.45);
-  background: #ffffff;
-  color: #92400e;
-  font-size: 11px;
-  font-weight: 700;
-  cursor: pointer;
-}
-
-.sena-rescue-btn.is-primary {
-  background: var(--role-accent);
-  border-color: var(--role-accent);
-  color: #ffffff;
-}
-
-.sena-preset-pills {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-}
-
-.sena-preset-pill {
-  padding: 3.5px 8px;
-  border-radius: 7px;
-  border: 1px solid rgba(203, 213, 225, 0.9);
-  background: #ffffff;
-  color: #334155;
-  font-size: 10.5px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.sena-preset-pill.is-selected {
-  background: var(--role-soft-bg);
-  border-color: var(--role-accent);
-  color: #0f172a;
+  flex-shrink: 0;
 }
 
 .sena-perch-box {
@@ -589,8 +680,9 @@ body,
   font-weight: 700;
   letter-spacing: 0.01em;
   cursor: pointer;
-  box-shadow: 0 6px 16px rgba(37, 99, 235, 0.22);
+  box-shadow: 0 6px 16px rgba(37, 99, 235, 0.2);
   transition: transform 120ms ease, opacity 120ms ease;
+  flex-shrink: 0;
 }
 
 .sena-generate-btn:hover:not(:disabled) {
@@ -602,7 +694,7 @@ body,
   cursor: wait;
 }
 
-/* 优化后发送给 AI 的提示词卡片 */
+/* 优化结果卡片（随窗口放大自动纵向伸展，不再卡死 146px） */
 .sena-output-card {
   display: flex;
   flex-direction: column;
@@ -611,6 +703,9 @@ body,
   border-radius: 13px;
   background: #f8fafc;
   border: 1.2px solid var(--role-border);
+  flex: 1 1 auto;
+  min-height: 112px;
+  overflow: hidden;
 }
 
 .sena-output-header {
@@ -618,21 +713,7 @@ body,
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-}
-
-.sena-output-title-group {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-}
-
-.sena-ai-ready-pill {
-  padding: 1.5px 6px;
-  border-radius: 99px;
-  background: var(--role-soft-bg);
-  color: var(--role-accent);
-  font-size: 10px;
-  font-weight: 700;
+  flex-shrink: 0;
 }
 
 .sena-copy-btn {
@@ -662,7 +743,8 @@ body,
 }
 
 .sena-output-pre {
-  max-height: 146px;
+  flex: 1 1 auto;
+  min-height: 76px;
   overflow-y: auto;
   white-space: pre-wrap;
   word-break: break-word;
@@ -679,4 +761,32 @@ body,
 .sena-output-pre::-webkit-scrollbar-thumb {
   background: rgba(148, 163, 184, 0.4);
   border-radius: 99px;
+}
+
+/* 右下角可视化缩放斜纹手柄 */
+.sena-resize-grip {
+  position: absolute;
+  right: 5px;
+  bottom: 5px;
+  width: 12px;
+  height: 12px;
+  cursor: nwse-resize;
+  opacity: 0.48;
+  background: linear-gradient(
+    135deg,
+    transparent 42%,
+    #94a3b8 42%,
+    #94a3b8 54%,
+    transparent 54%,
+    transparent 70%,
+    #94a3b8 70%,
+    #94a3b8 82%,
+    transparent 82%
+  );
+  border-bottom-right-radius: 6px;
+  transition: opacity 140ms ease;
+}
+
+.sena-resize-grip:hover {
+  opacity: 0.9;
 }
