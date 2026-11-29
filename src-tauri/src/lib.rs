@@ -1053,6 +1053,16 @@ pub fn run() {
                         }
                     }
 
+                    if step_idx == 10 {
+                        let opt_visible = handle
+                            .get_webview_window("optimizer")
+                            .and_then(|w| w.is_visible().ok())
+                            .unwrap_or(false);
+                        if let Ok(mut perch_g) = perch_for_loop.lock() {
+                            perch_g.sync_perched_rim_fast(opt_visible);
+                        }
+                    }
+
                     if step_idx == 0 {
                         let opt_visible = handle
                             .get_webview_window("optimizer")

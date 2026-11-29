@@ -123,22 +123,14 @@ const LOOP_CLIP_OF: Record<PetMotionState, string> = {
 };
 
 function isStrikeInteractiveClip(clipName: string): boolean {
-  return clipName === 'typing_loop' || clipName === 'peeking_loop';
+  // 仅桌面全息小键盘 typing_loop 触发左右手敲击；贴墙扒边时无键盘，双手安静枕框伴读，不空敲边框
+  return clipName === 'typing_loop';
 }
 
 function configureStrikeFrames(
-  clipName: string,
   hand: 'left' | 'right'
-): { start: number; end: number; nextAmbientCursor: number } {
-  if (clipName === 'peeking_loop') {
-    // 24 帧贴边精修序列：0..4 左爪轻拍框沿，12..16 右爪轻拍微笑，5..11 扫读摆尾，17..23 抖耳眨眼
-    return hand === 'left'
-      ? { start: 0, end: 4.92, nextAmbientCursor: 0 }
-      : { start: 12, end: 16.92, nextAmbientCursor: 7 };
-  }
-  return hand === 'left'
-    ? { start: 0, end: 3.95, nextAmbientCursor: 0 }
-    : { start: 8, end: 11.95, nextAmbientCursor: 0 };
+): { start: number; end: number } {
+  return hand === 'left' ? { start: 0, end: 3.95 } : { start: 8, end: 11.95 };
 }
 
 function buildTransitionQueue(
@@ -273,7 +265,7 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
       const [first, ...rest] = steps;
       activeClipRef.current = first;
       clipQueueRef.current = rest;
-      frameFloatRef.current = 0;
+      frameFloatRef.current = first.clip === 'peeking_loop' ? 5.0 : 0.0;
       peekAmbientCursorRef.current = 0;
       strikeBurstEndFrameRef.current = null;
       springBounceRef.current = Math.max(springBounceRef.current, 0.014);
@@ -283,22 +275,22 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
   useEffect(() => {
     if (!keyStrike || keyStrike.seq === lastStrikeSeqRef.current) return;
     lastStrikeSeqRef.current = keyStrike.seq;
-    springBounceRef.current = 0.014;
 
     const isPeek =
       logicalStateRef.current === 'peeking' ||
       activeClipRef.current.clip.startsWith('peeking');
 
+    if (isPeek) {
+      // 贴墙扒边时双手安静枕在框沿，仅保留极轻微的头部/耳朵伴读共鸣，不触发任何空敲手势
+      springBounceRef.current = 0.004;
+      return;
+    }
+
+    springBounceRef.current = 0.014;
     const spawnKeySpark = (hand: 'left' | 'right') => {
       sparklesRef.current.push({
-        x: isPeek
-          ? hand === 'left'
-            ? 66
-            : 122
-          : hand === 'left'
-            ? 78
-            : 110,
-        y: isPeek ? 177 : 168,
+        x: hand === 'left' ? 78 : 110,
+        y: 168,
         vx: (hand === 'left' ? -1 : 1) * (7 + Math.random() * 9),
         vy: -(14 + Math.random() * 11),
         size: 1.6 + Math.random() * 1.1,
@@ -310,10 +302,9 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
 
     const curClip = activeClipRef.current.clip;
     if (isStrikeInteractiveClip(curClip)) {
-      const cfg = configureStrikeFrames(curClip, keyStrike.hand);
+      const cfg = configureStrikeFrames(keyStrike.hand);
       frameFloatRef.current = cfg.start;
       strikeBurstEndFrameRef.current = cfg.end;
-      peekAmbientCursorRef.current = cfg.nextAmbientCursor;
       spawnKeySpark(keyStrike.hand);
     } else {
       pendingStrikeHandRef.current = keyStrike.hand;
@@ -401,17 +392,17 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
           if (frameFloatRef.current >= strikeBurstEndFrameRef.current) {
             strikeBurstEndFrameRef.current = null;
           }
-        } else if (curQueued.clip === 'peeking_loop') {
-          // 停手阅读间隙：在 14 帧贴边呼吸细节帧（5..11 目光随字扫读+三节狐尾摆动，17..23 右耳微颤+自然眨眼）之间连贯流转
-          peekAmbientCursorRef.current =
-            (peekAmbientCursorRef.current + dt * 11.2) % 14.0;
-          const c = peekAmbientCursorRef.current;
-          frameFloatRef.current = c < 7.0 ? 5.0 + c : 17.0 + (c - 7.0);
         } else {
           // 桌面 typing_loop 停手间隙在待命呼吸帧 (4..7) 柔和停留
           const hoverOffset = ((frameFloatRef.current - 4) + dt * 9.5) % 4.0;
           frameFloatRef.current = 4.0 + Math.max(0, hoverOffset);
         }
+      } else if (curQueued.clip === 'peeking_loop') {
+        // 贴墙扒边全程仅循环 14 帧双臂静枕伴读帧（5..11 目光随字扫读+三节狐尾摆动，17..23 右耳微颤+自然眨眼），彻底跳过抬手拍框帧
+        peekAmbientCursorRef.current =
+          (peekAmbientCursorRef.current + dt * 10.2) % 14.0;
+        const c = peekAmbientCursorRef.current;
+        frameFloatRef.current = c < 7.0 ? 5.0 + c : 17.0 + (c - 7.0);
       } else {
         const effFps = spec.fps * curQueued.speedMul;
         frameFloatRef.current += dt * effFps;
@@ -430,10 +421,9 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
             ) {
               const h = pendingStrikeHandRef.current;
               pendingStrikeHandRef.current = null;
-              const cfg = configureStrikeFrames(nextClip.clip, h);
+              const cfg = configureStrikeFrames(h);
               frameFloatRef.current = cfg.start;
               strikeBurstEndFrameRef.current = cfg.end;
-              peekAmbientCursorRef.current = cfg.nextAmbientCursor;
             }
           } else {
             activeClipRef.current = { clip: 'idle_loop', speedMul: 1.0 };

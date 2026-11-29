@@ -69,6 +69,17 @@ mod macos_ax {
         pub size: CGSize,
     }
 
+    impl CGRect {
+        #[inline]
+        pub fn right(&self) -> f64 {
+            self.origin.x + self.size.width
+        }
+        #[inline]
+        pub fn bottom(&self) -> f64 {
+            self.origin.y + self.size.height
+        }
+    }
+
     #[link(name = "CoreFoundation", kind = "framework")]
     extern "C" {
         static kCFBooleanTrue: CFBooleanRef;
@@ -413,7 +424,6 @@ mod macos_ax {
         }
     }
 
-    /// 提前预热目标 Electron/Chromium 应用的无障碍节点树（解决首次敲键时 AX 树尚未异步构建完毕导致返回空的问题）
     pub fn prewarm_electron_ax_tree(pid: i32, activated_ax_pids: &mut HashSet<i32>) {
         if !is_accessibility_trusted() || activated_ax_pids.contains(&pid) {
             return;
@@ -455,15 +465,13 @@ mod macos_ax {
         }
 
         let rect = read_ax_rect(elem)?;
-        if rect.size.width >= 115.0 && rect.size.height >= 18.0 && rect.size.height <= 410.0 {
+        if rect.size.width >= 115.0 && rect.size.height >= 18.0 && rect.size.height <= 460.0 {
             Some(rect)
         } else {
             None
         }
     }
 
-    /// 当外层容器是 AXWebArea 或大尺寸 AXGroup（如 Claude / WorkBuddy 的 Electron WebView）时，
-    /// 向下执行有界广度优先搜索（最多检查 180 个节点），精准定位内部真实的底部/中部可编辑输入框！
     unsafe fn search_composer_in_subtree(root: AXUIElementRef) -> Option<(CfGuard, CGRect)> {
         let mut queue: VecDeque<(CfGuard, usize)> = VecDeque::new();
         if let Some(rg) = retain_guard(root) {
@@ -475,7 +483,7 @@ mod macos_ax {
 
         while let Some((node, depth)) = queue.pop_front() {
             visited += 1;
-            if visited > 180 {
+            if visited > 200 {
                 break;
             }
 
@@ -485,7 +493,6 @@ mod macos_ax {
                     if is_focused {
                         return Some((node, rect));
                     }
-                    // 优先选更靠窗口下半部的聊天输入栏（如 Claude / WorkBuddy 底部 Composer）
                     let replace = match &best_fallback {
                         None => true,
                         Some((_, prev_r)) => rect.origin.y >= prev_r.origin.y,
@@ -498,7 +505,7 @@ mod macos_ax {
                 }
             }
 
-            if depth >= 9 {
+            if depth >= 10 {
                 continue;
             }
 
@@ -516,34 +523,213 @@ mod macos_ax {
         best_fallback
     }
 
-    unsafe fn snap_to_outer_composer_card(elem: AXUIElementRef, mut rect: CGRect) -> CGRect {
+    /// 判断某个节点是否是聊天历史滚动流（防止向上合并时把主对话消息流并入输入框容器）
+    unsafe fn is_chat_history_scroll_node(elem: AXUIElementRef, rect: CGRect, win_rect: CGRect) -> bool {
+        let role = read_ax_string(elem, "AXRole").unwrap_or_default();
+        if matches!(role.as_str(), "AXScrollArea" | "AXList" | "AXTable" | "AXOutline")
+            && rect.size.height >= 160.0
+        {
+            return true;
+        }
+        // 从窗口顶部标题栏附近一直铺下来的主消息容器
+        if rect.origin.y <= win_rect.origin.y + 108.0
+            && rect.size.height >= (win_rect.size.height * 0.34).max(200.0)
+        {
+            return true;
+        }
+        // 检查一层直接子节点是否包裹了聊天历史 AXScrollArea
+        if let Some(children) = copy_ax_attr(elem, "AXChildren") {
+            let n = CFArrayGetCount(children.0).min(8);
+            for i in 0..n {
+                let c = CFArrayGetValueAtIndex(children.0, i);
+                if c.is_null() {
+                    continue;
+                }
+                let c_role = read_ax_string(c, "AXRole").unwrap_or_default();
+                if c_role == "AXScrollArea" {
+                    if let Some(cr) = read_ax_rect(c) {
+                        if cr.size.height >= 160.0 {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    /// 检查父容器在当前输入框卡片 `cur_rect` 上方是否已经包含了主对话消息流
+    unsafe fn parent_contains_chat_history_above(
+        parent: AXUIElementRef,
+        cur_rect: CGRect,
+        win_rect: CGRect,
+    ) -> bool {
+        let Some(children) = copy_ax_attr(parent, "AXChildren") else {
+            return false;
+        };
+        let n = CFArrayGetCount(children.0).min(24);
+        for i in 0..n {
+            let child = CFArrayGetValueAtIndex(children.0, i);
+            if child.is_null() {
+                continue;
+            }
+            let Some(cr) = read_ax_rect(child) else {
+                continue;
+            };
+            // 只检查位于当前输入区上方的兄弟节点
+            if cr.bottom() <= cur_rect.origin.y + 20.0
+                && is_chat_history_scroll_node(child, cr, win_rect)
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// 吸收紧贴在输入框容器正上方的兄弟附加卡片（例如 Codex 澄清问题卡片 `問題 1 of 3`、待上传图片预览条、引用代码块或计划确认条）
+    unsafe fn absorb_stacked_upper_sibling_trays(
+        container_parent: AXUIElementRef,
+        mut cur_rect: CGRect,
+        win_rect: CGRect,
+    ) -> CGRect {
+        let Some(children) = copy_ax_attr(container_parent, "AXChildren") else {
+            return cur_rect;
+        };
+        let n = CFArrayGetCount(children.0).min(24);
+        let mut candidates: Vec<CGRect> = Vec::new();
+        let max_tray_h = (win_rect.size.height * 0.42).clamp(180.0, 320.0);
+        let min_tray_top = (win_rect.origin.y + 124.0).max(136.0);
+
+        for i in 0..n {
+            let sib = CFArrayGetValueAtIndex(children.0, i);
+            if sib.is_null() {
+                continue;
+            }
+            let Some(sr) = read_ax_rect(sib) else {
+                continue;
+            };
+            if sr.size.height < 22.0 || sr.size.height > max_tray_h || sr.origin.y < min_tray_top {
+                continue;
+            }
+            // 水平方向必须属于同一对话主列
+            let aligned_x = (sr.origin.x - cur_rect.origin.x).abs() <= 68.0
+                && (sr.size.width - cur_rect.size.width).abs() <= 170.0;
+            if !aligned_x {
+                continue;
+            }
+            if is_chat_history_scroll_node(sib, sr, win_rect) {
+                continue;
+            }
+            candidates.push(sr);
+        }
+
+        // 从下往上逐层吸收紧邻在输入框上沿（间距 -8..=26pt）的附加卡片（最多向上合并 3 层）
+        candidates.sort_by(|a, b| {
+            b.bottom()
+                .partial_cmp(&a.bottom())
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+
+        let mut merged_layers = 0usize;
+        for sr in candidates {
+            if merged_layers >= 3 {
+                break;
+            }
+            let gap = cur_rect.origin.y - sr.bottom();
+            if gap >= -8.0 && gap <= 26.0 && sr.origin.y < cur_rect.origin.y {
+                let new_bottom = cur_rect.bottom().max(sr.bottom());
+                let new_left = cur_rect.origin.x.min(sr.origin.x);
+                let new_right = cur_rect.right().max(sr.right());
+                cur_rect = CGRect {
+                    origin: CGPoint {
+                        x: new_left,
+                        y: sr.origin.y,
+                    },
+                    size: CGSize {
+                        width: new_right - new_left,
+                        height: new_bottom - sr.origin.y,
+                    },
+                };
+                merged_layers += 1;
+            }
+        }
+        cur_rect
+    }
+
+    /// 完整回溯整个复合对话框/输入卡片外框（覆盖多行文本撑高、上方附图缩略图、引用块及 Codex `問題 1 of 3` 等复合卡片）
+    unsafe fn snap_to_outer_composer_card(
+        elem: AXUIElementRef,
+        inner_rect: CGRect,
+        win_rect: CGRect,
+    ) -> CGRect {
+        let mut best_rect = inner_rect;
+        let mut best_elem = retain_guard(elem);
         let mut cur_parent = copy_ax_attr(elem, "AXParent");
-        for _ in 0..3 {
+
+        let max_composer_h = (win_rect.size.height * 0.56).clamp(260.0, 500.0);
+        let is_compact_popup_win = win_rect.size.height <= 420.0 && win_rect.origin.y >= 136.0;
+
+        for _ in 0..12 {
             let Some(parent_guard) = cur_parent else {
                 break;
             };
+            let p_role = read_ax_string(parent_guard.0, "AXRole").unwrap_or_default();
+            if matches!(p_role.as_str(), "AXWindow" | "AXApplication") {
+                break;
+            }
+
             if let Some(p_rect) = read_ax_rect(parent_guard.0) {
-                let dy_top = rect.origin.y - p_rect.origin.y;
-                let dw = p_rect.size.width - rect.size.width;
-                let dh = p_rect.size.height - rect.size.height;
-                if dy_top >= 0.0
-                    && dy_top <= 34.0
-                    && dw >= -4.0
-                    && dw <= 210.0
-                    && dh >= 0.0
-                    && dh <= 96.0
-                    && p_rect.size.height <= 380.0
+                // 若父容器已触及主聊天消息流或整列全高视口，先吸收紧邻在输入框正上方的附加卡片，再干净停止回溯
+                let spans_full_chat_pane = !is_compact_popup_win
+                    && p_rect.origin.y <= win_rect.origin.y + 92.0
+                    && p_rect.size.height >= win_rect.size.height * 0.58;
+
+                if spans_full_chat_pane
+                    || is_chat_history_scroll_node(parent_guard.0, p_rect, win_rect)
+                    || parent_contains_chat_history_above(parent_guard.0, best_rect, win_rect)
                 {
-                    rect = p_rect;
+                    best_rect =
+                        absorb_stacked_upper_sibling_trays(parent_guard.0, best_rect, win_rect);
+                    break;
+                }
+
+                let dy_top_from_inner = inner_rect.origin.y - p_rect.origin.y;
+                let dy_bottom = p_rect.bottom() - best_rect.bottom();
+                let dw = p_rect.size.width - inner_rect.size.width;
+                let stays_in_column = p_rect.origin.x <= inner_rect.origin.x + 24.0
+                    && p_rect.right() >= inner_rect.right() - 24.0
+                    && dw >= -8.0
+                    && dw <= 300.0;
+
+                if p_rect.origin.y >= 136.0
+                    && dy_top_from_inner >= -2.0
+                    && dy_top_from_inner <= 340.0
+                    && dy_bottom >= -4.0
+                    && dy_bottom <= 145.0
+                    && p_rect.size.height <= max_composer_h
+                    && stays_in_column
+                {
+                    best_rect = p_rect;
+                    best_elem = retain_guard(parent_guard.0);
                 }
             }
+
             cur_parent = copy_ax_attr(parent_guard.0, "AXParent");
         }
-        rect
+
+        // 再对最终外层卡片的直接父容器检查一次紧邻上沿的兄弟附加卡片（兜底尚未触发全高断点的中间层）
+        if let Some(top_card) = best_elem {
+            if let Some(imm_parent) = copy_ax_attr(top_card.0, "AXParent") {
+                best_rect = absorb_stacked_upper_sibling_trays(imm_parent.0, best_rect, win_rect);
+            }
+        }
+
+        best_rect
     }
 
     fn query_focused_input_box(
         pid: i32,
+        win_rect: CGRect,
         activated_ax_pids: &mut HashSet<i32>,
     ) -> Option<CGRect> {
         if !is_accessibility_trusted() {
@@ -569,27 +755,24 @@ mod macos_ax {
             });
 
             if let Some(focused) = focused_opt {
-                // 1) 直接命中可编辑输入框节点
                 if let Some(direct_rect) = is_editable_composer_node(focused.0) {
-                    let snapped = snap_to_outer_composer_card(focused.0, direct_rect);
+                    let snapped = snap_to_outer_composer_card(focused.0, direct_rect, win_rect);
                     if snapped.origin.y >= 136.0 {
                         return Some(snapped);
                     }
                 }
 
-                // 2) 若焦点落在 AXWebArea 或大尺寸外层容器，向下深搜内部真实输入栏！
                 if let Some((inner_node, inner_rect)) = search_composer_in_subtree(focused.0) {
-                    let snapped = snap_to_outer_composer_card(inner_node.0, inner_rect);
+                    let snapped = snap_to_outer_composer_card(inner_node.0, inner_rect, win_rect);
                     if snapped.origin.y >= 136.0 {
                         return Some(snapped);
                     }
                 }
             }
 
-            // 3) 若应用尚未把焦点下发到子元素，从 AXFocusedWindow 向下扫描一次活跃 Composer
             if let Some(foc_win) = copy_ax_attr(app_el, "AXFocusedWindow") {
                 if let Some((inner_node, inner_rect)) = search_composer_in_subtree(foc_win.0) {
-                    let snapped = snap_to_outer_composer_card(inner_node.0, inner_rect);
+                    let snapped = snap_to_outer_composer_card(inner_node.0, inner_rect, win_rect);
                     if snapped.origin.y >= 136.0 {
                         return Some(snapped);
                     }
@@ -606,11 +789,12 @@ mod macos_ax {
     ) -> Option<DetectedRimTarget> {
         let (pid, owner_name, win_rect) = find_frontmost_external_window(our_pid)?;
 
-        // 第一优先级：通过 AX 定位精确输入框上边框（覆盖全屏/最大化/普通窗口下的 Claude、WorkBuddy、Codex 等）
-        if let Some(input_rect) = query_focused_input_box(pid, activated_ax_pids) {
-            let min_cx = input_rect.origin.x + 74.0;
-            let max_cx = (input_rect.origin.x + input_rect.size.width - 74.0).max(min_cx);
-            let target_cx = (input_rect.origin.x + input_rect.size.width * 0.72).clamp(min_cx, max_cx);
+        // 第一优先级：定位完整复合输入框/问题/附图卡片的最外层上边框，随框体增高实时上移
+        if let Some(input_rect) = query_focused_input_box(pid, win_rect, activated_ax_pids) {
+            let min_cx = input_rect.origin.x + 80.0;
+            // 右侧预留 140pt 避开卡片右上角的分页器/关闭按钮（如 `< 1 of 3 > x`）
+            let max_cx = (input_rect.right() - 140.0).max(min_cx);
+            let target_cx = (input_rect.origin.x + input_rect.size.width * 0.68).clamp(min_cx, max_cx);
             let target_rim_y = input_rect.origin.y;
 
             return Some(DetectedRimTarget {
@@ -621,15 +805,14 @@ mod macos_ax {
             });
         }
 
-        // 第二优先级：若为顶部空间充裕（y >= 136pt）的浮动对话框窗口，贴附对话框上边框；
-        // 若不支持（如未授权辅助功能且窗口贴近屏幕顶端 / 自绘无 AX 节点应用），严格按用户确认策略返回 None，留在原地敲全息键盘！
+        // 第二优先级：顶部空间充裕的浮动对话框窗口上边框
         if win_rect.origin.y >= 136.0
             && win_rect.size.height <= 780.0
             && is_ai_or_chat_companion_app(&owner_name)
         {
             let min_cx = win_rect.origin.x + 88.0;
-            let max_cx = (win_rect.origin.x + win_rect.size.width - 110.0).max(min_cx);
-            let target_cx = (win_rect.origin.x + win_rect.size.width * 0.76).clamp(min_cx, max_cx);
+            let max_cx = (win_rect.right() - 120.0).max(min_cx);
+            let target_cx = (win_rect.origin.x + win_rect.size.width * 0.72).clamp(min_cx, max_cx);
             let target_rim_y = win_rect.origin.y + 1.5;
 
             return Some(DetectedRimTarget {
@@ -652,6 +835,8 @@ pub struct PerchController {
     flight_start_pos: Option<(f64, f64)>,
     flight_target_pos: Option<(f64, f64)>,
     flight_progress: f64,
+    flight_duration_secs: f64,
+    flight_arc_height: f64,
 
     active_target: Option<DetectedRimTarget>,
     last_typing_at: Option<Instant>,
@@ -671,6 +856,8 @@ impl PerchController {
             flight_start_pos: None,
             flight_target_pos: None,
             flight_progress: 1.0,
+            flight_duration_secs: 0.22,
+            flight_arc_height: -12.0,
             active_target: None,
             last_typing_at: None,
             last_probe_at: None,
@@ -724,13 +911,16 @@ impl PerchController {
         }
     }
 
-    fn start_flight_to(&mut self, tx: f64, ty: f64) {
+    /// `same_app_adjust`: 当已贴附在同一应用的输入框上，且输入框因换行/贴图/弹出问题卡而增高或缩回时，
+    /// 采用 1.5pt 高灵敏阈值与 0.12s 无抛物线平滑平移，让桌宠像真正趴在框沿一样随框体同步升降！
+    fn start_flight_to(&mut self, tx: f64, ty: f64, same_app_adjust: bool) {
+        let min_delta = if same_app_adjust { 1.5 } else { 3.5 };
         if let Some((prev_tx, prev_ty)) = self.flight_target_pos {
-            if (prev_tx - tx).hypot(prev_ty - ty) < 3.5 {
+            if (prev_tx - tx).hypot(prev_ty - ty) < min_delta {
                 return;
             }
         } else if let Some((cx, cy)) = self.current_logical_pos {
-            if (cx - tx).hypot(cy - ty) < 3.5 {
+            if (cx - tx).hypot(cy - ty) < min_delta {
                 return;
             }
         }
@@ -738,6 +928,16 @@ impl PerchController {
             .current_logical_pos
             .or(self.home_logical_pos)
             .unwrap_or((tx, ty));
+        let dist = (start.0 - tx).hypot(start.1 - ty);
+
+        if same_app_adjust && dist < 240.0 {
+            self.flight_duration_secs = 0.12;
+            self.flight_arc_height = 0.0;
+        } else {
+            self.flight_duration_secs = 0.22;
+            self.flight_arc_height = -12.0;
+        }
+
         self.flight_start_pos = Some(start);
         self.flight_target_pos = Some((tx, ty));
         self.flight_progress = 0.0;
@@ -746,7 +946,7 @@ impl PerchController {
     pub fn release_to_home(&mut self) {
         self.active_target = None;
         if let Some((hx, hy)) = self.home_logical_pos {
-            self.start_flight_to(hx, hy);
+            self.start_flight_to(hx, hy, false);
         }
     }
 
@@ -763,9 +963,15 @@ impl PerchController {
             }
         }
 
+        // 已贴边时加密至 110ms 检测一次高度变化，多行换行/贴图撑高零滞后响应
+        let probe_interval_ms = if self.active_target.is_some() {
+            110
+        } else {
+            220
+        };
         let should_probe = self
             .last_probe_at
-            .map(|t| now.duration_since(t) >= Duration::from_millis(240))
+            .map(|t| now.duration_since(t) >= Duration::from_millis(probe_interval_ms))
             .unwrap_or(true);
         if !should_probe {
             return None;
@@ -778,16 +984,16 @@ impl PerchController {
                 macos_ax::detect_best_perch_target(self.our_pid, &mut self.activated_ax_pids)
             {
                 let prev_app = self.active_target.as_ref().map(|a| a.app_name.clone());
-                let greeted_app = if prev_app.as_deref() != Some(target.app_name.as_str()) {
+                let is_same_app = prev_app.as_deref() == Some(target.app_name.as_str());
+                let greeted_app = if !is_same_app {
                     Some(target.app_name.clone())
                 } else {
                     None
                 };
-                self.start_flight_to(target.win_logical_x, target.win_logical_y);
+                self.start_flight_to(target.win_logical_x, target.win_logical_y, is_same_app);
                 self.active_target = Some(target);
                 return greeted_app;
             } else if self.active_target.is_some() {
-                // 切换到了不支持贴边的窗口打字 -> 平滑回原位敲击全息键盘
                 self.release_to_home();
             }
         }
@@ -795,10 +1001,30 @@ impl PerchController {
         None
     }
 
+    /// 已贴边状态下的 225ms 快速边框高度同步（即使不敲键盘，粘贴图片、弹出/关闭问题卡也能即时跟随升降）
+    pub fn sync_perched_rim_fast(&mut self, optimizer_visible: bool) {
+        if self.active_target.is_none() || !self.auto_perch_enabled || optimizer_visible {
+            return;
+        }
+        #[cfg(target_os = "macos")]
+        {
+            if let Some(updated) =
+                macos_ax::detect_best_perch_target(self.our_pid, &mut self.activated_ax_pids)
+            {
+                let same_app = self
+                    .active_target
+                    .as_ref()
+                    .map(|a| a.app_name == updated.app_name)
+                    .unwrap_or(false);
+                self.start_flight_to(updated.win_logical_x, updated.win_logical_y, same_app);
+                self.active_target = Some(updated);
+            }
+        }
+    }
+
     pub fn maintain_450ms(&mut self, optimizer_visible: bool) {
         #[cfg(target_os = "macos")]
         {
-            // 后台预热前台 Electron 应用无障碍树（如刚切换到 Claude / WorkBuddy 时提前完成建树）
             if self.auto_perch_enabled && self.active_target.is_none() {
                 if let Some((pid, _, _)) = macos_ax::find_frontmost_external_window(self.our_pid) {
                     macos_ax::prewarm_electron_ax_tree(pid, &mut self.activated_ax_pids);
@@ -828,7 +1054,12 @@ impl PerchController {
         {
             match macos_ax::detect_best_perch_target(self.our_pid, &mut self.activated_ax_pids) {
                 Some(updated) => {
-                    self.start_flight_to(updated.win_logical_x, updated.win_logical_y);
+                    let same_app = self
+                        .active_target
+                        .as_ref()
+                        .map(|a| a.app_name == updated.app_name)
+                        .unwrap_or(false);
+                    self.start_flight_to(updated.win_logical_x, updated.win_logical_y, same_app);
                     self.active_target = Some(updated);
                 }
                 None => {
@@ -842,11 +1073,11 @@ impl PerchController {
         let (sx, sy) = self.flight_start_pos?;
         let (tx, ty) = self.flight_target_pos?;
 
-        let duration = 0.22_f64;
+        let duration = self.flight_duration_secs.max(0.08);
         self.flight_progress = (self.flight_progress + dt_secs / duration).min(1.0);
         let p = self.flight_progress;
         let ease = 1.0 - (1.0 - p).powi(3);
-        let hop_arc = -12.0 * 4.0 * p * (1.0 - p);
+        let hop_arc = self.flight_arc_height * 4.0 * p * (1.0 - p);
 
         let nx = sx + (tx - sx) * ease;
         let ny = sy + (ty - sy) * ease + hop_arc;
