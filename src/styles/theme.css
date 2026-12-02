@@ -1739,3 +1739,113 @@ body,
   color: #475569;
   line-height: 1.38;
 }
+
+/* v1.5 门控式零漂移草稿消噪胶囊与硬约束后验对账提示条 */
+.sena-triage-mode-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2.5px 6.5px;
+  border-radius: 999px;
+  border: 1px solid rgba(203, 213, 225, 0.85);
+  background: #f8fafc;
+  color: #475569;
+  font-size: 9.8px;
+  font-weight: 650;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: all 140ms ease;
+}
+
+.sena-triage-mode-chip:hover {
+  border-color: var(--role-accent);
+  color: var(--role-accent);
+}
+
+.sena-triage-mode-chip.is-on {
+  background: var(--role-soft-bg);
+  border-color: var(--role-accent);
+  color: #0f172a;
+}
+
+.sena-triage-mode-chip.is-off {
+  opacity: 0.68;
+}
+
+.sena-triage-summary-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  padding: 4.5px 7.5px;
+  border-radius: 8px;
+  background: var(--role-soft-bg);
+  border: 1px solid var(--role-border);
+  font-size: 10.5px;
+  line-height: 1.36;
+  color: #1e293b;
+  flex-shrink: 0;
+}
+
+.sena-triage-intent-text {
+  font-weight: 650;
+}
+
+.sena-triage-ambiguity-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5.5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.38);
+  color: #475569;
+  font-size: 9.8px;
+  font-weight: 600;
+}
+
+.sena-fidelity-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 7px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: rgba(254, 243, 199, 0.72);
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  color: #92400e;
+  font-size: 10.5px;
+  line-height: 1.35;
+  flex-shrink: 0;
+}
+
+.sena-fidelity-copy {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  font-weight: 600;
+}
+
+.sena-fidelity-icon {
+  flex-shrink: 0;
+  color: #d97706;
+}
+
+.sena-fidelity-append-btn {
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(217, 119, 6, 0.55);
+  background: #ffffff;
+  color: #92400e;
+  font-size: 10px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: all 130ms ease;
+}
+
+.sena-fidelity-append-btn:hover {
+  background: #f59e0b;
+  border-color: #f59e0b;
+  color: #ffffff;
+}

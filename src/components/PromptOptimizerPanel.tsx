@@ -2,6 +2,7 @@ import { CompanionSettings } from './CompanionSettings';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
+  AlertTriangle,
   ArrowLeft,
   Check,
   ClipboardPaste,
@@ -37,6 +38,7 @@ import {
   resolvePersona,
   saveCustomPersonas,
 } from '../shared/personas';
+import { appendMissingHardConstraints } from '../shared/promptPreprocess';
 import {
   DEFAULT_DEEPSEEK_MODEL,
   loadModelSettings,
@@ -73,6 +75,8 @@ import {
   RepertoireCategory,
   StoredUserPreferences,
   ThinkingDepthMode,
+  TriageMode,
+  TriageResolutionMeta,
   TypingToneMode,
 } from '../shared/types';
 import { webStreamAudio } from '../shared/streamAudio';
@@ -142,6 +146,10 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
   const [restorableDraft, setRestorableDraft] = useState<string | null>(null);
 
   const [optimizedPrompt, setOptimizedPrompt] = useState('');
+  const [triageMeta, setTriageMeta] = useState<TriageResolutionMeta | null>(
+    null
+  );
+  const [missingHardTokens, setMissingHardTokens] = useState<string[]>([]);
   const [isGenerating, setIsGenerating] = useState(false);
   const [copied, setCopied] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -224,19 +232,21 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
       magicOptimize?: MagicOptimizeSettings;
     }) => {
       const cur = latestMirrorRef.current;
+      const resolvedMagic =
+        overrides?.magicOptimize ?? cur.userPrefs.magicOptimize;
       const nextPrefs: StoredUserPreferences = {
         autoClearOnOpen:
           overrides?.autoClearOnOpen ?? cur.userPrefs.autoClearOnOpen,
         agentBridgeEnabled:
           overrides?.agentBridgeEnabled ?? cur.userPrefs.agentBridgeEnabled,
         audio: overrides?.audio ?? cur.userPrefs.audio,
-        magicOptimize:
-          overrides?.magicOptimize ?? cur.userPrefs.magicOptimize,
+        magicOptimize: resolvedMagic,
         clientProfile: {
           locale: overrides?.locale ?? cur.locale,
           modelSettings: overrides?.settings ?? cur.settings,
           customPersonas: overrides?.customRoles ?? cur.customRoles,
           thinkingDepthMap: overrides?.thinkingMap ?? cur.thinkingMap,
+          triageMode: resolvedMagic.triageMode ?? 'auto',
         },
       };
       setUserPrefs(nextPrefs);
@@ -253,6 +263,8 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
       modelSettings: latestMirrorRef.current.settings,
       customPersonas: latestMirrorRef.current.customRoles,
       thinkingDepthMap: latestMirrorRef.current.thinkingMap,
+      triageMode:
+        latestMirrorRef.current.userPrefs.magicOptimize.triageMode ?? 'auto',
     })
       .then(({ existsOnDisk, preferences }) => {
         if (!alive) return;
@@ -314,6 +326,9 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
     [effectiveRole.id, thinkingMap, manualThinkingOverride]
   );
 
+  const activeTriageMode: TriageMode =
+    userPrefs.magicOptimize.triageMode ?? 'auto';
+
   const handleSelectThinkingMode = useCallback(
     (mode: ThinkingDepthMode) => {
       setManualThinkingOverride(mode);
@@ -371,7 +386,7 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
       const { invoke } = await import('@tauri-apps/api/core');
       const [status, diskPrefs] = await Promise.all([
         invoke<PerchSettingsStatus>('get_perch_settings').catch(() => null),
-        invoke<LoadedUserPreferences>('load_user_preferences').catch(() => null),
+        invoke<LoadedUserPreferences>('get_user_preferences').catch(() => null),
       ]);
       if (open && status) setPerchStatus(status);
       if (open && diskPrefs?.preferences?.magicOptimize) {
@@ -415,6 +430,8 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
       setRestorableDraft(decision.savedDraft);
       setRawInput('');
       setOptimizedPrompt('');
+      setTriageMeta(null);
+      setMissingHardTokens([]);
       setLlmMatchedRole(null);
       setManualThinkingOverride(null);
       setErrorMsg(null);
@@ -651,6 +668,38 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
     textareaRef.current?.focus();
   };
 
+  const handleUpdateMagicOptimize = (
+    patch: Partial<MagicOptimizeSettings>
+  ) => {
+    const nextMagic: MagicOptimizeSettings = {
+      ...userPrefs.magicOptimize,
+      ...patch,
+    };
+    syncAllToDisk({ magicOptimize: nextMagic });
+  };
+
+  const handleCycleTriageMode = () => {
+    const next: TriageMode =
+      activeTriageMode === 'auto'
+        ? 'on'
+        : activeTriageMode === 'on'
+          ? 'off'
+          : 'auto';
+    handleUpdateMagicOptimize({ triageMode: next });
+  };
+
+  const handleAppendMissingConstraints = () => {
+    if (!missingHardTokens.length || !optimizedPrompt.trim()) return;
+    const patched = appendMissingHardConstraints(
+      optimizedPrompt,
+      missingHardTokens,
+      locale === 'en'
+    );
+    setOptimizedPrompt(patched);
+    setMissingHardTokens([]);
+    setCopied(false);
+  };
+
   const handleGenerate = async () => {
     const cleanInput = rawInput.trim();
     if (!cleanInput) {
@@ -677,6 +726,8 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
     setErrorMsg(null);
     setCopied(false);
     setOptimizedPrompt('');
+    setTriageMeta(null);
+    setMissingHardTokens([]);
     if (selectedRole === 'auto') {
       setLlmMatchedRole(null);
     }
@@ -689,6 +740,7 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
         rawInput: cleanInput,
         isAutoRole: selectedRole === 'auto',
         thinkingMode: activeThinkingMode,
+        triageMode: activeTriageMode,
         role: effectiveRole,
         allRoles,
         locale,
@@ -701,6 +753,12 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
             title: roleTitle || getPersonaRoleTitle(resolved, locale),
           });
           onThinkingStart?.(resolved.id);
+        },
+        onTriageResolved: (meta) => {
+          setTriageMeta(meta);
+        },
+        onFidelityAudit: (missing) => {
+          setMissingHardTokens(missing);
         },
         onUpdate: (partial) => {
           setOptimizedPrompt(partial);
@@ -829,16 +887,6 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
     }
   };
 
-  const handleUpdateMagicOptimize = (
-    patch: Partial<MagicOptimizeSettings>
-  ) => {
-    const nextMagic: MagicOptimizeSettings = {
-      ...userPrefs.magicOptimize,
-      ...patch,
-    };
-    syncAllToDisk({ magicOptimize: nextMagic });
-  };
-
   const handleApplyMagicShortcut = async () => {
     const trimmed = magicShortcutInput.trim();
     if (!trimmed) return;
@@ -942,6 +990,13 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
     currentToneMode,
     locale,
   ]);
+
+  const triageChipLabel =
+    activeTriageMode === 'on'
+      ? t.triageChipOn
+      : activeTriageMode === 'off'
+        ? t.triageChipOff
+        : t.triageChipAuto;
 
   const showSection = (id: Exclude<SettingsTabId, 'all'>) =>
     settingsTab === 'all' || settingsTab === id;
@@ -1202,7 +1257,6 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
                               : t.sfxTonePebbleHint}
                       </p>
 
-                      {/* 钢琴与八音盒共享：极速曲库搜索 + 情绪分类 + 17 首一键试听选曲面板 */}
                       {isMelodicMode && (
                         <div className="sena-repertoire-panel">
                           <div className="sena-now-playing-bar">
@@ -1257,7 +1311,6 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
                             </div>
                           </div>
 
-                          {/* 即时搜索框（支持中文、英文、作曲家、拼音及首字母如 kn/yg/xb/teq） */}
                           <div className="sena-song-search-box">
                             <Search size={12} className="sena-song-search-icon" />
                             <input
@@ -1298,7 +1351,6 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
                             )}
                           </div>
 
-                          {/* 情绪流派分类胶囊 */}
                           <div className="sena-song-cat-row">
                             {(
                               [
@@ -1322,7 +1374,6 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
                             ))}
                           </div>
 
-                          {/* 曲目列表 */}
                           {filteredPieces.length === 0 ? (
                             <div className="sena-song-empty">
                               <span>{t.sfxEmptySearchHint}</span>
@@ -1628,6 +1679,32 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
                           </button>
                         ))}
                       </div>
+                    </div>
+                  </div>
+
+                  <div className="sena-field-group">
+                    <label>{t.magicTriageLabel}</label>
+                    <div className="sena-segmented-tabs is-3col">
+                      {(
+                        [
+                          ['auto', t.magicTriageAuto],
+                          ['on', t.magicTriageOn],
+                          ['off', t.magicTriageOff],
+                        ] as Array<[TriageMode, string]>
+                      ).map(([trKey, trLabel]) => (
+                        <button
+                          key={trKey}
+                          type="button"
+                          className={`sena-seg-tab ${
+                            activeTriageMode === trKey ? 'is-active' : ''
+                          }`}
+                          onClick={() =>
+                            handleUpdateMagicOptimize({ triageMode: trKey })
+                          }
+                        >
+                          {trLabel}
+                        </button>
+                      ))}
                     </div>
                   </div>
 
@@ -2071,6 +2148,8 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
                     onClick={() => {
                       setRawInput('');
                       setOptimizedPrompt('');
+                      setTriageMeta(null);
+                      setMissingHardTokens([]);
                       setRestorableDraft(null);
                       setManualThinkingOverride(null);
                       setLlmMatchedRole(null);
@@ -2112,6 +2191,14 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
                     <Music size={11} />
                   )}
                   <span>{quickToolbarToneText}</span>
+                </button>
+                <button
+                  type="button"
+                  className={`sena-triage-mode-chip is-${activeTriageMode}`}
+                  onClick={handleCycleTriageMode}
+                  title={t.triageChipTip}
+                >
+                  <span>{triageChipLabel}</span>
                 </button>
                 <span className="sena-model-tag">{activeModelDisplay}</span>
                 <div
@@ -2175,6 +2262,42 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
                   <span>{copied ? t.copiedBtn : t.copyBtn}</span>
                 </button>
               </div>
+
+              {triageMeta?.triggered && triageMeta.intent && (
+                <div className="sena-triage-summary-bar">
+                  <span className="sena-triage-intent-text">
+                    {t.triageSummaryPrefix}
+                    {triageMeta.intent}
+                  </span>
+                  {triageMeta.ambiguities && (
+                    <span className="sena-triage-ambiguity-tag">
+                      {t.triageAmbiguityPrefix}
+                      {triageMeta.ambiguities}
+                    </span>
+                  )}
+                </div>
+              )}
+
+              {!isGenerating && missingHardTokens.length > 0 && (
+                <div className="sena-fidelity-bar">
+                  <div className="sena-fidelity-copy">
+                    <AlertTriangle size={12} className="sena-fidelity-icon" />
+                    <span>
+                      {t.fidelityMissingPrefix}
+                      {missingHardTokens
+                        .map((tok) => `\`${tok}\``)
+                        .join(locale === 'en' ? ', ' : '、')}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="sena-fidelity-append-btn"
+                    onClick={handleAppendMissingConstraints}
+                  >
+                    {t.fidelityAppendBtn}
+                  </button>
+                </div>
+              )}
 
               <pre className="sena-output-pre">
                 {optimizedPrompt ||

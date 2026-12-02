@@ -2899,7 +2899,7 @@ dependencies = [
 
 [[package]]
 name = "sena-prompt-pet"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "futures-util",
  "reqwest 0.12.28",

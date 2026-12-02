@@ -12,6 +12,7 @@ import type {
   MagicThinkingSetting,
   PianoPieceId,
   StoredUserPreferences,
+  TriageMode,
   TypingToneMode,
 } from './types.ts';
 
@@ -45,6 +46,7 @@ export const DEFAULT_MAGIC_OPTIMIZE_SETTINGS: MagicOptimizeSettings = {
   shortcut: DEFAULT_MAGIC_SHORTCUT,
   defaultRole: 'auto',
   thinkingMode: 'auto',
+  triageMode: 'auto',
   stats: DEFAULT_MAGIC_STATS,
 };
 
@@ -119,6 +121,10 @@ export function sanitizeMagicOptimizeSettings(
     raw?.thinkingMode === 'direct' || raw?.thinkingMode === 'deep'
       ? raw.thinkingMode
       : 'auto';
+  const triageMode: TriageMode =
+    raw?.triageMode === 'on' || raw?.triageMode === 'off'
+      ? raw.triageMode
+      : 'auto';
   const rawStats = raw?.stats;
   return {
     enabled:
@@ -131,6 +137,7 @@ export function sanitizeMagicOptimizeSettings(
     shortcut,
     defaultRole,
     thinkingMode,
+    triageMode,
     stats: {
       exposures: clampCount(rawStats?.exposures),
       triggered: clampCount(rawStats?.triggered),

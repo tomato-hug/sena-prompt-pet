@@ -72,6 +72,8 @@ pub struct MagicOptimizeSettings {
     pub default_role: String,
     #[serde(default = "default_auto_str")]
     pub thinking_mode: String,
+    #[serde(default = "default_auto_str")]
+    pub triage_mode: String,
     #[serde(default)]
     pub stats: MagicOptimizeStats,
 }
@@ -85,6 +87,7 @@ impl Default for MagicOptimizeSettings {
             shortcut: default_magic_shortcut(),
             default_role: default_auto_str(),
             thinking_mode: default_auto_str(),
+            triage_mode: default_auto_str(),
             stats: MagicOptimizeStats::default(),
         }
     }
@@ -108,6 +111,11 @@ impl MagicOptimizeSettings {
         let tm = self.thinking_mode.trim();
         self.thinking_mode = match tm {
             "direct" | "deep" | "auto" => tm.to_string(),
+            _ => default_auto_str(),
+        };
+        let tr = self.triage_mode.trim();
+        self.triage_mode = match tr {
+            "auto" | "on" | "off" => tr.to_string(),
             _ => default_auto_str(),
         };
         self
@@ -173,7 +181,7 @@ pub fn load_preferences(dir: &Path) -> LoadedUserPreferences {
             exists_on_disk: false,
             preferences: StoredUserPreferences::default(),
         };
-    }
+    };
 
     let mut bytes = Vec::new();
     if file
@@ -261,6 +269,7 @@ mod tests {
         assert!(!initial.preferences.magic_optimize.consent_granted);
         assert_eq!(initial.preferences.magic_optimize.idle_threshold_secs, 10);
         assert_eq!(initial.preferences.magic_optimize.shortcut, "Alt+E");
+        assert_eq!(initial.preferences.magic_optimize.triage_mode, "auto");
 
         let mut custom = StoredUserPreferences {
             auto_clear_on_open: false,
@@ -281,6 +290,7 @@ mod tests {
                 shortcut: "   ".to_string(),
                 default_role: "software_architect".to_string(),
                 thinking_mode: "invalid_mode".to_string(),
+                triage_mode: "bogus".to_string(),
                 stats: MagicOptimizeStats {
                     exposures: 5,
                     triggered: 3,
@@ -301,6 +311,7 @@ mod tests {
         assert_eq!(custom.magic_optimize.idle_threshold_secs, 30);
         assert_eq!(custom.magic_optimize.shortcut, "Alt+E");
         assert_eq!(custom.magic_optimize.thinking_mode, "auto");
+        assert_eq!(custom.magic_optimize.triage_mode, "auto");
         assert!(custom.magic_optimize.consent_granted);
 
         let reloaded = load_preferences(&dir);

@@ -120,6 +120,10 @@ export interface UiDictionary {
   magicRoleLabel: string;
   magicDepthLabel: string;
   magicDepthAuto: string;
+  magicTriageLabel: string;
+  magicTriageAuto: string;
+  magicTriageOn: string;
+  magicTriageOff: string;
   magicStatsSummary: (s: { exposures: number; triggered: number; succeeded: number; undone: number }) => string;
 
   companionToggle: string;
@@ -157,6 +161,10 @@ export interface UiDictionary {
   pasteBtn: string;
   clearBtn: string;
   restoreDraftBtn: string;
+  triageChipAuto: string;
+  triageChipOn: string;
+  triageChipOff: string;
+  triageChipTip: string;
   modeDirectShort: string;
   modeDeepShort: string;
   modeDirectTip: string;
@@ -168,6 +176,10 @@ export interface UiDictionary {
   emptyInputHint: string;
 
   outputLabel: string;
+  triageSummaryPrefix: string;
+  triageAmbiguityPrefix: string;
+  fidelityMissingPrefix: string;
+  fidelityAppendBtn: string;
   copyBtn: string;
   copiedBtn: string;
   copyHoldAltTip: string;
@@ -299,6 +311,10 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
     magicRoleLabel: '默认施法角色',
     magicDepthLabel: '施法思考深度',
     magicDepthAuto: '智能',
+    magicTriageLabel: '门控式草稿口语消噪（零额外 RTT）',
+    magicTriageAuto: '智能门控',
+    magicTriageOn: '常开',
+    magicTriageOff: '关闭',
     magicStatsSummary: (s) => `本机匿名统计：提醒 ${s.exposures} 次 · 施法 ${s.triggered} 次 · 原地写回 ${s.succeeded} 次 · 撤回 ${s.undone} 次`,
 
     companionToggle: '回应键盘与桌面活动',
@@ -343,6 +359,10 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
     pasteBtn: '粘贴',
     clearBtn: '清空',
     restoreDraftBtn: '恢复上次草稿',
+    triageChipAuto: '梳理:智能',
+    triageChipOn: '梳理:常开',
+    triageChipOff: '梳理:关',
+    triageChipTip: '门控式零漂移草稿消噪（点击切换 智能 / 常开 / 关闭）：仅在口语反悔、无标点长语音或粘连报错时单流梳理，校对/翻译/纯代码自动豁免',
     modeDirectShort: '直出',
     modeDeepShort: '思辨',
     modeDirectTip: '直出执行：直接编译结构化指令（⌘ + D 切换深度思辨）',
@@ -354,6 +374,10 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
     emptyInputHint: '请先输入或粘贴需要优化的内容',
 
     outputLabel: '优化结果',
+    triageSummaryPrefix: '✦ 已消噪梳理：',
+    triageAmbiguityPrefix: '待对齐：',
+    fidelityMissingPrefix: '原始硬约束词未显式出现：',
+    fidelityAppendBtn: '补回硬约束',
     copyBtn: '复制提示词',
     copiedBtn: '已复制 ✓',
     copyHoldAltTip: '点击复制并回到原窗口（按住 Option 点击可保留窗口）',
@@ -512,6 +536,10 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
     magicRoleLabel: 'Default Magic Role',
     magicDepthLabel: 'Thinking Mode',
     magicDepthAuto: 'Auto',
+    magicTriageLabel: 'Gated Draft Triage (Zero Extra RTT)',
+    magicTriageAuto: 'Auto Gate',
+    magicTriageOn: 'Always On',
+    magicTriageOff: 'Off',
     magicStatsSummary: (s) => `Local stats: Suggested ${s.exposures} · Cast ${s.triggered} · Applied ${s.succeeded} · Undone ${s.undone}`,
 
     companionToggle: 'React to keyboard and desktop activity',
@@ -557,6 +585,10 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
     pasteBtn: 'Paste',
     clearBtn: 'Clear',
     restoreDraftBtn: 'Restore draft',
+    triageChipAuto: 'Triage:Auto',
+    triageChipOn: 'Triage:On',
+    triageChipOff: 'Triage:Off',
+    triageChipTip: 'Gated Zero-Drift Draft Triage (click to cycle Auto / On / Off): denoises oral backtracks & unpunctuated streams in a single pass; auto-exempts proofreading & code',
     modeDirectShort: 'Direct',
     modeDeepShort: 'Deep',
     modeDirectTip: 'Direct Execution: compile structured instructions (⌘ + D to toggle)',
@@ -568,6 +600,10 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
     emptyInputHint: 'Please enter or paste text first',
 
     outputLabel: 'Optimized Prompt',
+    triageSummaryPrefix: '✦ Cleaned intent: ',
+    triageAmbiguityPrefix: 'Open ambiguity: ',
+    fidelityMissingPrefix: 'Omitted hard token(s): ',
+    fidelityAppendBtn: 'Append',
     copyBtn: 'Copy',
     copiedBtn: 'Copied ✓',
     copyHoldAltTip: 'Copy & return focus (hold Option to keep window open)',

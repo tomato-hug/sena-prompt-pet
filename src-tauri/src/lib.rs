@@ -5,6 +5,7 @@ mod companion_config;
 pub mod input_sensor;
 pub mod magic_optimizer;
 pub mod prompt_engine;
+pub mod prompt_preprocess;
 pub mod score_sequencer;
 pub mod user_settings;
 pub mod window_manager;

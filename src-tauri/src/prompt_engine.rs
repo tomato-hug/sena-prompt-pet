@@ -1,3 +1,4 @@
+use crate::prompt_preprocess::{self, ParsedTriageMeta, TriageMode};
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
@@ -43,7 +44,7 @@ pub const AUTO_ROLE_SYSTEM_PROMPT: &str = r#"你是「星奈提示词专业重�
 1. 【第一行固定输出选定的角色头衔标记】：
    - 优先从给定的「候选角色列表」中挑选最契合的一项；若用户任务属于候选列表外的细分垂直领域，请直接为其推导一个最精准的资深专家头衔（例如 `@role:general_structurer|资深临床营养与健康管理顾问`）。
    - 第一行格式必须严格为：`@role:<角色ID>|<专业角色名称>`（单独占第一行，紧跟换行）。
-2. 【第二行起直接输出发给目标 AI 执行的完整提示词正文】：
+2. 【紧随头部标记后直接输出发给目标 AI 执行的完整提示词正文】：
    - 铁律：严禁直接回答用户问题或代写最终代码/文章！你输出的正文必须是【下达给目标 AI 的指令提示词】。
    - 结构（英文输入用 `# Role` / `# Task` / `# Requirements & Constraints` / `# Output Format`，中文输入用简体中文）：
      - `# 角色设定`
@@ -58,7 +59,7 @@ pub const AUTO_ROLE_DEEP_SYSTEM_PROMPT: &str = r#"你是「星奈提示词专业
 ### 输出协议（严格执行）
 1. 【第一行固定输出选定的角色头衔标记】：
    - 第一行格式必须严格为：`@role:<角色ID>|<专业角色名称>`（单独占第一行，紧跟换行）。
-2. 【第二行起直接输出发给目标 AI 执行的结构化提示词正文】：
+2. 【紧随头部标记后直接输出发给目标 AI 执行的结构化提示词正文】：
    - 严禁直接回答用户问题或代写最终代码/正文！
    - 标题结构（英文输入用 `# Role` / `# Task` / `# First-Principles & Red-Team Focus` / `# Output Format`，中文输入用简体中文）：
      - `# 角色设定`
@@ -67,12 +68,27 @@ pub const AUTO_ROLE_DEEP_SYSTEM_PROMPT: &str = r#"你是「星奈提示词专业
      - `# 输出规范`
    - 严禁寒暄导语、尾部解释或最外层代码块包裹（系统会自动拼装统一的「推进与决策协议」）。"#;
 
+pub const INLINE_TRIAGE_PROTOCOL_BLOCK: &str = r#"
+
+### 【内嵌草稿消噪与零漂移铁律（当前输入含口语反悔/长句粘连，必须严格执行）】
+1. **单行 `@triage:` 意图消噪头**：
+   - 在输出 `# 角色设定` / `# Role` 正文之前（若启用了 `@role:` 则紧跟在 `@role:` 下一行；否则放在第 1 行），单独输出一行：
+     `@triage:<剔除口语反悔废话后的真实核心诉求（≤70字）>|<原始输入中尚未明确的真实关键歧义；若无则填“无”>`
+   - 紧跟换行后立即开始 `# 角色设定` / `# Role` 正文，严禁将 `@triage:` 内容混入正文标题。
+2. **口语自我更正只取终态**：对“不对应该是X / 不对改成Y / 算了换成Z / wait no actually W”等口语反悔，只保留用户最终敲定的方案，彻底剔除前序被推翻的废弃选项，绝不把废弃方案写进提示词干扰目标 AI。
+3. **专有词与数字只读锁死**：严禁对【只读硬约束词表】中的项目代号、代码标识符、路径参数与数值做任何“拼写纠正”、翻译或删减。
+4. **严禁制造虚假确定性（真实模糊显式透传）**：凡原始输入未明确指定的技术栈、运行平台、阈值或业务规则，严禁自行脑补编造，必须在提示词的约束或对齐条款中显式列出待确认边界。"#;
+
 pub const ZH_DEEP_PROTOCOL_APPENDIX: &str = "\n\n# 推进与决策协议\n1. **第一性原理与伪需求校准**：动笔前先甄别上述诉求是否把表面症状当根因、把实现手段当最终目标；若存在更本质的核心问题，开篇直接点破并校准目标。\n2. **按需拦截分流（严禁机械盘问或盲目硬干）**：\n   - **触发拦截**：仅当存在会导致「架构路线分叉、数据或接口不可逆破坏、核心验收边界缺失」的模糊项时，先提出不超过 3 个聚焦问题对齐需求与偏好，待确认后再输出 **3 版差异化方案**（含跨领域类比思路与二三阶连锁影响对比）。\n   - **免拦截直出**：若上下文与约束已闭环，跳过形式化提问，直接推进最优方案。\n3. **最强反方自证伪**：敲定最终方案或代码前，先假设当前首选方案是错的，站在最强反对者视角检验边界条件、并发/异常反例及长期维护代价，完成迭代修正后再交付最终结果。";
 
 pub const EN_DEEP_PROTOCOL_APPENDIX: &str = "\n\n# Execution & Alignment Protocol\n1. **First-Principles & XY-Problem Check**: Before executing, verify whether the stated request mistakes symptoms for root causes or means for ends; if a deeper core problem exists, call it out upfront.\n2. **Conditional Ambiguity Gate (No Mechanical Interrogation)**:\n   - **Halt & Align**: ONLY if missing constraints cause architectural forks, irreversible data/API impact, or unclear acceptance criteria, ask at most 3 focused questions first, then present **3 distinct solution variants** (with cross-domain analogies and 2nd/3rd-order trade-offs) once aligned.\n   - **Direct Delivery**: If constraints are already sufficient, skip perfunctory questions and deliver the optimal solution directly.\n3. **Red-Team Self-Falsification**: Before finalizing, assume your favored approach is wrong—stress-test it from the strongest opposing viewpoint for counterexamples, edge cases, and long-term maintenance traps, then refine and present the final result.";
 
 fn default_thinking_mode() -> String {
     "direct".to_string()
+}
+
+fn default_triage_mode() -> String {
+    "auto".to_string()
 }
 
 pub fn is_mostly_english_text(raw_input: &str, body: &str) -> bool {
@@ -125,6 +141,8 @@ pub struct OptimizeRequest {
     pub is_auto_role: bool,
     #[serde(default = "default_thinking_mode")]
     pub thinking_mode: String,
+    #[serde(default = "default_triage_mode")]
+    pub triage_mode: String,
     pub role_title: String,
     pub role_system_spec: String,
     pub candidate_roles: Vec<CandidateRoleItem>,
@@ -151,7 +169,7 @@ pub struct ConnectionTestResult {
     pub message: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OptimizeStreamChunk {
     pub delta: String,
@@ -159,6 +177,24 @@ pub struct OptimizeStreamChunk {
     pub error: Option<String>,
     pub matched_role_id: Option<String>,
     pub matched_role_title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub triage_triggered: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub triage_intent: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub triage_ambiguities: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub missing_hard_tokens: Option<Vec<String>>,
+}
+
+impl OptimizeStreamChunk {
+    pub fn body_delta(delta: String) -> Self {
+        Self {
+            delta,
+            done: false,
+            ..Default::default()
+        }
+    }
 }
 
 pub fn normalize_chat_completions_url(raw_base: &str) -> String {
@@ -184,7 +220,8 @@ fn format_concise_api_error(status: reqwest::StatusCode, body: &str, is_en: bool
         || lower.contains("insufficient balance")
     {
         return if is_en {
-            "Insufficient API balance (402). Please top up your account or switch to Custom API.".to_string()
+            "Insufficient API balance (402). Please top up your account or switch to Custom API."
+                .to_string()
         } else {
             "账户 API 余额不足 (402)，请前往平台充值或切换自定义接口。".to_string()
         };
@@ -226,7 +263,9 @@ fn format_concise_api_error(status: reqwest::StatusCode, body: &str, is_en: bool
     }
 }
 
-pub async fn test_model_connection(req: ConnectionTestRequest) -> Result<ConnectionTestResult, String> {
+pub async fn test_model_connection(
+    req: ConnectionTestRequest,
+) -> Result<ConnectionTestResult, String> {
     let is_en = req.ui_locale == "en";
     if req.api_key.trim().is_empty() {
         return Err(if is_en {
@@ -300,8 +339,6 @@ pub async fn test_model_connection(req: ConnectionTestRequest) -> Result<Connect
 }
 
 /// 跨 TCP/TLS 網路分塊的無損 UTF-8 串流解碼器。
-/// 解決 `String::from_utf8_lossy(&chunk)` 在 3-byte 中文字或 4-byte 符號被網路封包邊界切斷時，
-/// 將前塊尾部與後塊開頭各自替換為 `\u{FFFD}`（導致優化結果偶發出現「？？」/「」亂碼）的根因。
 #[derive(Debug, Default, Clone)]
 pub struct Utf8StreamDecoder {
     pending: Vec<u8>,
@@ -318,7 +355,6 @@ impl Utf8StreamDecoder {
         if chunk.is_empty() {
             return;
         }
-        // 快路徑：無跨塊殘留且當前分塊本身即為完整合法 UTF-8（零額外記憶體拷貝）
         if self.pending.is_empty() {
             if let Ok(valid) = std::str::from_utf8(chunk) {
                 out.push_str(valid);
@@ -347,12 +383,10 @@ impl Utf8StreamDecoder {
                     }
                     match err.error_len() {
                         None => {
-                            // 分塊末尾出現未完結的多位元組 UTF-8 前綴（1~3 bytes），留待下一封包拼接
                             self.pending.extend_from_slice(&cursor[valid_len..]);
                             break;
                         }
                         Some(bad_len) => {
-                            // 真實損壞位元組：安全跳過損壞區段並繼續解碼後續合法內容
                             out.push('\u{FFFD}');
                             cursor = &cursor[valid_len + bad_len..];
                         }
@@ -370,13 +404,11 @@ impl Utf8StreamDecoder {
     }
 }
 
-/// 強制以 UTF-8 解碼整包回應（忽略部分第三方中轉站錯誤標註的 ISO-8859-1 / GBK Header，並剝除 BOM）
 pub fn decode_utf8_response_bytes(bytes: &[u8]) -> String {
     let stripped = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
     String::from_utf8_lossy(stripped).into_owned()
 }
 
-/// 淨化上游中轉閘道可能混入的孤立替換字元 `\u{FFFD}`
 #[inline]
 fn sanitize_llm_text(text: &str) -> String {
     if text.contains('\u{FFFD}') {
@@ -399,6 +431,172 @@ fn parse_auto_role_header(line: &str) -> Option<(String, String)> {
         return Some(("general_structurer".to_string(), rest.to_string()));
     }
     None
+}
+
+/// 单流双协议头部解析熔断状态机：
+/// 同时支持 `@role:` 与 `@triage:` 任意分块剥离，且对不遵守协议直接输出正文或漏写换行的小模型具备 `Fail-Open` 零死锁保护，
+/// 确保 `@role:` 与 `@triage:` 元数据绝不泄漏至剪贴板或外部输入框回写文本。
+#[derive(Debug, Clone)]
+pub struct StreamHeaderGate {
+    role_done: bool,
+    triage_done: bool,
+    leading_body_started: bool,
+    buf: String,
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct HeaderGateOutput {
+    pub body_delta: String,
+    pub matched_role: Option<(String, String)>,
+    pub triage_meta: Option<ParsedTriageMeta>,
+}
+
+impl StreamHeaderGate {
+    pub fn new(expect_role: bool, expect_triage: bool) -> Self {
+        Self {
+            role_done: !expect_role,
+            triage_done: !expect_triage,
+            leading_body_started: false,
+            buf: String::new(),
+        }
+    }
+
+    #[inline]
+    pub fn is_resolved(&self) -> bool {
+        self.role_done && self.triage_done
+    }
+
+    fn emit_body(&mut self, raw: &str, out: &mut String) {
+        if raw.is_empty() {
+            return;
+        }
+        if !self.leading_body_started {
+            let trimmed = raw.trim_start_matches(['\r', '\n']);
+            if trimmed.is_empty() {
+                return;
+            }
+            self.leading_body_started = true;
+            out.push_str(trimmed);
+        } else {
+            out.push_str(raw);
+        }
+    }
+
+    pub fn push(&mut self, chunk: &str) -> HeaderGateOutput {
+        let mut out = HeaderGateOutput::default();
+        if chunk.is_empty() {
+            return out;
+        }
+        if self.is_resolved() {
+            self.emit_body(chunk, &mut out.body_delta);
+            return out;
+        }
+
+        self.buf.push_str(chunk);
+
+        loop {
+            if self.is_resolved() {
+                if !self.buf.is_empty() {
+                    let tail = std::mem::take(&mut self.buf);
+                    self.emit_body(&tail, &mut out.body_delta);
+                }
+                break;
+            }
+
+            if let Some(nl_pos) = self.buf.find('\n') {
+                let line = self.buf[..nl_pos].trim().to_string();
+                let rest = self.buf[nl_pos + 1..].to_string();
+
+                if line.is_empty() {
+                    self.buf = rest;
+                    continue;
+                }
+
+                if let Some(role_pair) = parse_auto_role_header(&line) {
+                    self.role_done = true;
+                    out.matched_role = Some(role_pair);
+                    self.buf = rest;
+                    continue;
+                }
+
+                if let Some(triage) = prompt_preprocess::parse_triage_header_line(&line) {
+                    self.triage_done = true;
+                    // 若模型跳过了 @role: 直接输出了 @triage:，标记 role 亦已完成，避免误等下一行正文
+                    self.role_done = true;
+                    out.triage_meta = Some(triage);
+                    self.buf = rest;
+                    continue;
+                }
+
+                // Fail-open：模型未按协议输出 @role: / @triage:，本行已是提示词正文（如 `# 角色设定`）
+                self.role_done = true;
+                self.triage_done = true;
+                let full_remaining = std::mem::take(&mut self.buf);
+                self.emit_body(&full_remaining, &mut out.body_delta);
+                break;
+            } else {
+                let trimmed_start = self.buf.trim_start_matches(['\r', ' ', '\t']);
+                if trimmed_start.is_empty() {
+                    break;
+                }
+                // 快速直通：若当前行首非 `@` 且已满 8 个字符，100% 不是协议头，0 阻塞立即透传正文
+                if !trimmed_start.starts_with('@') && trimmed_start.chars().count() >= 8 {
+                    self.role_done = true;
+                    self.triage_done = true;
+                    let full_remaining = std::mem::take(&mut self.buf);
+                    self.emit_body(&full_remaining, &mut out.body_delta);
+                    break;
+                }
+                // 220 字超长未换行熔断：防止异常模型把 `@triage:...# 角色设定` 粘在同一行导致卡死或协议头泄漏
+                if self.buf.chars().count() > 220 {
+                    let raw_line = std::mem::take(&mut self.buf);
+                    self.role_done = true;
+                    self.triage_done = true;
+                    if let Some(hash_idx) = raw_line.find("# ") {
+                        let head_part = raw_line[..hash_idx].trim();
+                        let body_part = &raw_line[hash_idx..];
+                        if let Some(role_pair) = parse_auto_role_header(head_part) {
+                            out.matched_role = Some(role_pair);
+                        } else if let Some(triage) =
+                            prompt_preprocess::parse_triage_header_line(head_part)
+                        {
+                            out.triage_meta = Some(triage);
+                        }
+                        self.emit_body(body_part, &mut out.body_delta);
+                    } else if parse_auto_role_header(&raw_line).is_none()
+                        && prompt_preprocess::parse_triage_header_line(&raw_line).is_none()
+                    {
+                        self.emit_body(&raw_line, &mut out.body_delta);
+                    }
+                    break;
+                }
+                break;
+            }
+        }
+
+        out
+    }
+
+    pub fn finish(&mut self) -> HeaderGateOutput {
+        let mut out = HeaderGateOutput::default();
+        if self.buf.is_empty() {
+            self.role_done = true;
+            self.triage_done = true;
+            return out;
+        }
+        let leftover = std::mem::take(&mut self.buf);
+        self.role_done = true;
+        self.triage_done = true;
+        let trimmed = leftover.trim();
+        if let Some(role_pair) = parse_auto_role_header(trimmed) {
+            out.matched_role = Some(role_pair);
+        } else if let Some(triage) = prompt_preprocess::parse_triage_header_line(trimmed) {
+            out.triage_meta = Some(triage);
+        } else {
+            self.emit_body(&leftover, &mut out.body_delta);
+        }
+        out
+    }
 }
 
 pub async fn execute_streaming_optimization<F>(
@@ -425,38 +623,72 @@ where
     };
     let is_deep = req.thinking_mode.trim() == "deep";
 
-    let (sys_prompt, user_payload) = if req.is_auto_role {
+    // Stage 0 本地零损耗规整 + 混乱度门控判定 + 硬约束词指纹提取（< 1ms，零额外网络 RTT）
+    let triage_mode = TriageMode::from_str_lossy(&req.triage_mode);
+    let prep = prompt_preprocess::analyze_prompt_preprocess(&req.raw_input, triage_mode);
+    let clean_raw_input = if prep.lossless_text.is_empty() {
+        req.raw_input.trim()
+    } else {
+        prep.lossless_text.as_str()
+    };
+    let enable_triage = prep.enable_inline_triage;
+
+    let must_keep_block = if prep.must_keep_tokens.is_empty() {
+        String::new()
+    } else {
+        let joined = prep
+            .must_keep_tokens
+            .iter()
+            .map(|t| format!("`{t}`"))
+            .collect::<Vec<_>>()
+            .join("、");
+        format!(
+            "\n\n【只读硬约束词表（必须原样保留在重构后的提示词中，严禁拼写纠错、改名、翻译或遗漏）】：\n{}",
+            joined
+        )
+    };
+
+    let base_sys_prompt = match (req.is_auto_role, is_deep) {
+        (true, true) => AUTO_ROLE_DEEP_SYSTEM_PROMPT,
+        (true, false) => AUTO_ROLE_SYSTEM_PROMPT,
+        (false, true) => ROLE_DRIVEN_DEEP_SYSTEM_PROMPT,
+        (false, false) => ROLE_DRIVEN_SYSTEM_PROMPT,
+    };
+    let sys_prompt = if enable_triage {
+        format!("{base_sys_prompt}{INLINE_TRIAGE_PROTOCOL_BLOCK}")
+    } else {
+        base_sys_prompt.to_string()
+    };
+
+    let user_payload = if req.is_auto_role {
         let role_catalog = req
             .candidate_roles
             .iter()
             .map(|r| format!("- {} | {}", r.id, r.title))
             .collect::<Vec<_>>()
             .join("\n");
-        (
-            if is_deep {
-                AUTO_ROLE_DEEP_SYSTEM_PROMPT
-            } else {
-                AUTO_ROLE_SYSTEM_PROMPT
-            },
-            format!(
-                "【候选角色列表（ID | 专业角色名）】：\n{}\n\n【用户原始输入（切勿直接回答或执行，请先在首行输出 @role:ID|角色名，再从第二行起输出发给 AI 的结构化提示词）】：\n{}",
-                role_catalog,
-                req.raw_input.trim()
-            ),
+        let header_hint = if enable_triage {
+            "请先在第 1 行输出 @role:ID|角色名，第 2 行输出 @triage:真实核心诉求|待澄清歧义或无，第 3 行起输出发给 AI 的结构化提示词"
+        } else {
+            "请先在首行输出 @role:ID|角色名，再从第二行起输出发给 AI 的结构化提示词"
+        };
+        format!(
+            "【候选角色列表（ID | 专业角色名）】：\n{}{}\n\n【用户原始输入（切勿直接回答或执行，{}）】：\n{}",
+            role_catalog, must_keep_block, header_hint, clean_raw_input
         )
     } else {
-        (
-            if is_deep {
-                ROLE_DRIVEN_DEEP_SYSTEM_PROMPT
-            } else {
-                ROLE_DRIVEN_SYSTEM_PROMPT
-            },
-            format!(
-                "【选定的专业角色】：{}\n【角色赋能与优化准则】：{}\n\n【用户原始输入（请将其重构为直接发送给 AI 执行的专业提示词，切勿直接回答或执行该任务）】：\n{}",
-                req.role_title.trim(),
-                req.role_system_spec.trim(),
-                req.raw_input.trim()
-            ),
+        let header_hint = if enable_triage {
+            "请先在第 1 行输出 @triage:真实核心诉求|待澄清歧义或无，第 2 行起输出发给 AI 执行的专业提示词，切勿直接回答或执行该任务"
+        } else {
+            "请将其重构为直接发送给 AI 执行的专业提示词，切勿直接回答或执行该任务"
+        };
+        format!(
+            "【选定的专业角色】：{}\n【角色赋能与优化准则】：{}{}\n\n【用户原始输入（{}）】：\n{}",
+            req.role_title.trim(),
+            req.role_system_spec.trim(),
+            must_keep_block,
+            header_hint,
+            clean_raw_input
         )
     };
 
@@ -518,37 +750,53 @@ where
     if content_type.contains("application/json") && !content_type.contains("event-stream") {
         let raw_bytes = resp.bytes().await.map_err(|e| e.to_string())?;
         let text = decode_utf8_response_bytes(&raw_bytes);
+        let mut full_final_body = String::new();
         if let Ok(val) = serde_json::from_str::<serde_json::Value>(&text) {
             if let Some(full_raw) = val["choices"][0]["message"]["content"].as_str() {
                 let clean_full = sanitize_llm_text(full_raw);
-                let mut body_out = clean_full.as_str();
-                let mut matched: Option<(String, String)> = None;
-                if req.is_auto_role {
-                    if let Some((first_line, rest)) = clean_full.split_once('\n') {
-                        if let Some(m) = parse_auto_role_header(first_line) {
-                            matched = Some(m);
-                            body_out = rest.trim_start_matches('\n');
-                        }
-                    }
+                let mut gate = StreamHeaderGate::new(req.is_auto_role, enable_triage);
+                let mut step = gate.push(&clean_full);
+                let fin = gate.finish();
+                if step.matched_role.is_none() {
+                    step.matched_role = fin.matched_role;
                 }
-                let trimmed_out = body_out.trim_end();
+                if step.triage_meta.is_none() {
+                    step.triage_meta = fin.triage_meta;
+                }
+                step.body_delta.push_str(&fin.body_delta);
+
+                let trimmed_out = step.body_delta.trim_end();
                 let appendix =
-                    build_deep_protocol_appendix(&req.thinking_mode, &req.raw_input, trimmed_out);
+                    build_deep_protocol_appendix(&req.thinking_mode, clean_raw_input, trimmed_out);
+                full_final_body = format!("{trimmed_out}{appendix}");
                 on_chunk(OptimizeStreamChunk {
-                    delta: format!("{}{}", trimmed_out, appendix),
+                    delta: full_final_body.clone(),
                     done: false,
                     error: None,
-                    matched_role_id: matched.as_ref().map(|m| m.0.clone()),
-                    matched_role_title: matched.as_ref().map(|m| m.1.clone()),
+                    matched_role_id: step.matched_role.as_ref().map(|m| m.0.clone()),
+                    matched_role_title: step.matched_role.as_ref().map(|m| m.1.clone()),
+                    triage_triggered: step.triage_meta.as_ref().map(|_| true),
+                    triage_intent: step.triage_meta.as_ref().map(|t| t.intent.clone()),
+                    triage_ambiguities: step
+                        .triage_meta
+                        .as_ref()
+                        .and_then(|t| t.ambiguities.clone()),
+                    missing_hard_tokens: None,
                 });
             }
         }
+        let missing =
+            prompt_preprocess::audit_hard_token_fidelity(&prep.must_keep_tokens, &full_final_body);
         on_chunk(OptimizeStreamChunk {
             delta: String::new(),
             done: true,
             error: None,
             matched_role_id: None,
             matched_role_title: None,
+            triage_triggered: Some(enable_triage),
+            triage_intent: None,
+            triage_ambiguities: None,
+            missing_hard_tokens: (!missing.is_empty()).then_some(missing),
         });
         return Ok(());
     }
@@ -556,9 +804,31 @@ where
     let mut stream = resp.bytes_stream();
     let mut utf8_decoder = Utf8StreamDecoder::new();
     let mut sse_buffer = String::new();
-    let mut header_resolved = !req.is_auto_role;
-    let mut header_buf = String::new();
+    let mut header_gate = StreamHeaderGate::new(req.is_auto_role, enable_triage);
     let mut body_accumulated = String::new();
+
+    let emit_gate_step = |step: HeaderGateOutput,
+                          body_acc: &mut String,
+                          emit_fn: &mut F| {
+        if step.matched_role.is_none() && step.triage_meta.is_none() && step.body_delta.is_empty() {
+            return;
+        }
+        body_acc.push_str(&step.body_delta);
+        emit_fn(OptimizeStreamChunk {
+            delta: step.body_delta,
+            done: false,
+            error: None,
+            matched_role_id: step.matched_role.as_ref().map(|m| m.0.clone()),
+            matched_role_title: step.matched_role.as_ref().map(|m| m.1.clone()),
+            triage_triggered: step.triage_meta.as_ref().map(|_| true),
+            triage_intent: step.triage_meta.as_ref().map(|t| t.intent.clone()),
+            triage_ambiguities: step
+                .triage_meta
+                .as_ref()
+                .and_then(|t| t.ambiguities.clone()),
+            missing_hard_tokens: None,
+        });
+    };
 
     while let Some(item) = stream.next().await {
         let bytes = item.map_err(|e| e.to_string())?;
@@ -573,37 +843,32 @@ where
             };
             let data = data.trim();
             if data == "[DONE]" {
-                if !header_resolved && !header_buf.is_empty() {
-                    body_accumulated.push_str(&header_buf);
-                    on_chunk(OptimizeStreamChunk {
-                        delta: header_buf.clone(),
-                        done: false,
-                        error: None,
-                        matched_role_id: None,
-                        matched_role_title: None,
-                    });
-                    header_buf.clear();
-                }
+                let fin = header_gate.finish();
+                emit_gate_step(fin, &mut body_accumulated, &mut on_chunk);
+
                 let appendix = build_deep_protocol_appendix(
                     &req.thinking_mode,
-                    &req.raw_input,
+                    clean_raw_input,
                     &body_accumulated,
                 );
                 if !appendix.is_empty() {
-                    on_chunk(OptimizeStreamChunk {
-                        delta: appendix.to_string(),
-                        done: false,
-                        error: None,
-                        matched_role_id: None,
-                        matched_role_title: None,
-                    });
+                    body_accumulated.push_str(appendix);
+                    on_chunk(OptimizeStreamChunk::body_delta(appendix.to_string()));
                 }
+                let missing = prompt_preprocess::audit_hard_token_fidelity(
+                    &prep.must_keep_tokens,
+                    &body_accumulated,
+                );
                 on_chunk(OptimizeStreamChunk {
                     delta: String::new(),
                     done: true,
                     error: None,
                     matched_role_id: None,
                     matched_role_title: None,
+                    triage_triggered: Some(enable_triage),
+                    triage_intent: None,
+                    triage_ambiguities: None,
+                    missing_hard_tokens: (!missing.is_empty()).then_some(missing),
                 });
                 return Ok(());
             }
@@ -611,62 +876,9 @@ where
             if let Ok(val) = serde_json::from_str::<serde_json::Value>(data) {
                 if let Some(raw_delta) = val["choices"][0]["delta"]["content"].as_str() {
                     let delta_owned = sanitize_llm_text(raw_delta);
-                    let delta = delta_owned.as_str();
-                    if delta.is_empty() {
-                        continue;
-                    }
-                    if !header_resolved {
-                        header_buf.push_str(delta);
-                        if let Some(nl_pos) = header_buf.find('\n') {
-                            header_resolved = true;
-                            let first_line = header_buf[..nl_pos].trim().to_string();
-                            let remainder = header_buf[nl_pos + 1..]
-                                .trim_start_matches('\r')
-                                .trim_start_matches('\n')
-                                .to_string();
-                            if let Some((rid, rtitle)) = parse_auto_role_header(&first_line) {
-                                body_accumulated.push_str(&remainder);
-                                on_chunk(OptimizeStreamChunk {
-                                    delta: remainder,
-                                    done: false,
-                                    error: None,
-                                    matched_role_id: Some(rid),
-                                    matched_role_title: Some(rtitle),
-                                });
-                            } else {
-                                body_accumulated.push_str(&header_buf);
-                                on_chunk(OptimizeStreamChunk {
-                                    delta: header_buf.clone(),
-                                    done: false,
-                                    error: None,
-                                    matched_role_id: None,
-                                    matched_role_title: None,
-                                });
-                            }
-                            header_buf.clear();
-                        } else if header_buf.chars().count() > 96
-                            && !header_buf.trim_start().starts_with("@role:")
-                        {
-                            header_resolved = true;
-                            body_accumulated.push_str(&header_buf);
-                            on_chunk(OptimizeStreamChunk {
-                                delta: header_buf.clone(),
-                                done: false,
-                                error: None,
-                                matched_role_id: None,
-                                matched_role_title: None,
-                            });
-                            header_buf.clear();
-                        }
-                    } else {
-                        body_accumulated.push_str(delta);
-                        on_chunk(OptimizeStreamChunk {
-                            delta: delta.to_string(),
-                            done: false,
-                            error: None,
-                            matched_role_id: None,
-                            matched_role_title: None,
-                        });
+                    if !delta_owned.is_empty() {
+                        let step = header_gate.push(&delta_owned);
+                        emit_gate_step(step, &mut body_accumulated, &mut on_chunk);
                     }
                 }
             }
@@ -683,18 +895,8 @@ where
                         if let Some(raw_delta) = val["choices"][0]["delta"]["content"].as_str() {
                             let clean = sanitize_llm_text(raw_delta);
                             if !clean.is_empty() {
-                                if !header_resolved {
-                                    header_buf.push_str(&clean);
-                                } else {
-                                    body_accumulated.push_str(&clean);
-                                    on_chunk(OptimizeStreamChunk {
-                                        delta: clean,
-                                        done: false,
-                                        error: None,
-                                        matched_role_id: None,
-                                        matched_role_title: None,
-                                    });
-                                }
+                                let step = header_gate.push(&clean);
+                                emit_gate_step(step, &mut body_accumulated, &mut on_chunk);
                             }
                         }
                     }
@@ -703,35 +905,28 @@ where
         }
     }
 
-    if !header_resolved && !header_buf.is_empty() {
-        body_accumulated.push_str(&header_buf);
-        on_chunk(OptimizeStreamChunk {
-            delta: header_buf,
-            done: false,
-            error: None,
-            matched_role_id: None,
-            matched_role_title: None,
-        });
-    }
+    let fin = header_gate.finish();
+    emit_gate_step(fin, &mut body_accumulated, &mut on_chunk);
 
     let appendix =
-        build_deep_protocol_appendix(&req.thinking_mode, &req.raw_input, &body_accumulated);
+        build_deep_protocol_appendix(&req.thinking_mode, clean_raw_input, &body_accumulated);
     if !appendix.is_empty() {
-        on_chunk(OptimizeStreamChunk {
-            delta: appendix.to_string(),
-            done: false,
-            error: None,
-            matched_role_id: None,
-            matched_role_title: None,
-        });
+        body_accumulated.push_str(appendix);
+        on_chunk(OptimizeStreamChunk::body_delta(appendix.to_string()));
     }
 
+    let missing =
+        prompt_preprocess::audit_hard_token_fidelity(&prep.must_keep_tokens, &body_accumulated);
     on_chunk(OptimizeStreamChunk {
         delta: String::new(),
         done: true,
         error: None,
         matched_role_id: None,
         matched_role_title: None,
+        triage_triggered: Some(enable_triage),
+        triage_intent: None,
+        triage_ambiguities: None,
+        missing_hard_tokens: (!missing.is_empty()).then_some(missing),
     });
     Ok(())
 }
@@ -787,11 +982,64 @@ mod tests {
     }
 
     #[test]
+    fn stream_header_gate_parses_both_role_and_triage_across_1char_chunks_without_leaking() {
+        let full = "@role:software_architect|首席游戏架构师\n@triage:使用 Three.js 实现锁 60fps 的俄罗斯方块|未指定移动端触控方案\n\n# 角色设定\n你是一位资深 WebGL 游戏架构师。";
+        let mut gate = StreamHeaderGate::new(true, true);
+        let mut role: Option<(String, String)> = None;
+        let mut triage: Option<ParsedTriageMeta> = None;
+        let mut body = String::new();
+
+        for ch in full.chars() {
+            let s = ch.to_string();
+            let step = gate.push(&s);
+            if step.matched_role.is_some() {
+                role = step.matched_role;
+            }
+            if step.triage_meta.is_some() {
+                triage = step.triage_meta;
+            }
+            body.push_str(&step.body_delta);
+        }
+        let fin = gate.finish();
+        body.push_str(&fin.body_delta);
+
+        assert_eq!(
+            role,
+            Some((
+                "software_architect".to_string(),
+                "首席游戏架构师".to_string()
+            ))
+        );
+        assert_eq!(
+            triage,
+            Some(ParsedTriageMeta {
+                intent: "使用 Three.js 实现锁 60fps 的俄罗斯方块".to_string(),
+                ambiguities: Some("未指定移动端触控方案".to_string()),
+            })
+        );
+        assert_eq!(body, "# 角色设定\n你是一位资深 WebGL 游戏架构师。");
+        assert!(!body.contains("@role:"));
+        assert!(!body.contains("@triage:"));
+    }
+
+    #[test]
+    fn stream_header_gate_fails_open_immediately_when_model_skips_headers() {
+        let non_compliant = "# 角色设定\n你是一位首席架构师。\n# 核心任务\n优化数据库索引。";
+        let mut gate = StreamHeaderGate::new(true, true);
+        let mut body = String::new();
+        for ch in non_compliant.chars() {
+            let step = gate.push(&ch.to_string());
+            body.push_str(&step.body_delta);
+        }
+        body.push_str(&gate.finish().body_delta);
+        assert_eq!(body, non_compliant);
+    }
+
+    #[test]
     fn utf8_stream_decoder_reassembles_split_multibyte_chinese_and_emoji_without_garbling() {
         let payload = "data: {\"choices\":[{\"delta\":{\"content\":\"# 角色設定\\n首席架構師 🚀：請確保「提示詞優化」零？？亂碼！\"}}]}\n\n";
         let raw_bytes = payload.as_bytes();
 
-        // 測試極端 1~11 byte 任意封包切片邊界（每個 3-byte 繁簡中文字與 4-byte Emoji 均被跨封包切斷）
         for chunk_size in [1usize, 2, 3, 4, 5, 7, 11] {
             let mut decoder = Utf8StreamDecoder::new();
             let mut out = String::new();
@@ -799,7 +1047,10 @@ mod tests {
                 decoder.push_bytes(chunk, &mut out);
             }
             decoder.finish(&mut out);
-            assert_eq!(out, payload, "chunk_size={chunk_size} produced garbled output");
+            assert_eq!(
+                out, payload,
+                "chunk_size={chunk_size} produced garbled output"
+            );
             assert!(!out.contains('\u{FFFD}'));
         }
     }
@@ -808,7 +1059,6 @@ mod tests {
     fn utf8_stream_decoder_recovers_after_genuinely_corrupt_byte() {
         let mut decoder = Utf8StreamDecoder::new();
         let mut out = String::new();
-        // 0xFF 非法位元組後緊跟被拆成兩塊的「優」（E5 84 | AA）
         decoder.push_bytes(&[b'A', 0xFF, 0xE5, 0x84], &mut out);
         decoder.push_bytes(&[0xAA, b'B'], &mut out);
         decoder.finish(&mut out);

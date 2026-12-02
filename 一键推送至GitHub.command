@@ -189,6 +189,12 @@ if git show-ref --tags --verify --quiet "refs/tags/v1.4" && ! gh release view v1
     --notes "实现四级分层抢占动画状态机（90ms防抽搐窗、令牌化租约、贴墙相位继承与60fps动态升档）、ImageBitmap双级常驻+LRU预解码缓存池，以及AXObserver事件唤醒+32ms窄探针+非对称临界阻尼弹簧窗口高度丝滑跟随与双窗单事务同步。" || true
 fi
 
+if git show-ref --tags --verify --quiet "refs/tags/v1.5" && ! gh release view v1.5 -R "$FULL_REPO" >/dev/null 2>&1; then
+  gh release create v1.5 -R "$FULL_REPO" --target release/1.5 \
+    --title "v1.5 门控式零漂移提示词预规整与保真对账流水线" \
+    --notes "实现 Stage 0 本地零损耗确定性规整、五类豁免识别（短句/校对翻译/纯代码正则/文风模仿/超长）、ChaosScore 混乱度门控、零额外网络 RTT 的单流内嵌 @triage: 口语反悔消噪与真实歧义透传协议，以及硬约束词指纹后验对账一键补回机制。" || true
+fi
+
 git config --unset http.proxy 2>/dev/null || true
 
 echo ""

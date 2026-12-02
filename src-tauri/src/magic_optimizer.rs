@@ -863,6 +863,7 @@ fn build_optimize_request_from_prefs(
             raw_input,
             is_auto_role,
             thinking_mode,
+            triage_mode: prefs.magic_optimize.triage_mode.clone(),
             role_title,
             role_system_spec,
             candidate_roles: candidates,

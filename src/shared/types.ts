@@ -119,6 +119,14 @@ export type ThinkingDepthMode = 'direct' | 'deep';
 
 export type MagicThinkingSetting = 'auto' | ThinkingDepthMode;
 
+export type TriageMode = 'auto' | 'on' | 'off';
+
+export interface TriageResolutionMeta {
+  triggered: boolean;
+  intent?: string | null;
+  ambiguities?: string | null;
+}
+
 export interface ModelSettings {
   providerMode: ModelProviderMode;
   deepseekApiKey: string;
@@ -177,6 +185,7 @@ export interface MagicOptimizeSettings {
   shortcut: string;
   defaultRole: ExpertSelection;
   thinkingMode: MagicThinkingSetting;
+  triageMode: TriageMode;
   stats: MagicOptimizeStats;
 }
 
@@ -208,6 +217,7 @@ export interface ClientProfileMirror {
   modelSettings?: ModelSettings;
   customPersonas?: ExpertPersona[];
   thinkingDepthMap?: Record<string, ThinkingDepthMode>;
+  triageMode?: TriageMode;
 }
 
 export type AgentStatusKind = 'thinking' | 'waiting' | 'done' | 'error' | 'idle';
