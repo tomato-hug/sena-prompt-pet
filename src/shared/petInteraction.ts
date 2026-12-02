@@ -1,4 +1,9 @@
-import type { PetMotionState, PetTouchZone, PointerSide } from './types';
+import type {
+  CircadianPeriod,
+  PetMotionState,
+  PetTouchZone,
+  PointerSide,
+} from './types';
 
 /**
  * Explicit pet spatial mode decoupled from sprite rendering and audio playback.
@@ -203,4 +208,16 @@ export function evaluatePetClickDispatch(input: PetClickEvaluationInput): {
     },
     nextAcceptedClickAtMs: input.nowMs,
   };
+}
+
+/**
+ * Pure circadian greeting classifier for non-intrusive time-of-day desktop care.
+ */
+export function resolveCircadianGreetingPeriod(hour: number): CircadianPeriod | null {
+  if (!Number.isFinite(hour)) return null;
+  const h = ((Math.floor(hour) % 24) + 24) % 24;
+  if (h >= 6 && h < 10) return 'morning';
+  if (h >= 14 && h < 17) return 'afternoon';
+  if (h >= 23 || h < 4) return 'late_night';
+  return null;
 }

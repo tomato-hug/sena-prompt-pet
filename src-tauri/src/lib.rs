@@ -187,6 +187,7 @@ pub struct SharedAppState {
     pub pet_focused_atomic: AtomicBool,
     pub pet_visible_atomic: AtomicBool,
     pub pet_actual_logical_pos: Mutex<Option<(f64, f64)>>,
+    pub pet_monitor_x_bounds: Mutex<(f64, f64)>,
     pub optimizer_logical_rect: Mutex<(f64, f64, f64, f64)>,
     pub last_pet_click_open_at: Mutex<Option<Instant>>,
     pub last_pet_pat_at: Mutex<Option<Instant>>,
@@ -577,6 +578,31 @@ fn collect_monitors(win: &tauri::WebviewWindow) -> Vec<MonitorLogicalBox> {
         });
     }
     out
+}
+
+pub(crate) fn update_pet_monitor_horizontal_bounds(app: &AppHandle) {
+    let Some(pet_win) = app.get_webview_window("pet") else {
+        return;
+    };
+    let monitors = collect_monitors(&pet_win);
+    let state = app.state::<SharedAppState>();
+    let probe = state
+        .pet_actual_logical_pos
+        .lock()
+        .ok()
+        .and_then(|g| *g)
+        .unwrap_or((900.0, 620.0));
+    let cx = probe.0 + 90.0;
+    let cy = probe.1 + 110.0;
+    let mon = monitors
+        .iter()
+        .find(|m| cx >= m.lx && cx <= m.lx + m.lw && cy >= m.ly && cy <= m.ly + m.lh)
+        .unwrap_or(&monitors[0]);
+    let min_x = mon.lx + 16.0;
+    let max_x = (mon.lx + mon.lw - 196.0).max(min_x);
+    if let Ok(mut guard) = state.pet_monitor_x_bounds.lock() {
+        *guard = (min_x, max_x);
+    };
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -1882,6 +1908,7 @@ pub fn run() {
             pet_focused_atomic: AtomicBool::new(false),
             pet_visible_atomic: AtomicBool::new(true),
             pet_actual_logical_pos: Mutex::new(None),
+            pet_monitor_x_bounds: Mutex::new((16.0, 1244.0)),
             optimizer_logical_rect: Mutex::new((0.0, 0.0, 0.0, 0.0)),
             last_pet_click_open_at: Mutex::new(None),
             last_pet_pat_at: Mutex::new(None),

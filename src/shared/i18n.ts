@@ -180,6 +180,11 @@ export interface UiDictionary {
   bubblePokeCheek: string;
   bubbleTouchTail: string;
   bubbleDizzy: string;
+  bubbleClipboardInspire: string;
+  bubbleEdgePeek: string;
+  bubbleMorning: string;
+  bubbleAfternoon: string;
+  bubbleLateNight: string;
 
   wbTitle: string;
   wbRatePrefix: string;
@@ -359,6 +364,11 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
     bubblePokeCheek: '呜…别戳脸颊啦，鼓起来了 ✦',
     bubbleTouchTail: '呀！尾巴毛刚理顺呢～ ✦',
     bubbleDizzy: '晕乎乎…光标晃太快啦 @_@',
+    bubbleClipboardInspire: '✦ 已收入剪贴板，点我可随时优化～',
+    bubbleEdgePeek: '咦～屏幕外面藏着什么好玩的？✦',
+    bubbleMorning: '早安～今天也一起精神满满地开工吧 ✦',
+    bubbleAfternoon: '午后喝口热饮，放松一下肩膀吧 ☕',
+    bubbleLateNight: '夜深啦，记得让眼睛稍微歇一歇哦 🌙',
 
     wbTitle: '星奈 · 动作状态预览台',
     wbRatePrefix: '状态：',
@@ -379,6 +389,9 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
       tail_flick: '护尾轻甩',
       dizzy: '晃鼠眩晕',
       lifted: '拎起悬空',
+      walking: '桌面轻漫步',
+      edge_peek: '屏边探头',
+      inspire_nod: '灵光点头',
       thinking: '生成中',
       magic_cast: '释放魔法',
       happy: '完成欢呼',
@@ -561,6 +574,11 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
     bubblePokeCheek: 'Mmph~ Don’t poke my cheeks! ✦',
     bubbleTouchTail: 'Eep! Careful with my fluffy tail~ ✦',
     bubbleDizzy: 'Whoa… spinning cursor made me dizzy @_@',
+    bubbleClipboardInspire: '✦ Saved to clipboard — click me to polish it~',
+    bubbleEdgePeek: 'Ooh~ What’s hiding past the screen edge? ✦',
+    bubbleMorning: 'Good morning~ Ready for a great day together! ✦',
+    bubbleAfternoon: 'Afternoon tea break~ Sip something warm ☕',
+    bubbleLateNight: 'Getting late~ Remember to rest your eyes 🌙',
 
     wbTitle: 'Sena · Motion State Preview',
     wbRatePrefix: 'State: ',
@@ -581,6 +599,9 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
       tail_flick: 'Tail Hug',
       dizzy: 'Dizzy Swirl',
       lifted: 'Lifted Dangle',
+      walking: 'Desktop Stroll',
+      edge_peek: 'Edge Peek',
+      inspire_nod: 'Eureka Nod',
       thinking: 'Generating',
       magic_cast: 'Magic Cast',
       happy: 'Happy Done',

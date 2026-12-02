@@ -44,6 +44,7 @@ export interface SenaCharacterProps {
   activeExpert: ExpertId;
   keyStrike?: KeyStrikePayload | null;
   copiedPulseSeq?: number;
+  facingDir?: 1 | -1;
   dragVx?: number;
   landImpulseSeq?: number;
   gazeOffset?: { x: number; y: number } | null;
@@ -79,6 +80,11 @@ const CLIP_MANIFEST: Record<string, ClipSpec> = {
   lifted_start: { frames: 4, fps: 24, loop: false },
   lifted_loop: { frames: 16, fps: 18, loop: true },
   land_bounce: { frames: 8, fps: 22, loop: false },
+  walk_start: { frames: 4, fps: 24, loop: false },
+  walk_loop: { frames: 16, fps: 18, loop: true },
+  walk_end: { frames: 5, fps: 24, loop: false },
+  edge_peek_single: { frames: 20, fps: 15, loop: false },
+  inspire_nod_single: { frames: 16, fps: 18, loop: false },
   wave_hello_single: { frames: 24, fps: 16, loop: false },
   stretch_break_single: { frames: 28, fps: 14, loop: false },
   sip_cocoa_single: { frames: 30, fps: 14, loop: false },
@@ -158,6 +164,7 @@ const EXIT_CLIP_OF: Partial<Record<PetMotionState, string>> = {
   browsing: 'browsing_end',
   sleepy: 'sleepy_end',
   lifted: 'land_bounce',
+  walking: 'walk_end',
   thinking: 'thinking_end',
   magic_cast: 'magic_cast_end',
   happy: 'happy_end',
@@ -170,6 +177,7 @@ const ENTRY_CLIP_OF: Partial<Record<PetMotionState, string>> = {
   browsing: 'browsing_start',
   sleepy: 'sleepy_start',
   lifted: 'lifted_start',
+  walking: 'walk_start',
   thinking: 'thinking_start',
   magic_cast: 'magic_cast_start',
   happy: 'happy_start',
@@ -189,6 +197,9 @@ const LOOP_CLIP_OF: Record<PetMotionState, string> = {
   tail_flick: 'tail_flick_single',
   dizzy: 'dizzy_single',
   lifted: 'lifted_loop',
+  walking: 'walk_loop',
+  edge_peek: 'edge_peek_single',
+  inspire_nod: 'inspire_nod_single',
   thinking: 'thinking_loop',
   magic_cast: 'magic_cast_loop',
   happy: 'happy_loop',
@@ -206,6 +217,8 @@ const ONE_SHOT_STATES = new Set<PetMotionState>([
   'poke_cheek',
   'tail_flick',
   'dizzy',
+  'edge_peek',
+  'inspire_nod',
   'wave_hello',
   'stretch_break',
   'sip_cocoa',
@@ -454,6 +467,7 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
   activeExpert,
   keyStrike = null,
   copiedPulseSeq = 0,
+  facingDir = 1,
   dragVx = 0,
   landImpulseSeq = 0,
   gazeOffset = null,
@@ -476,6 +490,8 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
   const faceAtlas = useMemo(() => new AtlasCache<HTMLImageElement>(1, loadAtlas), []);
   const face = useRef(expression);
   face.current = expression;
+  const facingDirRef = useRef<1 | -1>(facingDir);
+  facingDirRef.current = facingDir;
   const magicCastingRef = useRef(magicCasting);
   magicCastingRef.current = magicCasting;
   const command = useRef(wallPose);
@@ -1132,7 +1148,7 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
         b === 0 &&
         amount === 0
       ) {
-        const sig = `${skin}|${sheet ? sheetName : 'loading'}|${Boolean(customSheet)}|${frame}|${effectiveExpression ?? ''}|${Boolean(faceImg)}|${renderMode}`;
+        const sig = `${skin}|${sheet ? sheetName : 'loading'}|${Boolean(customSheet)}|${frame}|${facingDirRef.current}|${effectiveExpression ?? ''}|${Boolean(faceImg)}|${renderMode}`;
         if (sig === lastPaintedSig) {
           rafId = requestAnimationFrame(renderLoop);
           return;
@@ -1166,6 +1182,14 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
       }
 
       ctx.save();
+      const mirrorWalk =
+        facingDirRef.current === -1 &&
+        (curName.startsWith('walk_') || curName === 'edge_peek_single');
+      if (mirrorWalk) {
+        ctx.translate(LOGICAL_W * 0.5, 0);
+        ctx.scale(-1, 1);
+        ctx.translate(-LOGICAL_W * 0.5, 0);
+      }
       if (Math.abs(pendDeg) > 0.03) {
         ctx.translate(94, 48);
         ctx.rotate((pendDeg * Math.PI) / 180);

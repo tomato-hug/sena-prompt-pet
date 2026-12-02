@@ -2982,6 +2982,21 @@ impl PerchController {
             Some((nx, ny))
         }
     }
+
+    pub(crate) fn is_flying(&self) -> bool {
+        self.flight_target_pos.is_some()
+    }
+
+    /// 自由桌面空闲轻漫步水平位移步进：仅在未贴墙、未拖拽且无飞行动画时平滑更新待机 home 坐标。
+    pub(crate) fn advance_home_stroll_x(&mut self, next_x: f64) -> Option<(f64, f64)> {
+        if self.is_perched() || self.dragging || self.flight_target_pos.is_some() {
+            return None;
+        }
+        let (_, cur_y) = self.current_logical_pos.or(self.home_logical_pos)?;
+        self.home_logical_pos = Some((next_x, cur_y));
+        self.current_logical_pos = Some((next_x, cur_y));
+        Some((next_x, cur_y))
+    }
 }
 
 pub fn request_macos_accessibility_prompt() -> bool {

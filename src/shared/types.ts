@@ -28,6 +28,9 @@ export type PetMotionState =
   | 'tail_flick'
   | 'dizzy'
   | 'lifted'
+  | 'walking'
+  | 'edge_peek'
+  | 'inspire_nod'
   | 'thinking'
   | 'magic_cast'
   | 'happy'
@@ -39,6 +42,13 @@ export type PetMotionState =
   | 'console_concern';
 
 export type PetTouchZone = 'head' | 'cheek' | 'tail';
+
+export type CircadianPeriod = 'morning' | 'afternoon' | 'late_night';
+
+export interface PetStrollPayload {
+  phase: 'walking' | 'edge_peek' | 'stopped';
+  dir: 1 | -1;
+}
 
 export interface PetTouchFeedbackPayload {
   zone: PetTouchZone;

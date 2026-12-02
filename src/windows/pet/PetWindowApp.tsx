@@ -10,6 +10,7 @@ import {
   classifyPetTouchZone,
   evaluatePetClickDispatch,
   PET_DRAG_HYSTERESIS_PX,
+  resolveCircadianGreetingPeriod,
   resolvePetSpatialMode,
 } from '../../shared/petInteraction';
 import {
@@ -27,6 +28,7 @@ import {
   PetGazePayload,
   PetMotionState,
   PetParticleBurst,
+  PetStrollPayload,
   PetTouchFeedbackPayload,
   PetTouchZone,
 } from '../../shared/types';
@@ -44,6 +46,7 @@ export const PetWindowApp: React.FC = () => {
   const [copiedPulseSeq, setCopiedPulseSeq] = useState<number>(0);
   const [bubbleText, setBubbleText] = useState<string | undefined>(undefined);
   const [magicState, setMagicState] = useState<MagicStatePayload | null>(null);
+  const [facingDir, setFacingDir] = useState<1 | -1>(1);
   const [dragVx, setDragVx] = useState<number>(0);
   const [landImpulseSeq, setLandImpulseSeq] = useState<number>(0);
   const [gazeOffset, setGazeOffset] = useState<{ x: number; y: number } | null>(null);
@@ -57,6 +60,8 @@ export const PetWindowApp: React.FC = () => {
   const touchEmotionTimerRef = useRef<number | null>(null);
   const particleSeqRef = useRef<number>(0);
   const lastTouchVisualAtRef = useRef<number>(0);
+  const lastClipboardBubbleAtRef = useRef<number>(0);
+  const greetedPeriodsRef = useRef<Set<string>>(new Set());
   const suppressClickRef = useRef<boolean>(false);
   const lastAcceptedClickAtRef = useRef<number>(0);
   const prevRustStateRef = useRef<PetMotionState>('idle');
@@ -353,6 +358,28 @@ export const PetWindowApp: React.FC = () => {
                 }
               }
             }).then(keep),
+            listen<PetStrollPayload>('sena://pet-stroll', (ev) => {
+              if (!alive || dragging.current || magicActiveRef.current) return;
+              const st = ev.payload;
+              if (st.dir === -1 || st.dir === 1) {
+                setFacingDir(st.dir);
+              }
+              if (st.phase === 'walking') {
+                cancelAmbientState();
+                if (!rustPerchedRef.current && Date.now() >= p0OverrideUntilRef.current) {
+                  setMotionState('walking');
+                }
+              } else if (st.phase === 'edge_peek') {
+                if (!rustPerchedRef.current && Date.now() >= p0OverrideUntilRef.current) {
+                  enterP0State('edge_peek', 1450);
+                  showTemporaryBubble(I18N_DICT[localeRef.current].bubbleEdgePeek, 2400);
+                }
+              } else if (st.phase === 'stopped') {
+                if (motionStateRef.current === 'walking') {
+                  setMotionState(prevRustStateRef.current);
+                }
+              }
+            }).then(keep),
             listen<PetGazePayload>('sena://pet-gaze', (ev) => {
               if (alive) {
                 setGazeOffset({ x: ev.payload.gx, y: ev.payload.gy });
@@ -409,8 +436,27 @@ export const PetWindowApp: React.FC = () => {
                   !dragging.current
                 ) {
                   setCopiedPulseSeq((n) => n + 1);
+                  if (
+                    !magicActiveRef.current &&
+                    Date.now() >= p0OverrideUntilRef.current &&
+                    (motionStateRef.current === 'idle' || motionStateRef.current === 'walking')
+                  ) {
+                    enterP0State('inspire_nod', 950);
+                    const nowMs = Date.now();
+                    if (nowMs - lastClipboardBubbleAtRef.current >= 25000) {
+                      lastClipboardBubbleAtRef.current = nowMs;
+                      showTemporaryBubble(
+                        I18N_DICT[localeRef.current].bubbleClipboardInspire,
+                        2500
+                      );
+                    }
+                  }
                 }
-                syncNativeState(ev.payload.state);
+                if (motionStateRef.current === 'walking' && ev.payload.state === 'idle') {
+                  prevRustStateRef.current = 'idle';
+                } else {
+                  syncNativeState(ev.payload.state);
+                }
               }
             ).then(keep),
             listen<AgentStatusEventPayload>('sena://agent-status', (ev) => {
@@ -481,9 +527,40 @@ export const PetWindowApp: React.FC = () => {
   }, []);
 
   useEffect(() => {
+    const tryCircadianGreeting = () => {
+      if (
+        rustPerchedRef.current ||
+        dragging.current ||
+        magicActiveRef.current ||
+        Date.now() < p0OverrideUntilRef.current ||
+        motionStateRef.current !== 'idle'
+      ) {
+        return;
+      }
+      const now = new Date();
+      const period = resolveCircadianGreetingPeriod(now.getHours());
+      if (!period) return;
+      const dayKey = `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()}:${period}`;
+      if (greetedPeriodsRef.current.has(dayKey)) return;
+      greetedPeriodsRef.current.add(dayKey);
+      const dict = I18N_DICT[localeRef.current];
+      if (period === 'morning') {
+        enterAmbientState('stretch_break', 3200);
+        showTemporaryBubble(dict.bubbleMorning, 3400);
+      } else if (period === 'afternoon') {
+        enterAmbientState('sip_cocoa', 3000);
+        showTemporaryBubble(dict.bubbleAfternoon, 3400);
+      } else {
+        enterAmbientState('console_concern', 3000);
+        showTemporaryBubble(dict.bubbleLateNight, 3600);
+      }
+    };
+
     const waveTimer = window.setTimeout(() => {
       enterAmbientState('wave_hello', 1600);
     }, 1000);
+    const circadianBootTimer = window.setTimeout(tryCircadianGreeting, 9500);
+    const circadianInterval = window.setInterval(tryCircadianGreeting, 3 * 60 * 1000);
     const stretchTimer = window.setInterval(() => {
       enterAmbientState('stretch_break', 3200);
     }, 6 * 60 * 1000);
@@ -492,6 +569,8 @@ export const PetWindowApp: React.FC = () => {
     }, 9 * 60 * 1000);
     return () => {
       window.clearTimeout(waveTimer);
+      window.clearTimeout(circadianBootTimer);
+      window.clearInterval(circadianInterval);
       window.clearInterval(stretchTimer);
       window.clearInterval(sipTimer);
     };
@@ -672,6 +751,7 @@ export const PetWindowApp: React.FC = () => {
         activeExpert={activeExpert}
         keyStrike={keyStrike}
         copiedPulseSeq={copiedPulseSeq}
+        facingDir={facingDir}
         dragVx={dragVx}
         landImpulseSeq={landImpulseSeq}
         gazeOffset={gazeOffset}

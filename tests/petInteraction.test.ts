@@ -5,6 +5,7 @@ import {
   classifyPetTouchZone,
   evaluatePetClickDispatch,
   PET_CLICK_DEBOUNCE_MS,
+  resolveCircadianGreetingPeriod,
   resolvePetSpatialMode,
 } from '../src/shared/petInteraction.ts';
 import type { PetMotionState } from '../src/shared/types.ts';
@@ -23,6 +24,9 @@ const ALL_PET_STATES: PetMotionState[] = [
   'tail_flick',
   'dizzy',
   'lifted',
+  'walking',
+  'edge_peek',
+  'inspire_nod',
   'thinking',
   'magic_cast',
   'happy',
@@ -224,4 +228,13 @@ test('Alt+Click and Right-Click partition head, cheek, and tail zones in both de
     type: 'touch_tail',
     source: 'perched_alt_pat',
   });
+});
+
+test('resolveCircadianGreetingPeriod maps morning, afternoon, and late-night windows cleanly', () => {
+  assert.equal(resolveCircadianGreetingPeriod(7), 'morning');
+  assert.equal(resolveCircadianGreetingPeriod(11), null);
+  assert.equal(resolveCircadianGreetingPeriod(15), 'afternoon');
+  assert.equal(resolveCircadianGreetingPeriod(20), null);
+  assert.equal(resolveCircadianGreetingPeriod(23), 'late_night');
+  assert.equal(resolveCircadianGreetingPeriod(2), 'late_night');
 });

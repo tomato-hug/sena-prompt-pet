@@ -6051,6 +6051,107 @@ function buildLandBounceRig(f, total = 8) {
   return lerpRig(r, IDLE_ZERO, easeInOutCubic(u > 0.85 ? 1 : settleT * 0.65));
 }
 
+function buildWalkLoopRig(f, total = 16) {
+  const phase = (f / total) * Math.PI * 2;
+  const stride = Math.sin(phase);
+  const bounce = Math.abs(Math.sin(phase));
+  const r = makeIdleNeutralRig();
+  r.cushScale = 0.0;
+  r.bolsterScale = 0.0;
+  r.bodyDy = -2.4 - bounce * 2.15;
+  const arms = getPresetArms('wave_hello', -stride * 2.6 - 1.2, stride * 2.2 + 2.4, stride * 2.5 - 2.0);
+  r.leftArm = arms.left;
+  r.rightArm = arms.right;
+  r.armOrder = 'before_head';
+  r.rightFootSwing = stride * 4.8;
+  r.leftFootSwing = -stride * 4.8;
+  r.skirtSwayX = stride * 1.4;
+  r.bowSwayX = -stride * 0.85;
+  r.headX = CX + 1.8 + Math.sin(phase) * 0.55;
+  r.headY = 90.4 - bounce * 0.75;
+  r.headTiltDeg = 3.8 + Math.sin(phase) * 1.6;
+  r.lookX = 1.65;
+  r.lookY = 0.2;
+  r.earLDeg = -4.5 - bounce * 3.2;
+  r.earRDeg = 5.5 + bounce * 3.2;
+  r.hairLagX = -1.1 - stride * 0.6;
+  r.tailRootDeg = -4.0 + Math.cos(phase) * 7.5;
+  r.tailMidShift = Math.cos(phase) * 2.6;
+  r.tailTipShift = Math.cos(phase) * 4.4;
+  r.eyeMode = f === 11 ? 'blink_closed' : f === 10 || f === 12 ? 'blink_half' : 'sparkle';
+  r.mouthMode = bounce > 0.6 ? 'smile_open' : 'soft_smile';
+  r.extraBlush = true;
+  r.topStarScale = 0.86 + bounce * 0.12;
+  r.topStarRgb = [125, 224, 252, 1];
+  return r;
+}
+
+function buildEdgePeekSingleRig(f, total = 20) {
+  const u = f / (total - 1);
+  const lean = u < 0.22
+    ? easeOutCubic(u / 0.22)
+    : u > 0.76
+      ? 1 - easeInOutCubic((u - 0.76) / 0.24)
+      : 1;
+  const scan = Math.sin(((u - 0.22) / 0.54) * Math.PI * 2) * lean;
+  const r = makeIdleNeutralRig();
+  r.bodyDy = -lean * 1.4;
+  r.bolsterScale = 1 - lean * 0.45;
+  r.bolsterPress = lean * 0.35;
+  const arms = getPresetArms('wave_hello', lean * 0.8, -lean * 3.8, 1.8 * scan);
+  r.leftArm = arms.left;
+  r.rightArm = arms.right;
+  r.armOrder = 'after_head';
+  r.headX = CX + lean * 4.2;
+  r.headY = 91 - lean * 1.2 + Math.abs(scan) * 0.6;
+  r.headTiltDeg = 2.6 + lean * 5.8;
+  r.lookX = lean * 2.2;
+  r.lookY = -0.35 * lean + scan * 0.45;
+  r.earLDeg = -2.0 + lean * 4.5;
+  r.earRDeg = 3.5 + lean * 8.2;
+  r.hairLagX = -lean * 1.5;
+  r.tailRootDeg = Math.sin(u * Math.PI * 3) * 8.2 * lean;
+  r.tailTipShift = Math.sin(u * Math.PI * 3) * 4.2 * lean;
+  r.rightFootSwing = lean * 2.1;
+  r.eyeMode = lean > 0.28 ? 'wide' : 'normal';
+  r.mouthMode = lean > 0.52 ? 'smile_open' : lean > 0.20 ? 'small_o' : 'soft_smile';
+  r.extraBlush = lean > 0.35;
+  r.topStarScale = 0.84 + lean * 0.22;
+  r.topStarRgb = [253, 224, 132, 1];
+  return r;
+}
+
+function buildInspireNodSingleRig(f, total = 16) {
+  const u = f / (total - 1);
+  const env = Math.sin(u * Math.PI);
+  const nod = Math.sin(u * Math.PI * 3) * env;
+  const r = makeIdleNeutralRig();
+  r.bodyDy = -Math.abs(nod) * 1.65;
+  r.bolsterPress = 0.25 + Math.max(0, nod) * 0.5;
+  const arms = getPresetArms('tail_hug', -env * 2.8, -env * 2.8, -env * 1.2, env * 1.2);
+  r.leftArm = lerpArm(IDLE_ZERO.leftArm, arms.left, env * 0.85);
+  r.rightArm = lerpArm(IDLE_ZERO.rightArm, arms.right, env * 0.85);
+  r.armOrder = env > 0.28 ? 'after_head' : 'before_head';
+  r.headX = CX;
+  r.headY = 91 + nod * 2.2;
+  r.headTiltDeg = 2.6 - env * 2.0 + nod * 2.4;
+  r.lookX = 0;
+  r.lookY = -0.5 * env + nod * 0.6;
+  r.earLDeg = -2.0 - env * 9.5;
+  r.earRDeg = 3.5 + env * 9.5;
+  r.tailRootDeg = Math.sin(u * Math.PI * 4) * 9.0 * env;
+  r.tailTipShift = Math.sin(u * Math.PI * 4) * 4.8 * env;
+  r.eyeMode = u > 0.45 && u < 0.82 ? 'happy_arc' : env > 0.18 ? 'sparkle' : 'normal';
+  r.mouthMode = env > 0.22 ? 'smile_open' : 'soft_smile';
+  r.extraBlush = env > 0.25;
+  r.chestStarScale = env * 0.42;
+  r.chestStarRgb = [253, 214, 92, 1];
+  r.chestStarRot = u * 90;
+  r.topStarScale = 0.82 + env * 0.46;
+  r.topStarRgb = [253, 214, 92, 1];
+  return r;
+}
+
 function buildWaveHelloSingleRig(f, total = 24) {
   const u = f / (total - 1);
   const lift = u < 0.18
@@ -6556,6 +6657,7 @@ const THINKING_ZERO = buildThinkingLoopRig(0, 16);
 const MAGIC_CAST_ZERO = buildMagicCastLoopRig(0, 20);
 const HAPPY_ZERO = buildHappyLoopRig(0, 16);
 const LIFTED_ZERO = buildLiftedLoopRig(0, 16);
+const WALK_ZERO = buildWalkLoopRig(0, 16);
 
 bakeStrip('idle_loop.png', IDLE_LOOP_FRAMES, buildIdleLoopRig);
 bakeStrip('fidget_single.png', 16, buildFidgetSingleRig);
@@ -6568,6 +6670,15 @@ bakeStrip('lifted_start.png', 4, (f, n) =>
 );
 bakeStrip('lifted_loop.png', 16, buildLiftedLoopRig);
 bakeStrip('land_bounce.png', 8, buildLandBounceRig);
+bakeStrip('walk_start.png', 4, (f, n) =>
+  lerpRig(IDLE_ZERO, WALK_ZERO, easeOutCubic(f / (n - 1)))
+);
+bakeStrip('walk_loop.png', 16, buildWalkLoopRig);
+bakeStrip('walk_end.png', 5, (f, n) =>
+  lerpRig(WALK_ZERO, IDLE_ZERO, easeInOutCubic(f / (n - 1)))
+);
+bakeStrip('edge_peek_single.png', 20, buildEdgePeekSingleRig);
+bakeStrip('inspire_nod_single.png', 16, buildInspireNodSingleRig);
 bakeStrip('wave_hello_single.png', 24, buildWaveHelloSingleRig);
 bakeStrip('stretch_break_single.png', 28, buildStretchBreakSingleRig);
 bakeStrip('sip_cocoa_single.png', 30, buildSipCocoaSingleRig);

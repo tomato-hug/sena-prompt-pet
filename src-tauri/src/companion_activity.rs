@@ -234,6 +234,132 @@ impl CursorGazeAndShakeTracker {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PetStrollPayload {
+    pub phase: &'static str,
+    pub dir: i8,
+}
+
+/// P1 自由桌面安全边界自主轻漫步与屏边探头控制器：
+/// - 仅在未贴墙、未拖拽、优化面板关闭、光标未悬停角色且键盘安静 16s~95s 时触发短距水平漫步（42 pt/s）；
+/// - 任何按键、鼠标移入星奈、点击或拖拽均在 0ms 内立即礼让中断，绝不造成“移动靶难点击”或抢夺焦点。
+pub(crate) struct DesktopStrollController {
+    target_x: Option<f64>,
+    dir: i8,
+    next_stroll_after: Option<Instant>,
+    rng_state: u64,
+}
+
+impl Default for DesktopStrollController {
+    fn default() -> Self {
+        Self {
+            target_x: None,
+            dir: -1,
+            next_stroll_after: None,
+            rng_state: 0x5E4A_2026_CAFE_1200,
+        }
+    }
+}
+
+impl DesktopStrollController {
+    fn next_u64(&mut self) -> u64 {
+        self.rng_state = self.rng_state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.rng_state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn step(
+        &mut self,
+        now: Instant,
+        dt_secs: f64,
+        cur_x: f64,
+        bounds_x: (f64, f64),
+        can_stroll: bool,
+    ) -> (Option<f64>, Option<PetStrollPayload>) {
+        let (min_x, max_x) = (bounds_x.0, bounds_x.1.max(bounds_x.0));
+        if !can_stroll || max_x - min_x < 72.0 {
+            if self.target_x.take().is_some() {
+                self.next_stroll_after = Some(now + Duration::from_secs(38));
+                return (
+                    None,
+                    Some(PetStrollPayload {
+                        phase: "stopped",
+                        dir: self.dir,
+                    }),
+                );
+            }
+            return (None, None);
+        }
+
+        if let Some(tx) = self.target_x {
+            let rem = tx - cur_x;
+            let step_dx = 42.0 * dt_secs.clamp(0.001, 0.12);
+            if rem.abs() <= step_dx.max(0.8) {
+                self.target_x = None;
+                let jitter_secs = 46 + (self.next_u64() % 22);
+                self.next_stroll_after = Some(now + Duration::from_secs(jitter_secs));
+                let at_left_edge = tx <= min_x + 28.0;
+                let at_right_edge = tx >= max_x - 28.0;
+                let evt = if at_left_edge || at_right_edge {
+                    PetStrollPayload {
+                        phase: "edge_peek",
+                        dir: if at_left_edge { -1 } else { 1 },
+                    }
+                } else {
+                    PetStrollPayload {
+                        phase: "stopped",
+                        dir: self.dir,
+                    }
+                };
+                return (Some(tx), Some(evt));
+            }
+            let next_x = (cur_x + rem.signum() * step_dx).clamp(min_x, max_x);
+            return (Some(next_x), None);
+        }
+
+        let due_at = *self
+            .next_stroll_after
+            .get_or_insert_with(|| now + Duration::from_secs(24));
+        if now < due_at {
+            return (None, None);
+        }
+
+        let r = self.next_u64();
+        let mut chosen_dir = if cur_x <= min_x + 56.0 {
+            1i8
+        } else if cur_x >= max_x - 56.0 {
+            -1i8
+        } else if r & 1 == 0 {
+            -self.dir
+        } else {
+            self.dir
+        };
+        let dist = 76.0 + ((r >> 8) % 68) as f64;
+        let mut candidate = (cur_x + f64::from(chosen_dir) * dist).clamp(min_x, max_x);
+        if (candidate - cur_x).abs() < 32.0 {
+            chosen_dir = -chosen_dir;
+            candidate = (cur_x + f64::from(chosen_dir) * dist).clamp(min_x, max_x);
+        }
+        if (candidate - cur_x).abs() < 28.0 {
+            self.next_stroll_after = Some(now + Duration::from_secs(48));
+            return (None, None);
+        }
+        self.dir = chosen_dir;
+        self.target_x = Some(candidate);
+        (
+            None,
+            Some(PetStrollPayload {
+                phase: "walking",
+                dir: chosen_dir,
+            }),
+        )
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 struct ActivePetPress {
     down_x: f64,
@@ -520,6 +646,7 @@ struct PendingEvents {
     flight: Option<(ObservationPermit, f64, f64)>,
     native_drag_pos: Option<(f64, f64)>,
     drag_motion: Option<PetDragMotionPayload>,
+    stroll_state: Option<PetStrollPayload>,
     pet_gaze: Option<PetGazePayload>,
     pet_dizzy: bool,
     cursor_ignore: Option<bool>,
@@ -615,6 +742,7 @@ impl PetOutbox {
             let cursor_ignore = pending.cursor_ignore;
             let native_drag_pos = pending.native_drag_pos;
             let drag_motion = pending.drag_motion;
+            let stroll_state = pending.stroll_state;
             let pet_gaze = pending.pet_gaze;
             let pet_dizzy = pending.pet_dizzy;
             let native_open_optimizer = pending.native_open_optimizer;
@@ -631,6 +759,7 @@ impl PetOutbox {
                 cursor_ignore,
                 native_drag_pos,
                 drag_motion,
+                stroll_state,
                 pet_gaze,
                 pet_dizzy,
                 native_open_optimizer,
@@ -679,6 +808,9 @@ async fn forward_events(app: AppHandle, outbox: Arc<PetOutbox>) {
                 }
                 if let Some(dm) = events.drag_motion {
                     let _ = handle.emit("sena://pet-drag-motion", &dm);
+                }
+                if let Some(st) = events.stroll_state {
+                    let _ = handle.emit("sena://pet-stroll", &st);
                 }
                 if let Some(gz) = events.pet_gaze {
                     let _ = handle.emit("sena://pet-gaze", &gz);
@@ -930,6 +1062,7 @@ async fn availability(app: &AppHandle, check_window: bool) -> Availability {
             let opt_focused = crate::optimizer_has_keyboard_focus(&handle);
             let our_frontmost = crate::is_sena_frontmost_app();
             let pet_on_screen = crate::pet_is_on_screen(&handle);
+            crate::update_pet_monitor_horizontal_bounds(&handle);
             st.optimizer_visible_atomic
                 .store(opt_visible, Ordering::Release);
             st.optimizer_focused_atomic
@@ -986,6 +1119,8 @@ pub(crate) async fn run_loop(app: AppHandle, events: Arc<PetOutbox>) {
     let mut pointer_arbiter = NativePetPointerArbiter::default();
     let mut drag_velocity = DragVelocityTracker::default();
     let mut gaze_and_shake = CursorGazeAndShakeTracker::default();
+    let mut desktop_stroll = DesktopStrollController::default();
+    let mut cursor_over_pet = false;
 
     loop {
         interval.tick().await;
@@ -1046,6 +1181,7 @@ pub(crate) async fn run_loop(app: AppHandle, events: Arc<PetOutbox>) {
                 any_dragging,
                 magic_bubble_interactive,
             );
+            cursor_over_pet = !should_ignore;
             if last_applied_cursor_ignore != Some(should_ignore) {
                 last_applied_cursor_ignore = Some(should_ignore);
                 events.update(|pending| pending.cursor_ignore = Some(should_ignore));
@@ -1512,10 +1648,65 @@ pub(crate) async fn run_loop(app: AppHandle, events: Arc<PetOutbox>) {
                     .events
                     .batch(sample, strike, snapshot, emit_wall_ms);
             }
-            activity
+            let dt_clamped = step.as_secs_f64().min(0.25);
+            let perch_flight = activity
                 .perch
-                .step_flight(step.as_secs_f64().min(0.25))
-                .map(|(x, y)| (ObservationPermit::new(&activity.revision), x, y))
+                .step_flight(dt_clamped)
+                .map(|(x, y)| (ObservationPermit::new(&activity.revision), x, y));
+            if perch_flight.is_some() {
+                let (_, st_evt) = desktop_stroll.step(now, dt_clamped, 0.0, (16.0, 1244.0), false);
+                if let Some(se) = st_evt {
+                    activity.events.update(|pending| pending.stroll_state = Some(se));
+                }
+                perch_flight
+            } else {
+                let idle_now = if activity.sensing {
+                    activity.sensor.idle_ms(observed_at)
+                } else {
+                    0
+                };
+                let opt_open_now = state.optimizer_visible_atomic.load(Ordering::Acquire);
+                let magic_busy_now = state
+                    .magic
+                    .lock()
+                    .map(|m| m.is_perch_lock_needed() || m.is_bubble_interactive())
+                    .unwrap_or(false);
+                let pet_vis_now = state.pet_visible_atomic.load(Ordering::Acquire);
+                let can_stroll = activity.preference
+                    && activity.sensing
+                    && pet_vis_now
+                    && !activity.perch.is_perched()
+                    && !activity.perch.dragging
+                    && !pointer_arbiter.is_native_dragging()
+                    && !activity.perch.is_flying()
+                    && !opt_open_now
+                    && !magic_busy_now
+                    && !cursor_over_pet
+                    && count == 0
+                    && (16_000..=95_000).contains(&idle_now);
+                let cur_x = activity
+                    .perch
+                    .current_or_home_logical_pos()
+                    .map(|p| p.0)
+                    .unwrap_or(900.0);
+                let x_bounds = state
+                    .pet_monitor_x_bounds
+                    .lock()
+                    .map(|g| *g)
+                    .unwrap_or((16.0, 1244.0));
+                let (next_stroll_x, stroll_evt) =
+                    desktop_stroll.step(now, dt_clamped, cur_x, x_bounds, can_stroll);
+                if let Some(se) = stroll_evt {
+                    activity.events.update(|pending| pending.stroll_state = Some(se));
+                }
+                next_stroll_x.and_then(|nx| {
+                    let (x, y) = activity.perch.advance_home_stroll_x(nx)?;
+                    if let Ok(mut pos_guard) = state.pet_actual_logical_pos.lock() {
+                        *pos_guard = Some((x, y));
+                    }
+                    Some((ObservationPermit::new(&activity.revision), x, y))
+                })
+            }
         };
         if let Some(flight) = flight {
             events.update(|pending| pending.flight = Some(flight));
@@ -1953,5 +2144,60 @@ mod tests {
             resume.wait();
             assert!(task.join().unwrap().is_none());
         });
+    }
+
+    #[test]
+    fn desktop_stroll_controller_stays_in_bounds_triggers_edge_peek_and_aborts_instantly() {
+        let mut stroll = DesktopStrollController::default();
+        let t0 = Instant::now();
+        let bounds = (16.0, 420.0);
+
+        assert_eq!(stroll.step(t0, 0.016, 120.0, bounds, true), (None, None));
+
+        let mut now = t0 + Duration::from_secs(25);
+        let (nx0, evt0) = stroll.step(now, 0.016, 30.0, bounds, true);
+        assert!(nx0.is_none());
+        assert_eq!(
+            evt0,
+            Some(PetStrollPayload {
+                phase: "walking",
+                dir: 1
+            })
+        );
+
+        now += Duration::from_millis(100);
+        let (nx1, _) = stroll.step(now, 0.10, 30.0, bounds, true);
+        let x1 = nx1.expect("stroll step x");
+        assert!(x1 > 30.0 && x1 <= bounds.1);
+
+        now += Duration::from_millis(16);
+        let (nx_abort, evt_abort) = stroll.step(now, 0.016, x1, bounds, false);
+        assert!(nx_abort.is_none());
+        assert_eq!(
+            evt_abort,
+            Some(PetStrollPayload {
+                phase: "stopped",
+                dir: 1
+            })
+        );
+
+        now += Duration::from_secs(40);
+        let (_, start_left) = stroll.step(now, 0.016, 110.0, (16.0, 160.0), true);
+        assert!(start_left.is_some());
+        let mut cur = 110.0;
+        let mut saw_edge_peek = false;
+        for _ in 0..80 {
+            now += Duration::from_millis(50);
+            let (nx, ev) = stroll.step(now, 0.05, cur, (16.0, 160.0), true);
+            if let Some(x) = nx {
+                assert!((16.0..=160.0).contains(&x));
+                cur = x;
+            }
+            if ev.is_some_and(|e| e.phase == "edge_peek") {
+                saw_edge_peek = true;
+                break;
+            }
+        }
+        assert!(saw_edge_peek, "reaching screen edge must trigger edge_peek");
     }
 }
