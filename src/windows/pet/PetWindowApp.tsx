@@ -7,6 +7,10 @@ import { SenaCharacter, SenaStagePointerEvent } from '../../components/SenaChara
 import { isTauriRuntime, petBridge } from '../../shared/bridge';
 import { I18N_DICT, loadAppLocale } from '../../shared/i18n';
 import {
+  MotionPriority,
+  PreemptiveMotionArbitrator,
+} from '../../shared/motionStateMachine';
+import {
   classifyPetTouchZone,
   evaluatePetClickDispatch,
   PET_DRAG_HYSTERESIS_PX,
@@ -44,6 +48,8 @@ export const PetWindowApp: React.FC = () => {
     useState<ExpertId>('software_architect');
   const [keyStrike, setKeyStrike] = useState<KeyStrikePayload | null>(null);
   const [copiedPulseSeq, setCopiedPulseSeq] = useState<number>(0);
+  const [impulseSeq, setImpulseSeq] = useState<number>(0);
+  const [impulseStrength, setImpulseStrength] = useState<number>(0.018);
   const [bubbleText, setBubbleText] = useState<string | undefined>(undefined);
   const [magicState, setMagicState] = useState<MagicStatePayload | null>(null);
   const [facingDir, setFacingDir] = useState<1 | -1>(1);
@@ -54,8 +60,10 @@ export const PetWindowApp: React.FC = () => {
   const [touchEmotion, setTouchEmotion] = useState<Emotion | null>(null);
   const { skin } = usePetSkin();
 
-  const p0OverrideUntilRef = useRef<number>(0);
-  const p0TimerRef = useRef<number | null>(null);
+  const arbitratorRef = useRef<PreemptiveMotionArbitrator>(
+    new PreemptiveMotionArbitrator()
+  );
+  const leaseTimerRef = useRef<number | null>(null);
   const bubbleTimerRef = useRef<number | null>(null);
   const touchEmotionTimerRef = useRef<number | null>(null);
   const particleSeqRef = useRef<number>(0);
@@ -66,11 +74,10 @@ export const PetWindowApp: React.FC = () => {
   const greetedPeriodsRef = useRef<Set<string>>(new Set());
   const suppressClickRef = useRef<boolean>(false);
   const lastAcceptedClickAtRef = useRef<number>(0);
-  const prevRustStateRef = useRef<PetMotionState>('idle');
+  const prevRustBaseRef = useRef<PetMotionState>('idle');
   const rustPerchedRef = useRef<boolean>(false);
   const motionStateRef = useRef<PetMotionState>('idle');
   motionStateRef.current = motionState;
-  const ambientStateRef = useRef<PetMotionState | null>(null);
   const magicActiveRef = useRef<boolean>(false);
 
   const dragging = useRef(false);
@@ -80,16 +87,24 @@ export const PetWindowApp: React.FC = () => {
       dragging.current ||
       magicActiveRef.current ||
       bubbleTimerRef.current !== null ||
-      Date.now() < p0OverrideUntilRef.current,
+      arbitratorRef.current.hasActiveLease(Date.now()),
     (reason) => {
       if (reason === 'drag') {
         rustPerchedRef.current = false;
         setRustPerched(false);
-        prevRustStateRef.current = 'idle';
-        if (Date.now() >= p0OverrideUntilRef.current) setMotionState('idle');
+        prevRustBaseRef.current = 'idle';
+        arbitratorRef.current.setBaseState('idle', Date.now());
+        if (!arbitratorRef.current.hasActiveLease(Date.now())) {
+          setMotionState('idle');
+        }
       }
     }
   );
+
+  const triggerImpulse = (strength = 0.018) => {
+    setImpulseStrength(strength);
+    setImpulseSeq((n) => n + 1);
+  };
 
   const showTemporaryBubble = (text: string, durationMs = 2600) => {
     if (bubbleTimerRef.current) {
@@ -102,22 +117,41 @@ export const PetWindowApp: React.FC = () => {
     }, durationMs);
   };
 
-  const enterP0State = (target: PetMotionState, holdMs: number) => {
-    if (p0TimerRef.current) {
-      window.clearTimeout(p0TimerRef.current);
-      p0TimerRef.current = null;
+  const requestArbitratedOverride = (target: PetMotionState, holdMs: number) => {
+    const now = Date.now();
+    const outcome = arbitratorRef.current.requestOverride(target, holdMs, now);
+    if (outcome.impulseBounce > 0) {
+      triggerImpulse(outcome.impulseBounce);
+    }
+    if (!outcome.accepted) {
+      return;
     }
     if (!rustPerchedRef.current) {
       companion.interrupt();
     }
-    p0OverrideUntilRef.current = Date.now() + holdMs;
-    setMotionState(target);
-    p0TimerRef.current = window.setTimeout(() => {
-      p0OverrideUntilRef.current = 0;
-      ambientStateRef.current = null;
-      setMotionState(prevRustStateRef.current);
-      p0TimerRef.current = null;
+    if (outcome.restartClip) {
+      setMotionState(outcome.effectiveState);
+    }
+    if (leaseTimerRef.current) {
+      window.clearTimeout(leaseTimerRef.current);
+    }
+    const token = outcome.token;
+    leaseTimerRef.current = window.setTimeout(() => {
+      leaseTimerRef.current = null;
+      const next = arbitratorRef.current.completeToken(token, Date.now());
+      setMotionState(next);
     }, holdMs);
+  };
+
+  const cancelAmbientLeases = () => {
+    const now = Date.now();
+    const next = arbitratorRef.current.cancelBelowOrEqual(
+      MotionPriority.P0_AMBIENT,
+      now
+    );
+    if (!dragging.current && next !== motionStateRef.current) {
+      setMotionState(next);
+    }
   };
 
   const emitParticles = (kind: PetParticleBurst['kind']) => {
@@ -138,7 +172,7 @@ export const PetWindowApp: React.FC = () => {
 
   const playTouchZoneVisualOnly = (zone: PetTouchZone, comboTriggered = false) => {
     const now = Date.now();
-    if (now - lastTouchVisualAtRef.current < 120) return;
+    if (now - lastTouchVisualAtRef.current < 55) return;
     lastTouchVisualAtRef.current = now;
 
     const dict = I18N_DICT[localeRef.current];
@@ -150,10 +184,11 @@ export const PetWindowApp: React.FC = () => {
         motionStateRef.current === 'thinking' ||
         motionStateRef.current === 'magic_cast'
       ) {
+        triggerImpulse(0.022);
         flashPerchedEmotion('playful', 1800);
       } else {
-        prevRustStateRef.current = 'idle';
-        enterP0State('combo_cheer', 1350);
+        arbitratorRef.current.setBaseState('idle', now);
+        requestArbitratedOverride('combo_cheer', 1350);
       }
       showTemporaryBubble(dict.bubbleComboCheer, 2800);
       return;
@@ -164,8 +199,8 @@ export const PetWindowApp: React.FC = () => {
         triggerInteractionSfx('bubble_pop');
       }
       emitParticles('sleep_pop');
-      prevRustStateRef.current = 'idle';
-      enterP0State('wake_blink', 1250);
+      arbitratorRef.current.setBaseState('idle', now);
+      requestArbitratedOverride('wake_blink', 1250);
       showTemporaryBubble(dict.bubbleSleepPopWake, 2500);
       return;
     }
@@ -185,6 +220,7 @@ export const PetWindowApp: React.FC = () => {
       motionStateRef.current === 'thinking' ||
       motionStateRef.current === 'magic_cast'
     ) {
+      triggerImpulse(0.018);
       flashPerchedEmotion(
         zone === 'cheek' ? 'curious' : zone === 'tail' ? 'playful' : 'caring',
         1500
@@ -196,11 +232,11 @@ export const PetWindowApp: React.FC = () => {
       return;
     }
     if (zone === 'cheek') {
-      enterP0State('poke_cheek', 1000);
+      requestArbitratedOverride('poke_cheek', 1000);
     } else if (zone === 'tail') {
-      enterP0State('tail_flick', 1050);
+      requestArbitratedOverride('tail_flick', 1050);
     } else {
-      enterP0State('pat', 950);
+      requestArbitratedOverride('pat', 950);
     }
     showTemporaryBubble(bubble, 2400);
   };
@@ -212,37 +248,27 @@ export const PetWindowApp: React.FC = () => {
     const dict = I18N_DICT[localeRef.current];
     emitParticles('dizzy_star');
     if (rustPerchedRef.current) {
+      triggerImpulse(0.018);
       flashPerchedEmotion('curious', 1600);
       showTemporaryBubble(dict.bubbleDizzy, 2600);
       return;
     }
-    enterP0State('dizzy', 1200);
+    requestArbitratedOverride('dizzy', 1200);
     showTemporaryBubble(dict.bubbleDizzy, 2600);
   };
 
   const enterAmbientState = (target: PetMotionState, holdMs: number) => {
+    const now = Date.now();
     if (
       rustPerchedRef.current ||
       dragging.current ||
       magicActiveRef.current ||
-      p0OverrideUntilRef.current > Date.now() ||
+      arbitratorRef.current.hasActiveLease(now) ||
       !['idle', 'cooldown', 'fidget'].includes(motionStateRef.current)
     ) {
       return;
     }
-    ambientStateRef.current = target;
-    enterP0State(target, holdMs);
-  };
-
-  const cancelAmbientState = () => {
-    if (!ambientStateRef.current || Date.now() >= p0OverrideUntilRef.current) return;
-    ambientStateRef.current = null;
-    p0OverrideUntilRef.current = 0;
-    if (p0TimerRef.current) {
-      window.clearTimeout(p0TimerRef.current);
-      p0TimerRef.current = null;
-    }
-    setMotionState(prevRustStateRef.current);
+    requestArbitratedOverride(target, holdMs);
   };
 
   useEffect(() => {
@@ -253,21 +279,21 @@ export const PetWindowApp: React.FC = () => {
       } else if (msg.type === 'OPTIMIZER_THINKING_START') {
         if (msg.activeExpert) setActiveExpert(msg.activeExpert);
         if (!rustPerchedRef.current) {
-          enterP0State('thinking', 30000);
+          requestArbitratedOverride('thinking', 30000);
         }
         showTemporaryBubble(dict.bubbleThinking, 12000);
       } else if (msg.type === 'OPTIMIZER_DONE') {
         if (msg.activeExpert) setActiveExpert(msg.activeExpert);
         emitParticles('confetti');
         if (!rustPerchedRef.current) {
-          enterP0State('happy', 2200);
+          requestArbitratedOverride('happy', 2200);
         } else {
           setCopiedPulseSeq((n) => n + 1);
         }
         showTemporaryBubble(dict.bubbleDone, 2600);
       } else if (msg.type === 'OPTIMIZER_COPIED') {
         if (!rustPerchedRef.current) {
-          enterP0State('happy', 2200);
+          requestArbitratedOverride('happy', 2200);
         } else {
           setCopiedPulseSeq((n) => n + 1);
         }
@@ -282,24 +308,26 @@ export const PetWindowApp: React.FC = () => {
       else fn();
     };
     const syncNativeState = (state: PetMotionState) => {
-      const previousState = prevRustStateRef.current;
+      const now = Date.now();
+      const previousBase = prevRustBaseRef.current;
       const perchedNow = state === 'peeking';
       rustPerchedRef.current = perchedNow;
       setRustPerched(perchedNow);
-      prevRustStateRef.current = state;
-      if (!dragging.current && (perchedNow || Date.now() >= p0OverrideUntilRef.current)) {
-        setMotionState(state);
+      prevRustBaseRef.current = state;
+      const resolved = arbitratorRef.current.setBaseState(state, now);
+      if (!dragging.current) {
+        setMotionState(resolved);
       }
       if (
-        previousState === 'sleepy' &&
+        previousBase === 'sleepy' &&
         state === 'idle' &&
         !perchedNow &&
         !dragging.current &&
-        Date.now() >= p0OverrideUntilRef.current
+        !arbitratorRef.current.hasActiveLease(now)
       ) {
         triggerInteractionSfx('bubble_pop');
         emitParticles('sleep_pop');
-        window.setTimeout(() => enterAmbientState('wake_blink', 1200), 20);
+        window.setTimeout(() => enterAmbientState('wake_blink', 1200), 16);
       }
     };
 
@@ -308,37 +336,36 @@ export const PetWindowApp: React.FC = () => {
       setMagicState(p);
       magicActiveRef.current = p.phase !== 'idle';
       if (p.phase !== 'idle') {
-        cancelAmbientState();
+        cancelAmbientLeases();
       }
       if (p.phase === 'casting' || p.phase === 'pasting_back') {
         if (!rustPerchedRef.current) {
-          enterP0State('magic_cast', 65000);
+          requestArbitratedOverride('magic_cast', 65000);
         }
       } else if (p.phase === 'success_undoable' || p.phase === 'clipboard_fallback') {
         emitParticles('confetti');
         setCopiedPulseSeq((n) => n + 1);
         if (!rustPerchedRef.current) {
-          enterP0State('happy', 3200);
+          requestArbitratedOverride('happy', 3200);
         }
       } else if (p.phase === 'suggest_ready' || p.phase === 'awaiting_consent') {
         if (!rustPerchedRef.current && motionStateRef.current === 'idle') {
-          enterP0State('waiting_perk', 18000);
+          requestArbitratedOverride('waiting_perk', 18000);
         }
       } else if (p.phase === 'failed_recover') {
         if (!rustPerchedRef.current) {
-          enterP0State('console_concern', 2600);
+          requestArbitratedOverride('console_concern', 2600);
         }
       } else if (
         p.phase === 'idle' &&
         (motionStateRef.current === 'magic_cast' ||
           motionStateRef.current === 'waiting_perk')
       ) {
-        if (p0TimerRef.current) {
-          window.clearTimeout(p0TimerRef.current);
-          p0TimerRef.current = null;
+        if (leaseTimerRef.current) {
+          window.clearTimeout(leaseTimerRef.current);
+          leaseTimerRef.current = null;
         }
-        p0OverrideUntilRef.current = 0;
-        setMotionState(prevRustStateRef.current);
+        setMotionState(arbitratorRef.current.clearAll());
       }
     };
 
@@ -364,9 +391,14 @@ export const PetWindowApp: React.FC = () => {
                 rustPerchedRef.current = false;
                 setRustPerched(false);
                 companion.interrupt();
-                if (p0TimerRef.current) window.clearTimeout(p0TimerRef.current);
-                p0OverrideUntilRef.current = 0;
+                if (leaseTimerRef.current) {
+                  window.clearTimeout(leaseTimerRef.current);
+                  leaseTimerRef.current = null;
+                }
+                arbitratorRef.current.clearAll();
+                arbitratorRef.current.setBaseState('idle', Date.now());
                 setDragVx(0);
+                triggerImpulse(0.024);
                 setMotionState('lifted');
               } else if (dm.phase === 'moving') {
                 dragging.current = true;
@@ -378,7 +410,8 @@ export const PetWindowApp: React.FC = () => {
                 dragging.current = false;
                 setDragVx(0);
                 setLandImpulseSeq((n) => n + 1);
-                prevRustStateRef.current = 'idle';
+                prevRustBaseRef.current = 'idle';
+                arbitratorRef.current.setBaseState('idle', Date.now());
                 setMotionState('idle');
               }
             }).then(keep),
@@ -388,29 +421,31 @@ export const PetWindowApp: React.FC = () => {
                 setDragVx(0);
                 if (motionStateRef.current === 'lifted') {
                   setLandImpulseSeq((n) => n + 1);
+                  arbitratorRef.current.setBaseState('idle', Date.now());
                   setMotionState('idle');
                 }
               }
             }).then(keep),
             listen<PetStrollPayload>('sena://pet-stroll', (ev) => {
               if (!alive || dragging.current || magicActiveRef.current) return;
+              const now = Date.now();
               const st = ev.payload;
               if (st.dir === -1 || st.dir === 1) {
                 setFacingDir(st.dir);
               }
               if (st.phase === 'walking') {
-                cancelAmbientState();
-                if (!rustPerchedRef.current && Date.now() >= p0OverrideUntilRef.current) {
+                cancelAmbientLeases();
+                if (!rustPerchedRef.current && !arbitratorRef.current.hasActiveLease(now)) {
                   setMotionState('walking');
                 }
               } else if (st.phase === 'edge_peek') {
-                if (!rustPerchedRef.current && Date.now() >= p0OverrideUntilRef.current) {
-                  enterP0State('edge_peek', 1450);
+                if (!rustPerchedRef.current && !arbitratorRef.current.hasActiveLease(now)) {
+                  requestArbitratedOverride('edge_peek', 1450);
                   showTemporaryBubble(I18N_DICT[localeRef.current].bubbleEdgePeek, 2400);
                 }
               } else if (st.phase === 'stopped') {
                 if (motionStateRef.current === 'walking') {
-                  setMotionState(prevRustStateRef.current);
+                  setMotionState(arbitratorRef.current.current(now));
                 }
               }
             }).then(keep),
@@ -437,17 +472,11 @@ export const PetWindowApp: React.FC = () => {
             listen<KeyStrikePayload & { observedAtMs: number }>(
               'sena://key-strike',
               (ev) => {
-                cancelAmbientState();
+                cancelAmbientLeases();
                 if (
                   !alive ||
                   dragging.current ||
                   !freshNativeTime(ev.payload.observedAtMs, Date.now())
-                ) {
-                  return;
-                }
-                if (
-                  ev.payload.state !== 'peeking' &&
-                  Date.now() < p0OverrideUntilRef.current
                 ) {
                   return;
                 }
@@ -462,7 +491,7 @@ export const PetWindowApp: React.FC = () => {
                   return;
                 }
                 if (!['idle', 'fidget', 'cooldown'].includes(ev.payload.state)) {
-                  cancelAmbientState();
+                  cancelAmbientLeases();
                 }
                 if (
                   ev.payload.clipboardJustCopied &&
@@ -472,10 +501,10 @@ export const PetWindowApp: React.FC = () => {
                   setCopiedPulseSeq((n) => n + 1);
                   if (
                     !magicActiveRef.current &&
-                    Date.now() >= p0OverrideUntilRef.current &&
+                    !arbitratorRef.current.hasActiveLease(Date.now()) &&
                     (motionStateRef.current === 'idle' || motionStateRef.current === 'walking')
                   ) {
-                    enterP0State('inspire_nod', 950);
+                    requestArbitratedOverride('inspire_nod', 950);
                     const nowMs = Date.now();
                     if (nowMs - lastClipboardBubbleAtRef.current >= 25000) {
                       lastClipboardBubbleAtRef.current = nowMs;
@@ -487,7 +516,8 @@ export const PetWindowApp: React.FC = () => {
                   }
                 }
                 if (motionStateRef.current === 'walking' && ev.payload.state === 'idle') {
-                  prevRustStateRef.current = 'idle';
+                  prevRustBaseRef.current = 'idle';
+                  arbitratorRef.current.setBaseState('idle', Date.now());
                 } else {
                   syncNativeState(ev.payload.state);
                 }
@@ -495,16 +525,15 @@ export const PetWindowApp: React.FC = () => {
             ).then(keep),
             listen<AgentStatusEventPayload>('sena://agent-status', (ev) => {
               if (!alive || dragging.current || magicActiveRef.current) return;
-              cancelAmbientState();
+              cancelAmbientLeases();
               const p = ev.payload;
               if (p.status === 'idle') {
-                if (p0TimerRef.current) {
-                  window.clearTimeout(p0TimerRef.current);
-                  p0TimerRef.current = null;
+                if (leaseTimerRef.current) {
+                  window.clearTimeout(leaseTimerRef.current);
+                  leaseTimerRef.current = null;
                 }
-                p0OverrideUntilRef.current = 0;
                 setBubbleText(undefined);
-                setMotionState(prevRustStateRef.current);
+                setMotionState(arbitratorRef.current.clearAll());
                 return;
               }
               const bubble = formatAgentStatusBubble(p, localeRef.current);
@@ -517,25 +546,25 @@ export const PetWindowApp: React.FC = () => {
                 return;
               }
               if (p.status === 'thinking') {
-                enterP0State('thinking', 45000);
+                requestArbitratedOverride('thinking', 45000);
                 if (bubble) showTemporaryBubble(bubble, 9000);
               } else if (p.status === 'waiting') {
                 if (
                   motionStateRef.current === 'thinking' &&
-                  Date.now() < p0OverrideUntilRef.current
+                  arbitratorRef.current.hasActiveLease(Date.now())
                 ) {
                   if (bubble) showTemporaryBubble(bubble, 6500);
                   return;
                 }
-                enterP0State('waiting_perk', 6000);
+                requestArbitratedOverride('waiting_perk', 6000);
                 if (bubble) showTemporaryBubble(bubble, 6500);
               } else if (p.status === 'done') {
                 emitParticles('confetti');
                 setCopiedPulseSeq((n) => n + 1);
-                enterP0State('happy', 3000);
+                requestArbitratedOverride('happy', 3000);
                 if (bubble) showTemporaryBubble(bubble, 4500);
               } else if (p.status === 'error') {
-                enterP0State('console_concern', 3000);
+                requestArbitratedOverride('console_concern', 3000);
                 if (bubble) showTemporaryBubble(bubble, 5500);
               }
             }).then(keep),
@@ -556,7 +585,7 @@ export const PetWindowApp: React.FC = () => {
       alive = false;
       window.removeEventListener('mousemove', releaseStuckDrag);
       window.removeEventListener('mouseup', releaseStuckDrag);
-      if (p0TimerRef.current) window.clearTimeout(p0TimerRef.current);
+      if (leaseTimerRef.current) window.clearTimeout(leaseTimerRef.current);
       if (bubbleTimerRef.current) window.clearTimeout(bubbleTimerRef.current);
       if (touchEmotionTimerRef.current) window.clearTimeout(touchEmotionTimerRef.current);
       unsubBus();
@@ -570,7 +599,7 @@ export const PetWindowApp: React.FC = () => {
         rustPerchedRef.current ||
         dragging.current ||
         magicActiveRef.current ||
-        Date.now() < p0OverrideUntilRef.current ||
+        arbitratorRef.current.hasActiveLease(Date.now()) ||
         motionStateRef.current !== 'idle'
       ) {
         return;
@@ -614,8 +643,11 @@ export const PetWindowApp: React.FC = () => {
     };
   }, []);
 
+  // Tauri 原生桌面运行时统一由 Rust `NativePetPointerArbiter` 单一权威源接管 8ms 拖拽与点击仲裁，
+  // 彻底根除 WebView `mousemove -> invoke -> startDragging()` 双通道竞争引起的起手粘滞抖动；
+  // 浏览器 Workbench 预览态保留纯前端点击分发兜底。
   const handleMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (e.button !== 0 || !isTauriRuntime()) return;
+    if (e.button !== 0 || isTauriRuntime()) return;
     suppressClickRef.current = false;
     const stageEl = e.currentTarget;
     const downAltKey = e.altKey;
@@ -623,37 +655,11 @@ export const PetWindowApp: React.FC = () => {
     const startY = e.screenY;
     const dragThreshold = rustPerchedRef.current ? 10 : PET_DRAG_HYSTERESIS_PX;
 
-    void import('@tauri-apps/api/core')
-      .then(({ invoke }) => invoke('prepare_pet_click_interaction'))
-      .catch(() => {});
-
-    const onMove = async (mv: MouseEvent) => {
+    const onMove = (mv: MouseEvent) => {
       if (Math.hypot(mv.screenX - startX, mv.screenY - startY) > dragThreshold) {
         suppressClickRef.current = true;
         window.removeEventListener('mousemove', onMove);
         window.removeEventListener('mouseup', onUp);
-        dragging.current = true;
-        rustPerchedRef.current = false;
-        setRustPerched(false);
-        companion.interrupt();
-        if (p0TimerRef.current) window.clearTimeout(p0TimerRef.current);
-        if (bubbleTimerRef.current) window.clearTimeout(bubbleTimerRef.current);
-        bubbleTimerRef.current = null;
-        p0OverrideUntilRef.current = 0;
-        setBubbleText(undefined);
-        setMotionState('lifted');
-        try {
-          const { invoke } = await import('@tauri-apps/api/core');
-          await invoke('begin_pet_drag');
-          const { getCurrentWindow } = await import('@tauri-apps/api/window');
-          await getCurrentWindow().startDragging();
-        } catch {
-          dragging.current = false;
-          setMotionState('idle');
-          void import('@tauri-apps/api/core')
-            .then(({ invoke }) => invoke('notify_user_dragged_pet'))
-            .catch(() => {});
-        }
       }
     };
 
@@ -675,6 +681,7 @@ export const PetWindowApp: React.FC = () => {
   };
 
   const invokeToggleOptimizer = async () => {
+    triggerImpulse(0.016);
     if (isTauriRuntime()) {
       const { invoke } = await import('@tauri-apps/api/core');
       await invoke('toggle_optimizer_window_from_pet');
@@ -720,6 +727,7 @@ export const PetWindowApp: React.FC = () => {
 
   const invokeMagicBubbleAction = () => {
     if (!isTauriRuntime() || !magicState) return;
+    triggerImpulse(0.018);
     void import('@tauri-apps/api/core')
       .then(({ invoke }) => {
         if (magicState.canUndo) {
@@ -749,6 +757,33 @@ export const PetWindowApp: React.FC = () => {
   );
 
   const handleStageActivate = (point: SenaStagePointerEvent) => {
+    if (isTauriRuntime()) {
+      // Tauri 下由 8ms 原生仲裁器触发，此处保留幂等 260ms 去重兜底防极端 WebView 先达
+      const spatialMode = resolvePetSpatialMode(
+        effectiveMotionState,
+        rustPerched || Boolean(companion.pose)
+      );
+      const { action } = evaluatePetClickDispatch({
+        x: point.x,
+        y: point.y,
+        spatialMode,
+        altKey: point.altKey,
+        dragMovedBeyondThreshold: dragging.current,
+        nowMs: Date.now(),
+        lastAcceptedClickAtMs: 0,
+      });
+      if (action.type === 'toggle_optimizer') {
+        void invokeToggleOptimizer();
+      } else if (action.type === 'pat_head') {
+        invokeTouchZone('head');
+      } else if (action.type === 'poke_cheek') {
+        invokeTouchZone('cheek');
+      } else if (action.type === 'touch_tail') {
+        invokeTouchZone('tail');
+      }
+      return;
+    }
+
     const dragMoved = suppressClickRef.current || dragging.current;
     suppressClickRef.current = false;
 
@@ -811,6 +846,8 @@ export const PetWindowApp: React.FC = () => {
         activeExpert={activeExpert}
         keyStrike={keyStrike}
         copiedPulseSeq={copiedPulseSeq}
+        impulseSeq={impulseSeq}
+        impulseStrength={impulseStrength}
         facingDir={facingDir}
         dragVx={dragVx}
         landImpulseSeq={landImpulseSeq}

@@ -1121,6 +1121,9 @@ pub(crate) async fn run_loop(app: AppHandle, events: Arc<PetOutbox>) {
     let mut gaze_and_shake = CursorGazeAndShakeTracker::default();
     let mut desktop_stroll = DesktopStrollController::default();
     let mut cursor_over_pet = false;
+    let mut last_ax_observer_seq: u64 = 0;
+    let mut last_fast_rim_probe_at = previous_step;
+    let mut last_typing_activity_at: Option<Instant> = None;
 
     loop {
         interval.tick().await;
@@ -1433,11 +1436,28 @@ pub(crate) async fn run_loop(app: AppHandle, events: Arc<PetOutbox>) {
             }
         }
 
-        // 第二优先级：仅在 224ms 批处理拍点或空闲首键唤醒时执行跨进程 AXUIElement 吸附与 10s 魔法空闲探测，
-        // 避免高速打字每 8ms 反复触发 Chrome/Electron IPC 卡顿。
-        let deadline = Instant::now() + Duration::from_millis(200);
-        let need_ax_probe =
-            (batch_due || woke_from_idle) && matches!(access, Some(Availability::Available)) && permit.current();
+        if count > 0 {
+            last_typing_activity_at = Some(observed_at);
+        }
+        let ax_observer_dirty = crate::window_perch::take_ax_observer_dirty(&mut last_ax_observer_seq);
+        let in_active_typing_rim_window = last_typing_activity_at
+            .is_some_and(|t| observed_at.saturating_duration_since(t) <= Duration::from_millis(380));
+        let fast_rim_due = perched_snapshot
+            && !batch_due
+            && !woke_from_idle
+            && (ax_observer_dirty
+                || (in_active_typing_rim_window
+                    && observed_at.saturating_duration_since(last_fast_rim_probe_at)
+                        >= Duration::from_millis(32)));
+
+        let probe_budget_ms = if batch_due || woke_from_idle { 200 } else { 40 };
+        let deadline = Instant::now() + Duration::from_millis(probe_budget_ms);
+        let need_ax_probe = (batch_due || woke_from_idle || fast_rim_due)
+            && matches!(access, Some(Availability::Available))
+            && permit.current();
+        if fast_rim_due && need_ax_probe {
+            last_fast_rim_probe_at = observed_at;
+        }
         let target = if need_ax_probe {
             read_foreground(&permit, deadline, &mut access)
         } else {
@@ -1482,7 +1502,8 @@ pub(crate) async fn run_loop(app: AppHandle, events: Arc<PetOutbox>) {
                     if count > 0 && !changed {
                         activity.batch.record(count);
                     }
-                    let model = (target.is_some() && (woke_from_idle || batch_due || changed))
+                    let model = (target.is_some()
+                        && (woke_from_idle || batch_due || changed || fast_rim_due))
                         .then(|| activity.perch.clone());
                     (model, changed)
                 }
@@ -1492,7 +1513,16 @@ pub(crate) async fn run_loop(app: AppHandle, events: Arc<PetOutbox>) {
         };
 
         if let (Some(perch), Some(target)) = (model.as_mut(), target.as_ref()) {
-            if permit
+            if fast_rim_due && !batch_due && !woke_from_idle && !changed {
+                if permit
+                    .probe(deadline, || {
+                        perch.observe_fast_rim(target, observed_at, count > 0, ax_observer_dirty);
+                    })
+                    .is_none()
+                {
+                    model = None;
+                }
+            } else if permit
                 .probe(deadline, || {
                     perch.observe_frame(
                         target,
@@ -1507,6 +1537,18 @@ pub(crate) async fn run_loop(app: AppHandle, events: Arc<PetOutbox>) {
             {
                 model = None;
             }
+        }
+
+        {
+            let watch_pid = {
+                let act = state.activity.lock().unwrap();
+                if act.preference && act.sensing && act.perch.is_perched() {
+                    act.last_external_pid
+                } else {
+                    None
+                }
+            };
+            crate::window_perch::watch_perched_target_pid(watch_pid);
         }
 
         let slow_access =

@@ -183,6 +183,12 @@ if git show-ref --tags --verify --quiet "refs/tags/v1.3" && ! gh release view v1
     --notes "按零封控安全边界修复 Claude Desktop Code / VS Code & Cursor Claude Code 插件输入框识别（隔离终端 PTY 风险），新增三连抚摸升阶欢呼、抱杯小憩呼吸吹泡与戳泡惊醒揉眼、任务完工星彩礼花彩蛋。" || true
 fi
 
+if git show-ref --tags --verify --quiet "refs/tags/v1.4" && ! gh release view v1.4 -R "$FULL_REPO" >/dev/null 2>&1; then
+  gh release create v1.4 -R "$FULL_REPO" --target release/1.4 \
+    --title "v1.4 桌宠交互流畅性专项架构升级" \
+    --notes "实现四级分层抢占动画状态机（90ms防抽搐窗、令牌化租约、贴墙相位继承与60fps动态升档）、ImageBitmap双级常驻+LRU预解码缓存池，以及AXObserver事件唤醒+32ms窄探针+非对称临界阻尼弹簧窗口高度丝滑跟随与双窗单事务同步。" || true
+fi
+
 git config --unset http.proxy 2>/dev/null || true
 
 echo ""

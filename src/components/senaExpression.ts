@@ -1,3 +1,4 @@
+import type { DecodedAtlasSurface } from '../companion/animation';
 import type { Emotion, Gesture } from '../companion/contracts';
 import rig from './senaFaceRig.json';
 
@@ -70,13 +71,13 @@ function paintGestureLines(ctx: CanvasRenderingContext2D, x: number, y: number, 
 }
 
 export interface CharacterFrame {
-  sheet: HTMLImageElement;
+  sheet: DecodedAtlasSurface;
   frame: number;
   // A null clip denotes an imported portrait, pose or strip.
   clip: string | null;
   perched: boolean;
   expression: Emotion | null;
-  faces?: HTMLImageElement;
+  faces?: DecodedAtlasSurface;
   gesture?: Gesture;
   amount: number;
   steady?: boolean;
@@ -87,12 +88,12 @@ export interface CharacterFrame {
 export function createCharacterPainter() {
   let maskCtx: CanvasRenderingContext2D | null = null;
   let lastMask = -1, lastMood = -1;
-  let lastFaces: HTMLImageElement | undefined;
+  let lastFaces: DecodedAtlasSurface | undefined;
 
   function paintFace(
     ctx: CanvasRenderingContext2D,
     pose: number[],
-    faces: HTMLImageElement,
+    faces: DecodedAtlasSurface,
     mood: number,
     gazeX = 0,
     gazeY = 0
@@ -146,8 +147,6 @@ export function createCharacterPainter() {
     };
 
     if (pose && !steady && amount > 0 && (gesture === 'nod' || gesture === 'ear')) {
-      // The upper body bows about the collar; a listening twitch bends only
-      // the right ear above the hairline. Both supports stay on the wall.
       const ear = gesture === 'ear';
       const pivot = ear ? y - 35 : Math.min(y + 37, clipY - 8);
       const left = ear ? x + 8 : 0, top = ear ? Math.max(0, y - 76) : 0;

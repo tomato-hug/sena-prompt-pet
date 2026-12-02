@@ -293,14 +293,33 @@ mod macos_ax {
         }
     }
 
+    type AXObserverRef = *mut c_void;
+    type CFRunLoopRef = *mut c_void;
+    type CFRunLoopSourceRef = *mut c_void;
+    type AXObserverCallback = unsafe extern "C" fn(
+        observer: AXObserverRef,
+        element: AXUIElementRef,
+        notification: CFStringRef,
+        refcon: *mut c_void,
+    );
+
     #[link(name = "CoreFoundation", kind = "framework")]
     extern "C" {
         static kCFBooleanTrue: CFBooleanRef;
+        static kCFRunLoopDefaultMode: CFStringRef;
         static kCFTypeDictionaryKeyCallBacks: c_void;
         static kCFTypeDictionaryValueCallBacks: c_void;
 
         fn CFRelease(cf: CFTypeRef);
         fn CFRetain(cf: CFTypeRef) -> CFTypeRef;
+        fn CFRunLoopGetCurrent() -> CFRunLoopRef;
+        fn CFRunLoopAddSource(rl: CFRunLoopRef, source: CFRunLoopSourceRef, mode: CFStringRef);
+        fn CFRunLoopRemoveSource(rl: CFRunLoopRef, source: CFRunLoopSourceRef, mode: CFStringRef);
+        fn CFRunLoopRunInMode(
+            mode: CFStringRef,
+            seconds: f64,
+            return_after_source_handled: u8,
+        ) -> i32;
         fn CFStringCreateWithCString(
             alloc: *const c_void,
             c_str: *const c_char,
@@ -379,6 +398,18 @@ mod macos_ax {
             settable: *mut u8,
         ) -> i32;
         fn AXValueGetValue(value: AXValueRef, the_type: u32, value_ptr: *mut c_void) -> bool;
+        fn AXObserverCreate(
+            application: i32,
+            callback: AXObserverCallback,
+            out_observer: *mut AXObserverRef,
+        ) -> i32;
+        fn AXObserverGetRunLoopSource(observer: AXObserverRef) -> CFRunLoopSourceRef;
+        fn AXObserverAddNotification(
+            observer: AXObserverRef,
+            element: AXUIElementRef,
+            notification: CFStringRef,
+            refcon: *mut c_void,
+        ) -> i32;
     }
 
     struct CfGuard(CFTypeRef);
@@ -386,6 +417,176 @@ mod macos_ax {
         fn drop(&mut self) {
             if !self.0.is_null() {
                 unsafe { CFRelease(self.0) };
+            }
+        }
+    }
+
+    struct SendCfGuard(CfGuard);
+    // SAFETY: AXUIElementRef is reference-counted thread-safely by CoreFoundation
+    // and queried across threads via Mach IPC under Mutex synchronization.
+    unsafe impl Send for SendCfGuard {}
+
+    struct CachedAxComposer {
+        pid: i32,
+        window_id: u32,
+        editor: SendCfGuard,
+    }
+
+    static CACHED_AX_COMPOSER: std::sync::Mutex<Option<CachedAxComposer>> =
+        std::sync::Mutex::new(None);
+    static AX_GEOMETRY_DIRTY_SEQ: AtomicU64 = AtomicU64::new(0);
+    static AX_WATCH_TARGET_PID: std::sync::atomic::AtomicI32 =
+        std::sync::atomic::AtomicI32::new(0);
+    static AX_OBSERVER_WAKE: std::sync::OnceLock<(
+        std::sync::Mutex<i32>,
+        std::sync::Condvar,
+    )> = std::sync::OnceLock::new();
+
+    unsafe extern "C" fn ax_geometry_observer_callback(
+        _observer: AXObserverRef,
+        _element: AXUIElementRef,
+        _notification: CFStringRef,
+        _refcon: *mut c_void,
+    ) {
+        AX_GEOMETRY_DIRTY_SEQ.fetch_add(1, Ordering::Release);
+    }
+
+    pub(super) fn set_watched_perch_pid(pid: Option<i32>) {
+        let desired = pid.unwrap_or(0).max(0);
+        let prev = AX_WATCH_TARGET_PID.swap(desired, Ordering::AcqRel);
+        if prev == desired {
+            return;
+        }
+        if desired == 0 {
+            if let Ok(mut guard) = CACHED_AX_COMPOSER.lock() {
+                *guard = None;
+            }
+        }
+        let sync_pair = AX_OBSERVER_WAKE.get_or_init(|| {
+            let pair = (std::sync::Mutex::new(0i32), std::sync::Condvar::new());
+            std::thread::Builder::new()
+                .name("sena-ax-observer".into())
+                .spawn(run_ax_observer_daemon)
+                .ok();
+            pair
+        });
+        if let Ok(mut g) = sync_pair.0.lock() {
+            *g = desired;
+            sync_pair.1.notify_one();
+        }
+    }
+
+    pub(super) fn take_ax_observer_dirty(last_seen: &mut u64) -> bool {
+        let cur = AX_GEOMETRY_DIRTY_SEQ.load(Ordering::Acquire);
+        if cur != *last_seen {
+            *last_seen = cur;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn run_ax_observer_daemon() {
+        const NOTIFS: &[&str] = &[
+            "AXResized",
+            "AXMoved",
+            "AXValueChanged",
+            "AXFocusedUIElementChanged",
+            "AXFocusedWindowChanged",
+            "AXUIElementDestroyed",
+        ];
+        let Some(sync_pair) = AX_OBSERVER_WAKE.get() else {
+            return;
+        };
+        let mut registered_pid: i32 = 0;
+        let mut active_obs: Option<(CfGuard, CFRunLoopSourceRef)> = None;
+
+        loop {
+            let desired = AX_WATCH_TARGET_PID.load(Ordering::Acquire);
+            if desired <= 0 {
+                if let Some((obs_guard, src)) = active_obs.take() {
+                    unsafe {
+                        let rl = CFRunLoopGetCurrent();
+                        if !rl.is_null() && !src.is_null() {
+                            CFRunLoopRemoveSource(rl, src, kCFRunLoopDefaultMode);
+                        }
+                    }
+                    drop(obs_guard);
+                }
+                registered_pid = 0;
+                if let Ok(mut g) = sync_pair.0.lock() {
+                    while AX_WATCH_TARGET_PID.load(Ordering::Acquire) <= 0 {
+                        g = match sync_pair.1.wait(g) {
+                            Ok(guard) => guard,
+                            Err(p) => p.into_inner(),
+                        };
+                    }
+                }
+                continue;
+            }
+
+            if desired != registered_pid {
+                if let Some((obs_guard, src)) = active_obs.take() {
+                    unsafe {
+                        let rl = CFRunLoopGetCurrent();
+                        if !rl.is_null() && !src.is_null() {
+                            CFRunLoopRemoveSource(rl, src, kCFRunLoopDefaultMode);
+                        }
+                    }
+                    drop(obs_guard);
+                }
+                registered_pid = desired;
+                unsafe {
+                    let mut obs_raw: AXObserverRef = ptr::null_mut();
+                    if is_accessibility_trusted()
+                        && AXObserverCreate(desired, ax_geometry_observer_callback, &mut obs_raw)
+                            == K_AX_ERROR_SUCCESS
+                        && !obs_raw.is_null()
+                    {
+                        let obs_guard = CfGuard(obs_raw as CFTypeRef);
+                        let app_el = AXUIElementCreateApplication(desired);
+                        if !app_el.is_null() {
+                            let _app_g = CfGuard(app_el);
+                            AXUIElementSetMessagingTimeout(app_el, 0.04);
+                            for &name in NOTIFS {
+                                if let Some(cf_name) = make_cfstring(name) {
+                                    let _ = AXObserverAddNotification(
+                                        obs_raw,
+                                        app_el,
+                                        cf_name.0,
+                                        ptr::null_mut(),
+                                    );
+                                }
+                            }
+                        }
+                        let src = AXObserverGetRunLoopSource(obs_raw);
+                        let rl = CFRunLoopGetCurrent();
+                        if !rl.is_null() && !src.is_null() {
+                            CFRunLoopAddSource(rl, src, kCFRunLoopDefaultMode);
+                            active_obs = Some((obs_guard, src));
+                        }
+                    }
+                }
+            }
+
+            if active_obs.is_some() {
+                unsafe {
+                    let _ = CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.045, 1);
+                }
+            } else {
+                std::thread::sleep(Duration::from_millis(60));
+            }
+        }
+    }
+
+    unsafe fn store_cached_composer(pid: i32, window_id: u32, elem: AXUIElementRef) {
+        if let Some(retained) = retain_guard(elem) {
+            if let Ok(mut g) = CACHED_AX_COMPOSER.lock() {
+                *g = Some(CachedAxComposer {
+                    pid,
+                    window_id,
+                    editor: SendCfGuard(retained),
+                });
             }
         }
     }
@@ -1919,18 +2120,19 @@ mod macos_ax {
 
     fn query_focused_input_box(
         pid: i32,
+        window_id: u32,
         win_rect: CGRect,
         activated_ax_pids: &mut HashSet<i32>,
-    ) -> (Option<ComposerSurface>, bool) {
+    ) -> (Option<ComposerSurface>, bool, bool) {
         if !is_accessibility_trusted() {
-            return (None, false);
+            return (None, false, false);
         }
         prewarm_electron_ax_tree(pid, activated_ax_pids);
 
         unsafe {
             let app_el = AXUIElementCreateApplication(pid);
             if app_el.is_null() {
-                return (None, false);
+                return (None, false, false);
             }
             let _app_guard = CfGuard(app_el);
             AXUIElementSetMessagingTimeout(app_el, 0.085);
@@ -1950,34 +2152,41 @@ mod macos_ax {
                     if let Some(rect) = read_ax_rect(focused.0).filter(|&r| {
                         r.intersects(win_rect) && is_editable_composer_node(focused.0, r, win_rect)
                     }) {
+                        let ime = read_ax_marked_ime_composing(focused.0);
                         let surface = snap_to_outer_composer_card(focused.0, rect, win_rect);
                         if surface.is_some() {
                             activated_ax_pids.insert(pid);
+                            store_cached_composer(pid, window_id, focused.0);
                         }
-                        return (surface, false);
+                        return (surface, false, ime);
                     }
 
                     if let Some((node, rect)) = search_composer_in_subtree(focused.0, win_rect) {
+                        let ime = read_ax_marked_ime_composing(node.0)
+                            || read_ax_marked_ime_composing(focused.0);
                         let surface = snap_to_outer_composer_card(node.0, rect, win_rect);
                         if surface.is_some() {
                             activated_ax_pids.insert(pid);
+                            store_cached_composer(pid, window_id, node.0);
                         }
-                        return (surface, false);
+                        return (surface, false, ime);
                     }
                 }
             }
 
             if let Some(foc_win) = copy_ax_attr(app_el, "AXFocusedWindow") {
                 if let Some((node, rect)) = search_composer_in_subtree(foc_win.0, win_rect) {
+                    let ime = read_ax_marked_ime_composing(node.0);
                     let surface = snap_to_outer_composer_card(node.0, rect, win_rect);
                     if surface.is_some() {
                         activated_ax_pids.insert(pid);
+                        store_cached_composer(pid, window_id, node.0);
                     }
-                    return (surface, focused_in_overlay);
+                    return (surface, focused_in_overlay, ime);
                 }
             }
 
-            (None, focused_in_overlay)
+            (None, focused_in_overlay, false)
         }
     }
 
@@ -2300,18 +2509,143 @@ mod macos_ax {
         }
     }
 
+    #[cfg(test)]
     #[inline]
     fn has_display_top_clearance(rim_y: f64, display_top_y: f64) -> bool {
         rim_y - display_top_y >= MIN_DISPLAY_TOP_RIM_CLEARANCE
     }
 
-    fn has_room_above_rim(x: f64, y: f64) -> bool {
+    fn display_top_at_point(x: f64, y: f64) -> Option<f64> {
         let mut display = 0;
         let mut count = 0;
         unsafe {
-            CGGetDisplaysWithPoint(CGPoint { x, y }, 1, &mut display, &mut count) == 0
+            if CGGetDisplaysWithPoint(CGPoint { x, y }, 1, &mut display, &mut count) == 0
                 && count == 1
-                && has_display_top_clearance(y, CGDisplayBounds(display).origin.y)
+            {
+                Some(CGDisplayBounds(display).origin.y)
+            } else {
+                None
+            }
+        }
+    }
+
+    fn build_surface_target(
+        surface: ComposerSurface,
+        window_id: u32,
+        owner_name: &str,
+        win_rect: CGRect,
+        already_perched_same_win: bool,
+        is_ime_composing: bool,
+        prev_composer: Option<ComposerBounds>,
+    ) -> Option<DetectedRimTarget> {
+        let raw_bounds = ComposerBounds {
+            window_id,
+            left: surface.bounds.origin.x,
+            right: surface.bounds.right(),
+            top: surface.bounds.origin.y,
+            bottom: surface.bounds.bottom(),
+        };
+        let filtered = super::filter_ime_candidate_top_jitter(
+            prev_composer,
+            raw_bounds,
+            is_ime_composing,
+        );
+        let adjusted_surface = ComposerSurface {
+            bounds: CGRect {
+                origin: CGPoint {
+                    x: filtered.left,
+                    y: filtered.top,
+                },
+                size: CGSize {
+                    width: filtered.right - filtered.left,
+                    height: filtered.bottom - filtered.top,
+                },
+            },
+            badge: surface.badge,
+        };
+        let (target_cx, raw_rim_y) = adjusted_surface.grip();
+        let display_top_y = display_top_at_point(target_cx, raw_rim_y.max(win_rect.origin.y))?;
+        let (win_x, win_y, source) = super::resolve_perch_rim_or_side_fallback(
+            filtered.left,
+            filtered.right,
+            filtered.bottom,
+            target_cx,
+            raw_rim_y,
+            win_rect.origin.x,
+            win_rect.right(),
+            display_top_y,
+            already_perched_same_win,
+        )?;
+        Some(DetectedRimTarget {
+            win_logical_x: win_x,
+            win_logical_y: win_y,
+            app_name: owner_name.to_string(),
+            source,
+            composer: Some(filtered),
+        })
+    }
+
+    /// 32ms 窄探针快路径：仅对已缓存焦点编辑器 `AXUIElementRef` 读取矩形与外框祖先链（25ms 短超时，零 720 节点全树遍历）
+    pub(super) fn probe_cached_composer_fast_path(
+        foreground: &ForegroundTarget,
+        already_perched_same_win: bool,
+        prev_composer: Option<ComposerBounds>,
+    ) -> Option<PerchProbeOutcome> {
+        if !may_probe() || !is_accessibility_trusted() {
+            return None;
+        }
+        let pid = foreground.pid?;
+        let (window_id, owner_name, win_rect) = foreground.window.as_ref()?;
+        let (window_id, win_rect) = (*window_id, *win_rect);
+        if super::is_terminal_host_app_name(owner_name) {
+            return None;
+        }
+
+        let cached_elem = {
+            let guard = CACHED_AX_COMPOSER.lock().ok()?;
+            let entry = guard.as_ref()?;
+            if entry.pid != pid || entry.window_id != window_id {
+                return None;
+            }
+            unsafe { retain_guard(entry.editor.0 .0)? }
+        };
+
+        unsafe {
+            AXUIElementSetMessagingTimeout(cached_elem.0, 0.025);
+            if is_inside_transient_overlay(cached_elem.0) {
+                return Some(PerchProbeOutcome {
+                    target: None,
+                    focused_in_overlay: true,
+                    window_id: Some(window_id),
+                });
+            }
+            let Some(rect) = read_ax_rect(cached_elem.0).filter(|&r| r.intersects(win_rect)) else {
+                if let Ok(mut g) = CACHED_AX_COMPOSER.lock() {
+                    *g = None;
+                }
+                return None;
+            };
+            let ime = read_ax_marked_ime_composing(cached_elem.0);
+            let Some(surface) = snap_to_outer_composer_card(cached_elem.0, rect, win_rect) else {
+                if let Ok(mut g) = CACHED_AX_COMPOSER.lock() {
+                    *g = None;
+                }
+                return None;
+            };
+            let target = build_surface_target(
+                surface,
+                window_id,
+                owner_name,
+                win_rect,
+                already_perched_same_win,
+                ime,
+                prev_composer,
+            );
+            Some(PerchProbeOutcome {
+                target,
+                focused_in_overlay: false,
+                window_id: Some(window_id),
+            })
         }
     }
 
@@ -2319,6 +2653,8 @@ mod macos_ax {
         foreground: &ForegroundTarget,
         activated_ax_pids: &mut HashSet<i32>,
         idle_watch: bool,
+        already_perched_same_win: bool,
+        prev_composer: Option<ComposerBounds>,
     ) -> PerchProbeOutcome {
         if !may_probe() {
             return PerchProbeOutcome::default();
@@ -2349,37 +2685,20 @@ mod macos_ax {
             };
         }
 
-        // 唯一定位目标：完整复合输入框/问题/附图卡片的最外层真实可见上边框；
-        // 彻底移除旧版 `window_rim` 窗口顶部标题栏兜底，防止快捷键粘贴或焦点切换瞬间桌宠跳往窗口顶部标题栏！
-        let (surface_opt, focused_in_overlay) =
-            query_focused_input_box(pid, win_rect, activated_ax_pids);
+        let (surface_opt, focused_in_overlay, is_ime_composing) =
+            query_focused_input_box(pid, window_id, win_rect, activated_ax_pids);
         if let Some(surface) = surface_opt {
-            let input_rect = surface.bounds;
-            let (target_cx, raw_rim_y) = surface.grip();
-            // 预留 2.0pt 外框抗遮挡安全间隙，使星奈键盘底沿严丝合缝悬贴在 Gemini 等圆角输入框上边线外侧，零像素侵入对话框！
-            let target_rim_y = raw_rim_y - 2.0;
-            if !has_room_above_rim(target_cx, target_rim_y) {
-                return PerchProbeOutcome {
-                    target: None,
-                    focused_in_overlay,
-                    window_id: Some(window_id),
-                };
-            }
-
+            let target = build_surface_target(
+                surface,
+                window_id,
+                owner_name,
+                win_rect,
+                already_perched_same_win,
+                is_ime_composing,
+                prev_composer,
+            );
             return PerchProbeOutcome {
-                target: Some(DetectedRimTarget {
-                    win_logical_x: target_cx - PET_RIM_ANCHOR_X,
-                    win_logical_y: target_rim_y - PET_RIM_ANCHOR_Y,
-                    app_name: owner_name.clone(),
-                    source: "input_box",
-                    composer: Some(ComposerBounds {
-                        window_id,
-                        left: input_rect.origin.x,
-                        right: input_rect.right(),
-                        top: input_rect.origin.y,
-                        bottom: input_rect.bottom(),
-                    }),
-                }),
+                target,
                 focused_in_overlay,
                 window_id: Some(window_id),
             };
@@ -2578,6 +2897,130 @@ pub(crate) fn drag_button_released() -> bool {
     }
 }
 
+const OMEGA_RIM_UP: f64 = 68.0;
+const OMEGA_RIM_DOWN: f64 = 38.0;
+const OMEGA_RIM_X: f64 = 48.0;
+const MAX_CONTINUOUS_GROWTH_JUMP_PT: f64 = 180.0;
+
+/// 二三阶边界纯函数 1：隔离中文/日文输入法 (IME) 候选条弹出引发的输入框上沿假性抽动
+fn filter_ime_candidate_top_jitter(
+    prev: Option<ComposerBounds>,
+    next: ComposerBounds,
+    is_ime_composing: bool,
+) -> ComposerBounds {
+    let Some(old) = prev else {
+        return next;
+    };
+    if is_ime_composing
+        && old.window_id == next.window_id
+        && (old.bottom - next.bottom).abs() <= 2.5
+        && (old.left - next.left).abs() <= 6.0
+    {
+        let top_rise = old.top - next.top;
+        if (0.5..=34.0).contains(&top_rise) {
+            return ComposerBounds {
+                top: old.top,
+                ..next
+            };
+        }
+    }
+    next
+}
+
+/// 二三阶边界纯函数 2：当长高输入框顶到菜单栏/刘海净空阈值 (206pt) 时，
+/// 优先切换至外侧留白「侧缘悬停 (`side_rim`)」或已贴框窗口顶部软夹紧，避免断崖式放弃贴框退回右下角！
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn resolve_perch_rim_or_side_fallback(
+    input_left: f64,
+    input_right: f64,
+    input_bottom: f64,
+    grip_cx: f64,
+    raw_rim_y: f64,
+    win_left: f64,
+    win_right: f64,
+    display_top_y: f64,
+    already_perched_same_win: bool,
+) -> Option<(f64, f64, &'static str)> {
+    let target_rim_y = raw_rim_y - 2.0;
+    if target_rim_y - display_top_y >= MIN_DISPLAY_TOP_RIM_CLEARANCE {
+        return Some((
+            grip_cx - PET_RIM_ANCHOR_X,
+            target_rim_y - PET_RIM_ANCHOR_Y,
+            "input_box",
+        ));
+    }
+
+    let side_win_y = (raw_rim_y - 42.0).max(display_top_y + 32.0);
+    if win_right - input_right >= 140.0 {
+        return Some((input_right - 22.0, side_win_y, "side_rim"));
+    }
+    if input_left - win_left >= 140.0 {
+        return Some((input_left - 158.0, side_win_y, "side_rim"));
+    }
+
+    if already_perched_same_win {
+        let soft_win_y = display_top_y + 28.0;
+        let clamped_grip_y = soft_win_y + PET_RIM_ANCHOR_Y;
+        if input_bottom - clamped_grip_y >= 56.0 {
+            return Some((grip_cx - PET_RIM_ANCHOR_X, soft_win_y, "input_box"));
+        }
+    }
+    None
+}
+
+/// 帧率无关精确解析解二阶临界阻尼弹簧（严格单调收敛零过冲，连续更新目标时保持一阶速度 C1 连续）
+pub fn step_asymmetric_rim_spring(
+    pos: &mut f64,
+    vel: &mut f64,
+    target: f64,
+    omega: f64,
+    dt: f64,
+) -> bool {
+    let dt = dt.clamp(0.0005, 0.25);
+    let err = *pos - target;
+    if err.abs() < 0.35 && vel.abs() < 12.0 {
+        *pos = target;
+        *vel = 0.0;
+        return true;
+    }
+    let exp = (-omega * dt).exp();
+    let coef = *vel + omega * err;
+    let temp = coef * dt;
+    *pos = target + (err + temp) * exp;
+    *vel = (*vel - omega * temp) * exp;
+    if (*pos - target).abs() < 0.35 && vel.abs() < 12.0 {
+        *pos = target;
+        *vel = 0.0;
+        return true;
+    }
+    false
+}
+
+/// 跨模块暴露：更新 AXObserver 监听的活跃贴框宿主 PID（`None` 时后台线程 Condvar 零功耗休眠）
+pub(crate) fn watch_perched_target_pid(pid: Option<i32>) {
+    #[cfg(target_os = "macos")]
+    {
+        macos_ax::set_watched_perch_pid(pid);
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = pid;
+    }
+}
+
+/// 跨模块暴露：无锁读取 AXObserver 是否捕获到宿主输入框移动/缩放/文本高度变更信号
+pub(crate) fn take_ax_observer_dirty(last_seen: &mut u64) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        macos_ax::take_ax_observer_dirty(last_seen)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = last_seen;
+        false
+    }
+}
+
 #[derive(Clone)]
 pub struct PerchController {
     pub auto_perch_enabled: bool,
@@ -2588,6 +3031,10 @@ pub struct PerchController {
     flight_progress: f64,
     flight_duration_secs: f64,
     flight_arc_height: f64,
+    spring_mode: bool,
+    spring_vx: f64,
+    spring_vy: f64,
+    spring_omega_y: f64,
 
     active_target: Option<DetectedRimTarget>,
     recent_released_target: Option<(DetectedRimTarget, Instant)>,
@@ -2602,6 +3049,7 @@ pub struct PerchController {
     #[cfg(target_os = "macos")]
     last_click_count: Option<u32>,
     last_probe_at: Option<Instant>,
+    last_fast_probe_at: Option<Instant>,
     manual_drag_pause_until: Option<Instant>,
     pub(crate) dragging: bool,
     #[cfg(target_os = "macos")]
@@ -2619,6 +3067,10 @@ impl PerchController {
             flight_progress: 1.0,
             flight_duration_secs: 0.22,
             flight_arc_height: -12.0,
+            spring_mode: false,
+            spring_vx: 0.0,
+            spring_vy: 0.0,
+            spring_omega_y: OMEGA_RIM_DOWN,
             active_target: None,
             recent_released_target: None,
             target_lost_since: None,
@@ -2632,6 +3084,7 @@ impl PerchController {
             #[cfg(target_os = "macos")]
             last_click_count: None,
             last_probe_at: None,
+            last_fast_probe_at: None,
             manual_drag_pause_until: None,
             dragging: false,
             #[cfg(target_os = "macos")]
@@ -2653,6 +3106,9 @@ impl PerchController {
         self.current_logical_pos = Some((x, y));
         self.flight_target_pos = None;
         self.flight_progress = 1.0;
+        self.spring_mode = false;
+        self.spring_vx = 0.0;
+        self.spring_vy = 0.0;
         self.active_target = None;
     }
 
@@ -2668,6 +3124,9 @@ impl PerchController {
         self.active_target = None;
         self.flight_target_pos = None;
         self.flight_progress = 1.0;
+        self.spring_mode = false;
+        self.spring_vx = 0.0;
+        self.spring_vy = 0.0;
         self.manual_drag_pause_until =
             Some(Instant::now() + Duration::from_secs_f32(MANUAL_DRAG_PAUSE_SECS));
     }
@@ -2681,6 +3140,9 @@ impl PerchController {
         self.interaction_lock_until = None;
         self.active_target = None;
         self.flight_target_pos = None;
+        self.spring_mode = false;
+        self.spring_vx = 0.0;
+        self.spring_vy = 0.0;
     }
 
     pub(crate) fn reset_observation(&mut self) {
@@ -2813,10 +3275,13 @@ impl PerchController {
         }
     }
 
-    /// A rising edge must clear new content on the next frame. Downward
-    /// adjustments can ease into place without covering the card.
+    /// 拓扑连续性门控与非对称临界阻尼弹簧路由：
+    /// - 同窗口同列框体连续涨缩 (`|dx| <= 64pt`)：
+    ///   1) 常规打字换行/拉伸长高 (`0 < rise <= 180pt`)：启用高刚度临界阻尼弹簧 (`omega = 68.0`) 丝滑托举，保持实时速度 C1 连续不瞬移；
+    ///   2) 超大幅突发弹层卡片 (`rise > 180pt`)：首帧立即让位防压字；
+    ///   3) 删字/发送后框体回落 (`ty >= old_y`)：启用柔和临界阻尼弹簧 (`omega = 38.0`) 自然落定；
+    /// - 跨窗口切换或返回待机位：禁用连续弹簧，走有界抛物线飞行，根除跨屏慢速拖影穿越。
     fn start_flight_to(&mut self, tx: f64, ty: f64, same_app_adjust: bool) {
-        // 亚像素与 2pt DPI 布局取整死区：消除 Electron 模型切换按钮文字变化引发的 1~2pt 重排微抖
         let min_delta = if same_app_adjust { 2.2 } else { 3.5 };
         if let Some((prev_tx, prev_ty)) = self.flight_target_pos {
             if (prev_tx - tx).hypot(prev_ty - ty) < min_delta {
@@ -2838,15 +3303,41 @@ impl PerchController {
                 .active_target
                 .as_ref()
                 .is_some_and(|old| (old.win_logical_x - tx).abs() <= 64.0);
-        if same_column
-            && self
+
+        if same_column {
+            let old_y = self
                 .active_target
                 .as_ref()
-                .is_some_and(|old| ty < old.win_logical_y)
-        {
-            start.1 = start.1.min(ty);
+                .map(|old| old.win_logical_y)
+                .unwrap_or(start.1);
+            let rise = old_y - ty;
+            if rise > MAX_CONTINUOUS_GROWTH_JUMP_PT {
+                self.spring_mode = false;
+                self.spring_vx = 0.0;
+                self.spring_vy = 0.0;
+                start.1 = start.1.min(ty);
+                self.current_logical_pos = Some(start);
+                self.flight_duration_secs = 0.08;
+                self.flight_arc_height = 0.0;
+                self.flight_start_pos = Some(start);
+                self.flight_target_pos = Some((tx, ty));
+                self.flight_progress = if start == (tx, ty) { 1.0 } else { 0.0 };
+                return;
+            }
+            self.current_logical_pos = Some(start);
+            self.spring_mode = true;
+            self.spring_omega_y = if ty < start.1 { OMEGA_RIM_UP } else { OMEGA_RIM_DOWN };
+            self.flight_arc_height = 0.0;
+            self.flight_start_pos = Some(start);
+            self.flight_target_pos = Some((tx, ty));
+            self.flight_progress = 0.0;
+            return;
         }
-        if same_column || (same_app_adjust && dist < 240.0) {
+
+        self.spring_mode = false;
+        self.spring_vx = 0.0;
+        self.spring_vy = 0.0;
+        if same_app_adjust && dist < 240.0 {
             self.flight_duration_secs = 0.12;
             self.flight_arc_height = 0.0;
         } else if same_app_adjust {
@@ -3070,6 +3561,59 @@ impl PerchController {
         }
     }
 
+    /// AXObserver 事件唤醒或打字活跃窗 (32ms) 窄探针通道：优先走缓存句柄直读，失效时按需回退全树探测
+    pub(crate) fn observe_fast_rim(
+        &mut self,
+        foreground: &ForegroundTarget,
+        now: Instant,
+        key_pressed: bool,
+        ax_dirty: bool,
+    ) {
+        if !self.is_perched() || !self.can_follow(false, now) {
+            return;
+        }
+        if !ax_dirty
+            && self.last_fast_probe_at.is_some_and(|last| {
+                now.saturating_duration_since(last) < Duration::from_millis(28)
+            })
+        {
+            return;
+        }
+        self.last_fast_probe_at = Some(now);
+        #[cfg(target_os = "macos")]
+        {
+            let cur_wid = foreground.identity().1;
+            let same_win = self
+                .active_target
+                .as_ref()
+                .and_then(|t| t.composer)
+                .zip(cur_wid)
+                .is_some_and(|(c, wid)| c.window_id == wid);
+            if let Some(outcome) = macos_ax::probe_cached_composer_fast_path(
+                foreground,
+                same_win,
+                self.observed_composer,
+            ) {
+                self.observe_probe_outcome(outcome, now, key_pressed, None);
+                return;
+            }
+            if ax_dirty {
+                let outcome = macos_ax::detect_best_perch_target(
+                    foreground,
+                    &mut self.activated_ax_pids,
+                    false,
+                    same_win,
+                    self.observed_composer,
+                );
+                self.observe_probe_outcome(outcome, now, key_pressed, None);
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = (foreground, key_pressed, ax_dirty);
+        }
+    }
+
     /// Called on a temporary model outside the UI lock. Keyboard acquisition,
     /// click/cold-card watching and rim tracking share one geometry traversal.
     pub(crate) fn observe_frame(
@@ -3112,8 +3656,20 @@ impl PerchController {
             }
             self.last_probe_at = Some(now);
             let cold_watch = !key_pressed && !self.is_perched() && click.is_none();
-            let outcome =
-                macos_ax::detect_best_perch_target(foreground, &mut self.activated_ax_pids, cold_watch);
+            let cur_wid = foreground.identity().1;
+            let same_win = self
+                .active_target
+                .as_ref()
+                .and_then(|t| t.composer)
+                .zip(cur_wid)
+                .is_some_and(|(c, wid)| c.window_id == wid);
+            let outcome = macos_ax::detect_best_perch_target(
+                foreground,
+                &mut self.activated_ax_pids,
+                cold_watch,
+                same_win,
+                self.observed_composer,
+            );
             if outcome.target.is_some()
                 || outcome.focused_in_overlay
                 || batch_due
@@ -3127,9 +3683,35 @@ impl PerchController {
     }
 
     pub fn step_flight(&mut self, dt_secs: f64) -> Option<(f64, f64)> {
-        let (sx, sy) = self.flight_start_pos?;
         let (tx, ty) = self.flight_target_pos?;
 
+        if self.spring_mode {
+            let (mut cx, mut cy) = self
+                .current_logical_pos
+                .or(self.flight_start_pos)
+                .unwrap_or((tx, ty));
+            let done_x =
+                step_asymmetric_rim_spring(&mut cx, &mut self.spring_vx, tx, OMEGA_RIM_X, dt_secs);
+            let done_y = step_asymmetric_rim_spring(
+                &mut cy,
+                &mut self.spring_vy,
+                ty,
+                self.spring_omega_y,
+                dt_secs,
+            );
+            if done_x && done_y {
+                self.current_logical_pos = Some((tx, ty));
+                self.flight_target_pos = None;
+                self.spring_mode = false;
+                self.spring_vx = 0.0;
+                self.spring_vy = 0.0;
+                return Some((tx, ty));
+            }
+            self.current_logical_pos = Some((cx, cy));
+            return Some((cx, cy));
+        }
+
+        let (sx, sy) = self.flight_start_pos?;
         let duration = self.flight_duration_secs.max(0.08);
         self.flight_progress = (self.flight_progress + dt_secs / duration).min(1.0);
         let p = self.flight_progress;
@@ -3507,5 +4089,85 @@ mod follow_tests {
         );
         assert!(!perch.is_perched());
         assert_eq!(perch.current_or_home_logical_pos(), Some((1120.0, 760.0)));
+    }
+
+    #[test]
+    fn asymmetric_critically_damped_spring_glides_multiline_growth_monotonically_without_overshoot_or_snap_jump() {
+        let mut perch = PerchController::new();
+        perch.set_home_logical_pos(1100.0, 720.0);
+        let t0 = Instant::now();
+
+        perch.observe_target(Some(composer(55, 840.0, 960.0)), t0, true, None);
+        assert_eq!(perch.step_flight(0.30), Some((440.0, 662.0)));
+
+        perch.observe_target(
+            Some(composer(55, 812.0, 960.0)),
+            t0 + Duration::from_millis(32),
+            true,
+            None,
+        );
+        assert!(perch.spring_mode);
+        let (_, y1) = perch.step_flight(1.0 / 120.0).expect("frame 1");
+        assert!(y1 < 662.0 && y1 > 634.0, "must glide smoothly instead of 0ms jump, got {y1}");
+
+        let vy_mid = perch.spring_vy;
+        assert!(vy_mid < -100.0);
+        perch.observe_target(
+            Some(composer(55, 784.0, 960.0)),
+            t0 + Duration::from_millis(48),
+            true,
+            None,
+        );
+        assert_eq!(perch.spring_vy, vy_mid, "live velocity must remain C1 continuous");
+
+        let mut prev_y = y1;
+        for _ in 0..24 {
+            if let Some((_, ny)) = perch.step_flight(1.0 / 120.0) {
+                assert!(ny <= prev_y + 1e-6, "monotonic convergence required");
+                assert!(ny >= 606.0 - 1e-6, "critically damped spring must never overshoot");
+                prev_y = ny;
+            }
+        }
+        assert_eq!(perch.current_or_home_logical_pos(), Some((440.0, 606.0)));
+    }
+
+    #[test]
+    fn ime_candidate_jitter_is_filtered_and_top_menubar_uses_side_rim_or_soft_clamp() {
+        let base = ComposerBounds {
+            window_id: 77,
+            left: 300.0,
+            right: 860.0,
+            top: 780.0,
+            bottom: 880.0,
+        };
+        let ime_bounce = ComposerBounds {
+            top: 756.0,
+            ..base
+        };
+        assert_eq!(
+            filter_ime_candidate_top_jitter(Some(base), ime_bounce, true).top,
+            780.0
+        );
+        assert_eq!(
+            filter_ime_candidate_top_jitter(
+                Some(base),
+                ComposerBounds { top: 710.0, ..base },
+                true
+            )
+            .top,
+            710.0
+        );
+
+        let side = resolve_perch_rim_or_side_fallback(
+            280.0, 920.0, 880.0, 720.0, 160.0, 40.0, 1280.0, 0.0, true,
+        )
+        .expect("side_rim fallback");
+        assert_eq!(side.2, "side_rim");
+
+        let clamped = resolve_perch_rim_or_side_fallback(
+            1000.0, 1260.0, 520.0, 1140.0, 150.0, 990.0, 1270.0, 0.0, true,
+        )
+        .expect("top soft clamp");
+        assert_eq!((clamped.1, clamped.2), (28.0, "input_box"));
     }
 }

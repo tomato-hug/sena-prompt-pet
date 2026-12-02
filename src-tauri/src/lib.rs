@@ -203,6 +203,9 @@ pub struct SharedAppState {
     pub optimizer_bounds: Mutex<OptimizerWindowBounds>,
     pub bounds_file_path: Mutex<Option<PathBuf>>,
     pub suppress_opt_event_record: AtomicBool,
+    pub suppress_pet_move_sync: AtomicBool,
+    pub cached_monitor_work_area: Mutex<(i32, i32, i32, i32, f64)>,
+    pub bounds_save_seq: std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
 
 fn try_claim_dedup_slot(slot: &Mutex<Option<Instant>>, window: Duration) -> bool {
@@ -691,7 +694,19 @@ pub(crate) fn update_pet_monitor_horizontal_bounds(app: &AppHandle) {
     let max_x = (mon.lx + mon.lw - 196.0).max(min_x);
     if let Ok(mut guard) = state.pet_monitor_x_bounds.lock() {
         *guard = (min_x, max_x);
-    };
+    }
+    if let Ok(Some(cur_mon)) = pet_win.current_monitor() {
+        let work = cur_mon.work_area();
+        if let Ok(mut wg) = state.cached_monitor_work_area.lock() {
+            *wg = (
+                work.position.x,
+                work.position.y,
+                work.size.width as i32,
+                work.size.height as i32,
+                cur_mon.scale_factor().max(1.0),
+            );
+        }
+    }
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -753,10 +768,14 @@ fn physical_to_logical_on_monitors(win: &tauri::WebviewWindow, px: i32, py: i32)
     (lx, ly)
 }
 
+/// 单事务双窗同步提交：在同一主线程拍点内直接依据内存权威坐标与缓存屏幕工作区同步移动 `pet` 与未解绑的 `optimizer`，
+/// 根除 `WindowEvent::Moved` 二次回调中 6 次跨 WindowServer 查询导致的双窗橡皮筋脱节与主线程卡顿。
 fn apply_pet_logical_position(app: &AppHandle, logical_x: f64, logical_y: f64) {
-    if let Ok(mut guard) = app.state::<SharedAppState>().pet_actual_logical_pos.lock() {
+    let state = app.state::<SharedAppState>();
+    if let Ok(mut guard) = state.pet_actual_logical_pos.lock() {
         *guard = Some((logical_x, logical_y));
     }
+    state.suppress_pet_move_sync.store(true, Ordering::Release);
     if let Some(pet_win) = app.get_webview_window("pet") {
         #[cfg(target_os = "macos")]
         let position = mac_pet_position(logical_x, logical_y);
@@ -766,20 +785,67 @@ fn apply_pet_logical_position(app: &AppHandle, logical_x: f64, logical_y: f64) {
             tauri::Position::Physical(tauri::PhysicalPosition::new(x, y))
         };
         let _ = pet_win.set_position(position);
+
+        if state.optimizer_visible_atomic.load(Ordering::Acquire) {
+            let opt_meta = state
+                .optimizer_bounds
+                .lock()
+                .ok()
+                .filter(|b| !b.customized)
+                .map(|b| tauri::LogicalSize::new(b.logical_w, b.logical_h));
+            if let (Some(logical_size), Some(opt_win)) =
+                (opt_meta, app.get_webview_window("optimizer"))
+            {
+                let (work_x, work_y, work_w, work_h, scale) = state
+                    .cached_monitor_work_area
+                    .lock()
+                    .map(|g| *g)
+                    .unwrap_or((0, 25, 1920, 1055, 2.0));
+                let pet_px = (logical_x * scale).round() as i32;
+                let pet_py = (logical_y * scale).round() as i32;
+                let pet_pw = (180.0 * scale).round() as i32;
+                let pet_ph = (220.0 * scale).round() as i32;
+                let opt_phys = logical_size.to_physical::<u32>(scale);
+                let placement = compute_popup_anchor(
+                    pet_px,
+                    pet_py,
+                    pet_pw,
+                    pet_ph,
+                    opt_phys.width as i32,
+                    opt_phys.height as i32,
+                    work_x,
+                    work_y,
+                    work_w,
+                    work_h,
+                );
+                let _ = apply_optimizer_frame(&opt_win, logical_size, placement, scale);
+            }
+        }
     }
+    state.suppress_pet_move_sync.store(false, Ordering::Release);
 }
 
+/// 300ms 防抖后台异步持久化：彻底移除拖拽/缩放面板期间的主线程同步磁盘 `fs::write` 阻塞
 fn save_optimizer_bounds_to_disk(state: &SharedAppState) {
     let path_opt = state.bounds_file_path.lock().ok().and_then(|g| g.clone());
     let bounds_opt = state.optimizer_bounds.lock().ok().map(|g| g.clone());
-    if let (Some(path), Some(bounds)) = (path_opt, bounds_opt) {
+    let (Some(path), Some(bounds)) = (path_opt, bounds_opt) else {
+        return;
+    };
+    let seq_arc = state.bounds_save_seq.clone();
+    let ticket = seq_arc.fetch_add(1, Ordering::AcqRel) + 1;
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        if seq_arc.load(Ordering::Acquire) != ticket {
+            return;
+        }
         if let Some(parent) = path.parent() {
             let _ = fs::create_dir_all(parent);
         }
         if let Ok(json) = serde_json::to_string_pretty(&bounds) {
             let _ = fs::write(path, json);
         }
-    }
+    });
 }
 
 fn apply_optimizer_frame(
@@ -2013,6 +2079,9 @@ pub fn run() {
             optimizer_bounds: Mutex::new(OptimizerWindowBounds::default()),
             bounds_file_path: Mutex::new(None),
             suppress_opt_event_record: AtomicBool::new(false),
+            suppress_pet_move_sync: AtomicBool::new(false),
+            cached_monitor_work_area: Mutex::new((0, 25, 1920, 1055, 2.0)),
+            bounds_save_seq: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
         })
         .on_window_event(|window, event| {
             let app = window.app_handle();
@@ -2030,6 +2099,9 @@ pub fn run() {
                         }
                     }
                     WindowEvent::Moved(_) => {
+                        if state.suppress_pet_move_sync.load(Ordering::Acquire) {
+                            return;
+                        }
                         if let Some(pos) = pet_logical_position(app) {
                             if let Ok(mut guard) = state.pet_actual_logical_pos.lock() {
                                 *guard = Some(pos);

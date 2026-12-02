@@ -1,10 +1,16 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { petBridge } from '../shared/bridge';
 import { CustomArtPack, loadCustomArtPack } from '../shared/customArtStore';
+import {
+  LOOP_CLIP_OF,
+  planPreemptiveTransition,
+  QueuedClipStep,
+  selectTargetFrameStepMs,
+} from '../shared/motionStateMachine';
 import { resolvePersona } from '../shared/personas';
 import {
-  advanceToPerchClip,
-  approachPerchGrip,
+  approachPerchExitGrip,
+  handoffPerchClipPhaseMatched,
   isPerchLoop,
   PERCH_LOOP_FPS,
   PERCH_LOOP_FRAMES,
@@ -23,8 +29,33 @@ import {
 } from '../shared/types';
 
 import type { Emotion, GestureCue, WallPose } from '../companion/contracts';
-import { AtlasCache, gestureAmount, loadAtlas } from '../companion/animation';
+import {
+  AtlasCache,
+  atlasPixelWidth,
+  CORE_RESIDENT_CLIPS,
+  DecodedAtlasSurface,
+  disposeDecodedAtlas,
+  gestureAmount,
+  loadDecodedAtlas,
+} from '../companion/animation';
 import { createCharacterPainter } from './senaExpression';
+
+const SECONDARY_PREWARM_CLIPS: readonly string[] = [
+  'pat_single',
+  'poke_cheek_single',
+  'tail_flick_single',
+  'combo_cheer_single',
+  'sleepy_pop_wake_single',
+  'dizzy_single',
+  'walk_start',
+  'walk_loop',
+  'walk_end',
+  'thinking_start',
+  'thinking_loop',
+  'happy_start',
+  'peeking_magic_loop',
+  'sleepy_loop',
+];
 
 export interface SenaStagePointerEvent {
   x: number;
@@ -44,6 +75,8 @@ export interface SenaCharacterProps {
   activeExpert: ExpertId;
   keyStrike?: KeyStrikePayload | null;
   copiedPulseSeq?: number;
+  impulseSeq?: number;
+  impulseStrength?: number;
   facingDir?: 1 | -1;
   dragVx?: number;
   landImpulseSeq?: number;
@@ -140,11 +173,6 @@ const CLIP_MANIFEST: Record<string, ClipSpec> = {
   happy_end: { frames: 6, fps: 24, loop: false },
 };
 
-interface QueuedClip {
-  clip: string;
-  speedMul: number;
-}
-
 interface OverlaySparkle {
   x: number;
   y: number;
@@ -161,80 +189,6 @@ interface OverlaySparkle {
   rot?: number;
   vRot?: number;
 }
-
-const EXIT_CLIP_OF: Partial<Record<PetMotionState, string>> = {
-  typing: 'typing_end',
-  peeking: 'peeking_end',
-  dancing: 'dancing_end',
-  cooldown: 'cooldown_end',
-  browsing: 'browsing_end',
-  sleepy: 'sleepy_end',
-  lifted: 'land_bounce',
-  walking: 'walk_end',
-  thinking: 'thinking_end',
-  magic_cast: 'magic_cast_end',
-  happy: 'happy_end',
-};
-
-const ENTRY_CLIP_OF: Partial<Record<PetMotionState, string>> = {
-  typing: 'typing_start',
-  peeking: 'peeking_start',
-  dancing: 'dancing_start',
-  browsing: 'browsing_start',
-  sleepy: 'sleepy_start',
-  lifted: 'lifted_start',
-  walking: 'walk_start',
-  thinking: 'thinking_start',
-  magic_cast: 'magic_cast_start',
-  happy: 'happy_start',
-};
-
-const LOOP_CLIP_OF: Record<PetMotionState, string> = {
-  idle: 'idle_loop',
-  typing: 'typing_loop',
-  peeking: 'peeking_loop',
-  dancing: 'dancing_loop',
-  cooldown: 'cooldown_loop',
-  browsing: 'browsing_loop',
-  fidget: 'fidget_single',
-  sleepy: 'sleepy_loop',
-  pat: 'pat_single',
-  poke_cheek: 'poke_cheek_single',
-  tail_flick: 'tail_flick_single',
-  dizzy: 'dizzy_single',
-  lifted: 'lifted_loop',
-  walking: 'walk_loop',
-  edge_peek: 'edge_peek_single',
-  inspire_nod: 'inspire_nod_single',
-  combo_cheer: 'combo_cheer_single',
-  wake_blink: 'sleepy_pop_wake_single',
-  thinking: 'thinking_loop',
-  magic_cast: 'magic_cast_loop',
-  happy: 'happy_loop',
-  wave_hello: 'wave_hello_single',
-  stretch_break: 'stretch_break_single',
-  sip_cocoa: 'sip_cocoa_single',
-  groom_ear: 'groom_ear_single',
-  waiting_perk: 'waiting_perk_loop',
-  console_concern: 'console_concern_single',
-};
-
-const ONE_SHOT_STATES = new Set<PetMotionState>([
-  'fidget',
-  'pat',
-  'poke_cheek',
-  'tail_flick',
-  'dizzy',
-  'edge_peek',
-  'inspire_nod',
-  'combo_cheer',
-  'wake_blink',
-  'wave_hello',
-  'stretch_break',
-  'sip_cocoa',
-  'groom_ear',
-  'console_concern',
-]);
 
 function isAnyPerchLoop(clip: string): boolean {
   return isPerchLoop(clip) || clip === 'peeking_magic_loop';
@@ -261,85 +215,6 @@ function configurePerchedStrikeSlice(
     return { start: 1, end: 7.85, sparkX: 80.5 };
   }
   return { start: 9, end: 15.85, sparkX: 107.5 };
-}
-
-function buildTransitionQueue(
-  fromState: PetMotionState,
-  toState: PetMotionState
-): QueuedClip[] {
-  if (fromState === toState) return [];
-
-  const speedMul =
-    toState === 'peeking' ? 1.08 : toState === 'typing' ? 1.35 : 1.0;
-
-  if (fromState === 'typing' && toState === 'peeking') {
-    return [
-      { clip: 'typing_to_peeking', speedMul: 1.15 },
-      { clip: 'peeking_loop', speedMul: 1.0 },
-    ];
-  }
-  if (fromState === 'typing' && toState === 'dancing') {
-    return [
-      { clip: 'typing_to_dancing', speedMul: 1.0 },
-      { clip: 'dancing_loop', speedMul: 1.0 },
-    ];
-  }
-  if (fromState === 'peeking' && toState === 'dancing') {
-    return [
-      { clip: 'peeking_to_dancing', speedMul: 1.0 },
-      { clip: 'dancing_loop', speedMul: 1.0 },
-    ];
-  }
-  if (fromState === 'typing' && toState === 'cooldown') {
-    return [
-      { clip: 'typing_to_cooldown', speedMul: 1.0 },
-      { clip: 'cooldown_loop', speedMul: 1.0 },
-    ];
-  }
-  if (fromState === 'dancing' && toState === 'cooldown') {
-    return [
-      { clip: 'dancing_to_cooldown', speedMul: 1.0 },
-      { clip: 'cooldown_loop', speedMul: 1.0 },
-    ];
-  }
-  if (fromState === 'dancing' && toState === 'typing') {
-    return [
-      { clip: 'dancing_end', speedMul: 1.2 },
-      { clip: 'typing_start', speedMul: 1.2 },
-      { clip: 'typing_loop', speedMul: 1.0 },
-    ];
-  }
-  if (fromState === 'thinking' && toState === 'happy') {
-    return [
-      { clip: 'thinking_to_happy', speedMul: 1.0 },
-      { clip: 'happy_loop', speedMul: 1.0 },
-    ];
-  }
-  if (fromState === 'magic_cast' && toState === 'happy') {
-    return [
-      { clip: 'magic_cast_to_happy', speedMul: 1.0 },
-      { clip: 'happy_loop', speedMul: 1.0 },
-    ];
-  }
-
-  const queue: QueuedClip[] = [];
-  const exitClip = EXIT_CLIP_OF[fromState];
-  if (exitClip) {
-    queue.push({ clip: exitClip, speedMul });
-  }
-
-  if (ONE_SHOT_STATES.has(toState)) {
-    queue.push({ clip: LOOP_CLIP_OF[toState], speedMul: 1.0 });
-    queue.push({ clip: 'idle_loop', speedMul: 1.0 });
-    return queue;
-  }
-
-  const entryClip = ENTRY_CLIP_OF[toState];
-  if (entryClip) {
-    queue.push({ clip: entryClip, speedMul });
-  }
-  queue.push({ clip: LOOP_CLIP_OF[toState], speedMul: 1.0 });
-  return queue;
 }
 
 function drawArcaneMagicCircle(
@@ -371,7 +246,6 @@ function drawArcaneMagicCircle(
   ctx.arc(cx, cy - 6, 68, 0, Math.PI * 2);
   ctx.fill();
 
-  // 外层顺时针星轨环
   ctx.save();
   ctx.translate(cx, cy);
   ctx.scale(1, ry / rx);
@@ -395,7 +269,6 @@ function drawArcaneMagicCircle(
   }
   ctx.restore();
 
-  // 内层逆时针六芒星法阵环
   ctx.save();
   ctx.translate(cx, cy);
   ctx.scale(1, ry / rx);
@@ -477,6 +350,8 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
   activeExpert,
   keyStrike = null,
   copiedPulseSeq = 0,
+  impulseSeq = 0,
+  impulseStrength = 0.018,
   facingDir = 1,
   dragVx = 0,
   landImpulseSeq = 0,
@@ -496,8 +371,48 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const [customPack, setCustomPack] = useState<CustomArtPack | null>(null);
-  const atlas = useMemo(() => new AtlasCache<HTMLImageElement>(3, loadAtlas), [customPack]);
-  const faceAtlas = useMemo(() => new AtlasCache<HTMLImageElement>(1, loadAtlas), []);
+  const atlas = useMemo(
+    () =>
+      new AtlasCache<DecodedAtlasSurface>(28, loadDecodedAtlas, {
+        maxConcurrent: 4,
+        dispose: disposeDecodedAtlas,
+      }),
+    [customPack]
+  );
+  const faceAtlas = useMemo(
+    () =>
+      new AtlasCache<DecodedAtlasSurface>(2, loadDecodedAtlas, {
+        maxConcurrent: 2,
+        dispose: disposeDecodedAtlas,
+      }),
+    []
+  );
+
+  // Pin & off-main-thread pre-decode core resident strips + secondary interactive clips per skin
+  useEffect(() => {
+    atlas.clear();
+    faceAtlas.pin(['/sprites/companion_faces.webp']);
+    if (customPack) return () => atlas.clear();
+
+    atlas.pin(CORE_RESIDENT_CLIPS.map((clip) => resolveSpriteUrl(skin, clip)));
+    const warmTimer = window.setTimeout(() => {
+      atlas.prewarm(
+        SECONDARY_PREWARM_CLIPS.map((clip) => resolveSpriteUrl(skin, clip))
+      );
+    }, 140);
+    return () => {
+      window.clearTimeout(warmTimer);
+    };
+  }, [skin, atlas, faceAtlas, customPack]);
+
+  useEffect(
+    () => () => {
+      atlas.clear();
+      faceAtlas.clear();
+    },
+    [atlas, faceAtlas]
+  );
+
   const face = useRef(expression);
   face.current = expression;
   const facingDirRef = useRef<1 | -1>(facingDir);
@@ -527,8 +442,8 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
   const previewClip = interactive ? null : wallPose?.clip ?? LOOP_CLIP_OF[motionState];
   const lastCancel = useRef(cancelSerial);
   const logicalStateRef = useRef<PetMotionState>(previewClip ? motionState : 'idle');
-  const activeClipRef = useRef<QueuedClip>({ clip: previewClip ?? 'idle_loop', speedMul: 1.0 });
-  const clipQueueRef = useRef<QueuedClip[]>([]);
+  const activeClipRef = useRef<QueuedClipStep>({ clip: previewClip ?? 'idle_loop', speedMul: 1.0 });
+  const clipQueueRef = useRef<QueuedClipStep[]>([]);
   const frameFloatRef = useRef<number>(0);
 
   const pendingStrikeHandRef = useRef<'left' | 'right' | 'both' | null>(null);
@@ -540,6 +455,7 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
   const lastPeekKeyAtRef = useRef<number>(0);
 
   const springBounceRef = useRef<number>(0);
+  const lastImpulseSeqRef = useRef<number>(0);
   const sparklesRef = useRef<OverlaySparkle[]>([]);
   const copiedGlowUntilRef = useRef<number>(0);
   const lastCopiedSeqRef = useRef<number>(0);
@@ -561,6 +477,12 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
   useEffect(() => {
     targetGazeRef.current = gazeOffset ?? { x: 0, y: 0 };
   }, [gazeOffset]);
+
+  useEffect(() => {
+    if (!impulseSeq || impulseSeq === lastImpulseSeqRef.current) return;
+    lastImpulseSeqRef.current = impulseSeq;
+    springBounceRef.current = Math.max(springBounceRef.current, impulseStrength);
+  }, [impulseSeq, impulseStrength]);
 
   useEffect(() => {
     if (!landImpulseSeq || landImpulseSeq === lastLandSeqRef.current) return;
@@ -696,25 +618,32 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
       lastPeekKeyAtRef.current = 0;
     }
 
-    const steps = buildTransitionQueue(prev, motionState);
-    if (steps.length > 0) {
-      const [first, ...rest] = steps;
+    const plan = planPreemptiveTransition(prev, motionState);
+    if (plan.queue.length > 0) {
+      const [first, ...rest] = plan.queue;
       const curClip = activeClipRef.current.clip;
       const holdingRim = isAnyPerchLoop(curClip);
       if (holdingRim && motionState === 'peeking') {
         clipQueueRef.current = [];
       } else if (curClip === 'peeking_end' && motionState === 'peeking') {
         const duckProgress = Math.min(1, Math.max(0, frameFloatRef.current / 6));
-        activeClipRef.current = { clip: 'peeking_start', speedMul: 1.15 };
+        activeClipRef.current = { clip: 'peeking_start', speedMul: 1.18 };
         frameFloatRef.current = Math.max(1.2, (1 - duckProgress) * 6.5);
         clipQueueRef.current = [{ clip: 'peeking_loop', speedMul: 1.0 }];
-      } else if (holdingRim && prev === 'peeking') {
-        clipQueueRef.current = steps;
+      } else if (holdingRim && prev === 'peeking' && !plan.preemptImmediate) {
+        // 自然离开贴墙时经 80ms 快速收爪后再出队列
+        clipQueueRef.current = plan.queue;
       } else {
+        // 高优先级抢占（如拖拽拎起 P3、显式点击/连击 P2、唤醒贴墙 P1）立即切入首拍并注入微压缩放！
         activeClipRef.current = first;
         clipQueueRef.current = rest;
         frameFloatRef.current = 0;
-        springBounceRef.current = Math.max(springBounceRef.current, 0.014);
+        if (plan.impulseBounce > 0) {
+          springBounceRef.current = Math.max(
+            springBounceRef.current,
+            plan.impulseBounce
+          );
+        }
       }
       if (motionState === 'peeking') {
         pendingStrikeHandRef.current = null;
@@ -840,9 +769,9 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const dpr = Math.min(window.devicePixelRatio || 2, 3);
-    canvas.width = LOGICAL_W * dpr;
-    canvas.height = LOGICAL_H * dpr;
+    let currentDpr = Math.min(window.devicePixelRatio || 2, 3);
+    canvas.width = LOGICAL_W * currentDpr;
+    canvas.height = LOGICAL_H * currentDpr;
 
     let rafId = 0;
     let lastTs = performance.now();
@@ -855,6 +784,16 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
 
     const renderLoop = (now: number) => {
       if (document.hidden) return;
+
+      // 混合 DPI 跨显示器原子重同步：当窗口跨入不同缩放因子的副屏时首帧无缝对齐 backing buffer
+      const nextDpr = Math.min(window.devicePixelRatio || 2, 3);
+      if (nextDpr !== currentDpr) {
+        currentDpr = nextDpr;
+        canvas.width = LOGICAL_W * currentDpr;
+        canvas.height = LOGICAL_H * currentDpr;
+        lastPaintedSig = '';
+      }
+
       const elapsed = now - lastTs;
       const reduced = motion.matches;
       const activeClipName = activeClipRef.current.clip;
@@ -865,26 +804,30 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
       const gazeDelta =
         Math.abs(targetGazeRef.current.x - curGazeRef.current.x) +
         Math.abs(targetGazeRef.current.y - curGazeRef.current.y);
+      const gestureActive = Boolean(
+        accent.current && now - gestureStart.current < accent.current.durationMs
+      );
       const physicsMoving =
         Math.abs(pendulumAngleRef.current) > 0.04 ||
         Math.abs(pendulumVelRef.current) > 0.2 ||
         Math.abs(landSquashRef.current) > 0.001 ||
         Math.abs(landSquashVelRef.current) > 0.01 ||
-        gazeDelta > 0.008;
+        springBounceRef.current > 0.0008 ||
+        gazeDelta > 0.008 ||
+        gestureActive;
       const isQuietLowFpsClip =
         !isMagicVisualActive &&
         !physicsMoving &&
         (activeClipName === 'idle_loop' || activeClipName === 'sleepy_loop') &&
         clipQueueRef.current.length === 0 &&
         sparklesRef.current.length === 0 &&
-        springBounceRef.current === 0 &&
-        now >= copiedGlowUntilRef.current &&
-        !(accent.current && now - gestureStart.current < accent.current.durationMs);
-      const targetStepMs = reduced
-        ? 125
-        : isQuietLowFpsClip
-          ? 1000 / 15
-          : 1000 / 30;
+        now >= copiedGlowUntilRef.current;
+
+      const targetStepMs = selectTargetFrameStepMs({
+        reducedMotion: reduced,
+        continuousTransformActive: isMagicVisualActive || physicsMoving,
+        quietLowFpsLoop: isQuietLowFpsClip,
+      });
       if (elapsed < targetStepMs - 1) {
         rafId = requestAnimationFrame(renderLoop);
         return;
@@ -897,13 +840,15 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
       const spec = CLIP_MANIFEST[curQueued.clip] || CLIP_MANIFEST.idle_loop;
 
       if (isAnyPerchLoop(curQueued.clip) && clipQueueRef.current.length > 0) {
-        frameFloatRef.current = degraded ? 0 : approachPerchGrip(frameFloatRef.current, dt);
+        frameFloatRef.current = degraded ? 0 : approachPerchExitGrip(frameFloatRef.current, dt);
         if (frameFloatRef.current === 0) activeClipRef.current = clipQueueRef.current.shift()!;
       } else if (isAnyPerchLoop(curQueued.clip)) {
         if (magicCastingRef.current) {
           perchedStrikeEndFrameRef.current = null;
           if (curQueued.clip !== 'peeking_magic_loop') {
-            frameFloatRef.current = degraded ? 0 : approachPerchGrip(frameFloatRef.current, dt);
+            frameFloatRef.current = degraded
+              ? 0
+              : approachPerchExitGrip(frameFloatRef.current, dt);
             if (frameFloatRef.current === 0) {
               activeClipRef.current = { clip: 'peeking_magic_loop', speedMul: 1.0 };
             }
@@ -911,9 +856,11 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
             frameFloatRef.current = (frameFloatRef.current + dt * 18.0) % PERCH_LOOP_FRAMES;
           }
         } else if (curQueued.clip === 'peeking_magic_loop') {
-          frameFloatRef.current = degraded ? 0 : approachPerchGrip(frameFloatRef.current, dt);
+          frameFloatRef.current = degraded
+            ? 0
+            : approachPerchExitGrip(frameFloatRef.current, dt);
           if (frameFloatRef.current === 0) {
-            activeClipRef.current = { clip: 'peeking_loop', speedMul: 1.0 };
+              activeClipRef.current = { clip: 'peeking_loop', speedMul: 1.0 };
           }
         } else {
           const target = command.current;
@@ -947,7 +894,7 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
               desiredClip = 'peeking_listen_loop';
               desiredSpeed = 1.05;
             }
-            const pose = advanceToPerchClip(
+            const pose = handoffPerchClipPhaseMatched(
               curQueued.clip as 'peeking_loop' | 'peeking_listen_loop' | 'peeking_rest_loop',
               degraded ? 0 : frameFloatRef.current,
               desiredClip,
@@ -1062,7 +1009,7 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
         const gazeActive = GAZE_ATTENTIVE_CLIPS.has(curName) && !castingNow;
         const tgx = gazeActive ? targetGazeRef.current.x : 0;
         const tgy = gazeActive ? targetGazeRef.current.y : 0;
-        const gAlpha = 1 - Math.exp(-dt * 11);
+        const gAlpha = 1 - Math.exp(-dt * 14);
         curGazeRef.current.x += (tgx - curGazeRef.current.x) * gAlpha;
         curGazeRef.current.y += (tgy - curGazeRef.current.y) * gAlpha;
         if (Math.abs(curGazeRef.current.x) < 0.005) curGazeRef.current.x = 0;
@@ -1146,7 +1093,7 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
               ? 0.9
               : gestureAmount(elapsedCue, cue.durationMs)
             : 0;
-        const frames = Math.max(1, Math.floor(sheet.naturalWidth / SPRITE_FW));
+        const frames = Math.max(1, Math.floor(atlasPixelWidth(sheet) / SPRITE_FW));
         if (customSheet && customPack?.mode === 'sprite_strip') {
           customFrame = (customFrame + dt * spec.fps * (pose?.speed ?? 1)) % frames;
         }
@@ -1195,7 +1142,7 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
         b === 0 &&
         amount === 0
       ) {
-        const sig = `${skin}|${sheet ? sheetName : 'loading'}|${Boolean(customSheet)}|${frame}|${facingDirRef.current}|${effectiveExpression ?? ''}|${Boolean(faceImg)}|${renderMode}`;
+        const sig = `${skin}|${sheet ? sheetName : 'loading'}|${Boolean(customSheet)}|${frame}|${facingDirRef.current}|${effectiveExpression ?? ''}|${Boolean(faceImg)}|${renderMode}|${currentDpr}`;
         if (sig === lastPaintedSig) {
           rafId = requestAnimationFrame(renderLoop);
           return;
@@ -1206,7 +1153,7 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
       }
 
       ctx.save();
-      ctx.scale(dpr, dpr);
+      ctx.scale(currentDpr, currentDpr);
       ctx.clearRect(0, 0, LOGICAL_W, LOGICAL_H);
       ctx.imageSmoothingEnabled = true;
       ctx.imageSmoothingQuality = 'high';
