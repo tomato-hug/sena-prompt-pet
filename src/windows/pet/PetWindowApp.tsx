@@ -2,10 +2,12 @@ import React, { useEffect, useRef, useState } from 'react';
 import { freshNativeTime } from '../../companion/nativeDelivery';
 import { useCompanion } from '../../companion/useCompanion';
 import { usePetSkin } from '../../companion/usePetSkin';
+import type { Emotion } from '../../companion/contracts';
 import { SenaCharacter, SenaStagePointerEvent } from '../../components/SenaCharacter';
 import { isTauriRuntime, petBridge } from '../../shared/bridge';
 import { I18N_DICT, loadAppLocale } from '../../shared/i18n';
 import {
+  classifyPetTouchZone,
   evaluatePetClickDispatch,
   PET_DRAG_HYSTERESIS_PX,
   resolvePetSpatialMode,
@@ -21,7 +23,12 @@ import {
   ExpertId,
   KeyStrikePayload,
   MagicStatePayload,
+  PetDragMotionPayload,
+  PetGazePayload,
   PetMotionState,
+  PetParticleBurst,
+  PetTouchFeedbackPayload,
+  PetTouchZone,
 } from '../../shared/types';
 
 export const PetWindowApp: React.FC = () => {
@@ -37,11 +44,19 @@ export const PetWindowApp: React.FC = () => {
   const [copiedPulseSeq, setCopiedPulseSeq] = useState<number>(0);
   const [bubbleText, setBubbleText] = useState<string | undefined>(undefined);
   const [magicState, setMagicState] = useState<MagicStatePayload | null>(null);
+  const [dragVx, setDragVx] = useState<number>(0);
+  const [landImpulseSeq, setLandImpulseSeq] = useState<number>(0);
+  const [gazeOffset, setGazeOffset] = useState<{ x: number; y: number } | null>(null);
+  const [particleBurst, setParticleBurst] = useState<PetParticleBurst | null>(null);
+  const [touchEmotion, setTouchEmotion] = useState<Emotion | null>(null);
   const { skin } = usePetSkin();
 
   const p0OverrideUntilRef = useRef<number>(0);
   const p0TimerRef = useRef<number | null>(null);
   const bubbleTimerRef = useRef<number | null>(null);
+  const touchEmotionTimerRef = useRef<number | null>(null);
+  const particleSeqRef = useRef<number>(0);
+  const lastTouchVisualAtRef = useRef<number>(0);
   const suppressClickRef = useRef<boolean>(false);
   const lastAcceptedClickAtRef = useRef<number>(0);
   const prevRustStateRef = useRef<PetMotionState>('idle');
@@ -98,18 +113,76 @@ export const PetWindowApp: React.FC = () => {
     }, holdMs);
   };
 
-  const playPatVisualOnly = () => {
+  const emitParticles = (kind: PetParticleBurst['kind']) => {
+    particleSeqRef.current += 1;
+    setParticleBurst({ kind, seq: particleSeqRef.current });
+  };
+
+  const flashPerchedEmotion = (emotion: Emotion, ms = 1400) => {
+    if (touchEmotionTimerRef.current) {
+      window.clearTimeout(touchEmotionTimerRef.current);
+    }
+    setTouchEmotion(emotion);
+    touchEmotionTimerRef.current = window.setTimeout(() => {
+      setTouchEmotion(null);
+      touchEmotionTimerRef.current = null;
+    }, ms);
+  };
+
+  const playTouchZoneVisualOnly = (zone: PetTouchZone) => {
+    const now = Date.now();
+    if (now - lastTouchVisualAtRef.current < 120) return;
+    lastTouchVisualAtRef.current = now;
+
+    const dict = I18N_DICT[localeRef.current];
+    const bubble =
+      zone === 'cheek'
+        ? dict.bubblePokeCheek
+        : zone === 'tail'
+          ? dict.bubbleTouchTail
+          : dict.bubblePat;
+    const burstKind: PetParticleBurst['kind'] =
+      zone === 'cheek' ? 'blush' : zone === 'tail' ? 'tail_star' : 'heart';
+    emitParticles(burstKind);
+
     if (
       rustPerchedRef.current ||
       motionStateRef.current === 'thinking' ||
       motionStateRef.current === 'magic_cast'
     ) {
-      setCopiedPulseSeq((n) => n + 1);
-      showTemporaryBubble(I18N_DICT[localeRef.current].bubblePat, 2400);
+      flashPerchedEmotion(
+        zone === 'cheek' ? 'curious' : zone === 'tail' ? 'playful' : 'caring',
+        1500
+      );
+      if (zone === 'head') {
+        setCopiedPulseSeq((n) => n + 1);
+      }
+      showTemporaryBubble(bubble, 2400);
       return;
     }
-    enterP0State('pat', 950);
-    showTemporaryBubble(I18N_DICT[localeRef.current].bubblePat, 2400);
+    if (zone === 'cheek') {
+      enterP0State('poke_cheek', 1000);
+    } else if (zone === 'tail') {
+      enterP0State('tail_flick', 1050);
+    } else {
+      enterP0State('pat', 950);
+    }
+    showTemporaryBubble(bubble, 2400);
+  };
+
+  const playDizzyVisualOnly = () => {
+    if (dragging.current || magicActiveRef.current || motionStateRef.current === 'thinking') {
+      return;
+    }
+    const dict = I18N_DICT[localeRef.current];
+    emitParticles('dizzy_star');
+    if (rustPerchedRef.current) {
+      flashPerchedEmotion('curious', 1600);
+      showTemporaryBubble(dict.bubbleDizzy, 2600);
+      return;
+    }
+    enterP0State('dizzy', 1200);
+    showTemporaryBubble(dict.bubbleDizzy, 2600);
   };
 
   const enterAmbientState = (target: PetMotionState, holdMs: number) => {
@@ -244,17 +317,60 @@ export const PetWindowApp: React.FC = () => {
             listen<MagicStatePayload>('sena://magic-state', (ev) => {
               applyMagicPayload(ev.payload);
             }).then(keep),
+            listen<PetDragMotionPayload>('sena://pet-drag-motion', (ev) => {
+              if (!alive) return;
+              const dm = ev.payload;
+              if (dm.phase === 'started') {
+                dragging.current = true;
+                rustPerchedRef.current = false;
+                setRustPerched(false);
+                companion.interrupt();
+                if (p0TimerRef.current) window.clearTimeout(p0TimerRef.current);
+                p0OverrideUntilRef.current = 0;
+                setDragVx(0);
+                setMotionState('lifted');
+              } else if (dm.phase === 'moving') {
+                dragging.current = true;
+                setDragVx(dm.vx);
+                if (motionStateRef.current !== 'lifted') {
+                  setMotionState('lifted');
+                }
+              } else if (dm.phase === 'landed') {
+                dragging.current = false;
+                setDragVx(0);
+                setLandImpulseSeq((n) => n + 1);
+                prevRustStateRef.current = 'idle';
+                setMotionState('idle');
+              }
+            }).then(keep),
             listen('sena://pet-drag-ended', () => {
               if (alive) {
                 dragging.current = false;
-                window.setTimeout(() => {
-                  if (alive) enterAmbientState('wave_hello', 1600);
-                }, 260);
+                setDragVx(0);
+                if (motionStateRef.current === 'lifted') {
+                  setLandImpulseSeq((n) => n + 1);
+                  setMotionState('idle');
+                }
+              }
+            }).then(keep),
+            listen<PetGazePayload>('sena://pet-gaze', (ev) => {
+              if (alive) {
+                setGazeOffset({ x: ev.payload.gx, y: ev.payload.gy });
+              }
+            }).then(keep),
+            listen('sena://pet-dizzy', () => {
+              if (alive) {
+                playDizzyVisualOnly();
+              }
+            }).then(keep),
+            listen<PetTouchFeedbackPayload>('sena://pet-touch-feedback', (ev) => {
+              if (alive) {
+                playTouchZoneVisualOnly(ev.payload.zone);
               }
             }).then(keep),
             listen('sena://pet-pat-feedback', () => {
               if (alive) {
-                playPatVisualOnly();
+                playTouchZoneVisualOnly('head');
               }
             }).then(keep),
             listen<KeyStrikePayload & { observedAtMs: number }>(
@@ -358,6 +474,7 @@ export const PetWindowApp: React.FC = () => {
       window.removeEventListener('mouseup', releaseStuckDrag);
       if (p0TimerRef.current) window.clearTimeout(p0TimerRef.current);
       if (bubbleTimerRef.current) window.clearTimeout(bubbleTimerRef.current);
+      if (touchEmotionTimerRef.current) window.clearTimeout(touchEmotionTimerRef.current);
       unsubBus();
       detach.forEach((stop) => stop());
     };
@@ -407,7 +524,7 @@ export const PetWindowApp: React.FC = () => {
         bubbleTimerRef.current = null;
         p0OverrideUntilRef.current = 0;
         setBubbleText(undefined);
-        setMotionState('idle');
+        setMotionState('lifted');
         try {
           const { invoke } = await import('@tauri-apps/api/core');
           await invoke('begin_pet_drag');
@@ -415,6 +532,7 @@ export const PetWindowApp: React.FC = () => {
           await getCurrentWindow().startDragging();
         } catch {
           dragging.current = false;
+          setMotionState('idle');
           void import('@tauri-apps/api/core')
             .then(({ invoke }) => invoke('notify_user_dragged_pet'))
             .catch(() => {});
@@ -448,15 +566,17 @@ export const PetWindowApp: React.FC = () => {
     }
   };
 
-  const invokePatHead = () => {
+  const invokeTouchZone = (zone: PetTouchZone = 'head') => {
     if (isTauriRuntime()) {
       void import('@tauri-apps/api/core')
-        .then(({ invoke }) => invoke('trigger_pet_pat_interaction'))
+        .then(({ invoke }) => invoke('trigger_pet_pat_interaction', { zone }))
         .catch(() => {});
       return;
     }
-    triggerInteractionSfx('pet_pat');
-    playPatVisualOnly();
+    triggerInteractionSfx(
+      zone === 'cheek' ? 'pet_poke' : zone === 'tail' ? 'pet_tail' : 'pet_pat'
+    );
+    playTouchZoneVisualOnly(zone);
   };
 
   const invokeMagicBubbleAction = () => {
@@ -511,7 +631,11 @@ export const PetWindowApp: React.FC = () => {
     if (action.type === 'toggle_optimizer') {
       void invokeToggleOptimizer();
     } else if (action.type === 'pat_head') {
-      invokePatHead();
+      invokeTouchZone('head');
+    } else if (action.type === 'poke_cheek') {
+      invokeTouchZone('cheek');
+    } else if (action.type === 'touch_tail') {
+      invokeTouchZone('tail');
     }
   };
 
@@ -522,7 +646,17 @@ export const PetWindowApp: React.FC = () => {
       onMouseDown={handleMouseDown}
       onContextMenu={(e) => {
         e.preventDefault();
-        invokePatHead();
+        const rect = e.currentTarget.getBoundingClientRect();
+        const spatialMode = resolvePetSpatialMode(
+          effectiveMotionState,
+          rustPerched || Boolean(companion.pose)
+        );
+        const zone = classifyPetTouchZone(
+          e.clientX - rect.left,
+          e.clientY - rect.top,
+          spatialMode
+        );
+        invokeTouchZone(zone);
       }}
       style={{
         width: 180,
@@ -538,15 +672,20 @@ export const PetWindowApp: React.FC = () => {
         activeExpert={activeExpert}
         keyStrike={keyStrike}
         copiedPulseSeq={copiedPulseSeq}
+        dragVx={dragVx}
+        landImpulseSeq={landImpulseSeq}
+        gazeOffset={gazeOffset}
+        particleBurst={particleBurst}
         magicCasting={isMagicCastingNow}
         magicBubbleInteractive={isMagicBubbleInteractive}
         onMagicBubbleClick={invokeMagicBubbleAction}
         cancelSerial={companion.cancelSerial}
-        expression={companion.expression}
+        expression={touchEmotion ?? companion.expression}
         ambient={companion.ambient}
         wallPose={companion.pose}
         bubbleText={magicState?.bubbleText ?? bubbleText ?? companion.bubble}
         onStageActivate={handleStageActivate}
+        onTouchZone={invokeTouchZone}
       />
     </div>
   );

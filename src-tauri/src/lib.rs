@@ -268,13 +268,30 @@ pub(crate) fn dispatch_deduped_pet_click_open_optimizer(app: &AppHandle) -> Opti
     toggle_optimizer_window_internal(app, Some(true)).ok()
 }
 
-pub(crate) fn dispatch_deduped_pet_pat(app: &AppHandle) -> bool {
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PetTouchFeedbackPayload {
+    zone: window_manager::PetTouchZone,
+}
+
+pub(crate) fn dispatch_deduped_pet_touch(
+    app: &AppHandle,
+    zone: window_manager::PetTouchZone,
+) -> bool {
     let state = app.state::<SharedAppState>();
     if !try_claim_dedup_slot(&state.last_pet_pat_at, PET_INTERACTION_DEDUP_WINDOW) {
         return false;
     }
-    state.audio.trigger(SfxCue::PetPat);
-    let _ = app.emit("sena://pet-pat-feedback", ());
+    let cue = match zone {
+        window_manager::PetTouchZone::Head => SfxCue::PetPat,
+        window_manager::PetTouchZone::Cheek => SfxCue::PetPokeCheek,
+        window_manager::PetTouchZone::Tail => SfxCue::PetTailFlick,
+    };
+    state.audio.trigger(cue);
+    let _ = app.emit("sena://pet-touch-feedback", PetTouchFeedbackPayload { zone });
+    if zone == window_manager::PetTouchZone::Head {
+        let _ = app.emit("sena://pet-pat-feedback", ());
+    }
     let opt_visible = state.optimizer_visible_atomic.load(Ordering::Acquire);
     if !opt_visible {
         state.pet_focused_atomic.store(false, Ordering::Release);
@@ -300,7 +317,10 @@ pub(crate) fn dispatch_deduped_pet_pat(app: &AppHandle) -> bool {
     true
 }
 
-
+#[allow(dead_code)]
+pub(crate) fn dispatch_deduped_pet_pat(app: &AppHandle) -> bool {
+    dispatch_deduped_pet_touch(app, window_manager::PetTouchZone::Head)
+}
 
 #[cfg(target_os = "macos")]
 pub(crate) mod macos_native {
@@ -1417,14 +1437,33 @@ fn toggle_optimizer_window_from_pet(app: AppHandle) -> Result<Option<PopupPlacem
 }
 
 #[tauri::command]
-fn trigger_pet_pat_interaction(app: AppHandle) -> bool {
-    dispatch_deduped_pet_pat(&app)
+fn trigger_pet_pat_interaction(app: AppHandle, zone: Option<String>) -> bool {
+    let parsed = zone
+        .as_deref()
+        .map(window_manager::PetTouchZone::from_name)
+        .unwrap_or(window_manager::PetTouchZone::Head);
+    dispatch_deduped_pet_touch(&app, parsed)
 }
 
 #[tauri::command]
-fn begin_pet_drag(state: State<'_, SharedAppState>) {
-    let mut activity = state.activity.lock().unwrap();
-    activity.begin_native_drag();
+fn begin_pet_drag(app: AppHandle, state: State<'_, SharedAppState>) {
+    let already_dragging = {
+        let mut activity = state.activity.lock().unwrap();
+        let was = activity.perch.dragging;
+        activity.begin_native_drag();
+        was
+    };
+    if !already_dragging {
+        state.audio.trigger(SfxCue::PetLift);
+        let _ = app.emit(
+            "sena://pet-drag-motion",
+            companion_activity::PetDragMotionPayload {
+                phase: "started",
+                vx: 0.0,
+                vy: 0.0,
+            },
+        );
+    }
 }
 
 fn pet_logical_position(app: &AppHandle) -> Option<(f64, f64)> {
@@ -1442,7 +1481,23 @@ fn notify_user_dragged_pet(app: AppHandle, state: State<'_, SharedAppState>) {
             *guard = Some(pos);
         }
     }
-    state.activity.lock().unwrap().finish_drag(position);
+    let was_dragging = {
+        let mut activity = state.activity.lock().unwrap();
+        let was = activity.perch.dragging;
+        activity.finish_drag(position);
+        was
+    };
+    if was_dragging {
+        state.audio.trigger(SfxCue::PetLand);
+        let _ = app.emit(
+            "sena://pet-drag-motion",
+            companion_activity::PetDragMotionPayload {
+                phase: "landed",
+                vx: 0.0,
+                vy: 0.0,
+            },
+        );
+    }
 }
 
 #[tauri::command]

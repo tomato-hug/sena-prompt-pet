@@ -177,6 +177,9 @@ export interface UiDictionary {
   bubbleDone: string;
   bubbleCopiedPrompt: string;
   bubblePat: string;
+  bubblePokeCheek: string;
+  bubbleTouchTail: string;
+  bubbleDizzy: string;
 
   wbTitle: string;
   wbRatePrefix: string;
@@ -353,6 +356,9 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
     bubbleDone: '✦ 优化完成！',
     bubbleCopiedPrompt: '✦ 已复制提示词～',
     bubblePat: '嘿嘿～随时点我优化提示词 ✦',
+    bubblePokeCheek: '呜…别戳脸颊啦，鼓起来了 ✦',
+    bubbleTouchTail: '呀！尾巴毛刚理顺呢～ ✦',
+    bubbleDizzy: '晕乎乎…光标晃太快啦 @_@',
 
     wbTitle: '星奈 · 动作状态预览台',
     wbRatePrefix: '状态：',
@@ -369,6 +375,10 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
       fidget: '灵动抖耳',
       sleepy: '抱杯小憩',
       pat: '摸头互动',
+      poke_cheek: '戳脸鼓腮',
+      tail_flick: '护尾轻甩',
+      dizzy: '晃鼠眩晕',
+      lifted: '拎起悬空',
       thinking: '生成中',
       magic_cast: '释放魔法',
       happy: '完成欢呼',
@@ -548,6 +558,9 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
     bubbleDone: '✦ Prompt ready!',
     bubbleCopiedPrompt: '✦ Copied to clipboard~',
     bubblePat: 'Hehe~ Click me anytime to optimize prompts ✦',
+    bubblePokeCheek: 'Mmph~ Don’t poke my cheeks! ✦',
+    bubbleTouchTail: 'Eep! Careful with my fluffy tail~ ✦',
+    bubbleDizzy: 'Whoa… spinning cursor made me dizzy @_@',
 
     wbTitle: 'Sena · Motion State Preview',
     wbRatePrefix: 'State: ',
@@ -564,6 +577,10 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
       fidget: 'Ear Fidget',
       sleepy: 'Warm Mug Nap',
       pat: 'Head Pat',
+      poke_cheek: 'Cheek Poke',
+      tail_flick: 'Tail Hug',
+      dizzy: 'Dizzy Swirl',
+      lifted: 'Lifted Dangle',
       thinking: 'Generating',
       magic_cast: 'Magic Cast',
       happy: 'Happy Done',

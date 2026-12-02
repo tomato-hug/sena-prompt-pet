@@ -1,10 +1,29 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// 桌宠空间姿态模式（与点击分发、弹窗展示及音频子系统完全解耦）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PetSpatialMode {
     FreeDesktop,
     WallPerched,
+}
+
+/// 右键 / Option+左键 分部位差异化触摸区域（严禁抢占普通左键打开提示词优化面板通道）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PetTouchZone {
+    Head,
+    Cheek,
+    Tail,
+}
+
+impl PetTouchZone {
+    pub fn from_name(raw: &str) -> Self {
+        match raw.trim() {
+            "cheek" => Self::Cheek,
+            "tail" => Self::Tail,
+            _ => Self::Head,
+        }
+    }
 }
 
 pub const PET_LOGICAL_WIDTH: f64 = 180.0;
@@ -43,6 +62,36 @@ pub fn pet_window_opaque_hit_logical(rel_x: f64, rel_y: f64, mode: PetSpatialMod
     }
 }
 
+/// 根据 pet 窗口内逻辑相对坐标划分「摸头 / 戳脸颊 / 点狐尾」三分区：
+/// - `FreeDesktop`：左侧绒尾 `x ∈ [18, 66), y ∈ [96, 188]` -> `Tail`；头顶与狐耳 `y <= 98` -> `Head`；脸颊与躯干 `y > 98` -> `Cheek`。
+/// - `WallPerched`：扒墙左侧露出绒尾 `x ∈ [18, 64), y ∈ [112, 179]` -> `Tail`；头顶与狐耳 `y <= 136` -> `Head`；脸颊与下颌 `y > 136` -> `Cheek`。
+#[inline]
+pub fn classify_pet_touch_zone_logical(
+    rel_x: f64,
+    rel_y: f64,
+    mode: PetSpatialMode,
+) -> PetTouchZone {
+    match mode {
+        PetSpatialMode::WallPerched => {
+            if (18.0..64.0).contains(&rel_x) && (112.0..=PERCHED_RIM_CLIP_Y).contains(&rel_y) {
+                PetTouchZone::Tail
+            } else if rel_y <= 136.0 {
+                PetTouchZone::Head
+            } else {
+                PetTouchZone::Cheek
+            }
+        }
+        PetSpatialMode::FreeDesktop => {
+            if (18.0..66.0).contains(&rel_x) && (96.0..=188.0).contains(&rel_y) {
+                PetTouchZone::Tail
+            } else if rel_y <= 98.0 {
+                PetTouchZone::Head
+            } else {
+                PetTouchZone::Cheek
+            }
+        }
+    }
+}
 
 /// 魔法提示气泡胶囊热区（逻辑像素坐标系）：
 /// 仅在存在可交互的魔法提醒/首次授权确认/撤回原文气泡时启用，位于角色头顶区域，绝不遮挡星奈躯干点击热区。
@@ -253,4 +302,32 @@ mod tests {
         assert!(right_pop.y >= 25 + 16);
     }
 
+    #[test]
+    fn classify_pet_touch_zone_separates_head_cheek_and_tail_in_both_modes() {
+        assert_eq!(
+            classify_pet_touch_zone_logical(92.0, 56.0, PetSpatialMode::FreeDesktop),
+            PetTouchZone::Head
+        );
+        assert_eq!(
+            classify_pet_touch_zone_logical(104.0, 118.0, PetSpatialMode::FreeDesktop),
+            PetTouchZone::Cheek
+        );
+        assert_eq!(
+            classify_pet_touch_zone_logical(38.0, 148.0, PetSpatialMode::FreeDesktop),
+            PetTouchZone::Tail
+        );
+
+        assert_eq!(
+            classify_pet_touch_zone_logical(92.0, 88.0, PetSpatialMode::WallPerched),
+            PetTouchZone::Head
+        );
+        assert_eq!(
+            classify_pet_touch_zone_logical(98.0, 152.0, PetSpatialMode::WallPerched),
+            PetTouchZone::Cheek
+        );
+        assert_eq!(
+            classify_pet_touch_zone_logical(36.0, 142.0, PetSpatialMode::WallPerched),
+            PetTouchZone::Tail
+        );
+    }
 }

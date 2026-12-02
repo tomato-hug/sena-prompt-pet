@@ -20,6 +20,10 @@ import {
 const PREVIEW_STATES: PetMotionState[] = [
   'idle',
   'peeking',
+  'lifted',
+  'poke_cheek',
+  'tail_flick',
+  'dizzy',
   'typing',
   'dancing',
   'cooldown',
@@ -40,6 +44,10 @@ const PREVIEW_STATES: PetMotionState[] = [
 const MANUAL_STATE_HOLD_MS: Partial<Record<PetMotionState, number>> = {
   fidget: 1100,
   pat: 950,
+  poke_cheek: 1000,
+  tail_flick: 1050,
+  dizzy: 1200,
+  lifted: 3600,
   magic_cast: 5200,
   wave_hello: 1600,
   stretch_break: 3200,

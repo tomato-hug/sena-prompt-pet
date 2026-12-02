@@ -311,6 +311,11 @@ export async function persistNativePreferences(
 export type InteractionSfxName =
   | 'magic_suggest'
   | 'pet_pat'
+  | 'pet_lift'
+  | 'pet_land'
+  | 'pet_poke'
+  | 'pet_tail'
+  | 'pet_dizzy'
   | 'panel_open'
   | 'optimize_done'
   | 'prompt_copied'

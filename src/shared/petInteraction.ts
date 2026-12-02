@@ -1,17 +1,33 @@
-import type { PetMotionState, PointerSide } from './types';
+import type { PetMotionState, PetTouchZone, PointerSide } from './types';
 
+/**
+ * Explicit pet spatial mode decoupled from sprite rendering and audio playback.
+ */
 export type PetSpatialMode = 'free_desktop' | 'wall_perched';
+
+/**
+ * Semantic hit-test zones inside the 180x220 logical pet window.
+ */
 export type PetHitRegion = 'transparent_through' | 'body_invoke_zone';
+
+/**
+ * Source metadata attached to a validated pet click event.
+ */
 export type PetClickTriggerSource =
   | 'perched_body_click'
   | 'perched_alt_pat'
   | 'desktop_body_click'
   | 'desktop_alt_pat';
 
+/**
+ * Dispatched high-level command produced by the pet click state machine.
+ */
 export type PetClickDispatchAction =
   | { type: 'none'; reason: 'transparent' | 'drag_active' | 'debounced' }
   | { type: 'toggle_optimizer'; source: PetClickTriggerSource }
-  | { type: 'pat_head'; source: PetClickTriggerSource };
+  | { type: 'pat_head'; source: PetClickTriggerSource }
+  | { type: 'poke_cheek'; source: PetClickTriggerSource }
+  | { type: 'touch_tail'; source: PetClickTriggerSource };
 
 export interface PetPoint {
   x: number;
@@ -35,6 +51,11 @@ export function resolvePetSpatialMode(
   return 'free_desktop';
 }
 
+/**
+ * Pure deterministic hit-test geometry synchronized 1:1 with Rust `window_manager::pet_window_opaque_hit_logical`.
+ * In ALL states (both `wall_perched` and `free_desktop`), every non-transparent pixel of Sena
+ * maps to `body_invoke_zone` so any plain left-click unconditionally opens the Prompt Optimizer!
+ */
 export function classifyPetHitRegion(
   x: number,
   y: number,
@@ -53,6 +74,8 @@ export function classifyPetHitRegion(
   }
 
   if (spatialMode === 'wall_perched') {
+    // Bottom rim strip (177, 220] overlaps the host composer input box and MUST pass clicks through.
+    // Top strip [0, 42) sits above Sena's fox ears and also passes clicks through.
     if (y < PERCHED_VISIBLE_TOP_Y || y > PERCHED_RIM_CLIP_Y) {
       return 'transparent_through';
     }
@@ -64,6 +87,7 @@ export function classifyPetHitRegion(
     return 'body_invoke_zone';
   }
 
+  // Free desktop mode: character body [28, 154]x[22, 202] + fluffy tail [18, 78]x[90, 188] + optional bubble
   const inCharBody = x >= 28 && x <= 154 && y >= 22 && y <= 202;
   const inCharTail = x >= 18 && x <= 78 && y >= 90 && y <= 188;
   const inLeftBubble = pointerSide === 'left' && x >= 4 && x <= 52 && y >= 94 && y <= 148;
@@ -76,17 +100,46 @@ export function classifyPetHitRegion(
   return 'body_invoke_zone';
 }
 
+/**
+ * Synchronized 1:1 with Rust `window_manager::classify_pet_touch_zone_logical`.
+ * Partitioned only for secondary touch (`Alt + Click` or Right-Click); plain Left-Click
+ * always invokes `toggle_optimizer`.
+ */
+export function classifyPetTouchZone(
+  x: number,
+  y: number,
+  spatialMode: PetSpatialMode
+): PetTouchZone {
+  if (spatialMode === 'wall_perched') {
+    if (x >= 18 && x < 64 && y >= 112 && y <= PERCHED_RIM_CLIP_Y) {
+      return 'tail';
+    }
+    return y <= 136 ? 'head' : 'cheek';
+  }
+  if (x >= 18 && x < 66 && y >= 96 && y <= 188) {
+    return 'tail';
+  }
+  return y <= 98 ? 'head' : 'cheek';
+}
+
 export interface PetClickEvaluationInput {
   x: number;
   y: number;
   spatialMode: PetSpatialMode;
   pointerSide?: PointerSide;
   altKey?: boolean;
+  rightButton?: boolean;
   dragMovedBeyondThreshold: boolean;
   nowMs: number;
   lastAcceptedClickAtMs: number;
 }
 
+/**
+ * Pure event-to-action resolver:
+ * - Plain primary click on Sena in ANY state (`free_desktop` or `wall_perched`) -> `toggle_optimizer` (singleton open/focus)
+ * - `Alt + Click` or Right-Click -> zoned touch (`pat_head` / `poke_cheek` / `touch_tail`)
+ * - Drag beyond hysteresis or transparent margin -> `'none'`
+ */
 export function evaluatePetClickDispatch(input: PetClickEvaluationInput): {
   action: PetClickDispatchAction;
   nextAcceptedClickAtMs: number;
@@ -121,12 +174,24 @@ export function evaluatePetClickDispatch(input: PetClickEvaluationInput): {
     };
   }
 
-  if (input.altKey) {
+  if (input.altKey || input.rightButton) {
+    const source: PetClickTriggerSource =
+      input.spatialMode === 'wall_perched' ? 'perched_alt_pat' : 'desktop_alt_pat';
+    const zone = classifyPetTouchZone(input.x, input.y, input.spatialMode);
+    if (zone === 'cheek') {
+      return {
+        action: { type: 'poke_cheek', source },
+        nextAcceptedClickAtMs: input.nowMs,
+      };
+    }
+    if (zone === 'tail') {
+      return {
+        action: { type: 'touch_tail', source },
+        nextAcceptedClickAtMs: input.nowMs,
+      };
+    }
     return {
-      action: {
-        type: 'pat_head',
-        source: input.spatialMode === 'wall_perched' ? 'perched_alt_pat' : 'desktop_alt_pat',
-      },
+      action: { type: 'pat_head', source },
       nextAcceptedClickAtMs: input.nowMs,
     };
   }

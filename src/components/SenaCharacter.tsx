@@ -18,6 +18,8 @@ import {
   ExpertId,
   KeyStrikePayload,
   PetMotionState,
+  PetParticleBurst,
+  PetTouchZone,
 } from '../shared/types';
 
 import type { Emotion, GestureCue, WallPose } from '../companion/contracts';
@@ -28,6 +30,7 @@ export interface SenaStagePointerEvent {
   x: number;
   y: number;
   altKey: boolean;
+  rightButton?: boolean;
 }
 
 export interface SenaCharacterProps {
@@ -41,6 +44,10 @@ export interface SenaCharacterProps {
   activeExpert: ExpertId;
   keyStrike?: KeyStrikePayload | null;
   copiedPulseSeq?: number;
+  dragVx?: number;
+  landImpulseSeq?: number;
+  gazeOffset?: { x: number; y: number } | null;
+  particleBurst?: PetParticleBurst | null;
   magicCasting?: boolean;
   magicBubbleInteractive?: boolean;
   onMagicBubbleClick?: () => void;
@@ -49,6 +56,7 @@ export interface SenaCharacterProps {
   onStageActivate?: (point: SenaStagePointerEvent) => void;
   onClickPet?: () => void;
   onPatHead?: () => void;
+  onTouchZone?: (zone: PetTouchZone) => void;
 }
 
 const LOGICAL_W = 180;
@@ -65,6 +73,12 @@ const CLIP_MANIFEST: Record<string, ClipSpec> = {
   idle_loop: { frames: 24, fps: 10, loop: true },
   fidget_single: { frames: 16, fps: 14, loop: false },
   pat_single: { frames: 14, fps: 22, loop: false },
+  poke_cheek_single: { frames: 16, fps: 18, loop: false },
+  tail_flick_single: { frames: 16, fps: 18, loop: false },
+  dizzy_single: { frames: 18, fps: 16, loop: false },
+  lifted_start: { frames: 4, fps: 24, loop: false },
+  lifted_loop: { frames: 16, fps: 18, loop: true },
+  land_bounce: { frames: 8, fps: 22, loop: false },
   wave_hello_single: { frames: 24, fps: 16, loop: false },
   stretch_break_single: { frames: 28, fps: 14, loop: false },
   sip_cocoa_single: { frames: 30, fps: 14, loop: false },
@@ -133,6 +147,7 @@ interface OverlaySparkle {
   maxLife: number;
   color: string;
   star?: boolean;
+  heart?: boolean;
 }
 
 const EXIT_CLIP_OF: Partial<Record<PetMotionState, string>> = {
@@ -142,6 +157,7 @@ const EXIT_CLIP_OF: Partial<Record<PetMotionState, string>> = {
   cooldown: 'cooldown_end',
   browsing: 'browsing_end',
   sleepy: 'sleepy_end',
+  lifted: 'land_bounce',
   thinking: 'thinking_end',
   magic_cast: 'magic_cast_end',
   happy: 'happy_end',
@@ -153,6 +169,7 @@ const ENTRY_CLIP_OF: Partial<Record<PetMotionState, string>> = {
   dancing: 'dancing_start',
   browsing: 'browsing_start',
   sleepy: 'sleepy_start',
+  lifted: 'lifted_start',
   thinking: 'thinking_start',
   magic_cast: 'magic_cast_start',
   happy: 'happy_start',
@@ -168,6 +185,10 @@ const LOOP_CLIP_OF: Record<PetMotionState, string> = {
   fidget: 'fidget_single',
   sleepy: 'sleepy_loop',
   pat: 'pat_single',
+  poke_cheek: 'poke_cheek_single',
+  tail_flick: 'tail_flick_single',
+  dizzy: 'dizzy_single',
+  lifted: 'lifted_loop',
   thinking: 'thinking_loop',
   magic_cast: 'magic_cast_loop',
   happy: 'happy_loop',
@@ -182,6 +203,9 @@ const LOOP_CLIP_OF: Record<PetMotionState, string> = {
 const ONE_SHOT_STATES = new Set<PetMotionState>([
   'fidget',
   'pat',
+  'poke_cheek',
+  'tail_flick',
+  'dizzy',
   'wave_hello',
   'stretch_break',
   'sip_cocoa',
@@ -391,6 +415,33 @@ function drawFourPointSparkle(
   ctx.fill();
 }
 
+function drawMiniHeart(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  r: number,
+  color: string
+) {
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(x, y + r * 0.45);
+  ctx.bezierCurveTo(x, y - r * 0.45, x - r * 1.15, y - r * 0.45, x - r * 1.15, y + r * 0.3);
+  ctx.bezierCurveTo(x - r * 1.15, y + r * 1.05, x, y + r * 1.55, x, y + r * 1.85);
+  ctx.bezierCurveTo(x, y + r * 1.55, x + r * 1.15, y + r * 1.05, x + r * 1.15, y + r * 0.3);
+  ctx.bezierCurveTo(x + r * 1.15, y - r * 0.45, x, y - r * 0.45, x, y + r * 0.45);
+  ctx.closePath();
+  ctx.fill();
+}
+
+const GAZE_ATTENTIVE_CLIPS = new Set<string>([
+  'idle_loop',
+  'peeking_loop',
+  'peeking_listen_loop',
+  'peeking_rest_loop',
+  'waiting_perk_loop',
+  'browsing_loop',
+  'cooldown_loop',
+]);
 
 export const SenaCharacter: React.FC<SenaCharacterProps> = ({
   motionState,
@@ -403,6 +454,10 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
   activeExpert,
   keyStrike = null,
   copiedPulseSeq = 0,
+  dragVx = 0,
+  landImpulseSeq = 0,
+  gazeOffset = null,
+  particleBurst = null,
   magicCasting = false,
   magicBubbleInteractive = false,
   onMagicBubbleClick,
@@ -411,6 +466,7 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
   onStageActivate,
   onClickPet,
   onPatHead,
+  onTouchZone,
 }) => {
   const persona = useMemo(() => resolvePersona(activeExpert), [activeExpert]);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -462,6 +518,92 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
   const copiedGlowUntilRef = useRef<number>(0);
   const lastCopiedSeqRef = useRef<number>(0);
 
+  const dragVxRef = useRef<number>(0);
+  const pendulumAngleRef = useRef<number>(0);
+  const pendulumVelRef = useRef<number>(0);
+  const landSquashRef = useRef<number>(0);
+  const landSquashVelRef = useRef<number>(0);
+  const lastLandSeqRef = useRef<number>(0);
+  const targetGazeRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const curGazeRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const lastBurstSeqRef = useRef<number>(0);
+
+  useEffect(() => {
+    dragVxRef.current = dragVx;
+  }, [dragVx]);
+
+  useEffect(() => {
+    targetGazeRef.current = gazeOffset ?? { x: 0, y: 0 };
+  }, [gazeOffset]);
+
+  useEffect(() => {
+    if (!landImpulseSeq || landImpulseSeq === lastLandSeqRef.current) return;
+    lastLandSeqRef.current = landImpulseSeq;
+    landSquashRef.current = 0.065;
+    landSquashVelRef.current = 0.45;
+  }, [landImpulseSeq]);
+
+  useEffect(() => {
+    if (!particleBurst || particleBurst.seq === lastBurstSeqRef.current) return;
+    lastBurstSeqRef.current = particleBurst.seq;
+    const isPeek = logicalStateRef.current === 'peeking';
+    if (particleBurst.kind === 'heart') {
+      for (let i = 0; i < 5; i++) {
+        sparklesRef.current.push({
+          x: 72 + Math.random() * 44,
+          y: (isPeek ? 68 : 42) + Math.random() * 14,
+          vx: (Math.random() - 0.5) * 14,
+          vy: -(15 + Math.random() * 10),
+          size: 2.3 + Math.random() * 1.1,
+          life: 0,
+          maxLife: 0.95 + Math.random() * 0.25,
+          color: i % 2 === 0 ? '#FB7185' : '#FDA4AF',
+          heart: true,
+        });
+      }
+    } else if (particleBurst.kind === 'blush') {
+      for (let i = 0; i < 5; i++) {
+        sparklesRef.current.push({
+          x: 68 + Math.random() * 52,
+          y: (isPeek ? 132 : 98) + (Math.random() - 0.5) * 14,
+          vx: (Math.random() - 0.5) * 22,
+          vy: -(10 + Math.random() * 10),
+          size: 2.1 + Math.random() * 0.9,
+          life: 0,
+          maxLife: 0.72 + Math.random() * 0.2,
+          color: i % 2 === 0 ? '#FDA4AF' : '#F472B6',
+        });
+      }
+    } else if (particleBurst.kind === 'tail_star') {
+      for (let i = 0; i < 6; i++) {
+        sparklesRef.current.push({
+          x: 28 + Math.random() * 34,
+          y: (isPeek ? 142 : 148) + (Math.random() - 0.5) * 24,
+          vx: -8 + Math.random() * 18,
+          vy: -(12 + Math.random() * 14),
+          size: 1.9 + Math.random() * 1.1,
+          life: 0,
+          maxLife: 0.85 + Math.random() * 0.25,
+          color: i % 2 === 0 ? '#FACC15' : '#7DD3FC',
+          star: true,
+        });
+      }
+    } else if (particleBurst.kind === 'dizzy_star') {
+      for (let i = 0; i < 6; i++) {
+        sparklesRef.current.push({
+          x: 64 + Math.random() * 58,
+          y: (isPeek ? 64 : 36) + Math.random() * 14,
+          vx: (Math.random() - 0.5) * 26,
+          vy: -(10 + Math.random() * 12),
+          size: 2.0 + Math.random() * 1.1,
+          life: 0,
+          maxLife: 1.05 + Math.random() * 0.25,
+          color: i % 2 === 0 ? '#FDE047' : '#38BDF8',
+          star: true,
+        });
+      }
+    }
+  }, [particleBurst]);
 
   useEffect(() => {
     if (previewClip) {
@@ -657,8 +799,18 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
         magicCastingRef.current ||
         activeClipName.startsWith('magic_cast') ||
         activeClipName === 'peeking_magic_loop';
+      const gazeDelta =
+        Math.abs(targetGazeRef.current.x - curGazeRef.current.x) +
+        Math.abs(targetGazeRef.current.y - curGazeRef.current.y);
+      const physicsMoving =
+        Math.abs(pendulumAngleRef.current) > 0.04 ||
+        Math.abs(pendulumVelRef.current) > 0.2 ||
+        Math.abs(landSquashRef.current) > 0.001 ||
+        Math.abs(landSquashVelRef.current) > 0.01 ||
+        gazeDelta > 0.008;
       const isQuietLowFpsClip =
         !isMagicVisualActive &&
+        !physicsMoving &&
         (activeClipName === 'idle_loop' || activeClipName === 'sleepy_loop') &&
         clipQueueRef.current.length === 0 &&
         sparklesRef.current.length === 0 &&
@@ -794,10 +946,65 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
       magicSparkTimer += dt;
       const curName = activeClipRef.current.clip;
       const isPeekingNow = curName.startsWith('peeking');
+      const isLiftedNow =
+        logicalStateRef.current === 'lifted' ||
+        curName === 'lifted_start' ||
+        curName === 'lifted_loop';
       const castingNow =
         magicCastingRef.current ||
         curName.startsWith('magic_cast') ||
         curName === 'peeking_magic_loop';
+
+      if (reduced) {
+        pendulumAngleRef.current = 0;
+        pendulumVelRef.current = 0;
+        landSquashRef.current = 0;
+        landSquashVelRef.current = 0;
+        curGazeRef.current = { x: 0, y: 0 };
+      } else {
+        if (isLiftedNow) {
+          dragVxRef.current *= Math.pow(0.015, dt);
+        } else {
+          dragVxRef.current = 0;
+        }
+        const targetTilt = isLiftedNow
+          ? Math.max(-14, Math.min(14, -dragVxRef.current * 0.016))
+          : 0;
+        const pAcc =
+          (targetTilt - pendulumAngleRef.current) * 196 -
+          pendulumVelRef.current * 17.4;
+        pendulumVelRef.current += pAcc * dt;
+        pendulumAngleRef.current += pendulumVelRef.current * dt;
+        if (
+          targetTilt === 0 &&
+          Math.abs(pendulumAngleRef.current) < 0.03 &&
+          Math.abs(pendulumVelRef.current) < 0.15
+        ) {
+          pendulumAngleRef.current = 0;
+          pendulumVelRef.current = 0;
+        }
+
+        const sqAcc =
+          -landSquashRef.current * 240 - landSquashVelRef.current * 18.5;
+        landSquashVelRef.current += sqAcc * dt;
+        landSquashRef.current += landSquashVelRef.current * dt;
+        if (
+          Math.abs(landSquashRef.current) < 0.0006 &&
+          Math.abs(landSquashVelRef.current) < 0.008
+        ) {
+          landSquashRef.current = 0;
+          landSquashVelRef.current = 0;
+        }
+
+        const gazeActive = GAZE_ATTENTIVE_CLIPS.has(curName) && !castingNow;
+        const tgx = gazeActive ? targetGazeRef.current.x : 0;
+        const tgy = gazeActive ? targetGazeRef.current.y : 0;
+        const gAlpha = 1 - Math.exp(-dt * 11);
+        curGazeRef.current.x += (tgx - curGazeRef.current.x) * gAlpha;
+        curGazeRef.current.y += (tgy - curGazeRef.current.y) * gAlpha;
+        if (Math.abs(curGazeRef.current.x) < 0.005) curGazeRef.current.x = 0;
+        if (Math.abs(curGazeRef.current.y) < 0.005) curGazeRef.current.y = 0;
+      }
 
       if (!degraded && curName === 'dancing_loop' && danceSparkTimer >= 0.28) {
         danceSparkTimer = 0;
@@ -887,10 +1094,21 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
         frame = reduced ? 0 : Math.floor(position) % frames;
       }
 
+      const gxNow = curGazeRef.current.x;
+      const gyNow = curGazeRef.current.y;
+      const gazeDrivenCalm =
+        !face.current &&
+        curName === 'idle_loop' &&
+        frame < 18 &&
+        (Math.abs(gxNow) > 0.16 || Math.abs(gyNow) > 0.16)
+          ? ('calm' as Emotion)
+          : null;
+      const effectiveExpression = castingNow ? null : (face.current ?? gazeDrivenCalm);
       const faceImg =
-        face.current && !customSheet && !castingNow
+        effectiveExpression && !customSheet
           ? faceAtlas.get('/sprites/companion_faces.webp')
           : undefined;
+
       if (degraded) sparklesRef.current = [];
       const hasSparkles = sparklesRef.current.length > 0;
       const hasAmbientGlow =
@@ -898,9 +1116,23 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
         curName.startsWith('thinking') ||
         curName.startsWith('dancing') ||
         hasCopyGlow;
+      const pendDeg = pendulumAngleRef.current;
+      const sqVal = landSquashRef.current;
+      const hasPhysicsTransform =
+        Math.abs(pendDeg) > 0.03 ||
+        Math.abs(sqVal) > 0.0006 ||
+        Math.abs(gxNow) > 0.012 ||
+        Math.abs(gyNow) > 0.012;
 
-      if (!castingNow && !hasSparkles && !hasAmbientGlow && b === 0 && amount === 0) {
-        const sig = `${skin}|${sheet ? sheetName : 'loading'}|${Boolean(customSheet)}|${frame}|${face.current ?? ''}|${Boolean(faceImg)}|${renderMode}`;
+      if (
+        !castingNow &&
+        !hasSparkles &&
+        !hasAmbientGlow &&
+        !hasPhysicsTransform &&
+        b === 0 &&
+        amount === 0
+      ) {
+        const sig = `${skin}|${sheet ? sheetName : 'loading'}|${Boolean(customSheet)}|${frame}|${effectiveExpression ?? ''}|${Boolean(faceImg)}|${renderMode}`;
         if (sig === lastPaintedSig) {
           rafId = requestAnimationFrame(renderLoop);
           return;
@@ -934,12 +1166,24 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
       }
 
       ctx.save();
-      if (b > 0 && !(command.current && isPerchLoop(curName))) {
-        const sx = 1.0 + b;
-        const sy = 1.0 - b * 0.85;
+      if (Math.abs(pendDeg) > 0.03) {
+        ctx.translate(94, 48);
+        ctx.rotate((pendDeg * Math.PI) / 180);
+        ctx.translate(-94, -48);
+      }
+      const totalBounce = b + sqVal;
+      if (Math.abs(totalBounce) > 0.0005 && !(command.current && isPerchLoop(curName))) {
+        const sx = 1.0 + totalBounce;
+        const sy = 1.0 - totalBounce * 0.85;
         ctx.translate(94, anchorY);
         ctx.scale(sx, sy);
         ctx.translate(-94, -anchorY);
+      }
+      if ((Math.abs(gxNow) > 0.012 || Math.abs(gyNow) > 0.012) && !isLiftedNow) {
+        const collarY = isPeekingNow ? 162 : 146;
+        ctx.translate(94 + gxNow * 1.15, collarY + gyNow * 0.65);
+        ctx.rotate((gxNow * 1.35 * Math.PI) / 180);
+        ctx.translate(-94, -collarY);
       }
 
       if (sheet) {
@@ -948,11 +1192,13 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
           frame,
           clip: customSheet ? null : sheetName,
           perched: isPeekingNow,
-          expression: castingNow ? null : face.current,
+          expression: effectiveExpression,
           faces: faceImg,
           gesture: castingNow ? undefined : cue?.gesture,
           amount: castingNow ? 0 : amount,
           steady: degraded,
+          gazeX: gxNow,
+          gazeY: gyNow,
         });
       } else {
         ctx.font = '28px system-ui';
@@ -984,7 +1230,9 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
         const alpha = Math.sin((sp.life / sp.maxLife) * Math.PI) * 0.92;
         ctx.save();
         ctx.globalAlpha = alpha;
-        if (sp.star) {
+        if (sp.heart) {
+          drawMiniHeart(ctx, sp.x + Math.sin(sp.life * 8) * 1.6, sp.y, sp.size, sp.color);
+        } else if (sp.star) {
           drawFourPointSparkle(ctx, sp.x, sp.y, sp.size, sp.color);
         } else {
           ctx.fillStyle = sp.color;
@@ -1055,7 +1303,14 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
               });
               lastFallbackClickAtRef.current = nextAcceptedClickAtMs;
               if (action.type === 'pat_head') {
-                onPatHead?.();
+                if (onTouchZone) onTouchZone('head');
+                else onPatHead?.();
+              } else if (action.type === 'poke_cheek') {
+                if (onTouchZone) onTouchZone('cheek');
+                else onPatHead?.();
+              } else if (action.type === 'touch_tail') {
+                if (onTouchZone) onTouchZone('tail');
+                else onPatHead?.();
               } else if (action.type === 'toggle_optimizer') {
                 onClickPet?.();
               }

@@ -24,6 +24,10 @@ export type PetMotionState =
   | 'fidget'
   | 'sleepy'
   | 'pat'
+  | 'poke_cheek'
+  | 'tail_flick'
+  | 'dizzy'
+  | 'lifted'
   | 'thinking'
   | 'magic_cast'
   | 'happy'
@@ -34,6 +38,27 @@ export type PetMotionState =
   | 'waiting_perk'
   | 'console_concern';
 
+export type PetTouchZone = 'head' | 'cheek' | 'tail';
+
+export interface PetTouchFeedbackPayload {
+  zone: PetTouchZone;
+}
+
+export interface PetDragMotionPayload {
+  phase: 'started' | 'moving' | 'landed';
+  vx: number;
+  vy: number;
+}
+
+export interface PetGazePayload {
+  gx: number;
+  gy: number;
+}
+
+export interface PetParticleBurst {
+  kind: 'heart' | 'blush' | 'tail_star' | 'dizzy_star';
+  seq: number;
+}
 
 export interface KeyStrikePayload {
   hand: 'left' | 'right' | 'both';

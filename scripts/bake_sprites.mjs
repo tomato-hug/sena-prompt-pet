@@ -6555,10 +6555,19 @@ const SLEEPY_ZERO = buildSleepyLoopRig(0, SLEEPY_LOOP_FRAMES);
 const THINKING_ZERO = buildThinkingLoopRig(0, 16);
 const MAGIC_CAST_ZERO = buildMagicCastLoopRig(0, 20);
 const HAPPY_ZERO = buildHappyLoopRig(0, 16);
+const LIFTED_ZERO = buildLiftedLoopRig(0, 16);
 
 bakeStrip('idle_loop.png', IDLE_LOOP_FRAMES, buildIdleLoopRig);
 bakeStrip('fidget_single.png', 16, buildFidgetSingleRig);
 bakeStrip('pat_single.png', 14, buildPatSingleRig);
+bakeStrip('poke_cheek_single.png', 16, buildPokeCheekSingleRig);
+bakeStrip('tail_flick_single.png', 16, buildTailFlickSingleRig);
+bakeStrip('dizzy_single.png', 18, buildDizzySingleRig);
+bakeStrip('lifted_start.png', 4, (f, n) =>
+  lerpRig(IDLE_ZERO, LIFTED_ZERO, easeOutCubic(f / (n - 1)))
+);
+bakeStrip('lifted_loop.png', 16, buildLiftedLoopRig);
+bakeStrip('land_bounce.png', 8, buildLandBounceRig);
 bakeStrip('wave_hello_single.png', 24, buildWaveHelloSingleRig);
 bakeStrip('stretch_break_single.png', 28, buildStretchBreakSingleRig);
 bakeStrip('sip_cocoa_single.png', 30, buildSipCocoaSingleRig);

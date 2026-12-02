@@ -80,6 +80,8 @@ export interface CharacterFrame {
   gesture?: Gesture;
   amount: number;
   steady?: boolean;
+  gazeX?: number;
+  gazeY?: number;
 }
 
 export function createCharacterPainter() {
@@ -87,17 +89,26 @@ export function createCharacterPainter() {
   let lastMask = -1, lastMood = -1;
   let lastFaces: HTMLImageElement | undefined;
 
-  function paintFace(ctx: CanvasRenderingContext2D, pose: number[], faces: HTMLImageElement, mood: number) {
+  function paintFace(
+    ctx: CanvasRenderingContext2D,
+    pose: number[],
+    faces: HTMLImageElement,
+    mood: number,
+    gazeX = 0,
+    gazeY = 0
+  ) {
     const [x, y, angle, clipY = H, mask] = pose;
     const w = tile.w * S, h = tile.h * S;
+    const shiftX = Math.max(-2.2, Math.min(2.2, gazeX * 1.85));
+    const shiftY = Math.max(-1.4, Math.min(1.4, gazeY * 1.15));
     ctx.save();
     if (clipY < H) {
       ctx.beginPath();
       ctx.rect(0, 0, W, clipY);
       ctx.clip();
     }
-    ctx.translate(x, y);
-    ctx.rotate(angle * Math.PI / 180);
+    ctx.translate(x + shiftX, y + shiftY);
+    ctx.rotate(((angle + gazeX * 1.1) * Math.PI) / 180);
     if (mask === undefined) {
       ctx.drawImage(faces, mood * w, 0, w, h, -tile.cx, -tile.cy, tile.w, tile.h);
     } else {
@@ -124,14 +135,14 @@ export function createCharacterPainter() {
   }
 
   return (ctx: CanvasRenderingContext2D, state: CharacterFrame) => {
-    const { sheet, frame, clip, perched, expression, faces, gesture, amount, steady } = state;
+    const { sheet, frame, clip, perched, expression, faces, gesture, amount, steady, gazeX = 0, gazeY = 0 } = state;
     const pose = clip ? clips[clip]?.[frame] : undefined;
     const [x, y, , clipY = H] = pose ?? [94, perched ? 142 : 91];
     const mood = expression ? moods.get(expression) : undefined;
 
     const paint = () => {
       ctx.drawImage(sheet, frame * W * S, 0, W * S, H * S, 0, 0, W, H);
-      if (pose && faces && mood !== undefined) paintFace(ctx, pose, faces, mood);
+      if (pose && faces && mood !== undefined) paintFace(ctx, pose, faces, mood, gazeX, gazeY);
     };
 
     if (pose && !steady && amount > 0 && (gesture === 'nod' || gesture === 'ear')) {

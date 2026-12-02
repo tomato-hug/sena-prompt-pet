@@ -351,6 +351,11 @@ pub enum SfxCue {
         step: u8,
     },
     PetPat,
+    PetLift,
+    PetLand,
+    PetPokeCheek,
+    PetTailFlick,
+    PetDizzy,
     PanelOpen,
     OptimizeDone,
     PromptCopied,
@@ -361,6 +366,11 @@ impl SfxCue {
         match name.trim() {
             "magic_suggest" => Some(Self::MagicSuggest),
             "pet_pat" => Some(Self::PetPat),
+            "pet_lift" => Some(Self::PetLift),
+            "pet_land" => Some(Self::PetLand),
+            "pet_poke" => Some(Self::PetPokeCheek),
+            "pet_tail" => Some(Self::PetTailFlick),
+            "pet_dizzy" => Some(Self::PetDizzy),
             "panel_open" => Some(Self::PanelOpen),
             "optimize_done" => Some(Self::OptimizeDone),
             "prompt_copied" => Some(Self::PromptCopied),
@@ -1404,6 +1414,11 @@ const PEN_SCRIBBLE_2: &[u8] = include_bytes!("../assets/sfx/pen_scribble_2.wav")
 const PEN_SCRIBBLE_3: &[u8] = include_bytes!("../assets/sfx/pen_scribble_3.wav");
 
 const PET_PAT_WAV: &[u8] = include_bytes!("../assets/sfx/pet_pat.wav");
+const PET_LIFT_WAV: &[u8] = include_bytes!("../assets/sfx/pet_lift.wav");
+const PET_LAND_WAV: &[u8] = include_bytes!("../assets/sfx/pet_land.wav");
+const PET_POKE_WAV: &[u8] = include_bytes!("../assets/sfx/pet_poke.wav");
+const PET_TAIL_WAV: &[u8] = include_bytes!("../assets/sfx/pet_tail.wav");
+const PET_DIZZY_WAV: &[u8] = include_bytes!("../assets/sfx/pet_dizzy.wav");
 const PANEL_OPEN_WAV: &[u8] = include_bytes!("../assets/sfx/panel_open.wav");
 const UI_DONE_WAV: &[u8] = include_bytes!("../assets/sfx/ui_done.wav");
 const UI_COPY_WAV: &[u8] = include_bytes!("../assets/sfx/ui_copy.wav");
@@ -1611,6 +1626,11 @@ mod macos_av {
         piano_chromatic: VariantVoiceBank,
         pen_scribble: VariantVoiceBank,
         pet_pat: VariantVoiceBank,
+        pet_lift: VariantVoiceBank,
+        pet_land: VariantVoiceBank,
+        pet_poke: VariantVoiceBank,
+        pet_tail: VariantVoiceBank,
+        pet_dizzy: VariantVoiceBank,
         panel_open: VariantVoiceBank,
         ui_done: VariantVoiceBank,
         ui_copy: VariantVoiceBank,
@@ -1664,6 +1684,11 @@ mod macos_av {
                     true,
                 ),
                 pet_pat: VariantVoiceBank::new(&[super::PET_PAT_WAV], 2, false),
+                pet_lift: VariantVoiceBank::new(&[super::PET_LIFT_WAV], 2, false),
+                pet_land: VariantVoiceBank::new(&[super::PET_LAND_WAV], 2, false),
+                pet_poke: VariantVoiceBank::new(&[super::PET_POKE_WAV], 2, false),
+                pet_tail: VariantVoiceBank::new(&[super::PET_TAIL_WAV], 2, false),
+                pet_dizzy: VariantVoiceBank::new(&[super::PET_DIZZY_WAV], 2, false),
                 panel_open: VariantVoiceBank::new(&[super::PANEL_OPEN_WAV], 2, false),
                 ui_done: VariantVoiceBank::new(&[super::UI_DONE_WAV], 2, false),
                 ui_copy: VariantVoiceBank::new(&[super::UI_COPY_WAV], 2, false),
@@ -1743,6 +1768,21 @@ mod macos_av {
                 | super::SfxCue::StreamReset
                 | super::SfxCue::StreamChunk { .. } => {}
                 super::SfxCue::PetPat => self.pet_pat.play_variant(0, cfg.interaction_volume, 1.0),
+                super::SfxCue::PetLift => {
+                    self.pet_lift.play_variant(0, cfg.interaction_volume * 0.76, 1.0)
+                }
+                super::SfxCue::PetLand => {
+                    self.pet_land.play_variant(0, cfg.interaction_volume * 0.82, 1.0)
+                }
+                super::SfxCue::PetPokeCheek => {
+                    self.pet_poke.play_variant(0, cfg.interaction_volume * 0.88, 1.0)
+                }
+                super::SfxCue::PetTailFlick => {
+                    self.pet_tail.play_variant(0, cfg.interaction_volume * 0.88, 1.0)
+                }
+                super::SfxCue::PetDizzy => {
+                    self.pet_dizzy.play_variant(0, cfg.interaction_volume * 0.84, 1.0)
+                }
                 super::SfxCue::PanelOpen => {
                     self.panel_open.play_variant(0, cfg.interaction_volume, 1.0)
                 }
@@ -1764,6 +1804,11 @@ mod macos_av {
                 + self.piano_chromatic.total_voices()
                 + self.pen_scribble.total_voices()
                 + self.pet_pat.total_voices()
+                + self.pet_lift.total_voices()
+                + self.pet_land.total_voices()
+                + self.pet_poke.total_voices()
+                + self.pet_tail.total_voices()
+                + self.pet_dizzy.total_voices()
                 + self.panel_open.total_voices()
                 + self.ui_done.total_voices()
                 + self.ui_copy.total_voices()
@@ -2398,6 +2443,11 @@ mod tests {
             ("pen_scribble_2", PEN_SCRIBBLE_2, false),
             ("pen_scribble_3", PEN_SCRIBBLE_3, false),
             ("pet_pat", PET_PAT_WAV, false),
+            ("pet_lift", PET_LIFT_WAV, true),
+            ("pet_land", PET_LAND_WAV, true),
+            ("pet_poke", PET_POKE_WAV, true),
+            ("pet_tail", PET_TAIL_WAV, true),
+            ("pet_dizzy", PET_DIZZY_WAV, true),
             ("panel_open", PANEL_OPEN_WAV, false),
             ("ui_done", UI_DONE_WAV, false),
             ("ui_copy", UI_COPY_WAV, false),
@@ -2405,8 +2455,8 @@ mod tests {
 
         let total_bytes: usize = all_samples.iter().map(|(_, b, _)| b.len()).sum();
         assert!(
-            total_bytes < 330 * 1024,
-            "embedded SFX total size {} bytes exceeds 330 KB cap",
+            total_bytes < 420 * 1024,
+            "embedded SFX total size {} bytes exceeds 420 KB cap",
             total_bytes
         );
 
@@ -2430,7 +2480,7 @@ mod tests {
     #[test]
     fn macos_avfoundation_voice_pool_preloads_all_chromatic_and_switch_wavs() {
         let bank = macos_av::NativeBank::new();
-        // 6*3(18) + 2*2(4) + 5*2(10) + 30*2(60) + 49*3(147) + 3*2(6) + 4*2(8) = 253 voices
-        assert_eq!(bank.total_voices(), 253);
+        // 6*3(18) + 2*2(4) + 5*2(10) + 30*2(60) + 49*3(147) + 3*2(6) + 9*2(18) = 263 voices
+        assert_eq!(bank.total_voices(), 263);
     }
 }

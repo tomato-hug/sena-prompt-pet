@@ -3,12 +3,14 @@ use crate::input_sensor::{
 };
 use crate::magic_optimizer::{IdleTickOutcome, MagicStatePayload};
 use crate::window_manager::{
-    pet_magic_bubble_pill_hit_logical, pet_window_opaque_hit_logical,
-    should_capture_pet_cursor_with_bubble, PetSpatialMode,
+    classify_pet_touch_zone_logical, pet_magic_bubble_pill_hit_logical,
+    pet_window_opaque_hit_logical, should_capture_pet_cursor_with_bubble, PetSpatialMode,
+    PetTouchZone,
 };
 use crate::window_perch::{ForegroundTarget, ObservationPermit, PerchController};
 use crate::SharedAppState;
 use serde::Serialize;
+use std::collections::VecDeque;
 use std::sync::{
     atomic::{AtomicU64, Ordering},
     Arc, Mutex,
@@ -31,7 +33,205 @@ pub(crate) enum NativePointerAction {
     DragFinished(f64, f64),
     OpenOptimizer,
     MagicBubbleClick,
-    PatHead,
+    TouchZone(PetTouchZone),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PetDragMotionPayload {
+    pub phase: &'static str,
+    pub vx: f64,
+    pub vy: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PetGazePayload {
+    pub gx: f64,
+    pub gy: f64,
+}
+
+/// 拖拽实时速度与生命周期跟踪器（EWMA 平滑水平/垂直速度，驱动前端二阶弹簧阻尼拎起惯性摆角与落地软弹）
+#[derive(Default)]
+pub(crate) struct DragVelocityTracker {
+    active: bool,
+    last_pos: Option<(f64, f64, Instant)>,
+    last_emit: Option<Instant>,
+    ewma_vx: f64,
+    ewma_vy: f64,
+}
+
+impl DragVelocityTracker {
+    pub fn on_drag_move(&mut self, now: Instant, nx: f64, ny: f64) -> Option<PetDragMotionPayload> {
+        if !self.active {
+            self.active = true;
+            self.ewma_vx = 0.0;
+            self.ewma_vy = 0.0;
+            self.last_pos = Some((nx, ny, now));
+            self.last_emit = Some(now);
+            return Some(PetDragMotionPayload {
+                phase: "started",
+                vx: 0.0,
+                vy: 0.0,
+            });
+        }
+        if let Some((px, py, pt)) = self.last_pos {
+            let dt = now.saturating_duration_since(pt).as_secs_f64();
+            if dt >= 0.004 {
+                let inst_vx = ((nx - px) / dt).clamp(-2600.0, 2600.0);
+                let inst_vy = ((ny - py) / dt).clamp(-2600.0, 2600.0);
+                self.ewma_vx = 0.42 * inst_vx + 0.58 * self.ewma_vx;
+                self.ewma_vy = 0.42 * inst_vy + 0.58 * self.ewma_vy;
+                self.last_pos = Some((nx, ny, now));
+            }
+        }
+        let due = self
+            .last_emit
+            .is_none_or(|prev| now.saturating_duration_since(prev) >= Duration::from_millis(20));
+        if due {
+            self.last_emit = Some(now);
+            return Some(PetDragMotionPayload {
+                phase: "moving",
+                vx: self.ewma_vx,
+                vy: self.ewma_vy,
+            });
+        }
+        None
+    }
+
+    pub fn on_drag_finished(&mut self) -> Option<PetDragMotionPayload> {
+        if !self.active {
+            return None;
+        }
+        self.active = false;
+        self.last_pos = None;
+        self.last_emit = None;
+        let vx = self.ewma_vx;
+        let vy = self.ewma_vy;
+        self.ewma_vx = 0.0;
+        self.ewma_vy = 0.0;
+        Some(PetDragMotionPayload {
+            phase: "landed",
+            vx,
+            vy,
+        })
+    }
+}
+
+/// 2.5D 光标视线微追随（280pt 视野圈、<=25Hz 节流 + 0.035 死区）与 650ms 快速往返晃鼠眩晕检测器（12s 冷却）
+#[derive(Default)]
+pub(crate) struct CursorGazeAndShakeTracker {
+    last_emitted_gx: f64,
+    last_emitted_gy: f64,
+    last_gaze_emit: Option<Instant>,
+    anchor_x: Option<f64>,
+    last_dir: i8,
+    last_shake_sample_at: Option<Instant>,
+    reversal_times: VecDeque<Instant>,
+    dizzy_cooldown_until: Option<Instant>,
+}
+
+impl CursorGazeAndShakeTracker {
+    #[allow(clippy::too_many_arguments)]
+    pub fn step(
+        &mut self,
+        now: Instant,
+        cursor: (f64, f64),
+        pet_pos: (f64, f64),
+        perched: bool,
+        pet_visible: bool,
+        suppress_shake: bool,
+        any_dragging: bool,
+    ) -> (Option<PetGazePayload>, bool) {
+        let hx = pet_pos.0 + 94.0;
+        let hy = pet_pos.1 + if perched { 138.0 } else { 96.0 };
+        let dx = cursor.0 - hx;
+        let dy = cursor.1 - hy;
+        let dist = dx.hypot(dy);
+
+        let (target_gx, target_gy) = if pet_visible && !any_dragging && dist <= 280.0 {
+            ((dx / 165.0).clamp(-1.0, 1.0), (dy / 140.0).clamp(-1.0, 1.0))
+        } else {
+            (0.0, 0.0)
+        };
+
+        let returning_to_zero = target_gx == 0.0
+            && target_gy == 0.0
+            && (self.last_emitted_gx.abs() > 0.01 || self.last_emitted_gy.abs() > 0.01);
+        let throttle_ready = self
+            .last_gaze_emit
+            .is_none_or(|prev| now.saturating_duration_since(prev) >= Duration::from_millis(40));
+        let delta_exceeded = (target_gx - self.last_emitted_gx).abs() >= 0.035
+            || (target_gy - self.last_emitted_gy).abs() >= 0.035;
+
+        let gaze_out = if returning_to_zero || (throttle_ready && delta_exceeded) {
+            self.last_emitted_gx = target_gx;
+            self.last_emitted_gy = target_gy;
+            self.last_gaze_emit = Some(now);
+            Some(PetGazePayload {
+                gx: target_gx,
+                gy: target_gy,
+            })
+        } else {
+            None
+        };
+
+        let mut dizzy_triggered = false;
+        if pet_visible && !any_dragging && !suppress_shake && dist <= 220.0 {
+            let stale = self.last_shake_sample_at.is_some_and(|prev| {
+                now.saturating_duration_since(prev) > Duration::from_millis(220)
+            });
+            if stale || self.anchor_x.is_none() {
+                self.anchor_x = Some(cursor.0);
+                self.last_dir = 0;
+                self.reversal_times.clear();
+            }
+            self.last_shake_sample_at = Some(now);
+
+            if let Some(ax) = self.anchor_x {
+                if self.last_dir == 1 && cursor.0 > ax {
+                    self.anchor_x = Some(cursor.0);
+                } else if self.last_dir == -1 && cursor.0 < ax {
+                    self.anchor_x = Some(cursor.0);
+                } else {
+                    let seg_dx = cursor.0 - ax;
+                    if seg_dx.abs() >= 22.0 {
+                        let dir = if seg_dx > 0.0 { 1 } else { -1 };
+                        if self.last_dir != 0 && dir != self.last_dir {
+                            self.reversal_times.push_back(now);
+                            while let Some(&front) = self.reversal_times.front() {
+                                if now.saturating_duration_since(front) > Duration::from_millis(650)
+                                {
+                                    self.reversal_times.pop_front();
+                                } else {
+                                    break;
+                                }
+                            }
+                            if self.reversal_times.len() >= 5
+                                && self.dizzy_cooldown_until.is_none_or(|cd| now >= cd)
+                            {
+                                self.dizzy_cooldown_until = Some(now + Duration::from_secs(12));
+                                self.reversal_times.clear();
+                                self.last_dir = 0;
+                                self.anchor_x = Some(cursor.0);
+                                dizzy_triggered = true;
+                            }
+                        }
+                        if !dizzy_triggered {
+                            self.last_dir = dir;
+                            self.anchor_x = Some(cursor.0);
+                        }
+                    }
+                }
+            }
+        } else if self.anchor_x.is_some() {
+            self.anchor_x = None;
+            self.last_dir = 0;
+            self.reversal_times.clear();
+        }
+
+        (gaze_out, dizzy_triggered)
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -196,7 +396,14 @@ impl NativePetPointerArbiter {
                         return NativePointerAction::MagicBubbleClick;
                     }
                     if press.right_button || press.alt_down {
-                        return NativePointerAction::PatHead;
+                        let press_mode = if press.was_perched {
+                            PetSpatialMode::WallPerched
+                        } else {
+                            PetSpatialMode::FreeDesktop
+                        };
+                        let zone =
+                            classify_pet_touch_zone_logical(press.grab_dx, press.grab_dy, press_mode);
+                        return NativePointerAction::TouchZone(zone);
                     }
                     return NativePointerAction::OpenOptimizer;
                 }
@@ -312,10 +519,13 @@ struct PendingEvents {
     drag_ended: bool,
     flight: Option<(ObservationPermit, f64, f64)>,
     native_drag_pos: Option<(f64, f64)>,
+    drag_motion: Option<PetDragMotionPayload>,
+    pet_gaze: Option<PetGazePayload>,
+    pet_dizzy: bool,
     cursor_ignore: Option<bool>,
     native_open_optimizer: bool,
     native_magic_bubble: bool,
-    native_pat: bool,
+    native_touch_zone: Option<PetTouchZone>,
     magic_state: Option<MagicStatePayload>,
 }
 
@@ -404,9 +614,12 @@ impl PetOutbox {
             let drag_ended = pending.drag_ended;
             let cursor_ignore = pending.cursor_ignore;
             let native_drag_pos = pending.native_drag_pos;
+            let drag_motion = pending.drag_motion;
+            let pet_gaze = pending.pet_gaze;
+            let pet_dizzy = pending.pet_dizzy;
             let native_open_optimizer = pending.native_open_optimizer;
             let native_magic_bubble = pending.native_magic_bubble;
-            let native_pat = pending.native_pat;
+            let native_touch_zone = pending.native_touch_zone;
             let magic_state = pending.magic_state.clone();
             *pending = PendingEvents {
                 interrupt: Some(reason),
@@ -417,9 +630,12 @@ impl PetOutbox {
                 drag_ended,
                 cursor_ignore,
                 native_drag_pos,
+                drag_motion,
+                pet_gaze,
+                pet_dizzy,
                 native_open_optimizer,
                 native_magic_bubble,
-                native_pat,
+                native_touch_zone,
                 magic_state,
                 ..Default::default()
             };
@@ -458,8 +674,17 @@ async fn forward_events(app: AppHandle, outbox: Arc<PetOutbox>) {
                 if events.native_open_optimizer {
                     crate::dispatch_deduped_pet_click_open_optimizer(&handle);
                 }
-                if events.native_pat {
-                    crate::dispatch_deduped_pet_pat(&handle);
+                if let Some(zone) = events.native_touch_zone {
+                    crate::dispatch_deduped_pet_touch(&handle, zone);
+                }
+                if let Some(dm) = events.drag_motion {
+                    let _ = handle.emit("sena://pet-drag-motion", &dm);
+                }
+                if let Some(gz) = events.pet_gaze {
+                    let _ = handle.emit("sena://pet-gaze", &gz);
+                }
+                if events.pet_dizzy {
+                    let _ = handle.emit("sena://pet-dizzy", ());
                 }
                 if let Some(magic_payload) = events.magic_state {
                     let _ = handle.emit("sena://magic-state", &magic_payload);
@@ -759,6 +984,8 @@ pub(crate) async fn run_loop(app: AppHandle, events: Arc<PetOutbox>) {
     let mut state_next = false;
     let mut last_applied_cursor_ignore: Option<bool> = None;
     let mut pointer_arbiter = NativePetPointerArbiter::default();
+    let mut drag_velocity = DragVelocityTracker::default();
+    let mut gaze_and_shake = CursorGazeAndShakeTracker::default();
 
     loop {
         interval.tick().await;
@@ -864,11 +1091,29 @@ pub(crate) async fn run_loop(app: AppHandle, events: Arc<PetOutbox>) {
                     if let Ok(mut activity) = state.activity.lock() {
                         activity.begin_native_drag();
                     }
-                    events.update(|pending| pending.native_drag_pos = Some((nx, ny)));
+                    let dm = drag_velocity.on_drag_move(now, nx, ny);
+                    if dm.is_some_and(|m| m.phase == "started") {
+                        state.audio.trigger(crate::audio_engine::SfxCue::PetLift);
+                    }
+                    events.update(|pending| {
+                        pending.native_drag_pos = Some((nx, ny));
+                        if dm.is_some() {
+                            pending.drag_motion = dm;
+                        }
+                    });
                 }
                 NativePointerAction::DragFinished(nx, ny) => {
                     dragging = false;
-                    events.update(|pending| pending.native_drag_pos = Some((nx, ny)));
+                    let dm = drag_velocity.on_drag_finished();
+                    if dm.is_some() {
+                        state.audio.trigger(crate::audio_engine::SfxCue::PetLand);
+                    }
+                    events.update(|pending| {
+                        pending.native_drag_pos = Some((nx, ny));
+                        if dm.is_some() {
+                            pending.drag_motion = dm;
+                        }
+                    });
                     if let Ok(mut activity) = state.activity.lock() {
                         activity.finish_drag(Some((nx, ny)));
                     }
@@ -885,12 +1130,42 @@ pub(crate) async fn run_loop(app: AppHandle, events: Arc<PetOutbox>) {
                     }
                     events.update(|pending| pending.native_open_optimizer = true);
                 }
-                NativePointerAction::PatHead => {
+                NativePointerAction::TouchZone(zone) => {
                     if let Ok(mut activity) = state.activity.lock() {
                         activity.perch.arm_pet_hover_guard(now);
                     }
-                    events.update(|pending| pending.native_pat = true);
+                    events.update(|pending| pending.native_touch_zone = Some(zone));
                 }
+            }
+
+            let suppress_shake = state.optimizer_visible_atomic.load(Ordering::Acquire)
+                || state
+                    .magic
+                    .lock()
+                    .map(|m| m.is_perch_lock_needed())
+                    .unwrap_or(false);
+            let now_dragging = dragging || pointer_arbiter.is_native_dragging();
+            let (gaze_evt, dizzy_evt) = gaze_and_shake.step(
+                now,
+                (cx, cy),
+                (px, py),
+                perched_snapshot,
+                pet_visible,
+                suppress_shake,
+                now_dragging,
+            );
+            if dizzy_evt {
+                state.audio.trigger(crate::audio_engine::SfxCue::PetDizzy);
+            }
+            if gaze_evt.is_some() || dizzy_evt {
+                events.update(|pending| {
+                    if gaze_evt.is_some() {
+                        pending.pet_gaze = gaze_evt;
+                    }
+                    if dizzy_evt {
+                        pending.pet_dizzy = true;
+                    }
+                });
             }
         }
 
@@ -1386,6 +1661,152 @@ mod tests {
             NativePointerAction::DragFinished(470.0, 682.0)
         );
 
+        // 5) 右键与 Option+左键 按部位精确路由 Head / Cheek / Tail，绝不干扰左键单击 OpenOptimizer
+        assert_eq!(
+            arbiter.step(
+                t0 + Duration::from_millis(600),
+                (440.0 + 92.0, 662.0 + 78.0),
+                false,
+                true,
+                false,
+                pet_pos,
+                true,
+                false,
+                true,
+                |_, _| true
+            ),
+            NativePointerAction::PressStarted
+        );
+        assert_eq!(
+            arbiter.step(
+                t0 + Duration::from_millis(640),
+                (440.0 + 92.0, 662.0 + 78.0),
+                false,
+                false,
+                false,
+                pet_pos,
+                true,
+                false,
+                true,
+                |_, _| true
+            ),
+            NativePointerAction::TouchZone(PetTouchZone::Head)
+        );
+
+        // FreeDesktop 下 Option+左键点击左下方狐尾 -> TouchZone(Tail)；右键点击脸颊 -> TouchZone(Cheek)
+        assert_eq!(
+            arbiter.step(
+                t0 + Duration::from_millis(700),
+                (440.0 + 38.0, 662.0 + 148.0),
+                true,
+                false,
+                true,
+                pet_pos,
+                false,
+                false,
+                true,
+                |_, _| true
+            ),
+            NativePointerAction::PressStarted
+        );
+        assert_eq!(
+            arbiter.step(
+                t0 + Duration::from_millis(740),
+                (440.0 + 38.0, 662.0 + 148.0),
+                false,
+                false,
+                true,
+                pet_pos,
+                false,
+                false,
+                true,
+                |_, _| true
+            ),
+            NativePointerAction::TouchZone(PetTouchZone::Tail)
+        );
+
+        assert_eq!(
+            arbiter.step(
+                t0 + Duration::from_millis(800),
+                (440.0 + 102.0, 662.0 + 116.0),
+                false,
+                true,
+                false,
+                pet_pos,
+                false,
+                false,
+                true,
+                |_, _| true
+            ),
+            NativePointerAction::PressStarted
+        );
+        assert_eq!(
+            arbiter.step(
+                t0 + Duration::from_millis(840),
+                (440.0 + 102.0, 662.0 + 116.0),
+                false,
+                false,
+                false,
+                pet_pos,
+                false,
+                false,
+                true,
+                |_, _| true
+            ),
+            NativePointerAction::TouchZone(PetTouchZone::Cheek)
+        );
+    }
+
+    #[test]
+    fn drag_velocity_and_rapid_mouse_shake_dizzy_trackers_respect_thresholds_and_cooldown() {
+        let mut drag = DragVelocityTracker::default();
+        let t0 = Instant::now();
+        let started = drag.on_drag_move(t0, 500.0, 400.0).expect("started");
+        assert_eq!(started.phase, "started");
+        assert_eq!(started.vx, 0.0);
+
+        let moving = drag
+            .on_drag_move(t0 + Duration::from_millis(24), 524.0, 400.0)
+            .expect("moving after >=20ms");
+        assert_eq!(moving.phase, "moving");
+        assert!(moving.vx > 350.0, "expected positive rightward vx, got {}", moving.vx);
+
+        let landed = drag.on_drag_finished().expect("landed");
+        assert_eq!(landed.phase, "landed");
+        assert!(drag.on_drag_finished().is_none());
+
+        // Gaze & rapid mouse-shake dizzy easter egg
+        let mut gs = CursorGazeAndShakeTracker::default();
+        let pet_pos = (400.0, 400.0);
+        let (g0, d0) = gs.step(t0, (494.0 + 82.5, 496.0), pet_pos, false, true, false, false);
+        assert!(!d0);
+        let g0 = g0.expect("initial gaze");
+        assert!((g0.gx - 0.5).abs() < 0.02);
+
+        // Simulate 6 rapid horizontal sweeps across Sena within 480ms at 8ms polling
+        let mut now = t0 + Duration::from_millis(50);
+        let mut triggered_count = 0usize;
+        let waypoints = [450.0, 540.0, 445.0, 545.0, 445.0, 545.0, 445.0];
+        let mut cur_x = 576.5;
+        for &target_x in &waypoints {
+            for step_idx in 1..=6 {
+                now += Duration::from_millis(8);
+                let x = cur_x + (target_x - cur_x) * (step_idx as f64 / 6.0);
+                let (_, diz) = gs.step(now, (x, 496.0), pet_pos, false, true, false, false);
+                if diz {
+                    triggered_count += 1;
+                }
+            }
+            cur_x = target_x;
+        }
+        assert_eq!(triggered_count, 1, "rapid shake must trigger dizzy exactly once");
+
+        // Immediate shake within 12s cooldown must NOT re-trigger
+        for &target_x in &waypoints {
+            now += Duration::from_millis(24);
+            let (_, diz) = gs.step(now, (target_x, 496.0), pet_pos, false, true, false, false);
+            assert!(!diz, "12s cooldown must suppress immediate re-trigger");
+        }
     }
 
     #[test]
