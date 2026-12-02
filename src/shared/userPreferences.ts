@@ -10,12 +10,16 @@ import type {
   MagicOptimizeSettings,
   MagicOptimizeStats,
   MagicThinkingSetting,
+  OnboardingState,
+  OnboardingStatus,
   PianoPieceId,
+  ReleaseChannel,
   StoredUserPreferences,
   TriageMode,
   TypingToneMode,
 } from './types.ts';
 
+export const CURRENT_PREFS_SCHEMA_VERSION = 2;
 export const USER_PREFS_LOCAL_KEY_V1 = 'sena_user_prefs_mirror_v1';
 export const AGENT_BRIDGE_PORT = 27431;
 export const DEFAULT_MAGIC_SHORTCUT = 'Alt+E';
@@ -50,11 +54,23 @@ export const DEFAULT_MAGIC_OPTIMIZE_SETTINGS: MagicOptimizeSettings = {
   stats: DEFAULT_MAGIC_STATS,
 };
 
+export const DEFAULT_ONBOARDING_STATE: OnboardingState = {
+  status: 'pending',
+  completedVersion: null,
+  updatedAtMs: 0,
+};
+
 export const DEFAULT_USER_PREFERENCES: StoredUserPreferences = {
+  schemaVersion: CURRENT_PREFS_SCHEMA_VERSION,
   autoClearOnOpen: true,
   agentBridgeEnabled: true,
+  autoPerchEnabled: true,
   audio: DEFAULT_AUDIO_SETTINGS,
   magicOptimize: DEFAULT_MAGIC_OPTIMIZE_SETTINGS,
+  onboarding: DEFAULT_ONBOARDING_STATE,
+  releaseChannel: 'stable',
+  installClientId: '',
+  preferredRimRatios: {},
   clientProfile: null,
 };
 
@@ -149,23 +165,131 @@ export function sanitizeMagicOptimizeSettings(
   };
 }
 
+export function sanitizeOnboardingState(
+  raw?: Partial<OnboardingState> | null
+): OnboardingState {
+  const status: OnboardingStatus =
+    raw?.status === 'completed' || raw?.status === 'skipped'
+      ? raw.status
+      : 'pending';
+  const completedVersion =
+    typeof raw?.completedVersion === 'string' &&
+    raw.completedVersion.trim().length > 0
+      ? raw.completedVersion.trim()
+      : null;
+  const updatedAtMs =
+    typeof raw?.updatedAtMs === 'number' &&
+    Number.isFinite(raw.updatedAtMs) &&
+    raw.updatedAtMs >= 0
+      ? Math.floor(raw.updatedAtMs)
+      : 0;
+  return {
+    status,
+    completedVersion,
+    updatedAtMs,
+  };
+}
+
+export function sanitizePreferredRimRatios(
+  raw?: Record<string, unknown> | null
+): Record<string, number> {
+  if (!raw || typeof raw !== 'object') return {};
+  const out: Record<string, number> = {};
+  let count = 0;
+  for (const [k, v] of Object.entries(raw)) {
+    const key = k.trim();
+    if (!key || typeof v !== 'number' || !Number.isFinite(v)) continue;
+    out[key] = Math.min(1, Math.max(0, v));
+    count += 1;
+    if (count >= 64) break;
+  }
+  return out;
+}
+
+export function hasConfiguredApiKey(
+  profile?: ClientProfileMirror | null
+): boolean {
+  const ms = profile?.modelSettings;
+  if (!ms) return false;
+  return (
+    Boolean(ms.deepseekApiKey && ms.deepseekApiKey.trim().length > 0) ||
+    Boolean(ms.customApiKey && ms.customApiKey.trim().length > 0)
+  );
+}
+
 export function sanitizeUserPreferences(
   raw?: Partial<StoredUserPreferences> | null
 ): StoredUserPreferences {
+  const wasLegacyV1 =
+    Boolean(raw) &&
+    (raw?.schemaVersion === undefined || Number(raw.schemaVersion) < 2);
+  const clientProfile =
+    raw?.clientProfile && typeof raw.clientProfile === 'object'
+      ? raw.clientProfile
+      : null;
+
+  let onboarding = sanitizeOnboardingState(raw?.onboarding);
+  if (
+    wasLegacyV1 &&
+    !raw?.onboarding &&
+    hasConfiguredApiKey(clientProfile)
+  ) {
+    onboarding = {
+      status: 'completed',
+      completedVersion: '1.8.0',
+      updatedAtMs: Date.now(),
+    };
+  }
+
+  const releaseChannel: ReleaseChannel =
+    raw?.releaseChannel === 'beta' ? 'beta' : 'stable';
+  const installClientId =
+    typeof raw?.installClientId === 'string' ? raw.installClientId.trim() : '';
+
   return {
+    schemaVersion: CURRENT_PREFS_SCHEMA_VERSION,
     autoClearOnOpen:
       typeof raw?.autoClearOnOpen === 'boolean' ? raw.autoClearOnOpen : true,
     agentBridgeEnabled:
       typeof raw?.agentBridgeEnabled === 'boolean'
         ? raw.agentBridgeEnabled
         : true,
+    autoPerchEnabled:
+      typeof raw?.autoPerchEnabled === 'boolean' ? raw.autoPerchEnabled : true,
     audio: sanitizeAudioSettings(raw?.audio),
     magicOptimize: sanitizeMagicOptimizeSettings(raw?.magicOptimize),
-    clientProfile:
-      raw?.clientProfile && typeof raw.clientProfile === 'object'
-        ? raw.clientProfile
-        : null,
+    onboarding,
+    releaseChannel,
+    installClientId,
+    preferredRimRatios: sanitizePreferredRimRatios(raw?.preferredRimRatios),
+    clientProfile,
   };
+}
+
+export function shouldAutoOpenOnboarding(
+  prefs: StoredUserPreferences
+): boolean {
+  const status = prefs.onboarding?.status ?? 'pending';
+  if (status !== 'pending') return false;
+  if (hasConfiguredApiKey(prefs.clientProfile)) return false;
+  return true;
+}
+
+export function redactPreferencesForLocalMirror(
+  prefs: StoredUserPreferences
+): StoredUserPreferences {
+  const clean = sanitizeUserPreferences(prefs);
+  if (clean.clientProfile?.modelSettings) {
+    clean.clientProfile = {
+      ...clean.clientProfile,
+      modelSettings: {
+        ...clean.clientProfile.modelSettings,
+        deepseekApiKey: '',
+        customApiKey: '',
+      },
+    };
+  }
+  return clean;
 }
 
 export function buildAgentHookSnippet(locale: AppLocale): string {
@@ -254,7 +378,7 @@ export function saveLocalUserPrefsMirror(prefs: StoredUserPreferences): void {
   try {
     localStorage.setItem(
       USER_PREFS_LOCAL_KEY_V1,
-      JSON.stringify(sanitizeUserPreferences(prefs))
+      JSON.stringify(redactPreferencesForLocalMirror(prefs))
     );
   } catch {
     // ignore storage quota errors
@@ -283,11 +407,22 @@ export async function hydrateOrMigrateNativePreferences(
     return { existsOnDisk: true, preferences: clean };
   }
 
+  const seedHasKey = hasConfiguredApiKey(seedProfile);
   const initial: StoredUserPreferences = sanitizeUserPreferences({
+    schemaVersion: CURRENT_PREFS_SCHEMA_VERSION,
     autoClearOnOpen: local.autoClearOnOpen,
     agentBridgeEnabled: local.agentBridgeEnabled,
+    autoPerchEnabled: local.autoPerchEnabled ?? true,
     audio: local.audio,
     magicOptimize: local.magicOptimize,
+    onboarding: seedHasKey
+      ? {
+          status: 'completed',
+          completedVersion: '1.8.0',
+          updatedAtMs: Date.now(),
+        }
+      : local.onboarding,
+    releaseChannel: local.releaseChannel ?? 'stable',
     clientProfile: seedProfile,
   });
   const saved = await invoke<StoredUserPreferences>('save_user_preferences', {
@@ -312,6 +447,32 @@ export async function persistNativePreferences(
     return sanitizeUserPreferences(saved);
   } catch {
     return clean;
+  }
+}
+
+export async function updateNativeOnboardingStatus(
+  status: OnboardingStatus,
+  currentPrefs: StoredUserPreferences
+): Promise<OnboardingState> {
+  const fallback: OnboardingState = {
+    status,
+    completedVersion: status === 'pending' ? null : '1.8.0',
+    updatedAtMs: Date.now(),
+  };
+  const nextLocal: StoredUserPreferences = {
+    ...currentPrefs,
+    onboarding: fallback,
+  };
+  saveLocalUserPrefsMirror(nextLocal);
+  if (!inTauri()) return fallback;
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    const saved = await invoke<OnboardingState>('set_onboarding_status', {
+      status,
+    });
+    return sanitizeOnboardingState(saved);
+  } catch {
+    return fallback;
   }
 }
 

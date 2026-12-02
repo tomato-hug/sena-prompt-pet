@@ -157,6 +157,37 @@ export interface UiDictionary {
   perchAxGrantBtn: string;
   perchHelperHint: string;
 
+  onboardingTitle: string;
+  onboardingSkipBtn: string;
+  onboardingPrevBtn: string;
+  onboardingNextBtn: string;
+  onboardingFinishBtn: string;
+  onboardingReopenLabel: string;
+  onboardingReopenHint: string;
+  onboardingReopenBtn: string;
+  onboardingStep1Title: string;
+  onboardingStep1Desc: string;
+  onboardingKeychainNote: string;
+  onboardingStep2Title: string;
+  onboardingStep2Desc: string;
+  onboardingStep3Title: string;
+  onboardingStep3Desc: string;
+  onboardingRailTip: string;
+
+  updaterSectionTitle: string;
+  updaterChannelLabel: string;
+  updaterChannelStable: string;
+  updaterChannelBeta: string;
+  updaterCheckBtn: string;
+  updaterCheckingBtn: string;
+  updaterUpToDateText: string;
+  updaterNewVersionTitle: (ver: string) => string;
+  updaterMandatoryBadge: string;
+  updaterInstallBtn: string;
+  updaterInstallingBtn: string;
+  updaterManualDownloadBtn: string;
+  updaterLaterBtn: string;
+
   inputPlaceholder: string;
   pasteBtn: string;
   clearBtn: string;
@@ -354,6 +385,37 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
     perchAxGrantedBadge: '辅助功能已授权',
     perchAxGrantBtn: '前往开启权限',
     perchHelperHint: '需授权「辅助功能」以读取外部输入框位置（不读取输入内容）。',
+
+    onboardingTitle: '欢迎遇见星奈 · 首次快速设置',
+    onboardingSkipBtn: '先跳过，直接体验',
+    onboardingPrevBtn: '上一步',
+    onboardingNextBtn: '下一步',
+    onboardingFinishBtn: '完成设置并开启 ✦',
+    onboardingReopenLabel: '新手快速设置引导',
+    onboardingReopenHint: '随时重新运行 3 步引导（模型密钥、敲击音效试听与辅助功能授权）。',
+    onboardingReopenBtn: '重新打开引导',
+    onboardingStep1Title: '1/3 · 配置 AI 模型密钥（可跳过）',
+    onboardingStep1Desc: '配置密钥后即可使用专业提示词编译与 10 秒原地魔法优化；未配置也可先作为桌面伴写桌宠使用。',
+    onboardingKeychainNote: '🔒 密钥加密存入 macOS 系统钥匙串与本机 0600 凭据库，配置文件零明文留存。',
+    onboardingStep2Title: '2/3 · 精选敲击伴奏与互动音效',
+    onboardingStep2Desc: '已为你默认开启清脆石子音（专注档 42%），点击下方卡片即可实时试听切换：',
+    onboardingStep3Title: '3/3 · 输入框跟随与对话线拖动',
+    onboardingStep3Desc: '授权辅助功能后，星奈会自动趴在外部输入框沿上伴写，并支持沿对话线水平拖动调整位置。',
+    onboardingRailTip: '✦ 交互小贴士：趴墙时左右拖动可沿对话线顺滑移动并自动记忆位置；Option + Space 随时唤出面板。',
+
+    updaterSectionTitle: '版本更新与发布通道',
+    updaterChannelLabel: '更新通道',
+    updaterChannelStable: '稳定版 (Stable)',
+    updaterChannelBeta: '抢先版 (Beta)',
+    updaterCheckBtn: '检查更新',
+    updaterCheckingBtn: '检查中…',
+    updaterUpToDateText: '当前已是最新版本',
+    updaterNewVersionTitle: (ver) => `发现新版本 v${ver}`,
+    updaterMandatoryBadge: '安全必更',
+    updaterInstallBtn: '立即更新并安装',
+    updaterInstallingBtn: '正在校验并安装…',
+    updaterManualDownloadBtn: '前往浏览器下载安装包',
+    updaterLaterBtn: '稍后提醒',
 
     inputPlaceholder: '输入或粘贴原始需求（⌘ + Enter 生成）…',
     pasteBtn: '粘贴',
@@ -580,6 +642,37 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
     perchAxGrantBtn: 'Grant Permission',
     perchHelperHint:
       'Requires Accessibility permission to locate external input boxes (never reads text).',
+
+    onboardingTitle: 'Welcome to Sena · Quick Setup',
+    onboardingSkipBtn: 'Skip for now',
+    onboardingPrevBtn: 'Back',
+    onboardingNextBtn: 'Next',
+    onboardingFinishBtn: 'Finish & Start ✦',
+    onboardingReopenLabel: 'First-Launch Setup Guide',
+    onboardingReopenHint: 'Re-run the 3-step setup wizard (API key, typing sound preview & Accessibility).',
+    onboardingReopenBtn: 'Re-open Guide',
+    onboardingStep1Title: '1/3 · Connect AI Model Key (Optional)',
+    onboardingStep1Desc: 'Set an API key for structured prompt optimization & 10s Magic Cast, or skip to enjoy Sena as a desktop companion first.',
+    onboardingKeychainNote: '🔒 Stored securely in macOS Keychain & 0600 local vault — never saved in plaintext JSON.',
+    onboardingStep2Title: '2/3 · Curated Typing & Companion Audio',
+    onboardingStep2Desc: 'Crisp Pebble sound (42% focus volume) is enabled by default. Click any card to audition live:',
+    onboardingStep3Title: '3/3 · Input Rim Perch & Rail Drag',
+    onboardingStep3Desc: 'Grant Accessibility so Sena perches on external input rims and slides horizontally along the dialog line.',
+    onboardingRailTip: '✦ Pro tip: Slide Sena horizontally along any input rim to adjust position; press Option + Space anytime.',
+
+    updaterSectionTitle: 'Software Updates & Channel',
+    updaterChannelLabel: 'Release Channel',
+    updaterChannelStable: 'Stable',
+    updaterChannelBeta: 'Beta',
+    updaterCheckBtn: 'Check for Updates',
+    updaterCheckingBtn: 'Checking…',
+    updaterUpToDateText: 'You are on the latest version',
+    updaterNewVersionTitle: (ver) => `Update v${ver} Available`,
+    updaterMandatoryBadge: 'Required',
+    updaterInstallBtn: 'Download & Install',
+    updaterInstallingBtn: 'Verifying & Installing…',
+    updaterManualDownloadBtn: 'Download Installer in Browser',
+    updaterLaterBtn: 'Remind Later',
 
     inputPlaceholder: 'Type or paste your request (⌘ + Enter to generate)…',
     pasteBtn: 'Paste',

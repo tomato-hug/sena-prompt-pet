@@ -1,4 +1,6 @@
 import { CompanionSettings } from './CompanionSettings';
+import { OnboardingWizard } from './OnboardingWizard';
+import { UpdateBanner } from './UpdateBanner';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
@@ -59,6 +61,10 @@ import {
 } from '../shared/repertoireCatalog';
 import {
   AppLocale,
+  AppUpdateCheckResult,
+  AppUpdateInfo,
+  AppUpdateInstallResult,
+  AppUpdateProgressPayload,
   AudioSettings,
   ConnectionTestResult,
   ExpertId,
@@ -72,6 +78,7 @@ import {
   PerchSettingsStatus,
   PianoPieceId,
   PointerSide,
+  ReleaseChannel,
   RepertoireCategory,
   StoredUserPreferences,
   ThinkingDepthMode,
@@ -79,6 +86,14 @@ import {
   TriageResolutionMeta,
   TypingToneMode,
 } from '../shared/types';
+import {
+  checkAppUpdate,
+  dismissOptionalUpdateVersion,
+  downloadAndInstallAppUpdate,
+  isOptionalUpdateDismissed,
+  openUpdateFallbackUrl,
+  setAppReleaseChannel,
+} from '../shared/updaterClient';
 import { webStreamAudio } from '../shared/streamAudio';
 import {
   buildAgentHookSnippet,
@@ -86,8 +101,10 @@ import {
   hydrateOrMigrateNativePreferences,
   loadLocalUserPrefsMirror,
   persistNativePreferences,
+  shouldAutoOpenOnboarding,
   triggerInteractionSfx,
   triggerTypingModePreview,
+  updateNativeOnboardingStatus,
 } from '../shared/userPreferences';
 
 type SettingsTabId = 'all' | 'sound' | 'model' | 'pet' | 'system';
@@ -158,7 +175,16 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
     loadModelSettings()
   );
   const [showSettings, setShowSettings] = useState(false);
+  const [showOnboarding, setShowOnboarding] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTabId>('all');
+  const [pendingUpdate, setPendingUpdate] = useState<AppUpdateInfo | null>(null);
+  const [isCheckingUpdate, setIsCheckingUpdate] = useState(false);
+  const [updateStatusTip, setUpdateStatusTip] = useState<string | null>(null);
+  const [isInstallingUpdate, setIsInstallingUpdate] = useState(false);
+  const [updateProgress, setUpdateProgress] =
+    useState<AppUpdateProgressPayload | null>(null);
+  const [updateInstallResult, setUpdateInstallResult] =
+    useState<AppUpdateInstallResult | null>(null);
   const [songQuery, setSongQuery] = useState('');
   const [songCategory, setSongCategory] = useState<RepertoireCategory>('all');
   const [lastManualPiece, setLastManualPiece] =
@@ -235,12 +261,18 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
       const resolvedMagic =
         overrides?.magicOptimize ?? cur.userPrefs.magicOptimize;
       const nextPrefs: StoredUserPreferences = {
+        schemaVersion: cur.userPrefs.schemaVersion ?? 2,
         autoClearOnOpen:
           overrides?.autoClearOnOpen ?? cur.userPrefs.autoClearOnOpen,
         agentBridgeEnabled:
           overrides?.agentBridgeEnabled ?? cur.userPrefs.agentBridgeEnabled,
+        autoPerchEnabled: cur.userPrefs.autoPerchEnabled ?? true,
         audio: overrides?.audio ?? cur.userPrefs.audio,
         magicOptimize: resolvedMagic,
+        onboarding: cur.userPrefs.onboarding,
+        releaseChannel: cur.userPrefs.releaseChannel ?? 'stable',
+        installClientId: cur.userPrefs.installClientId,
+        preferredRimRatios: cur.userPrefs.preferredRimRatios,
         clientProfile: {
           locale: overrides?.locale ?? cur.locale,
           modelSettings: overrides?.settings ?? cur.settings,
@@ -269,6 +301,9 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
       .then(({ existsOnDisk, preferences }) => {
         if (!alive) return;
         setUserPrefs(preferences);
+        if (shouldAutoOpenOnboarding(preferences)) {
+          setShowOnboarding(true);
+        }
         if (preferences.magicOptimize?.shortcut) {
           setMagicShortcutInput(preferences.magicOptimize.shortcut);
         }
@@ -299,8 +334,46 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
         }
       })
       .catch(() => {});
+
+    let unlistenOnboarding: (() => void) | undefined;
+    let unlistenUpdateAvail: (() => void) | undefined;
+    let unlistenUpdateProg: (() => void) | undefined;
+    if (isTauriRuntime()) {
+      void import('@tauri-apps/api/event')
+        .then(async ({ listen }) => {
+          const u1 = await listen('sena://open-onboarding', () => {
+            if (alive) {
+              setShowSettings(false);
+              setShowOnboarding(true);
+            }
+          });
+          const u2 = await listen<AppUpdateCheckResult>(
+            'sena://update-available',
+            (ev) => {
+              if (!alive) return;
+              const info = ev.payload?.update;
+              if (info && !isOptionalUpdateDismissed(info.version, info.mandatory)) {
+                setPendingUpdate(info);
+              }
+            }
+          );
+          const u3 = await listen<AppUpdateProgressPayload>(
+            'sena://update-progress',
+            (ev) => {
+              if (alive) setUpdateProgress(ev.payload);
+            }
+          );
+          unlistenOnboarding = u1;
+          unlistenUpdateAvail = u2;
+          unlistenUpdateProg = u3;
+        })
+        .catch(() => {});
+    }
     return () => {
       alive = false;
+      unlistenOnboarding?.();
+      unlistenUpdateAvail?.();
+      unlistenUpdateProg?.();
     };
   }, []);
 
@@ -378,8 +451,55 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
       .catch(() => {});
   }, [locale]);
 
+  const handleFinishOnboarding = useCallback(
+    (status: 'completed' | 'skipped') => {
+      setShowOnboarding(false);
+      void updateNativeOnboardingStatus(status, latestMirrorRef.current.userPrefs).then(
+        (nextOnb) => {
+          setUserPrefs((prev) => ({ ...prev, onboarding: nextOnb }));
+        }
+      );
+    },
+    []
+  );
+
+  const handleManualCheckUpdate = useCallback(async () => {
+    setIsCheckingUpdate(true);
+    setUpdateStatusTip(null);
+    try {
+      const res = await checkAppUpdate(false);
+      if (res?.available && res.update) {
+        setPendingUpdate(res.update);
+        setUpdateInstallResult(null);
+      } else if (res?.errorMessage) {
+        setUpdateStatusTip(res.errorMessage);
+      } else {
+        setUpdateStatusTip(t.updaterUpToDateText);
+      }
+    } finally {
+      setIsCheckingUpdate(false);
+    }
+  }, [t.updaterUpToDateText]);
+
+  const handleSwitchReleaseChannel = useCallback((ch: ReleaseChannel) => {
+    setUserPrefs((prev) => ({ ...prev, releaseChannel: ch }));
+    void setAppReleaseChannel(ch);
+  }, []);
+
+  const handleInstallPendingUpdate = useCallback(async () => {
+    if (!pendingUpdate) return;
+    setIsInstallingUpdate(true);
+    setUpdateInstallResult(null);
+    try {
+      const res = await downloadAndInstallAppUpdate(pendingUpdate);
+      setUpdateInstallResult(res);
+    } finally {
+      setIsInstallingUpdate(false);
+    }
+  }, [pendingUpdate]);
+
   useEffect(() => {
-    if (!showSettings || !isTauriRuntime()) return;
+    if ((!showSettings && !showOnboarding) || !isTauriRuntime()) return;
     let open = true;
     const refresh = async () => {
       if (document.hidden) return;
@@ -411,7 +531,7 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
       window.removeEventListener('focus', refresh);
       document.removeEventListener('visibilitychange', refresh);
     };
-  }, [showSettings, focusSignal, perchStatus.accessibilityTrusted]);
+  }, [showSettings, showOnboarding, focusSignal, perchStatus.accessibilityTrusted]);
 
   useEffect(() => {
     if (focusSignal <= 0) return;
@@ -1037,6 +1157,11 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
               </button>
               <span className="sena-title">{t.settingsHubTitle}</span>
             </>
+          ) : showOnboarding ? (
+            <>
+              <Sparkles size={14} color={activeAccent} />
+              <span className="sena-title">{t.onboardingTitle}</span>
+            </>
           ) : (
             <>
               <Sparkles size={14} color={activeAccent} />
@@ -1086,8 +1211,26 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
         </div>
       </header>
 
-      {/* 2. 独立全屏感「偏好设置中心」视图 */}
-      {showSettings ? (
+      {/* 2. 独立全屏感「偏好设置中心」或「三步首次引导」视图 */}
+      {showOnboarding && !showSettings ? (
+        <OnboardingWizard
+          t={t}
+          locale={locale}
+          settings={settings}
+          audio={userPrefs.audio}
+          perchStatus={perchStatus}
+          isTestingConn={isTestingConn}
+          connTestResult={connTestResult}
+          onUpdateModelSettings={updateAndPersistSettings}
+          onTestConnection={handleTestConnection}
+          onUpdateAudio={handleUpdateAudio}
+          onSelectToneMode={handleSelectTypingToneMode}
+          onToggleAutoPerch={handleToggleAutoPerch}
+          onGrantAccessibility={handleGrantAccessibility}
+          onSkip={() => handleFinishOnboarding('skipped')}
+          onComplete={() => handleFinishOnboarding('completed')}
+        />
+      ) : showSettings ? (
         <div className="sena-settings-hub">
           {/* 顶部吸顶 5 分栏导航 */}
           <nav
@@ -1882,6 +2025,69 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
                       </div>
                     </>
                   )}
+
+                  <div className="sena-integration-block">
+                    <div className="sena-perch-row">
+                      <div className="sena-switch-copy">
+                        <span className="sena-switch-title">
+                          {t.onboardingReopenLabel}
+                        </span>
+                        <span className="sena-helper-note">
+                          {t.onboardingReopenHint}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        className="sena-mini-btn"
+                        onClick={() => {
+                          setShowSettings(false);
+                          setShowOnboarding(true);
+                        }}
+                      >
+                        {t.onboardingReopenBtn}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="sena-integration-block">
+                    <div className="sena-perch-row">
+                      <span className="sena-switch-title">
+                        {t.updaterSectionTitle}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={isCheckingUpdate}
+                        className="sena-mini-btn"
+                        onClick={() => void handleManualCheckUpdate()}
+                      >
+                        {isCheckingUpdate ? t.updaterCheckingBtn : t.updaterCheckBtn}
+                      </button>
+                    </div>
+                    <div className="sena-segmented-tabs">
+                      {(
+                        [
+                          ['stable', t.updaterChannelStable],
+                          ['beta', t.updaterChannelBeta],
+                        ] as Array<[ReleaseChannel, string]>
+                      ).map(([chKey, chLabel]) => (
+                        <button
+                          key={chKey}
+                          type="button"
+                          className={`sena-seg-tab ${
+                            (userPrefs.releaseChannel ?? 'stable') === chKey
+                              ? 'is-active'
+                              : ''
+                          }`}
+                          onClick={() => handleSwitchReleaseChannel(chKey)}
+                        >
+                          {chLabel}
+                        </button>
+                      ))}
+                    </div>
+                    {updateStatusTip && (
+                      <span className="sena-helper-note">{updateStatusTip}</span>
+                    )}
+                  </div>
                 </div>
               </section>
             )}
@@ -1890,6 +2096,24 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
       ) : (
         /* 3. 主界面：提示词优化工作流 */
         <>
+          {pendingUpdate && (
+            <UpdateBanner
+              t={t}
+              locale={locale}
+              update={pendingUpdate}
+              isInstalling={isInstallingUpdate}
+              progress={updateProgress}
+              installResult={updateInstallResult}
+              onInstall={() => void handleInstallPendingUpdate()}
+              onDismissOptional={() => {
+                dismissOptionalUpdateVersion(pendingUpdate.version);
+                setPendingUpdate(null);
+                setUpdateInstallResult(null);
+              }}
+              onOpenManualDownload={(url) => void openUpdateFallbackUrl(url)}
+            />
+          )}
+
           <section className="sena-role-section">
             <div className="sena-role-meta-row">
               <span className="sena-section-label">{t.roleBarLabel}</span>

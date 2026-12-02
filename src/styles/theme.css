@@ -1849,3 +1849,172 @@ body,
   border-color: #f59e0b;
   color: #ffffff;
 }
+
+/* ============================================================================
+   v1.8 首次安装 3 步引导向导 (OnboardingWizard) 与版本更新卡片 (UpdateBanner)
+   ============================================================================ */
+.sena-onboarding-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 2px 0;
+  flex: 1 1 auto;
+}
+
+.sena-onboarding-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sena-onboarding-steps {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sena-onboarding-dot {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(148, 163, 184, 0.45);
+  background: #ffffff;
+  color: #64748b;
+  font-size: 10.5px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: all 140ms ease;
+}
+
+.sena-onboarding-dot.is-active {
+  background: var(--role-accent);
+  border-color: var(--role-accent);
+  color: #ffffff;
+  box-shadow: 0 2px 6px rgba(14, 165, 233, 0.25);
+}
+
+.sena-onboarding-dot.is-done {
+  background: var(--role-soft-bg);
+  border-color: var(--role-border);
+  color: var(--role-accent);
+}
+
+.sena-onboarding-card {
+  gap: 9px;
+}
+
+.sena-onboarding-security-note {
+  padding: 5.5px 8px;
+  border-radius: 8px;
+  background: rgba(241, 245, 249, 0.9);
+  border: 1px solid rgba(203, 213, 225, 0.75);
+  font-size: 10px;
+  font-weight: 600;
+  color: #475569;
+  line-height: 1.4;
+}
+
+.sena-onboarding-tip-box {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 6.5px 8.5px;
+  border-radius: 9px;
+  background: var(--role-soft-bg);
+  border: 1px solid var(--role-border);
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #1e293b;
+  line-height: 1.42;
+}
+
+.sena-onboarding-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.sena-onboarding-next-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 12px;
+}
+
+.sena-update-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, rgba(14, 165, 233, 0.1), rgba(37, 99, 235, 0.08));
+  border: 1px solid var(--role-border);
+  flex-shrink: 0;
+}
+
+.sena-update-banner.is-mandatory {
+  background: linear-gradient(180deg, rgba(254, 243, 199, 0.92), rgba(255, 251, 235, 0.96));
+  border-color: rgba(245, 158, 11, 0.6);
+}
+
+.sena-update-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.sena-update-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.sena-update-mandatory-pill {
+  padding: 1.5px 6px;
+  border-radius: 999px;
+  background: #f59e0b;
+  color: #ffffff;
+  font-size: 9.5px;
+  font-weight: 700;
+}
+
+.sena-update-notes {
+  font-size: 10.5px;
+  line-height: 1.42;
+  color: #334155;
+  max-height: 64px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+}
+
+.sena-update-progress-track {
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(203, 213, 225, 0.7);
+  overflow: hidden;
+}
+
+.sena-update-progress-bar {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--role-accent), #2563eb);
+  transition: width 140ms ease;
+}
+
+.sena-update-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}

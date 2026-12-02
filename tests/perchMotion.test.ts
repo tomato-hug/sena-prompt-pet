@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  advanceToPerchClip, approachPerchGrip, PERCH_LOOP_FRAMES, type PerchLoop,
+  advanceToPerchClip,
+  approachPerchGrip,
+  computeDragBodyTiltDeg,
+  PERCH_LOOP_FRAMES,
+  type PerchLoop,
 } from '../src/shared/perchMotion.ts';
 
 test('all three scheduled clips can enter at the shared neutral grip', () => {
@@ -42,4 +46,13 @@ test('leaving from any resting frame reaches the neutral exit pose', () => {
     for (let i = 0; i < 13; i++) frame = approachPerchGrip(frame, 1 / 60);
     assert.equal(frame, 0);
   }
+});
+
+test('computeDragBodyTiltDeg bounds rail slide sway to ±4.5 deg and lifted sway to ±14 deg', () => {
+  assert.equal(computeDragBodyTiltDeg(0, false, false), 0);
+  assert.equal(computeDragBodyTiltDeg(1200, false, true), 4.5);
+  assert.equal(computeDragBodyTiltDeg(-1200, false, true), -4.5);
+  assert.ok(Math.abs(computeDragBodyTiltDeg(400, false, true) - 2.2) < 1e-9);
+  assert.equal(computeDragBodyTiltDeg(1500, true, false), -14);
+  assert.equal(computeDragBodyTiltDeg(-1500, true, false), 14);
 });

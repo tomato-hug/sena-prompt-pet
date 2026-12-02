@@ -1,9 +1,12 @@
 pub mod agent_bridge;
+pub mod app_updater;
 pub mod audio_engine;
 mod companion_activity;
 mod companion_config;
+pub mod credential_store;
 pub mod input_sensor;
 pub mod magic_optimizer;
+pub mod minisign_verify;
 pub mod prompt_engine;
 pub mod prompt_preprocess;
 pub mod score_sequencer;
@@ -1348,16 +1351,231 @@ fn get_user_preferences(
     Ok(loaded)
 }
 
+pub(crate) fn persist_preferred_rim_ratios_async(
+    app: &AppHandle,
+    ratios: std::collections::HashMap<String, f64>,
+) {
+    let state = app.state::<SharedAppState>();
+    let next_prefs = if let Ok(mut g) = state.user_prefs.lock() {
+        g.preferred_rim_ratios = ratios.into_iter().collect();
+        Some(g.clone())
+    } else {
+        None
+    };
+    let Some(prefs) = next_prefs else {
+        return;
+    };
+    let Ok(dir) = app.path().app_config_dir() else {
+        return;
+    };
+    std::thread::spawn(move || {
+        let _ = user_settings::save_preferences(&dir, prefs);
+    });
+}
+
+#[tauri::command]
+fn get_onboarding_state(state: State<'_, SharedAppState>) -> user_settings::OnboardingState {
+    state
+        .user_prefs
+        .lock()
+        .map(|g| g.onboarding.clone())
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+fn set_onboarding_status(
+    app: AppHandle,
+    state: State<'_, SharedAppState>,
+    status: String,
+) -> Result<user_settings::OnboardingState, String> {
+    let parsed = user_settings::OnboardingStatus::from_name(&status)
+        .ok_or_else(|| format!("无效的引导状态: {status}"))?;
+    let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
+    let mut prefs = state.user_prefs.lock().map_err(|e| e.to_string())?.clone();
+    prefs.onboarding = user_settings::OnboardingState {
+        status: parsed,
+        completed_version: match parsed {
+            user_settings::OnboardingStatus::Completed
+            | user_settings::OnboardingStatus::Skipped => {
+                Some(env!("CARGO_PKG_VERSION").to_string())
+            }
+            user_settings::OnboardingStatus::Pending => None,
+        },
+        updated_at_ms: user_settings::now_unix_ms(),
+    };
+    let saved = user_settings::save_preferences(&dir, prefs).map_err(|e| e.to_string())?;
+    state.prefs_exists_on_disk.store(true, Ordering::Release);
+    if let Ok(mut g) = state.user_prefs.lock() {
+        *g = saved.clone();
+    }
+    let _ = app.emit("sena://user-preferences-updated", &saved);
+    Ok(saved.onboarding)
+}
+
+#[tauri::command]
+fn get_app_update_config(state: State<'_, SharedAppState>) -> app_updater::AppUpdateConfigStatus {
+    let (channel, client_id) = state
+        .user_prefs
+        .lock()
+        .map(|p| (p.release_channel, p.install_client_id.clone()))
+        .unwrap_or_else(|_| (
+            user_settings::ReleaseChannel::Stable,
+            user_settings::generate_install_client_id(),
+        ));
+    let (primary_endpoint, fallback_endpoint) = app_updater::configured_updater_endpoints();
+    let bundle = app_updater::resolve_current_macos_app_bundle();
+    app_updater::AppUpdateConfigStatus {
+        current_version: env!("CARGO_PKG_VERSION").to_string(),
+        channel,
+        rollout_bucket: app_updater::compute_rollout_bucket(&client_id),
+        install_client_id: client_id,
+        primary_endpoint,
+        fallback_endpoint,
+        can_write_app_bundle: app_updater::can_write_app_bundle_path(bundle.as_deref()),
+    }
+}
+
+#[tauri::command]
+fn set_release_channel(
+    app: AppHandle,
+    state: State<'_, SharedAppState>,
+    channel: String,
+) -> Result<app_updater::AppUpdateConfigStatus, String> {
+    let parsed = user_settings::ReleaseChannel::from_name(&channel)
+        .ok_or_else(|| format!("无效的更新通道: {channel}"))?;
+    let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
+    let mut prefs = state.user_prefs.lock().map_err(|e| e.to_string())?.clone();
+    prefs.release_channel = parsed;
+    let saved = user_settings::save_preferences(&dir, prefs).map_err(|e| e.to_string())?;
+    state.prefs_exists_on_disk.store(true, Ordering::Release);
+    if let Ok(mut g) = state.user_prefs.lock() {
+        *g = saved.clone();
+    }
+    let _ = app.emit("sena://user-preferences-updated", &saved);
+    Ok(get_app_update_config(state))
+}
+
+#[tauri::command]
+async fn check_app_update(
+    app: AppHandle,
+    silent: Option<bool>,
+) -> Result<app_updater::AppUpdateCheckResult, String> {
+    let (channel, client_id) = {
+        let state = app.state::<SharedAppState>();
+        state
+            .user_prefs
+            .lock()
+            .map(|p| (p.release_channel, p.install_client_id.clone()))
+            .unwrap_or_else(|_| (
+                user_settings::ReleaseChannel::Stable,
+                user_settings::generate_install_client_id(),
+            ))
+    };
+    let (primary, fallback) = app_updater::configured_updater_endpoints();
+    let endpoints = vec![primary, fallback];
+    let res = app_updater::check_for_updates_from_endpoints(
+        &endpoints,
+        env!("CARGO_PKG_VERSION"),
+        &client_id,
+        channel,
+        true,
+    )
+    .await;
+    if res.available || !silent.unwrap_or(true) {
+        let _ = app.emit("sena://update-available", &res);
+    }
+    Ok(res)
+}
+
+#[tauri::command]
+async fn download_and_install_update(
+    app: AppHandle,
+    update: app_updater::AppUpdateInfo,
+) -> Result<app_updater::AppUpdateInstallResult, String> {
+    let pubkey = app_updater::configured_updater_pubkey();
+    Ok(app_updater::execute_update_install(&app, &update, &pubkey).await)
+}
+
+#[tauri::command]
+fn open_external_update_url(url: String) -> Result<(), String> {
+    if !url.trim().to_ascii_lowercase().starts_with("https://") {
+        return Err("仅支持打开 HTTPS 发布页链接".to_string());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        macos_native::with_autorelease_pool(|| unsafe {
+            use std::ffi::{c_char, c_void, CString};
+            extern "C" {
+                fn objc_getClass(name: *const c_char) -> *const c_void;
+                fn sel_registerName(name: *const c_char) -> *const c_void;
+                fn objc_msgSend();
+            }
+            let c_url = CString::new(url.trim()).map_err(|_| "无效的 URL 字符串".to_string())?;
+            let str_cls = objc_getClass(b"NSString\0".as_ptr().cast());
+            let url_cls = objc_getClass(b"NSURL\0".as_ptr().cast());
+            let ws_cls = objc_getClass(b"NSWorkspace\0".as_ptr().cast());
+            if str_cls.is_null() || url_cls.is_null() || ws_cls.is_null() {
+                return Err("无法访问系统浏览器接口".to_string());
+            }
+            let msg_str: unsafe extern "C" fn(*const c_void, *const c_void, *const c_char) -> *const c_void =
+                std::mem::transmute(objc_msgSend as *const ());
+            let msg_obj1: unsafe extern "C" fn(*const c_void, *const c_void, *const c_void) -> *const c_void =
+                std::mem::transmute(objc_msgSend as *const ());
+            let msg_obj0: unsafe extern "C" fn(*const c_void, *const c_void) -> *const c_void =
+                std::mem::transmute(objc_msgSend as *const ());
+            let msg_open: unsafe extern "C" fn(*const c_void, *const c_void, *const c_void) -> bool =
+                std::mem::transmute(objc_msgSend as *const ());
+            let ns_str = msg_str(str_cls, sel_registerName(b"stringWithUTF8String:\0".as_ptr().cast()), c_url.as_ptr());
+            let ns_url = msg_obj1(url_cls, sel_registerName(b"URLWithString:\0".as_ptr().cast()), ns_str);
+            let ws = msg_obj0(ws_cls, sel_registerName(b"sharedWorkspace\0".as_ptr().cast()));
+            if ns_url.is_null() || ws.is_null() {
+                return Err("构造系统 URL 失败".to_string());
+            }
+            if msg_open(ws, sel_registerName(b"openURL:\0".as_ptr().cast()), ns_url) {
+                Ok(())
+            } else {
+                Err("唤起默认浏览器失败".to_string())
+            }
+        })
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Err("当前平台请手动复制链接打开".to_string())
+    }
+}
+
 #[tauri::command]
 fn save_user_preferences(
     app: AppHandle,
     state: State<'_, SharedAppState>,
-    preferences: StoredUserPreferences,
+    mut preferences: StoredUserPreferences,
 ) -> Result<StoredUserPreferences, String> {
     let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
+    if let Ok(cur) = state.user_prefs.lock() {
+        if preferences.preferred_rim_ratios.is_empty() && !cur.preferred_rim_ratios.is_empty() {
+            preferences.preferred_rim_ratios = cur.preferred_rim_ratios.clone();
+        }
+        if preferences.install_client_id.trim().is_empty() {
+            preferences.install_client_id = cur.install_client_id.clone();
+        }
+        if preferences.onboarding.updated_at_ms == 0 && cur.onboarding.updated_at_ms > 0 {
+            preferences.onboarding = cur.onboarding.clone();
+        }
+    }
     let saved = user_settings::save_preferences(&dir, preferences).map_err(|e| e.to_string())?;
     state.prefs_exists_on_disk.store(true, Ordering::Release);
     state.audio.update_settings(saved.audio.clone());
+    if let Ok(mut act) = state.activity.lock() {
+        act.perch.set_auto_perch_enabled(saved.auto_perch_enabled);
+        if !saved.preferred_rim_ratios.is_empty() {
+            let map: std::collections::HashMap<String, f64> = saved
+                .preferred_rim_ratios
+                .iter()
+                .map(|(k, v)| (k.clone(), *v))
+                .collect();
+            act.perch.import_preferred_rim_ratios(map);
+        }
+    }
     if let Ok(mut g) = state.user_prefs.lock() {
         *g = saved.clone();
     }
@@ -1670,6 +1888,7 @@ fn begin_pet_drag(app: AppHandle, state: State<'_, SharedAppState>) {
                 phase: "started",
                 vx: 0.0,
                 vy: 0.0,
+                rail_sliding: false,
             },
         );
     }
@@ -1705,6 +1924,7 @@ fn notify_user_dragged_pet(app: AppHandle, state: State<'_, SharedAppState>) {
                 phase: "landed",
                 vx: 0.0,
                 vy: 0.0,
+                rail_sliding: false,
             },
         );
     }
@@ -1727,7 +1947,11 @@ fn get_perch_settings(state: State<'_, SharedAppState>) -> PerchSettingsStatus {
 }
 
 #[tauri::command]
-fn set_auto_perch_enabled(state: State<'_, SharedAppState>, enabled: bool) -> PerchSettingsStatus {
+fn set_auto_perch_enabled(
+    app: AppHandle,
+    state: State<'_, SharedAppState>,
+    enabled: bool,
+) -> PerchSettingsStatus {
     let trusted = window_perch::accessibility_trusted();
     let status = if let Ok(mut g) = state.activity.lock() {
         g.invalidate_observations();
@@ -1744,6 +1968,15 @@ fn set_auto_perch_enabled(state: State<'_, SharedAppState>, enabled: bool) -> Pe
             target_source: None,
         }
     };
+    if let Ok(mut prefs_guard) = state.user_prefs.lock() {
+        prefs_guard.auto_perch_enabled = enabled;
+        let snapshot = prefs_guard.clone();
+        if let Ok(dir) = app.path().app_config_dir() {
+            std::thread::spawn(move || {
+                let _ = user_settings::save_preferences(&dir, snapshot);
+            });
+        }
+    }
     status
 }
 
@@ -2182,14 +2415,27 @@ pub fn run() {
                 state.audio.set_companion_enabled(initial_comp_enabled);
 
                 let loaded_prefs = user_settings::load_preferences(&cfg_dir);
+                state
+                    .audio
+                    .update_settings(loaded_prefs.preferences.audio.clone());
+                if let Ok(mut act) = state.activity.lock() {
+                    act.perch
+                        .set_auto_perch_enabled(loaded_prefs.preferences.auto_perch_enabled);
+                    if !loaded_prefs.preferences.preferred_rim_ratios.is_empty() {
+                        let map: std::collections::HashMap<String, f64> = loaded_prefs
+                            .preferences
+                            .preferred_rim_ratios
+                            .iter()
+                            .map(|(k, v)| (k.clone(), *v))
+                            .collect();
+                        act.perch.import_preferred_rim_ratios(map);
+                    }
+                }
                 if loaded_prefs.exists_on_disk {
                     state.prefs_exists_on_disk.store(true, Ordering::Release);
-                    state
-                        .audio
-                        .update_settings(loaded_prefs.preferences.audio.clone());
-                    if let Ok(mut up) = state.user_prefs.lock() {
-                        *up = loaded_prefs.preferences;
-                    }
+                }
+                if let Ok(mut up) = state.user_prefs.lock() {
+                    *up = loaded_prefs.preferences;
                 }
 
                 if let Ok(raw) = fs::read_to_string(&bounds_path) {
@@ -2284,12 +2530,32 @@ pub fn run() {
             }
             let _ = tray_builder.build(app)?;
 
+            let onboarding_pending = app
+                .state::<SharedAppState>()
+                .user_prefs
+                .lock()
+                .map(|p| p.onboarding.status == user_settings::OnboardingStatus::Pending)
+                .unwrap_or(false);
+
+            if onboarding_pending {
+                let onboard_handle = handle.clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(Duration::from_millis(450)).await;
+                    let onb_h = onboard_handle.clone();
+                    let _ = onboard_handle.run_on_main_thread(move || {
+                        let _ = toggle_optimizer_window_internal(&onb_h, Some(true));
+                        let _ = onb_h.emit("sena://open-onboarding", ());
+                    });
+                });
+            }
+
             #[cfg(target_os = "macos")]
             {
                 let should_prompt_ax = {
                     let st = app.state::<SharedAppState>();
                     let act = st.activity.lock().unwrap();
-                    act.preference
+                    !onboarding_pending
+                        && act.preference
                         && act.perch.auto_perch_enabled
                         && !window_perch::accessibility_trusted()
                 };
@@ -2304,6 +2570,11 @@ pub fn run() {
             }
 
             agent_bridge::spawn_loopback_listener(handle.clone());
+            let upd_handle = handle.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(Duration::from_secs(15)).await;
+                let _ = check_app_update(upd_handle, Some(true)).await;
+            });
             tauri::async_runtime::spawn(companion_activity::run_loop(handle, events));
             Ok(())
         })
@@ -2350,6 +2621,13 @@ pub fn run() {
             toggle_optimizer_window,
             test_llm_connection,
             stream_optimize_prompt,
+            get_onboarding_state,
+            set_onboarding_status,
+            get_app_update_config,
+            set_release_channel,
+            check_app_update,
+            download_and_install_update,
+            open_external_update_url,
         ])
         .run(tauri::generate_context!())
         .expect("启动 SenaPromptPet 时发生错误");

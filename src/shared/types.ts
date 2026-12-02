@@ -62,6 +62,7 @@ export interface PetDragMotionPayload {
   phase: 'started' | 'moving' | 'landed';
   vx: number;
   vy: number;
+  railSliding?: boolean;
 }
 
 export interface PetGazePayload {
@@ -228,17 +229,86 @@ export interface AgentStatusEventPayload {
   message?: string | null;
 }
 
+export type OnboardingStatus = 'pending' | 'completed' | 'skipped';
+
+export interface OnboardingState {
+  status: OnboardingStatus;
+  completedVersion?: string | null;
+  updatedAtMs: number;
+}
+
+export type ReleaseChannel = 'stable' | 'beta';
+
 export interface StoredUserPreferences {
+  schemaVersion?: number;
   autoClearOnOpen: boolean;
   agentBridgeEnabled: boolean;
+  autoPerchEnabled?: boolean;
   audio: AudioSettings;
   magicOptimize: MagicOptimizeSettings;
+  onboarding?: OnboardingState;
+  releaseChannel?: ReleaseChannel;
+  installClientId?: string;
+  preferredRimRatios?: Record<string, number>;
   clientProfile?: ClientProfileMirror | null;
 }
 
 export interface LoadedUserPreferences {
   existsOnDisk: boolean;
   preferences: StoredUserPreferences;
+}
+
+export interface AppUpdateInfo {
+  version: string;
+  currentVersion: string;
+  notes: string;
+  pubDate?: string | null;
+  downloadUrl: string;
+  signature: string;
+  mandatory: boolean;
+  minSupportedVersion?: string | null;
+  isRollback: boolean;
+  channel: ReleaseChannel;
+  endpointUsed: string;
+  fallbackBrowserUrl: string;
+}
+
+export interface AppUpdateCheckResult {
+  available: boolean;
+  currentVersion: string;
+  channel: ReleaseChannel;
+  rolloutBucket: number;
+  checkedAtMs: number;
+  update?: AppUpdateInfo | null;
+  errorCode?: string | null;
+  errorMessage?: string | null;
+}
+
+export interface AppUpdateInstallResult {
+  ok: boolean;
+  installedVersion?: string | null;
+  stagedPath?: string | null;
+  requiresManualDownload: boolean;
+  fallbackBrowserUrl?: string | null;
+  errorCode?: string | null;
+  message: string;
+}
+
+export interface AppUpdateProgressPayload {
+  phase: 'downloading' | 'verifying' | 'extracting' | 'installing' | 'done' | 'error';
+  downloadedBytes: number;
+  totalBytes?: number | null;
+  percent?: number | null;
+}
+
+export interface AppUpdateConfigStatus {
+  currentVersion: string;
+  channel: ReleaseChannel;
+  installClientId: string;
+  rolloutBucket: number;
+  primaryEndpoint: string;
+  fallbackEndpoint: string;
+  canWriteAppBundle: boolean;
 }
 
 export interface CandidateRoleItem {

@@ -55,3 +55,23 @@ export function handoffPerchClipPhaseMatched(
   const nextFrame = (frame + dt * PERCH_LOOP_FPS * speed) % PERCH_LOOP_FRAMES;
   return { clip: target, frame: nextFrame < 0 ? 0 : nextFrame };
 }
+
+/**
+ * Computes bounded sway tilt angle (degrees) during pet drag:
+ * - Free-desktop lifted drag: pivots around upper collar up to ±14°
+ * - Wall-perched horizontal rail slide: pivots around paw rim (`y = 178`) up to ±4.5°
+ */
+export function computeDragBodyTiltDeg(
+  dragVx: number,
+  isLifted: boolean,
+  isRailSliding: boolean
+): number {
+  if (!Number.isFinite(dragVx)) return 0;
+  if (isLifted) {
+    return Math.max(-14, Math.min(14, -dragVx * 0.016));
+  }
+  if (isRailSliding) {
+    return Math.max(-4.5, Math.min(4.5, dragVx * 0.0055));
+  }
+  return 0;
+}

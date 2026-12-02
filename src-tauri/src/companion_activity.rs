@@ -42,6 +42,7 @@ pub(crate) struct PetDragMotionPayload {
     pub phase: &'static str,
     pub vx: f64,
     pub vy: f64,
+    pub rail_sliding: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -51,10 +52,11 @@ pub(crate) struct PetGazePayload {
     pub gy: f64,
 }
 
-/// 拖拽实时速度与生命周期跟踪器（EWMA 平滑水平/垂直速度，驱动前端二阶弹簧阻尼拎起惯性摆角与落地软弹）
+/// 拖拽实时速度与生命周期跟踪器（EWMA 平滑水平/垂直速度，驱动前端二阶弹簧阻尼拎起惯性摆角与趴墙沿线微倾）
 #[derive(Default)]
 pub(crate) struct DragVelocityTracker {
     active: bool,
+    rail_mode: bool,
     last_pos: Option<(f64, f64, Instant)>,
     last_emit: Option<Instant>,
     ewma_vx: f64,
@@ -62,9 +64,21 @@ pub(crate) struct DragVelocityTracker {
 }
 
 impl DragVelocityTracker {
+    #[cfg(test)]
     pub fn on_drag_move(&mut self, now: Instant, nx: f64, ny: f64) -> Option<PetDragMotionPayload> {
+        self.on_drag_move_with_mode(now, nx, ny, false)
+    }
+
+    pub fn on_drag_move_with_mode(
+        &mut self,
+        now: Instant,
+        nx: f64,
+        ny: f64,
+        rail_sliding: bool,
+    ) -> Option<PetDragMotionPayload> {
         if !self.active {
             self.active = true;
+            self.rail_mode = rail_sliding;
             self.ewma_vx = 0.0;
             self.ewma_vy = 0.0;
             self.last_pos = Some((nx, ny, now));
@@ -73,8 +87,11 @@ impl DragVelocityTracker {
                 phase: "started",
                 vx: 0.0,
                 vy: 0.0,
+                rail_sliding,
             });
         }
+        let mode_changed = self.rail_mode != rail_sliding;
+        self.rail_mode = rail_sliding;
         if let Some((px, py, pt)) = self.last_pos {
             let dt = now.saturating_duration_since(pt).as_secs_f64();
             if dt >= 0.004 {
@@ -85,25 +102,37 @@ impl DragVelocityTracker {
                 self.last_pos = Some((nx, ny, now));
             }
         }
-        let due = self
-            .last_emit
-            .is_none_or(|prev| now.saturating_duration_since(prev) >= Duration::from_millis(20));
+        let due = mode_changed
+            || self
+                .last_emit
+                .is_none_or(|prev| now.saturating_duration_since(prev) >= Duration::from_millis(20));
         if due {
             self.last_emit = Some(now);
             return Some(PetDragMotionPayload {
-                phase: "moving",
+                phase: if mode_changed && !rail_sliding {
+                    "started"
+                } else {
+                    "moving"
+                },
                 vx: self.ewma_vx,
                 vy: self.ewma_vy,
+                rail_sliding,
             });
         }
         None
     }
 
+    #[cfg(test)]
     pub fn on_drag_finished(&mut self) -> Option<PetDragMotionPayload> {
+        self.on_drag_finished_with_mode(false)
+    }
+
+    pub fn on_drag_finished_with_mode(&mut self, snapped_to_rim: bool) -> Option<PetDragMotionPayload> {
         if !self.active {
             return None;
         }
         self.active = false;
+        self.rail_mode = false;
         self.last_pos = None;
         self.last_emit = None;
         let vx = self.ewma_vx;
@@ -114,6 +143,7 @@ impl DragVelocityTracker {
             phase: "landed",
             vx,
             vy,
+            rail_sliding: snapped_to_rim,
         })
     }
 }
@@ -485,7 +515,7 @@ impl NativePetPointerArbiter {
                 if alt_down {
                     press.alt_down = true;
                 }
-                let drag_threshold = if press.was_perched { 10.0 } else { 5.5 };
+                let drag_threshold = if press.was_perched { 6.5 } else { 5.5 };
                 if !press.right_button
                     && !press.started_on_magic_bubble
                     && press.max_travel > drag_threshold
@@ -1011,6 +1041,48 @@ impl CompanionActivity {
         }
     }
 
+    /// 原生指针拖拽步进：趴墙沿对话线滑轨时保持 `WallPerched` 与陪伴感知不中断；
+    /// 仅在法向拉离超过 `56pt` 剥离下墙或自由桌面起拖时才触发 `interrupt("drag")`。
+    pub fn move_native_drag(
+        &mut self,
+        raw_x: f64,
+        raw_y: f64,
+        now: Instant,
+    ) -> crate::window_perch::PerchedDragMoveResult {
+        let out = self.perch.on_drag_move_constrained(raw_x, raw_y, now);
+        if out.just_detached {
+            if self.preference {
+                self.interrupt("drag");
+            } else {
+                self.invalidate_observations();
+            }
+            self.sync_perched();
+        } else {
+            self.invalidate_observations();
+        }
+        out
+    }
+
+    /// 原生指针松手结算：若滑轨回吸或磁吸回贴至对话线，恢复陪伴贴墙感知并启动弹簧归位；否则落定自由桌面。
+    pub fn release_native_drag(
+        &mut self,
+        raw_x: f64,
+        raw_y: f64,
+        now: Instant,
+    ) -> crate::window_perch::PerchedDragReleaseResult {
+        let started = self.perch.dragging;
+        self.invalidate_observations();
+        let out = self.perch.on_drag_release_constrained(raw_x, raw_y, now);
+        if out.snapped_to_rim {
+            self.sync_perched();
+            self.send_snapshot();
+        } else if !started && self.preference {
+            self.interrupt("drag");
+        }
+        self.events.update(|pending| pending.drag_ended = true);
+        out
+    }
+
     pub fn invalidate_observations(&self) {
         self.revision.fetch_add(1, Ordering::AcqRel);
     }
@@ -1022,6 +1094,7 @@ impl CompanionActivity {
             self.perch.on_user_manual_drag(x, y);
         } else {
             self.perch.dragging = false;
+            self.perch.rail_sliding = false;
         }
         if !started && self.preference {
             self.interrupt("drag");
@@ -1259,15 +1332,30 @@ pub(crate) async fn run_loop(app: AppHandle, events: Arc<PetOutbox>) {
                 NativePointerAction::DragMove(nx, ny) => {
                     dragging = true;
                     crate::mark_pet_drag_activity(&state, now);
-                    if let Ok(mut activity) = state.activity.lock() {
-                        activity.begin_native_drag();
-                    }
-                    let dm = drag_velocity.on_drag_move(now, nx, ny);
-                    if dm.is_some_and(|m| m.phase == "started") {
+                    let move_out = state
+                        .activity
+                        .lock()
+                        .map(|mut activity| activity.move_native_drag(nx, ny, now))
+                        .unwrap_or(crate::window_perch::PerchedDragMoveResult {
+                            win_x: nx,
+                            win_y: ny,
+                            rail_sliding: false,
+                            just_started_rail: false,
+                            just_detached: false,
+                        });
+                    let dm = drag_velocity.on_drag_move_with_mode(
+                        now,
+                        move_out.win_x,
+                        move_out.win_y,
+                        move_out.rail_sliding,
+                    );
+                    if move_out.just_detached {
                         state.audio.trigger(crate::audio_engine::SfxCue::PetLift);
+                    } else if move_out.just_started_rail {
+                        state.audio.trigger(crate::audio_engine::SfxCue::BubblePop);
                     }
                     events.update(|pending| {
-                        pending.native_drag_pos = Some((nx, ny));
+                        pending.native_drag_pos = Some((move_out.win_x, move_out.win_y));
                         if dm.is_some() {
                             pending.drag_motion = dm;
                         }
@@ -1276,19 +1364,37 @@ pub(crate) async fn run_loop(app: AppHandle, events: Arc<PetOutbox>) {
                 NativePointerAction::DragFinished(nx, ny) => {
                     dragging = false;
                     crate::mark_pet_drag_activity(&state, now);
-                    let dm = drag_velocity.on_drag_finished();
+                    let (rel_out, exported_ratios) = state
+                        .activity
+                        .lock()
+                        .map(|mut activity| {
+                            let r = activity.release_native_drag(nx, ny, now);
+                            let ratios = r
+                                .snapped_to_rim
+                                .then(|| activity.perch.export_preferred_rim_ratios());
+                            (r, ratios)
+                        })
+                        .unwrap_or((
+                            crate::window_perch::PerchedDragReleaseResult {
+                                win_x: nx,
+                                win_y: ny,
+                                snapped_to_rim: false,
+                            },
+                            None,
+                        ));
+                    if let Some(ratios) = exported_ratios {
+                        crate::persist_preferred_rim_ratios_async(&app, ratios);
+                    }
+                    let dm = drag_velocity.on_drag_finished_with_mode(rel_out.snapped_to_rim);
                     if dm.is_some() {
                         state.audio.trigger(crate::audio_engine::SfxCue::PetLand);
                     }
                     events.update(|pending| {
-                        pending.native_drag_pos = Some((nx, ny));
+                        pending.native_drag_pos = Some((rel_out.win_x, rel_out.win_y));
                         if dm.is_some() {
                             pending.drag_motion = dm;
                         }
                     });
-                    if let Ok(mut activity) = state.activity.lock() {
-                        activity.finish_drag(Some((nx, ny)));
-                    }
                 }
                 NativePointerAction::MagicBubbleClick => {
                     if let Ok(mut activity) = state.activity.lock() {
@@ -1367,6 +1473,31 @@ pub(crate) async fn run_loop(app: AppHandle, events: Arc<PetOutbox>) {
                 }
             } else {
                 ext_click_origin_at = None;
+            }
+        }
+
+        // 滑轨拖动中途若宿主窗口最小化、关闭或切走，自动平滑降级为自由拖拽防悬空
+        if dragging && batch_due {
+            let is_rail = state
+                .activity
+                .lock()
+                .map(|a| a.perch.rail_sliding)
+                .unwrap_or(false);
+            if is_rail {
+                let check_deadline = Instant::now() + Duration::from_millis(35);
+                let fg_lost = permit
+                    .probe(check_deadline, ForegroundTarget::read)
+                    .is_some_and(|fg| fg.pid().is_none() || fg.our_app_frontmost);
+                if fg_lost {
+                    if let Ok(mut act) = state.activity.lock() {
+                        if act.perch.degrade_rail_slide_if_target_lost() {
+                            if act.preference {
+                                act.interrupt("drag");
+                            }
+                            act.sync_perched();
+                        }
+                    }
+                }
             }
         }
 

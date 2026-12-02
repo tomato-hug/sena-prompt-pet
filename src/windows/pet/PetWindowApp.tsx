@@ -55,6 +55,7 @@ export const PetWindowApp: React.FC = () => {
   const [magicState, setMagicState] = useState<MagicStatePayload | null>(null);
   const [facingDir, setFacingDir] = useState<1 | -1>(1);
   const [dragVx, setDragVx] = useState<number>(0);
+  const [railSliding, setRailSliding] = useState<boolean>(false);
   const [landImpulseSeq, setLandImpulseSeq] = useState<number>(0);
   const [gazeOffset, setGazeOffset] = useState<{ x: number; y: number } | null>(null);
   const [particleBurst, setParticleBurst] = useState<PetParticleBurst | null>(null);
@@ -390,43 +391,77 @@ export const PetWindowApp: React.FC = () => {
               if (!alive) return;
               const nowMs = Date.now();
               const dm = ev.payload;
+              const onRail = Boolean(dm.railSliding);
               if (dm.phase === 'started') {
                 dragging.current = true;
                 dragStartedAtRef.current = nowMs;
                 lastDragEndedAtRef.current = nowMs;
-                rustPerchedRef.current = false;
-                setRustPerched(false);
-                companion.interrupt();
-                if (leaseTimerRef.current) {
-                  window.clearTimeout(leaseTimerRef.current);
-                  leaseTimerRef.current = null;
+                setRailSliding(onRail);
+                if (onRail) {
+                  rustPerchedRef.current = true;
+                  setRustPerched(true);
+                  setDragVx(0);
+                  triggerImpulse(0.014);
+                  setMotionState('peeking');
+                } else {
+                  rustPerchedRef.current = false;
+                  setRustPerched(false);
+                  companion.interrupt();
+                  if (leaseTimerRef.current) {
+                    window.clearTimeout(leaseTimerRef.current);
+                    leaseTimerRef.current = null;
+                  }
+                  arbitratorRef.current.clearAll();
+                  arbitratorRef.current.setBaseState('idle', nowMs);
+                  setDragVx(0);
+                  triggerImpulse(0.024);
+                  setMotionState('lifted');
                 }
-                arbitratorRef.current.clearAll();
-                arbitratorRef.current.setBaseState('idle', nowMs);
-                setDragVx(0);
-                triggerImpulse(0.024);
-                setMotionState('lifted');
               } else if (dm.phase === 'moving') {
                 dragging.current = true;
                 lastDragEndedAtRef.current = nowMs;
+                setRailSliding(onRail);
                 setDragVx(dm.vx);
-                if (motionStateRef.current !== 'lifted') {
-                  setMotionState('lifted');
+                if (onRail) {
+                  rustPerchedRef.current = true;
+                  setRustPerched(true);
+                  if (motionStateRef.current !== 'peeking') {
+                    setMotionState('peeking');
+                  }
+                } else {
+                  rustPerchedRef.current = false;
+                  setRustPerched(false);
+                  if (motionStateRef.current !== 'lifted') {
+                    setMotionState('lifted');
+                  }
                 }
               } else if (dm.phase === 'landed') {
                 dragging.current = false;
+                setRailSliding(false);
                 lastDragEndedAtRef.current = nowMs;
                 setDragVx(0);
                 setLandImpulseSeq((n) => n + 1);
-                prevRustBaseRef.current = 'idle';
-                arbitratorRef.current.setBaseState('idle', nowMs);
-                setMotionState('idle');
+                if (onRail) {
+                  rustPerchedRef.current = true;
+                  setRustPerched(true);
+                  prevRustBaseRef.current = 'peeking';
+                  arbitratorRef.current.setBaseState('peeking', nowMs);
+                  triggerImpulse(0.016);
+                  setMotionState('peeking');
+                } else {
+                  rustPerchedRef.current = false;
+                  setRustPerched(false);
+                  prevRustBaseRef.current = 'idle';
+                  arbitratorRef.current.setBaseState('idle', nowMs);
+                  setMotionState('idle');
+                }
               }
             }).then(keep),
             listen('sena://pet-drag-ended', () => {
               if (alive) {
                 const nowMs = Date.now();
                 dragging.current = false;
+                setRailSliding(false);
                 lastDragEndedAtRef.current = nowMs;
                 setDragVx(0);
                 if (motionStateRef.current === 'lifted') {
@@ -874,6 +909,7 @@ export const PetWindowApp: React.FC = () => {
         impulseStrength={impulseStrength}
         facingDir={facingDir}
         dragVx={dragVx}
+        railSliding={railSliding}
         landImpulseSeq={landImpulseSeq}
         gazeOffset={gazeOffset}
         particleBurst={particleBurst}

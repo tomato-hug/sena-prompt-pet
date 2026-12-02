@@ -1,5 +1,5 @@
 use serde::Serialize;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ffi::{c_char, c_void, CString};
 use std::ptr;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -8,6 +8,46 @@ use std::time::{Duration, Instant};
 
 pub const PET_RIM_ANCHOR_X: f64 = 94.0;
 pub const PET_RIM_ANCHOR_Y: f64 = 178.0;
+pub const RAIL_DETACH_VERTICAL_PT: f64 = 56.0;
+pub const RAIL_DETACH_HORIZONTAL_OVERSHOOT_PT: f64 = 220.0;
+pub const RAIL_MAGNETIC_SNAP_BAND_PT: f64 = 36.0;
+pub const OMEGA_RAIL_SNAP: f64 = 54.0;
+
+/// 计算趴墙态沿对话“线”水平滑轨的有效前爪锚点区间 `[min_grip_x, max_grip_x]`（支持多屏负坐标）：
+/// - 极窄框 (`<= 120pt`) 退化为中心单点；
+/// - 紧凑侧栏框 (`< 280pt`) 左右安全内缩 `44pt / 48pt`；
+/// - 常规/宽屏对话框 (`>= 280pt`) 左右安全内缩 `48pt / 56pt`，避开两侧圆角与右侧发送按钮。
+pub fn compute_composer_rail_interval(left: f64, right: f64) -> (f64, f64) {
+    let width = (right - left).max(1.0);
+    if width <= 120.0 {
+        let mid = left + width * 0.5;
+        return (mid, mid);
+    }
+    let (pad_l, pad_r) = if width < 280.0 {
+        (44.0, 48.0)
+    } else {
+        (48.0, 56.0)
+    };
+    let min_gx = left + pad_l;
+    let max_gx = (right - pad_r).max(min_gx);
+    (min_gx, max_gx)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PerchedDragMoveResult {
+    pub win_x: f64,
+    pub win_y: f64,
+    pub rail_sliding: bool,
+    pub just_started_rail: bool,
+    pub just_detached: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PerchedDragReleaseResult {
+    pub win_x: f64,
+    pub win_y: f64,
+    pub snapped_to_rim: bool,
+}
 
 const PERCH_IDLE_TIMEOUT: Duration = Duration::from_secs(12);
 const FOCUS_HANDOFF_GRACE: Duration = Duration::from_millis(320);
@@ -3818,6 +3858,8 @@ pub struct PerchController {
 
     active_target: Option<DetectedRimTarget>,
     recent_released_target: Option<(DetectedRimTarget, Instant)>,
+    drag_detached_target: Option<DetectedRimTarget>,
+    preferred_rim_ratios: HashMap<String, f64>,
     target_lost_since: Option<Instant>,
     overlay_hold_until: Option<Instant>,
     interaction_lock_until: Option<Instant>,
@@ -3835,6 +3877,7 @@ pub struct PerchController {
     manual_drag_ended_at: Option<Instant>,
     manual_drag_pause_until: Option<Instant>,
     pub(crate) dragging: bool,
+    pub(crate) rail_sliding: bool,
     #[cfg(target_os = "macos")]
     activated_ax_pids: HashSet<i32>,
 }
@@ -3856,6 +3899,8 @@ impl PerchController {
             spring_omega_y: OMEGA_RIM_DOWN,
             active_target: None,
             recent_released_target: None,
+            drag_detached_target: None,
+            preferred_rim_ratios: HashMap::new(),
             target_lost_since: None,
             overlay_hold_until: None,
             interaction_lock_until: None,
@@ -3873,9 +3918,40 @@ impl PerchController {
             manual_drag_ended_at: None,
             manual_drag_pause_until: None,
             dragging: false,
+            rail_sliding: false,
             #[cfg(target_os = "macos")]
             activated_ax_pids: HashSet::new(),
         }
+    }
+
+    pub fn preferred_rim_ratio_for(&self, app_name: &str) -> Option<f64> {
+        self.preferred_rim_ratios.get(app_name).copied()
+    }
+
+    pub fn export_preferred_rim_ratios(&self) -> HashMap<String, f64> {
+        self.preferred_rim_ratios.clone()
+    }
+
+    pub fn import_preferred_rim_ratios(&mut self, map: HashMap<String, f64>) {
+        for (k, v) in map {
+            if !k.trim().is_empty() && v.is_finite() {
+                self.preferred_rim_ratios.insert(k, v.clamp(0.0, 1.0));
+            }
+        }
+    }
+
+    fn apply_preferred_rim_ratio(&self, mut target: DetectedRimTarget) -> DetectedRimTarget {
+        if target.source == "input_box" {
+            if let (Some(bounds), Some(&ratio)) = (
+                target.composer,
+                self.preferred_rim_ratios.get(&target.app_name),
+            ) {
+                let (min_gx, max_gx) = compute_composer_rail_interval(bounds.left, bounds.right);
+                let gx = (min_gx + (max_gx - min_gx) * ratio.clamp(0.0, 1.0)).clamp(min_gx, max_gx);
+                target.win_logical_x = gx - PET_RIM_ANCHOR_X;
+            }
+        }
+        target
     }
 
     pub fn current_or_home_logical_pos(&self) -> Option<(f64, f64)> {
@@ -3885,6 +3961,8 @@ impl PerchController {
     pub fn set_home_logical_pos(&mut self, x: f64, y: f64) {
         self.observed_composer = None;
         self.recent_released_target = None;
+        self.drag_detached_target = None;
+        self.rail_sliding = false;
         self.target_lost_since = None;
         self.overlay_hold_until = None;
         self.interaction_lock_until = None;
@@ -3901,6 +3979,8 @@ impl PerchController {
     pub fn on_user_manual_drag(&mut self, new_logical_x: f64, new_logical_y: f64) {
         let now = Instant::now();
         self.dragging = false;
+        self.rail_sliding = false;
+        self.drag_detached_target = None;
         self.observed_composer = None;
         self.recent_released_target = None;
         self.target_lost_since = None;
@@ -3921,6 +4001,7 @@ impl PerchController {
 
     pub(crate) fn begin_drag(&mut self) {
         self.dragging = true;
+        self.rail_sliding = false;
         self.observed_composer = None;
         self.recent_released_target = None;
         self.target_lost_since = None;
@@ -3931,6 +4012,207 @@ impl PerchController {
         self.spring_mode = false;
         self.spring_vx = 0.0;
         self.spring_vy = 0.0;
+    }
+
+    /// 趴墙态拖拽移动仲裁：在对话线上沿 `±56pt` 内执行水平滑轨钳位与 `0.18` 纵向橡皮筋阻尼；
+    /// 当法向拉离超过 `56pt` 或水平超出边界 `72pt` 时平滑剥离至自由桌面拖拽。
+    pub fn on_drag_move_constrained(
+        &mut self,
+        raw_win_x: f64,
+        raw_win_y: f64,
+        now: Instant,
+    ) -> PerchedDragMoveResult {
+        let can_rail = if !self.dragging {
+            self.active_target
+                .as_ref()
+                .filter(|t| t.source == "input_box" && t.composer.is_some())
+                .cloned()
+        } else if self.rail_sliding {
+            self.active_target
+                .as_ref()
+                .filter(|t| t.source == "input_box" && t.composer.is_some())
+                .cloned()
+        } else {
+            None
+        };
+
+        if let Some(mut target) = can_rail {
+            let bounds = target.composer.unwrap();
+            let (min_gx, max_gx) = compute_composer_rail_interval(bounds.left, bounds.right);
+            let rim_win_y = target.win_logical_y;
+            let raw_gx = raw_win_x + PET_RIM_ANCHOR_X;
+            let dy_from_rim = raw_win_y - rim_win_y;
+            let pull_off_vertical = dy_from_rim.abs() > RAIL_DETACH_VERTICAL_PT;
+            let pull_off_horizontal = raw_gx < bounds.left - RAIL_DETACH_HORIZONTAL_OVERSHOOT_PT
+                || raw_gx > bounds.right + RAIL_DETACH_HORIZONTAL_OVERSHOOT_PT;
+
+            if !pull_off_vertical && !pull_off_horizontal {
+                let just_started_rail = !self.dragging || !self.rail_sliding;
+                self.dragging = true;
+                self.rail_sliding = true;
+                self.flight_target_pos = None;
+                self.spring_mode = false;
+                self.spring_vx = 0.0;
+                self.spring_vy = 0.0;
+                self.target_lost_since = None;
+                self.last_engaged_at = Some(now);
+
+                let clamped_gx = raw_gx.clamp(min_gx, max_gx);
+                let span = (max_gx - min_gx).max(1.0);
+                let ratio = ((clamped_gx - min_gx) / span).clamp(0.0, 1.0);
+                self.preferred_rim_ratios
+                    .insert(target.app_name.clone(), ratio);
+
+                let win_x = clamped_gx - PET_RIM_ANCHOR_X;
+                let elastic_dy = (dy_from_rim * 0.18).clamp(-10.0, 10.0);
+                let win_y = rim_win_y + elastic_dy;
+                target.win_logical_x = win_x;
+                self.active_target = Some(target);
+                self.current_logical_pos = Some((win_x, win_y));
+                return PerchedDragMoveResult {
+                    win_x,
+                    win_y,
+                    rail_sliding: true,
+                    just_started_rail,
+                    just_detached: false,
+                };
+            }
+
+            // 突破剥离阈值：保存原目标供松手磁吸回贴判定，并切换为自由拖拽
+            self.drag_detached_target = Some(target);
+            self.begin_drag();
+            self.current_logical_pos = Some((raw_win_x, raw_win_y));
+            return PerchedDragMoveResult {
+                win_x: raw_win_x,
+                win_y: raw_win_y,
+                rail_sliding: false,
+                just_started_rail: false,
+                just_detached: true,
+            };
+        }
+
+        let just_detached = !self.dragging;
+        if !self.dragging {
+            if let Some(prev) = self.active_target.take() {
+                self.drag_detached_target = Some(prev);
+            }
+            self.begin_drag();
+        } else if self.rail_sliding {
+            self.rail_sliding = false;
+        }
+        self.current_logical_pos = Some((raw_win_x, raw_win_y));
+        PerchedDragMoveResult {
+            win_x: raw_win_x,
+            win_y: raw_win_y,
+            rail_sliding: false,
+            just_started_rail: false,
+            just_detached,
+        }
+    }
+
+    /// 当沿线拖动中途宿主窗口最小化、关闭或切走时，平滑降级为自由桌面拖拽防悬空
+    pub fn degrade_rail_slide_if_target_lost(&mut self) -> bool {
+        if self.dragging && self.rail_sliding {
+            self.drag_detached_target = None;
+            self.begin_drag();
+            return true;
+        }
+        false
+    }
+
+    /// 松手结算：滑轨态或磁吸捕获带 (`±36pt`) 内启动 `omega = 54.0` 二阶临界阻尼弹簧无超调回吸至对话线；
+    /// 否则作为自由桌面手动落点记录。
+    pub fn on_drag_release_constrained(
+        &mut self,
+        raw_win_x: f64,
+        raw_win_y: f64,
+        now: Instant,
+    ) -> PerchedDragReleaseResult {
+        let was_rail_sliding = self.rail_sliding;
+        let candidate = if was_rail_sliding {
+            self.active_target.take()
+        } else {
+            self.drag_detached_target.take().or_else(|| {
+                self.recent_released_target
+                    .take()
+                    .and_then(|(t, at)| (now.saturating_duration_since(at) <= Duration::from_secs(3)).then_some(t))
+            })
+        };
+
+        if let Some(mut target) = candidate {
+            if let Some(bounds) = target.composer {
+                let rim_win_y = target.win_logical_y;
+                let raw_gx = raw_win_x + PET_RIM_ANCHOR_X;
+                let near_magnetic_band = was_rail_sliding
+                    || ((raw_win_y - rim_win_y).abs() <= RAIL_MAGNETIC_SNAP_BAND_PT
+                        && raw_gx >= bounds.left - 24.0
+                        && raw_gx <= bounds.right + 24.0);
+
+                if near_magnetic_band {
+                    let (min_gx, max_gx) = compute_composer_rail_interval(bounds.left, bounds.right);
+                    let clamped_gx = raw_gx.clamp(min_gx, max_gx);
+                    let span = (max_gx - min_gx).max(1.0);
+                    let ratio = ((clamped_gx - min_gx) / span).clamp(0.0, 1.0);
+                    self.preferred_rim_ratios
+                        .insert(target.app_name.clone(), ratio);
+
+                    let target_win_x = clamped_gx - PET_RIM_ANCHOR_X;
+                    target.win_logical_x = target_win_x;
+
+                    let start_pos = if was_rail_sliding {
+                        self.current_logical_pos.unwrap_or((target_win_x, raw_win_y))
+                    } else {
+                        (raw_win_x, raw_win_y)
+                    };
+
+                    self.dragging = false;
+                    self.rail_sliding = false;
+                    self.drag_detached_target = None;
+                    self.observed_composer = Some(bounds);
+                    self.active_target = Some(target);
+                    self.target_lost_since = None;
+                    self.last_engaged_at = Some(now);
+                    self.extend_interaction_lock(now + Duration::from_secs(4));
+                    self.manual_drag_ended_at = Some(now);
+                    self.manual_drag_pause_until = None;
+
+                    if (start_pos.0 - target_win_x).hypot(start_pos.1 - rim_win_y) <= 0.35 {
+                        self.current_logical_pos = Some((target_win_x, rim_win_y));
+                        self.flight_target_pos = None;
+                        self.spring_mode = false;
+                        self.spring_vx = 0.0;
+                        self.spring_vy = 0.0;
+                        return PerchedDragReleaseResult {
+                            win_x: target_win_x,
+                            win_y: rim_win_y,
+                            snapped_to_rim: true,
+                        };
+                    }
+
+                    self.current_logical_pos = Some(start_pos);
+                    self.flight_start_pos = Some(start_pos);
+                    self.flight_target_pos = Some((target_win_x, rim_win_y));
+                    self.flight_progress = 0.0;
+                    self.flight_arc_height = 0.0;
+                    self.spring_mode = true;
+                    self.spring_vx = 0.0;
+                    self.spring_vy = 0.0;
+                    self.spring_omega_y = OMEGA_RAIL_SNAP;
+                    return PerchedDragReleaseResult {
+                        win_x: start_pos.0,
+                        win_y: start_pos.1,
+                        snapped_to_rim: true,
+                    };
+                }
+            }
+        }
+
+        self.on_user_manual_drag(raw_win_x, raw_win_y);
+        PerchedDragReleaseResult {
+            win_x: raw_win_x,
+            win_y: raw_win_y,
+            snapped_to_rim: false,
+        }
     }
 
     /// 记录在外部窗口发生的真实鼠标点击坐标（由 8ms 硬件快照捕获），
@@ -4386,10 +4668,11 @@ impl PerchController {
             }
             return;
         }
-        let Some(target) = target else {
+        let Some(raw_target) = target else {
             self.note_missing_target(now);
             return;
         };
+        let target = self.apply_preferred_rim_ratio(raw_target);
         self.target_lost_since = None;
         self.pending_click = None;
         let same_app = self
@@ -5152,5 +5435,120 @@ mod follow_tests {
             perch_after_drag.step_flight(0.30),
             Some((440.0, 840.0 - PET_RIM_ANCHOR_Y))
         );
+    }
+
+    #[test]
+    fn perched_rail_slide_clamps_horizontally_remembers_ratio_across_growth_and_snaps_back_without_overshoot() {
+        let mut perch = PerchController::new();
+        perch.set_home_logical_pos(1120.0, 760.0);
+        let t0 = Instant::now();
+        // 对话框区间 [200, 860] -> 有效握持滑轨 [248, 804]，对应 win_x ∈ [154, 710]，rim_win_y = 662
+        perch.observe_target(Some(composer(501, 840.0, 960.0)), t0, true, None);
+        assert!(perch.is_perched());
+        assert_eq!(perch.step_flight(0.30), Some((440.0, 662.0)));
+
+        // 1) 沿对话线大幅向左拖动越过左边界 (raw_win_x = 80 -> raw_gx = 174 < 248)，且带 +25pt 垂直偏移（<= 56pt 不剥离）
+        let m1 = perch.on_drag_move_constrained(80.0, 662.0 + 25.0, t0 + Duration::from_millis(24));
+        assert!(m1.rail_sliding);
+        assert!(m1.just_started_rail);
+        assert!(!m1.just_detached);
+        assert!(perch.is_perched());
+        assert_eq!(m1.win_x, 248.0 - PET_RIM_ANCHOR_X); // 精确钳位在左端 154.0
+        assert!((m1.win_y - (662.0 + 25.0 * 0.18)).abs() < 1e-6); // 纵向 0.18 阻尼橡皮筋
+
+        // 2) 向右滑至 25% 比例处 (gx = 248 + (804 - 248) * 0.25 = 387 -> win_x = 293) 并松手
+        let m2 = perch.on_drag_move_constrained(293.0, 662.0 - 30.0, t0 + Duration::from_millis(48));
+        assert!(m2.rail_sliding);
+        assert_eq!(m2.win_x, 293.0);
+        let rel = perch.on_drag_release_constrained(293.0, 662.0 - 30.0, t0 + Duration::from_millis(64));
+        assert!(rel.snapped_to_rim);
+        assert!(!perch.dragging);
+        assert!(perch.is_perched());
+        assert!((perch.preferred_rim_ratio_for("Codex").unwrap() - 0.25).abs() < 1e-6);
+
+        // 松手后由 omega = 54.0 临界阻尼弹簧平滑吸回精确对话线 662.0（零超调）
+        let mut prev_err = (662.0 - rel.win_y).abs();
+        for _ in 0..20 {
+            if let Some((sx, sy)) = perch.step_flight(1.0 / 120.0) {
+                assert!((sx - 293.0).abs() < 1e-6);
+                let err = (662.0 - sy).abs();
+                assert!(err <= prev_err + 1e-6);
+                assert!(sy <= 662.0 + 1e-6);
+                prev_err = err;
+            }
+        }
+        assert_eq!(perch.current_or_home_logical_pos(), Some((293.0, 662.0)));
+
+        // 3) 后续用户在输入框换行使高度增长 (top: 840 -> 780) 且窗口加宽 ([200, 1060] -> 滑轨 [248, 1004])
+        //    桌宠必须保持用户偏好的 25% 相对比例 (gx = 248 + 756 * 0.25 = 437 -> win_x = 343) 而非跳回默认右偏位！
+        let wider_grown = DetectedRimTarget {
+            win_logical_x: 680.0,
+            win_logical_y: 780.0 - PET_RIM_ANCHOR_Y,
+            app_name: "Codex".into(),
+            source: "input_box",
+            composer: Some(ComposerBounds {
+                window_id: 501,
+                left: 200.0,
+                right: 1060.0,
+                top: 780.0,
+                bottom: 960.0,
+            }),
+        };
+        perch.observe_target(Some(wider_grown), t0 + Duration::from_millis(400), true, None);
+        for _ in 0..30 {
+            let _ = perch.step_flight(1.0 / 60.0);
+        }
+        assert_eq!(perch.current_or_home_logical_pos(), Some((343.0, 780.0 - PET_RIM_ANCHOR_Y)));
+    }
+
+    #[test]
+    fn perched_drag_peels_off_beyond_vertical_threshold_and_supports_magnetic_reattach_and_negative_monitors() {
+        let mut perch = PerchController::new();
+        perch.set_home_logical_pos(-320.0, -180.0);
+        let t0 = Instant::now();
+        // 左上方副屏全负坐标空间对话框：left = -920, right = -320, top = -420 (rim_win_y = -598)
+        let neg_composer = DetectedRimTarget {
+            win_logical_x: -560.0,
+            win_logical_y: -420.0 - PET_RIM_ANCHOR_Y,
+            app_name: "Claude".into(),
+            source: "input_box",
+            composer: Some(ComposerBounds {
+                window_id: 612,
+                left: -920.0,
+                right: -320.0,
+                top: -420.0,
+                bottom: -310.0,
+            }),
+        };
+        perch.observe_target(Some(neg_composer), t0, true, None);
+        assert_eq!(perch.step_flight(0.30), Some((-560.0, -598.0)));
+
+        // 1) 在负坐标副屏沿线滑轨移动，验证绝不被 (0, 0) 错误截断
+        let slide = perch.on_drag_move_constrained(-780.0, -590.0, t0 + Duration::from_millis(16));
+        assert!(slide.rail_sliding);
+        assert!(slide.win_x < -600.0);
+
+        // 2) 向上拎起超过 56pt 法向阈值 (-598 - 80 = -678) -> 触发剥离进入自由桌面态
+        let peeled = perch.on_drag_move_constrained(-700.0, -678.0, t0 + Duration::from_millis(32));
+        assert!(!peeled.rail_sliding);
+        assert!(peeled.just_detached);
+        assert!(!perch.is_perched());
+
+        // 3) 松手前重新移回对话线 ±36pt 磁吸带内 (-598 + 22 = -576) -> 自动磁吸回贴上墙！
+        let _ = perch.on_drag_move_constrained(-640.0, -576.0, t0 + Duration::from_millis(56));
+        let snapped = perch.on_drag_release_constrained(-640.0, -576.0, t0 + Duration::from_millis(72));
+        assert!(snapped.snapped_to_rim);
+        assert!(perch.is_perched());
+        for _ in 0..24 {
+            let _ = perch.step_flight(1.0 / 120.0);
+        }
+        assert_eq!(perch.current_or_home_logical_pos().unwrap().1, -598.0);
+
+        // 4) 再次剥离并拖到远离对话线的自由桌面位置 (-450, -220) 松手 -> 落定在桌面且不回贴
+        let _ = perch.on_drag_move_constrained(-450.0, -220.0, t0 + Duration::from_millis(200));
+        let free_drop = perch.on_drag_release_constrained(-450.0, -220.0, t0 + Duration::from_millis(240));
+        assert!(!free_drop.snapped_to_rim);
+        assert!(!perch.is_perched());
+        assert_eq!(perch.current_or_home_logical_pos(), Some((-450.0, -220.0)));
     }
 }

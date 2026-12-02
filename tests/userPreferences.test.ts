@@ -171,3 +171,57 @@ test('17-piece repertoire catalog supports multi-language, composer, Pinyin, and
   const mozartJoyful = filterRepertoirePieces('mozart', 'joyful');
   assert.deepEqual(mozartJoyful.map((p) => p.id), ['twinkle_variations']);
 });
+
+test('Schema v2 migration upgrades v1 users with keys to completed, keeps fresh installs pending, and redacts local mirror keys', async () => {
+  const {
+    CURRENT_PREFS_SCHEMA_VERSION,
+    redactPreferencesForLocalMirror,
+    shouldAutoOpenOnboarding,
+  } = await import('../src/shared/userPreferences.ts');
+
+  // 1) Fresh install -> schema v2, onboarding pending, auto-open true
+  const fresh = sanitizeUserPreferences({});
+  assert.equal(fresh.schemaVersion, CURRENT_PREFS_SCHEMA_VERSION);
+  assert.equal(fresh.onboarding?.status, 'pending');
+  assert.equal(fresh.releaseChannel, 'stable');
+  assert.equal(fresh.autoPerchEnabled, true);
+  assert.equal(shouldAutoOpenOnboarding(fresh), true);
+
+  // 2) Legacy v1 user who already configured DeepSeek API key -> auto-migrated to completed
+  const migratedV1 = sanitizeUserPreferences({
+    autoClearOnOpen: true,
+    agentBridgeEnabled: true,
+    clientProfile: {
+      locale: 'zh-CN',
+      modelSettings: {
+        providerMode: 'deepseek',
+        deepseekApiKey: 'sk-existing-user-key',
+        customBaseUrl: '',
+        customModelName: '',
+        customApiKey: '',
+      },
+    },
+  });
+  assert.equal(migratedV1.schemaVersion, CURRENT_PREFS_SCHEMA_VERSION);
+  assert.equal(migratedV1.onboarding?.status, 'completed');
+  assert.equal(shouldAutoOpenOnboarding(migratedV1), false);
+
+  // 3) Skipped user without API key -> does not nag again automatically
+  const skipped = sanitizeUserPreferences({
+    schemaVersion: 2,
+    onboarding: { status: 'skipped', completedVersion: '1.8.0', updatedAtMs: 100 },
+    preferredRimRatios: { Antigravity: 0.25, BadHigh: 2.4, BadLow: -0.5 },
+  });
+  assert.equal(skipped.onboarding?.status, 'skipped');
+  assert.equal(shouldAutoOpenOnboarding(skipped), false);
+  assert.deepEqual(skipped.preferredRimRatios, {
+    Antigravity: 0.25,
+    BadHigh: 1,
+    BadLow: 0,
+  });
+
+  // 4) LocalStorage mirror redaction strips raw API keys cleanly
+  const redacted = redactPreferencesForLocalMirror(migratedV1);
+  assert.equal(redacted.clientProfile?.modelSettings?.deepseekApiKey, '');
+  assert.equal(redacted.clientProfile?.modelSettings?.customApiKey, '');
+});

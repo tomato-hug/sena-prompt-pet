@@ -10,6 +10,7 @@ import {
 import { resolvePersona } from '../shared/personas';
 import {
   approachPerchExitGrip,
+  computeDragBodyTiltDeg,
   handoffPerchClipPhaseMatched,
   isPerchLoop,
   PERCH_LOOP_FPS,
@@ -80,6 +81,7 @@ export interface SenaCharacterProps {
   impulseStrength?: number;
   facingDir?: 1 | -1;
   dragVx?: number;
+  railSliding?: boolean;
   landImpulseSeq?: number;
   gazeOffset?: { x: number; y: number } | null;
   particleBurst?: PetParticleBurst | null;
@@ -355,6 +357,7 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
   impulseStrength = 0.018,
   facingDir = 1,
   dragVx = 0,
+  railSliding = false,
   landImpulseSeq = 0,
   gazeOffset = null,
   particleBurst = null,
@@ -462,6 +465,8 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
   const lastCopiedSeqRef = useRef<number>(0);
 
   const dragVxRef = useRef<number>(0);
+  const railSlidingRef = useRef<boolean>(railSliding);
+  railSlidingRef.current = railSliding;
   const pendulumAngleRef = useRef<number>(0);
   const pendulumVelRef = useRef<number>(0);
   const landSquashRef = useRef<number>(0);
@@ -973,14 +978,17 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
         landSquashVelRef.current = 0;
         curGazeRef.current = { x: 0, y: 0 };
       } else {
-        if (isLiftedNow) {
+        const isRailNow = isPeekingNow && railSlidingRef.current;
+        if (isLiftedNow || isRailNow) {
           dragVxRef.current *= Math.pow(0.015, dt);
         } else {
           dragVxRef.current = 0;
         }
-        const targetTilt = isLiftedNow
-          ? Math.max(-14, Math.min(14, -dragVxRef.current * 0.016))
-          : 0;
+        const targetTilt = computeDragBodyTiltDeg(
+          dragVxRef.current,
+          isLiftedNow,
+          isRailNow
+        );
         const pAcc =
           (targetTilt - pendulumAngleRef.current) * 196 -
           pendulumVelRef.current * 17.4;
@@ -1186,9 +1194,10 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
         ctx.translate(-LOGICAL_W * 0.5, 0);
       }
       if (Math.abs(pendDeg) > 0.03) {
-        ctx.translate(94, 48);
+        const pivotY = isPeekingNow ? 178 : 48;
+        ctx.translate(94, pivotY);
         ctx.rotate((pendDeg * Math.PI) / 180);
-        ctx.translate(-94, -48);
+        ctx.translate(-94, -pivotY);
       }
       const totalBounce = b + sqVal;
       if (Math.abs(totalBounce) > 0.0005 && !(command.current && isPerchLoop(curName))) {
