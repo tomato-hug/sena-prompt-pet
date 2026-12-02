@@ -1,13 +1,26 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { SenaCharacter } from '../../components/SenaCharacter';
+import { freshNativeTime } from '../../companion/nativeDelivery';
+import { useCompanion } from '../../companion/useCompanion';
+import { usePetSkin } from '../../companion/usePetSkin';
+import { SenaCharacter, SenaStagePointerEvent } from '../../components/SenaCharacter';
 import { isTauriRuntime, petBridge } from '../../shared/bridge';
 import { I18N_DICT, loadAppLocale } from '../../shared/i18n';
 import {
+  evaluatePetClickDispatch,
+  PET_DRAG_HYSTERESIS_PX,
+  resolvePetSpatialMode,
+} from '../../shared/petInteraction';
+import {
+  formatAgentStatusBubble,
+  triggerInteractionSfx,
+} from '../../shared/userPreferences';
+import {
   ActivitySnapshotPayload,
+  AgentStatusEventPayload,
   AppLocale,
   ExpertId,
   KeyStrikePayload,
-  PerchGreetPayload,
+  MagicStatePayload,
   PetMotionState,
 } from '../../shared/types';
 
@@ -17,17 +30,44 @@ export const PetWindowApp: React.FC = () => {
   localeRef.current = locale;
 
   const [motionState, setMotionState] = useState<PetMotionState>('idle');
+  const [rustPerched, setRustPerched] = useState<boolean>(false);
   const [activeExpert, setActiveExpert] =
     useState<ExpertId>('software_architect');
   const [keyStrike, setKeyStrike] = useState<KeyStrikePayload | null>(null);
   const [copiedPulseSeq, setCopiedPulseSeq] = useState<number>(0);
   const [bubbleText, setBubbleText] = useState<string | undefined>(undefined);
+  const [magicState, setMagicState] = useState<MagicStatePayload | null>(null);
+  const { skin } = usePetSkin();
 
   const p0OverrideUntilRef = useRef<number>(0);
   const p0TimerRef = useRef<number | null>(null);
   const bubbleTimerRef = useRef<number | null>(null);
   const suppressClickRef = useRef<boolean>(false);
+  const lastAcceptedClickAtRef = useRef<number>(0);
   const prevRustStateRef = useRef<PetMotionState>('idle');
+  const rustPerchedRef = useRef<boolean>(false);
+  const motionStateRef = useRef<PetMotionState>('idle');
+  motionStateRef.current = motionState;
+  const ambientStateRef = useRef<PetMotionState | null>(null);
+  const magicActiveRef = useRef<boolean>(false);
+
+  const dragging = useRef(false);
+  const companion = useCompanion(
+    locale,
+    () =>
+      dragging.current ||
+      magicActiveRef.current ||
+      bubbleTimerRef.current !== null ||
+      Date.now() < p0OverrideUntilRef.current,
+    (reason) => {
+      if (reason === 'drag') {
+        rustPerchedRef.current = false;
+        setRustPerched(false);
+        prevRustStateRef.current = 'idle';
+        if (Date.now() >= p0OverrideUntilRef.current) setMotionState('idle');
+      }
+    }
+  );
 
   const showTemporaryBubble = (text: string, durationMs = 2600) => {
     if (bubbleTimerRef.current) {
@@ -45,15 +85,56 @@ export const PetWindowApp: React.FC = () => {
       window.clearTimeout(p0TimerRef.current);
       p0TimerRef.current = null;
     }
+    if (!rustPerchedRef.current) {
+      companion.interrupt();
+    }
     p0OverrideUntilRef.current = Date.now() + holdMs;
     setMotionState(target);
-    if (target !== 'thinking') {
-      p0TimerRef.current = window.setTimeout(() => {
-        p0OverrideUntilRef.current = 0;
-        setMotionState(prevRustStateRef.current === 'peeking' ? 'peeking' : 'idle');
-        p0TimerRef.current = null;
-      }, holdMs);
+    p0TimerRef.current = window.setTimeout(() => {
+      p0OverrideUntilRef.current = 0;
+      ambientStateRef.current = null;
+      setMotionState(prevRustStateRef.current);
+      p0TimerRef.current = null;
+    }, holdMs);
+  };
+
+  const playPatVisualOnly = () => {
+    if (
+      rustPerchedRef.current ||
+      motionStateRef.current === 'thinking' ||
+      motionStateRef.current === 'magic_cast'
+    ) {
+      setCopiedPulseSeq((n) => n + 1);
+      showTemporaryBubble(I18N_DICT[localeRef.current].bubblePat, 2400);
+      return;
     }
+    enterP0State('pat', 950);
+    showTemporaryBubble(I18N_DICT[localeRef.current].bubblePat, 2400);
+  };
+
+  const enterAmbientState = (target: PetMotionState, holdMs: number) => {
+    if (
+      rustPerchedRef.current ||
+      dragging.current ||
+      magicActiveRef.current ||
+      p0OverrideUntilRef.current > Date.now() ||
+      !['idle', 'cooldown', 'fidget'].includes(motionStateRef.current)
+    ) {
+      return;
+    }
+    ambientStateRef.current = target;
+    enterP0State(target, holdMs);
+  };
+
+  const cancelAmbientState = () => {
+    if (!ambientStateRef.current || Date.now() >= p0OverrideUntilRef.current) return;
+    ambientStateRef.current = null;
+    p0OverrideUntilRef.current = 0;
+    if (p0TimerRef.current) {
+      window.clearTimeout(p0TimerRef.current);
+      p0TimerRef.current = null;
+    }
+    setMotionState(prevRustStateRef.current);
   };
 
   useEffect(() => {
@@ -63,146 +144,386 @@ export const PetWindowApp: React.FC = () => {
         setLocale(msg.locale);
       } else if (msg.type === 'OPTIMIZER_THINKING_START') {
         if (msg.activeExpert) setActiveExpert(msg.activeExpert);
-        enterP0State('thinking', 30000);
+        if (!rustPerchedRef.current) {
+          enterP0State('thinking', 30000);
+        }
         showTemporaryBubble(dict.bubbleThinking, 12000);
       } else if (msg.type === 'OPTIMIZER_DONE') {
         if (msg.activeExpert) setActiveExpert(msg.activeExpert);
-        enterP0State('happy', 2200);
+        if (!rustPerchedRef.current) {
+          enterP0State('happy', 2200);
+        } else {
+          setCopiedPulseSeq((n) => n + 1);
+        }
         showTemporaryBubble(dict.bubbleDone, 2600);
       } else if (msg.type === 'OPTIMIZER_COPIED') {
-        enterP0State('happy', 2200);
+        if (!rustPerchedRef.current) {
+          enterP0State('happy', 2200);
+        } else {
+          setCopiedPulseSeq((n) => n + 1);
+        }
         showTemporaryBubble(dict.bubbleCopiedPrompt, 2400);
       }
     });
 
-    let unlistenStrike: (() => void) | null = null;
-    let unlistenGreet: (() => void) | null = null;
-    let unlistenTick: (() => void) | null = null;
-
-    if (isTauriRuntime()) {
-      import('@tauri-apps/api/event')
-        .then(async ({ listen }) => {
-          unlistenStrike = await listen<KeyStrikePayload>(
-            'sena://key-strike',
-            (ev) => {
-              setKeyStrike(ev.payload);
-              prevRustStateRef.current = ev.payload.state;
-              if (Date.now() >= p0OverrideUntilRef.current) {
-                setMotionState(ev.payload.state);
-              }
-            }
-          );
-
-          unlistenGreet = await listen<PerchGreetPayload>(
-            'sena://perch-greet',
-            (ev) => {
-              if (Date.now() >= p0OverrideUntilRef.current) {
-                const dict = I18N_DICT[localeRef.current];
-                showTemporaryBubble(
-                  `${dict.bubblePeekPrefix}${ev.payload.appName}${dict.bubblePeekSuffix}`,
-                  2800
-                );
-              }
-            }
-          );
-
-          unlistenTick = await listen<ActivitySnapshotPayload>(
-            'sena://activity-tick',
-            (ev) => {
-              const snap = ev.payload;
-              if (snap.clipboardJustCopied) {
-                setCopiedPulseSeq((n) => n + 1);
-                if (Date.now() >= p0OverrideUntilRef.current) {
-                  showTemporaryBubble(
-                    I18N_DICT[localeRef.current].bubbleSystemCopied,
-                    2600
-                  );
-                }
-              }
-
-              if (
-                snap.state === 'dancing' &&
-                prevRustStateRef.current !== 'dancing' &&
-                Date.now() >= p0OverrideUntilRef.current
-              ) {
-                showTemporaryBubble(
-                  I18N_DICT[localeRef.current].bubbleDanceCheer,
-                  2800
-                );
-              }
-              prevRustStateRef.current = snap.state;
-
-              if (Date.now() >= p0OverrideUntilRef.current) {
-                setMotionState(snap.state);
-              }
-            }
-          );
-        })
-        .catch(() => {});
-    }
-
-    return () => {
-      if (p0TimerRef.current) window.clearTimeout(p0TimerRef.current);
-      if (bubbleTimerRef.current) window.clearTimeout(bubbleTimerRef.current);
-      unsubBus();
-      if (unlistenStrike) unlistenStrike();
-      if (unlistenGreet) unlistenGreet();
-      if (unlistenTick) unlistenTick();
+    let alive = true;
+    const detach: Array<() => void> = [];
+    const keep = (fn: () => void) => {
+      if (alive) detach.push(fn);
+      else fn();
     };
-  }, []);
-
-  const handleMouseDown = (e: React.MouseEvent) => {
-    if (e.button !== 0 || !isTauriRuntime()) return;
-    suppressClickRef.current = false;
-    const startX = e.screenX;
-    const startY = e.screenY;
-
-    const onMove = async (mv: MouseEvent) => {
-      if (Math.hypot(mv.screenX - startX, mv.screenY - startY) > 5) {
-        suppressClickRef.current = true;
-        window.removeEventListener('mousemove', onMove);
-        window.removeEventListener('mouseup', onUp);
-        const { getCurrentWindow } = await import('@tauri-apps/api/window');
-        const { invoke } = await import('@tauri-apps/api/core');
-        await getCurrentWindow().startDragging();
-        // 拖拽结束后记录用户自定义新位置，并礼貌暂停自动飞跃 15 秒
-        window.setTimeout(() => {
-          void invoke('notify_user_dragged_pet').catch(() => {});
-        }, 120);
+    const syncNativeState = (state: PetMotionState) => {
+      const previousState = prevRustStateRef.current;
+      const perchedNow = state === 'peeking';
+      rustPerchedRef.current = perchedNow;
+      setRustPerched(perchedNow);
+      prevRustStateRef.current = state;
+      if (!dragging.current && (perchedNow || Date.now() >= p0OverrideUntilRef.current)) {
+        setMotionState(state);
+      }
+      if (
+        previousState === 'sleepy' &&
+        state === 'idle' &&
+        !perchedNow &&
+        !dragging.current &&
+        Date.now() >= p0OverrideUntilRef.current
+      ) {
+        window.setTimeout(() => enterAmbientState('groom_ear', 1700), 40);
       }
     };
 
-    const onUp = () => {
+    const applyMagicPayload = (p: MagicStatePayload) => {
+      if (!alive) return;
+      setMagicState(p);
+      magicActiveRef.current = p.phase !== 'idle';
+      if (p.phase !== 'idle') {
+        cancelAmbientState();
+      }
+      if (p.phase === 'casting' || p.phase === 'pasting_back') {
+        if (!rustPerchedRef.current) {
+          enterP0State('magic_cast', 65000);
+        }
+      } else if (p.phase === 'success_undoable' || p.phase === 'clipboard_fallback') {
+        setCopiedPulseSeq((n) => n + 1);
+        if (!rustPerchedRef.current) {
+          enterP0State('happy', 3200);
+        }
+      } else if (p.phase === 'suggest_ready' || p.phase === 'awaiting_consent') {
+        if (!rustPerchedRef.current && motionStateRef.current === 'idle') {
+          enterP0State('waiting_perk', 18000);
+        }
+      } else if (p.phase === 'failed_recover') {
+        if (!rustPerchedRef.current) {
+          enterP0State('console_concern', 2600);
+        }
+      } else if (
+        p.phase === 'idle' &&
+        (motionStateRef.current === 'magic_cast' ||
+          motionStateRef.current === 'waiting_perk')
+      ) {
+        if (p0TimerRef.current) {
+          window.clearTimeout(p0TimerRef.current);
+          p0TimerRef.current = null;
+        }
+        p0OverrideUntilRef.current = 0;
+        setMotionState(prevRustStateRef.current);
+      }
+    };
+
+    if (isTauriRuntime()) {
+      void import('@tauri-apps/api/core')
+        .then(({ invoke }) => invoke<MagicStatePayload>('get_magic_state'))
+        .then((initial) => {
+          if (initial) applyMagicPayload(initial);
+        })
+        .catch(() => {});
+
+      void import('@tauri-apps/api/event')
+        .then(({ listen }) =>
+          Promise.all([
+            listen<MagicStatePayload>('sena://magic-state', (ev) => {
+              applyMagicPayload(ev.payload);
+            }).then(keep),
+            listen('sena://pet-drag-ended', () => {
+              if (alive) {
+                dragging.current = false;
+                window.setTimeout(() => {
+                  if (alive) enterAmbientState('wave_hello', 1600);
+                }, 260);
+              }
+            }).then(keep),
+            listen('sena://pet-pat-feedback', () => {
+              if (alive) {
+                playPatVisualOnly();
+              }
+            }).then(keep),
+            listen<KeyStrikePayload & { observedAtMs: number }>(
+              'sena://key-strike',
+              (ev) => {
+                cancelAmbientState();
+                if (
+                  !alive ||
+                  dragging.current ||
+                  !freshNativeTime(ev.payload.observedAtMs, Date.now())
+                ) {
+                  return;
+                }
+                if (
+                  ev.payload.state !== 'peeking' &&
+                  Date.now() < p0OverrideUntilRef.current
+                ) {
+                  return;
+                }
+                setKeyStrike(ev.payload);
+                syncNativeState(ev.payload.state);
+              }
+            ).then(keep),
+            listen<ActivitySnapshotPayload & { observedAtMs: number }>(
+              'sena://activity-tick',
+              (ev) => {
+                if (!alive || !freshNativeTime(ev.payload.observedAtMs, Date.now())) {
+                  return;
+                }
+                if (!['idle', 'fidget', 'cooldown'].includes(ev.payload.state)) {
+                  cancelAmbientState();
+                }
+                if (
+                  ev.payload.clipboardJustCopied &&
+                  ev.payload.state !== 'peeking' &&
+                  !dragging.current
+                ) {
+                  setCopiedPulseSeq((n) => n + 1);
+                }
+                syncNativeState(ev.payload.state);
+              }
+            ).then(keep),
+            listen<AgentStatusEventPayload>('sena://agent-status', (ev) => {
+              if (!alive || dragging.current || magicActiveRef.current) return;
+              cancelAmbientState();
+              const p = ev.payload;
+              if (p.status === 'idle') {
+                if (p0TimerRef.current) {
+                  window.clearTimeout(p0TimerRef.current);
+                  p0TimerRef.current = null;
+                }
+                p0OverrideUntilRef.current = 0;
+                setBubbleText(undefined);
+                setMotionState(prevRustStateRef.current);
+                return;
+              }
+              const bubble = formatAgentStatusBubble(p, localeRef.current);
+              if (rustPerchedRef.current) {
+                if (p.status === 'done') setCopiedPulseSeq((n) => n + 1);
+                if (bubble) showTemporaryBubble(bubble, 5500);
+                return;
+              }
+              if (p.status === 'thinking') {
+                enterP0State('thinking', 45000);
+                if (bubble) showTemporaryBubble(bubble, 9000);
+              } else if (p.status === 'waiting') {
+                if (
+                  motionStateRef.current === 'thinking' &&
+                  Date.now() < p0OverrideUntilRef.current
+                ) {
+                  if (bubble) showTemporaryBubble(bubble, 6500);
+                  return;
+                }
+                enterP0State('waiting_perk', 6000);
+                if (bubble) showTemporaryBubble(bubble, 6500);
+              } else if (p.status === 'done') {
+                setCopiedPulseSeq((n) => n + 1);
+                enterP0State('happy', 3000);
+                if (bubble) showTemporaryBubble(bubble, 4500);
+              } else if (p.status === 'error') {
+                enterP0State('console_concern', 3000);
+                if (bubble) showTemporaryBubble(bubble, 5500);
+              }
+            }).then(keep),
+          ])
+        )
+        .catch(() => {});
+    }
+
+    const releaseStuckDrag = (ev: MouseEvent) => {
+      if (dragging.current && ev.buttons === 0) {
+        dragging.current = false;
+      }
+    };
+    window.addEventListener('mousemove', releaseStuckDrag);
+    window.addEventListener('mouseup', releaseStuckDrag);
+
+    return () => {
+      alive = false;
+      window.removeEventListener('mousemove', releaseStuckDrag);
+      window.removeEventListener('mouseup', releaseStuckDrag);
+      if (p0TimerRef.current) window.clearTimeout(p0TimerRef.current);
+      if (bubbleTimerRef.current) window.clearTimeout(bubbleTimerRef.current);
+      unsubBus();
+      detach.forEach((stop) => stop());
+    };
+  }, []);
+
+  useEffect(() => {
+    const waveTimer = window.setTimeout(() => {
+      enterAmbientState('wave_hello', 1600);
+    }, 1000);
+    const stretchTimer = window.setInterval(() => {
+      enterAmbientState('stretch_break', 3200);
+    }, 6 * 60 * 1000);
+    const sipTimer = window.setInterval(() => {
+      enterAmbientState('sip_cocoa', 3000);
+    }, 9 * 60 * 1000);
+    return () => {
+      window.clearTimeout(waveTimer);
+      window.clearInterval(stretchTimer);
+      window.clearInterval(sipTimer);
+    };
+  }, []);
+
+  const handleMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || !isTauriRuntime()) return;
+    suppressClickRef.current = false;
+    const stageEl = e.currentTarget;
+    const downAltKey = e.altKey;
+    const startX = e.screenX;
+    const startY = e.screenY;
+    const dragThreshold = rustPerchedRef.current ? 10 : PET_DRAG_HYSTERESIS_PX;
+
+    void import('@tauri-apps/api/core')
+      .then(({ invoke }) => invoke('prepare_pet_click_interaction'))
+      .catch(() => {});
+
+    const onMove = async (mv: MouseEvent) => {
+      if (Math.hypot(mv.screenX - startX, mv.screenY - startY) > dragThreshold) {
+        suppressClickRef.current = true;
+        window.removeEventListener('mousemove', onMove);
+        window.removeEventListener('mouseup', onUp);
+        dragging.current = true;
+        rustPerchedRef.current = false;
+        setRustPerched(false);
+        companion.interrupt();
+        if (p0TimerRef.current) window.clearTimeout(p0TimerRef.current);
+        if (bubbleTimerRef.current) window.clearTimeout(bubbleTimerRef.current);
+        bubbleTimerRef.current = null;
+        p0OverrideUntilRef.current = 0;
+        setBubbleText(undefined);
+        setMotionState('idle');
+        try {
+          const { invoke } = await import('@tauri-apps/api/core');
+          await invoke('begin_pet_drag');
+          const { getCurrentWindow } = await import('@tauri-apps/api/window');
+          await getCurrentWindow().startDragging();
+        } catch {
+          dragging.current = false;
+          void import('@tauri-apps/api/core')
+            .then(({ invoke }) => invoke('notify_user_dragged_pet'))
+            .catch(() => {});
+        }
+      }
+    };
+
+    const onUp = (upEv: MouseEvent) => {
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
+      if (upEv.button === 0 && !suppressClickRef.current && !dragging.current) {
+        const rect = stageEl.getBoundingClientRect();
+        handleStageActivate({
+          x: upEv.clientX - rect.left,
+          y: upEv.clientY - rect.top,
+          altKey: upEv.altKey || downAltKey,
+        });
+      }
     };
 
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
   };
 
-  const handleClickPet = async () => {
-    if (suppressClickRef.current) {
-      suppressClickRef.current = false;
-      return;
-    }
+  const invokeToggleOptimizer = async () => {
     if (isTauriRuntime()) {
       const { invoke } = await import('@tauri-apps/api/core');
-      await invoke('toggle_optimizer_window', { forceOpen: null });
+      await invoke('toggle_optimizer_window_from_pet');
     } else {
       petBridge.emit({ type: 'OPTIMIZER_TOGGLE' });
     }
   };
 
-  const handlePatHead = () => {
-    if (motionState === 'thinking') return;
-    enterP0State('pat', 950);
-    showTemporaryBubble(I18N_DICT[localeRef.current].bubblePat, 2400);
+  const invokePatHead = () => {
+    if (isTauriRuntime()) {
+      void import('@tauri-apps/api/core')
+        .then(({ invoke }) => invoke('trigger_pet_pat_interaction'))
+        .catch(() => {});
+      return;
+    }
+    triggerInteractionSfx('pet_pat');
+    playPatVisualOnly();
+  };
+
+  const invokeMagicBubbleAction = () => {
+    if (!isTauriRuntime() || !magicState) return;
+    void import('@tauri-apps/api/core')
+      .then(({ invoke }) => {
+        if (magicState.canUndo) {
+          return invoke('undo_last_magic_optimization');
+        }
+        if (magicState.canTriggerCast || magicState.canConfirmConsent) {
+          return invoke('trigger_magic_optimize_now');
+        }
+      })
+      .catch(() => {});
+  };
+
+  const effectiveMotionState: PetMotionState =
+    rustPerched || Boolean(companion.pose)
+      ? 'peeking'
+      : motionState === 'peeking'
+        ? 'idle'
+        : motionState;
+
+  const isMagicCastingNow =
+    magicState?.phase === 'casting' || magicState?.phase === 'pasting_back';
+  const isMagicBubbleInteractive = Boolean(
+    magicState &&
+      (magicState.canTriggerCast ||
+        magicState.canConfirmConsent ||
+        magicState.canUndo)
+  );
+
+  const handleStageActivate = (point: SenaStagePointerEvent) => {
+    const dragMoved = suppressClickRef.current || dragging.current;
+    suppressClickRef.current = false;
+
+    const spatialMode = resolvePetSpatialMode(
+      effectiveMotionState,
+      rustPerched || Boolean(companion.pose)
+    );
+    const { action, nextAcceptedClickAtMs } = evaluatePetClickDispatch({
+      x: point.x,
+      y: point.y,
+      spatialMode,
+      altKey: point.altKey,
+      dragMovedBeyondThreshold: dragMoved,
+      nowMs: Date.now(),
+      lastAcceptedClickAtMs: lastAcceptedClickAtRef.current,
+    });
+    lastAcceptedClickAtRef.current = nextAcceptedClickAtMs;
+
+    if (action.type === 'toggle_optimizer') {
+      void invokeToggleOptimizer();
+    } else if (action.type === 'pat_head') {
+      invokePatHead();
+    }
   };
 
   return (
     <div
+      data-wall-state={rustPerched ? 'perched' : companion.state}
+      data-emotion={companion.emotion}
       onMouseDown={handleMouseDown}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        invokePatHead();
+      }}
       style={{
         width: 180,
         height: 220,
@@ -212,13 +533,20 @@ export const PetWindowApp: React.FC = () => {
       }}
     >
       <SenaCharacter
-        motionState={motionState}
+        skin={skin}
+        motionState={effectiveMotionState}
         activeExpert={activeExpert}
         keyStrike={keyStrike}
         copiedPulseSeq={copiedPulseSeq}
-        bubbleText={bubbleText}
-        onClickPet={() => void handleClickPet()}
-        onPatHead={handlePatHead}
+        magicCasting={isMagicCastingNow}
+        magicBubbleInteractive={isMagicBubbleInteractive}
+        onMagicBubbleClick={invokeMagicBubbleAction}
+        cancelSerial={companion.cancelSerial}
+        expression={companion.expression}
+        ambient={companion.ambient}
+        wallPose={companion.pose}
+        bubbleText={magicState?.bubbleText ?? bubbleText ?? companion.bubble}
+        onStageActivate={handleStageActivate}
       />
     </div>
   );

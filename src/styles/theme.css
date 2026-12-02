@@ -1,4 +1,6 @@
 :root {
+  --sena-optimizer-height-limit: 480px;
+  --sena-optimizer-inset-y: 6px;
   --sena-cream: #fffdf9;
   --sena-ink: #1e2436;
   --sena-muted: #64748b;
@@ -40,7 +42,7 @@ body,
   position: relative;
   width: 100vw;
   height: 100vh;
-  padding: 6px 9px;
+  padding: var(--sena-optimizer-inset-y) 9px;
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -110,7 +112,7 @@ body,
 .sena-glass-panel {
   position: relative;
   width: 396px;
-  max-height: 520px;
+  max-height: calc(var(--sena-optimizer-height-limit) - 2 * var(--sena-optimizer-inset-y));
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -127,11 +129,27 @@ body,
   overflow-y: auto;
 }
 
+.sena-glass-panel.is-settings-mode {
+  height: calc(var(--sena-optimizer-height-limit) - 2 * var(--sena-optimizer-inset-y));
+  overflow: hidden;
+}
+
 .sena-optimizer-viewport .sena-glass-panel {
   width: 100%;
+  flex: none;
+}
+
+.sena-optimizer-viewport:not(.is-preview) .sena-glass-panel {
+  min-height: calc(280px - 2 * var(--sena-optimizer-inset-y));
+}
+
+.sena-optimizer-viewport.is-manually-sized .sena-glass-panel {
   height: 100%;
-  max-height: none;
-  flex: 1 1 auto;
+  max-height: 100%;
+}
+
+.sena-optimizer-viewport.is-preview .sena-glass-panel {
+  max-height: min(100%, calc(var(--sena-optimizer-height-limit) - 2 * var(--sena-optimizer-inset-y)));
 }
 
 .sena-glass-panel::-webkit-scrollbar {
@@ -183,7 +201,8 @@ body,
 .sena-title-row {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
+  min-width: 0;
 }
 
 .sena-title {
@@ -191,6 +210,28 @@ body,
   font-weight: 700;
   color: #1e293b;
   letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+
+.sena-back-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 24px;
+  padding: 0 8px 0 6px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.38);
+  background: #ffffff;
+  color: #334155;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 140ms ease;
+}
+
+.sena-back-pill:hover {
+  border-color: var(--role-accent);
+  color: var(--role-accent);
 }
 
 .sena-header-actions {
@@ -240,6 +281,592 @@ body,
   background: var(--role-soft-bg);
   border-color: var(--role-border);
   color: var(--role-accent);
+}
+
+/* ============================================================================
+   重构版「偏好设置中心」(Settings Hub) 与极速曲目搜索选曲面板
+   ============================================================================ */
+.sena-settings-hub {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.sena-settings-nav {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 3px;
+  padding: 3px;
+  border-radius: 10px;
+  background: rgba(226, 232, 240, 0.68);
+  border: 1px solid rgba(203, 213, 225, 0.65);
+  flex-shrink: 0;
+}
+
+.sena-settings-nav-pill {
+  border: none;
+  background: transparent;
+  color: #475569;
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 5px 3px;
+  border-radius: 7px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  transition: all 140ms ease;
+}
+
+.sena-settings-nav-pill:hover {
+  color: #0f172a;
+}
+
+.sena-settings-nav-pill.is-active {
+  background: #ffffff;
+  color: var(--role-accent);
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.08);
+}
+
+.sena-settings-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 2px;
+  padding-bottom: 4px;
+}
+
+.sena-settings-scroll::-webkit-scrollbar {
+  width: 4px;
+}
+.sena-settings-scroll::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.36);
+  border-radius: 99px;
+}
+
+.sena-settings-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 11px;
+  border-radius: 13px;
+  background: #ffffff;
+  border: 1px solid rgba(203, 213, 225, 0.85);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.03);
+  flex-shrink: 0;
+}
+
+.sena-settings-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid rgba(226, 232, 240, 0.85);
+}
+
+.sena-settings-card-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #1e293b;
+  min-width: 0;
+}
+
+.sena-header-volume {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 112px;
+  max-width: 145px;
+}
+
+/* 原生 macOS / iOS 质感胶囊开关 */
+.sena-switch-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.sena-switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.sena-switch-row.is-compact {
+  min-height: 22px;
+}
+
+.sena-switch-row.is-flex1 {
+  flex: 1 1 auto;
+}
+
+.sena-switch-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.sena-switch-title {
+  font-size: 11.5px;
+  font-weight: 650;
+  color: #1e293b;
+}
+
+.sena-switch-input {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  width: 32px;
+  height: 18px;
+  border-radius: 999px;
+  background: #cbd5e1;
+  border: none;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background-color 160ms ease;
+}
+
+.sena-switch-input::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.22);
+  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.sena-switch-input:checked {
+  background: var(--role-accent);
+}
+
+.sena-switch-input:checked::after {
+  transform: translateX(14px);
+}
+
+.sena-switch-input:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* 4 种敲击音色可视化卡片网格 */
+.sena-tone-explorer {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding-top: 2px;
+}
+
+.sena-tone-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.sena-tone-card {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6.5px 8px;
+  border-radius: 10px;
+  border: 1px solid rgba(203, 213, 225, 0.9);
+  background: #f8fafc;
+  text-align: left;
+  cursor: pointer;
+  transition: all 140ms ease;
+  min-width: 0;
+}
+
+.sena-tone-card:hover {
+  border-color: var(--role-border);
+  background: #ffffff;
+}
+
+.sena-tone-card.is-active {
+  background: var(--role-soft-bg);
+  border-color: var(--role-accent);
+  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--role-accent) 22%, transparent);
+}
+
+.sena-tone-emoji {
+  font-size: 15px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.sena-tone-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.sena-tone-card-title {
+  font-size: 11px;
+  font-weight: 700;
+  color: #0f172a;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sena-tone-card-sub {
+  font-size: 9.5px;
+  color: #64748b;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 17 首世界名曲即时搜索与选曲工作区 */
+.sena-repertoire-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 11px;
+  background: #f8fafc;
+  border: 1px solid rgba(203, 213, 225, 0.85);
+}
+
+.sena-now-playing-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.sena-now-playing-info {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.sena-now-playing-dot {
+  width: 6.5px;
+  height: 6.5px;
+  border-radius: 50%;
+  background: var(--role-accent);
+  box-shadow: 0 0 0 3px var(--role-soft-bg);
+  flex-shrink: 0;
+}
+
+.sena-now-playing-text {
+  font-size: 11px;
+  font-weight: 700;
+  color: #0f172a;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sena-now-playing-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.sena-mini-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px 7.5px;
+  border-radius: 999px;
+  border: 1px solid rgba(203, 213, 225, 0.95);
+  background: #ffffff;
+  color: #334155;
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 130ms ease;
+}
+
+.sena-mini-pill-btn:hover {
+  border-color: var(--role-accent);
+  color: var(--role-accent);
+}
+
+.sena-mini-pill-btn.is-active {
+  background: var(--role-accent);
+  border-color: var(--role-accent);
+  color: #ffffff;
+}
+
+.sena-song-search-box {
+  position: relative;
+  display: flex;
+  align-items: center;
+  border-radius: 8px;
+  background: #ffffff;
+  border: 1px solid rgba(203, 213, 225, 0.95);
+  padding: 0 7px;
+  height: 29px;
+  transition: border-color 140ms ease;
+}
+
+.sena-song-search-box:focus-within {
+  border-color: var(--role-accent);
+}
+
+.sena-song-search-icon {
+  color: #94a3b8;
+  flex-shrink: 0;
+}
+
+.sena-song-search-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  padding: 0 6px;
+  font-size: 11px;
+  color: #1e293b;
+}
+
+.sena-song-search-input::placeholder {
+  color: #94a3b8;
+}
+
+.sena-song-search-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 17px;
+  height: 17px;
+  border-radius: 99px;
+  border: none;
+  background: rgba(226, 232, 240, 0.85);
+  color: #475569;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.sena-song-count-badge {
+  font-size: 9.5px;
+  font-weight: 700;
+  color: #94a3b8;
+  flex-shrink: 0;
+}
+
+.sena-song-cat-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.sena-song-cat-chip {
+  border: 1px solid rgba(203, 213, 225, 0.85);
+  background: #ffffff;
+  color: #475569;
+  font-size: 10px;
+  font-weight: 650;
+  padding: 2.5px 7px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: all 130ms ease;
+}
+
+.sena-song-cat-chip:hover {
+  border-color: var(--role-border);
+  color: #0f172a;
+}
+
+.sena-song-cat-chip.is-active {
+  background: var(--role-soft-bg);
+  border-color: var(--role-accent);
+  color: #0f172a;
+}
+
+.sena-song-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-height: 152px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.sena-song-list::-webkit-scrollbar {
+  width: 4px;
+}
+.sena-song-list::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.38);
+  border-radius: 99px;
+}
+
+.sena-song-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5.5px 8px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: #ffffff;
+  text-align: left;
+  cursor: pointer;
+  transition: all 130ms ease;
+}
+
+.sena-song-row:hover {
+  border-color: var(--role-border);
+}
+
+.sena-song-row.is-selected {
+  background: var(--role-soft-bg);
+  border-color: var(--role-accent);
+}
+
+.sena-song-row-main {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.sena-song-title {
+  font-size: 11px;
+  font-weight: 700;
+  color: #0f172a;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sena-song-composer {
+  font-size: 10px;
+  color: #64748b;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.sena-song-row-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.sena-song-tag {
+  font-size: 9.5px;
+  font-weight: 650;
+  color: #475569;
+  background: rgba(241, 245, 249, 0.95);
+  padding: 1.5px 5.5px;
+  border-radius: 999px;
+}
+
+.sena-song-hover-play {
+  color: #94a3b8;
+  opacity: 0.45;
+  transition: opacity 130ms ease, color 130ms ease;
+}
+
+.sena-song-row:hover .sena-song-hover-play {
+  opacity: 1;
+  color: var(--role-accent);
+}
+
+.sena-song-empty {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 8px;
+  border-radius: 8px;
+  background: #ffffff;
+  font-size: 10.5px;
+  color: #64748b;
+}
+
+.sena-integration-block {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 7px;
+  border-top: 1px dashed rgba(226, 232, 240, 0.95);
+}
+
+.sena-inline-btn-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sena-code-path-box {
+  padding: 5px 7px;
+  border-radius: 7px;
+  background: #f8fafc;
+  border: 1px solid rgba(226, 232, 240, 0.95);
+  font-size: 10px;
+  line-height: 1.38;
+  color: #475569;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.sena-sub-heading {
+  font-size: 11px;
+  font-weight: 700;
+  color: #334155;
+}
+
+/* 主界面底部工具栏一键切歌快捷胶囊 */
+.sena-quick-tone-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3.5px;
+  max-width: 108px;
+  padding: 2.5px 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(203, 213, 225, 0.85);
+  background: #f8fafc;
+  color: #475569;
+  font-size: 10px;
+  font-weight: 650;
+  cursor: pointer;
+  transition: all 140ms ease;
+}
+
+.sena-quick-tone-chip span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sena-quick-tone-chip:hover {
+  border-color: var(--role-accent);
+  color: var(--role-accent);
+}
+
+.sena-quick-tone-chip.is-melodic {
+  background: var(--role-soft-bg);
+  border-color: var(--role-border);
+  color: #0f172a;
 }
 
 /* 专业角色选择栏 */
@@ -333,7 +960,6 @@ body,
   border-radius: 99px;
 }
 
-/* 设置抽屉与双模式切换 */
 .sena-inline-key-bar {
   display: flex;
   flex-direction: column;
@@ -385,6 +1011,10 @@ body,
   padding: 3px;
   border-radius: 9px;
   background: rgba(226, 232, 240, 0.72);
+}
+
+.sena-segmented-tabs.is-3col {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
 .sena-seg-tab {
@@ -495,6 +1125,8 @@ body,
   display: flex;
   flex-direction: column;
   gap: 3px;
+  padding-top: 7px;
+  border-top: 1px dashed rgba(226, 232, 240, 0.95);
 }
 
 .sena-shortcut-controls {
@@ -512,6 +1144,11 @@ body,
   font-weight: 600;
   white-space: nowrap;
   cursor: pointer;
+}
+
+.sena-mini-btn:hover:not(:disabled) {
+  border-color: var(--role-border);
+  color: #0f172a;
 }
 
 .sena-mini-btn.is-primary {
@@ -540,7 +1177,7 @@ body,
   transform: scale(1.12);
 }
 
-/* 输入框区（未生成结果时随窗口拉高自适应伸展） */
+/* 输入区按实际折行取高，达到面板上限后由文本框滚动。 */
 .sena-input-card {
   display: flex;
   flex-direction: column;
@@ -549,29 +1186,50 @@ body,
   background: #ffffff;
   padding: 8px 10px 6px;
   transition: border-color 150ms ease;
-  flex-shrink: 0;
+  flex: 0 1 auto;
+  min-height: 67px;
 }
 
-.sena-optimizer-viewport .sena-input-card.is-expanded {
-  flex: 1 1 auto;
-  min-height: 108px;
+.is-manually-sized .sena-input-card.is-expanded {
+  flex-grow: 1;
 }
 
 .sena-input-card:focus-within {
   border-color: var(--role-accent);
 }
 
+.sena-input-lines {
+  position: relative;
+  min-height: 19px;
+  overflow: hidden;
+  flex: 1 1 auto;
+}
+
+.sena-input-measure,
 .sena-main-textarea {
   width: 100%;
-  flex: 1 1 auto;
+  font-size: 12.5px;
+  line-height: 1.52;
+  font-family: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+
+.sena-input-measure {
+  visibility: hidden;
+  user-select: none;
+}
+
+.sena-main-textarea {
+  position: absolute;
+  inset: 0;
+  height: 100%;
   border: none;
   outline: none;
   resize: none;
   background: transparent;
-  font-size: 12.5px;
-  line-height: 1.52;
   color: #1e293b;
-  font-family: inherit;
+  overflow-y: auto;
 }
 
 .sena-main-textarea::placeholder {
@@ -580,8 +1238,10 @@ body,
 
 .sena-input-toolbar {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   justify-content: space-between;
+  gap: 6px;
   margin-top: 4px;
   padding-top: 4px;
   border-top: 1px dashed rgba(226, 232, 240, 0.9);
@@ -591,6 +1251,7 @@ body,
   display: flex;
   align-items: center;
   gap: 5px;
+  flex-shrink: 0;
 }
 
 .sena-ghost-btn {
@@ -613,9 +1274,13 @@ body,
 }
 
 .sena-model-tag {
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 600;
   color: #94a3b8;
+  max-width: 78px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .sena-error-bar {
@@ -632,16 +1297,6 @@ body,
   flex-shrink: 0;
 }
 
-.sena-perch-box {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 6px 8px;
-  border-radius: 9px;
-  background: #ffffff;
-  border: 1px solid rgba(226, 232, 240, 0.95);
-}
-
 .sena-perch-row {
   display: flex;
   align-items: center;
@@ -649,14 +1304,144 @@ body,
   gap: 6px;
 }
 
-.sena-checkbox-label {
+.sena-scene-preview {
+  margin-top: 2px;
+  padding-top: 4px;
+  border-top: 1px solid var(--sena-line);
+  min-width: 0;
+}
+.sena-preview-disclosure {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 28px;
+  border: 0;
+  background: transparent;
+  color: #334155;
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 650;
+  text-align: start;
+  cursor: pointer;
+}
+.sena-preview-disclosure[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+.sena-scene-preview :is(button, select):focus-visible {
+  outline: 2px solid #0369a1;
+  outline-offset: 1px;
+}
+.sena-preview-body {
+  display: grid;
+  gap: 8px;
+  padding: 0 0 5px;
+}
+.sena-preview-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  align-items: end;
+  gap: 5px;
+}
+.sena-preview-field {
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #475569;
+}
+.sena-preview-field select {
+  min-width: 0;
+  height: 28px;
+  padding: 2px 3px;
+}
+.sena-preview-actions .sena-mini-btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 28px;
+  padding: 3px 6px;
+}
+.sena-preview-actions button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.sena-preview-take {
+  display: grid;
+  grid-template-columns: clamp(92px, 32%, 112px) minmax(0, 1fr);
+  align-items: center;
+  gap: 9px;
+  padding-block: 3px;
+}
+.sena-preview-figure {
+  position: relative;
+  height: 114px;
+  overflow: hidden;
+  border-radius: 8px;
+  background: linear-gradient(165deg, #f7fafb, #edf4f5);
+}
+.sena-preview-figure:not([data-preview-state="offWall"])::before {
+  content: "";
+  position: absolute;
+  top: calc(50% + 40px);
+  left: 8%;
+  right: 8%;
+  height: 4px;
+  border-block-start: 1px solid #94a8ad;
+  border-radius: 2px;
+  background: #d6e2e4;
+}
+.sena-preview-scale {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 180px;
+  height: 220px;
+  transform: translate(-50%, -50%) scale(0.59);
+  pointer-events: none;
+}
+.sena-preview-figure:not([data-preview-state="offWall"]) .sena-preview-scale {
+  transform: translate(-50%, -53%) scale(0.7);
+}
+.sena-preview-caption {
+  overflow-wrap: anywhere;
+}
+.sena-preview-speaker {
+  display: block;
+  margin-bottom: 3px;
+  color: #475569;
+  font-size: 10.5px;
+  font-weight: 650;
+}
+.sena-preview-line {
+  font-size: 13px;
+  line-height: 1.4;
+  color: #172337;
+  user-select: text;
+}
+.sena-preview-performance {
+  display: grid;
+  gap: 2px;
+  margin-top: 7px;
+  font-size: 10.5px;
+  line-height: 1.35;
+  color: #334155;
+}
+.sena-preview-performance div {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 5px;
+}
+.sena-preview-performance dt {
+  color: #64748b;
+}
+.sena-preview-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 5px;
-  font-size: 11px;
-  font-weight: 600;
-  color: #1e293b;
-  cursor: pointer;
 }
 
 .sena-ax-ok-badge {
@@ -694,7 +1479,6 @@ body,
   cursor: wait;
 }
 
-/* 优化结果卡片（随窗口放大自动纵向伸展，不再卡死 146px） */
 .sena-output-card {
   display: flex;
   flex-direction: column;
@@ -744,7 +1528,7 @@ body,
 
 .sena-output-pre {
   flex: 1 1 auto;
-  min-height: 76px;
+  min-height: 0;
   overflow-y: auto;
   white-space: pre-wrap;
   word-break: break-word;
@@ -763,7 +1547,6 @@ body,
   border-radius: 99px;
 }
 
-/* 右下角可视化缩放斜纹手柄 */
 .sena-resize-grip {
   position: absolute;
   right: 5px;
@@ -789,4 +1572,170 @@ body,
 
 .sena-resize-grip:hover {
   opacity: 0.9;
+}
+
+.sena-toolbar-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.sena-depth-switch {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 999px;
+  background: rgba(226, 232, 240, 0.72);
+  border: 1px solid rgba(203, 213, 225, 0.75);
+  flex-shrink: 0;
+}
+
+.sena-depth-pill {
+  border: none;
+  background: transparent;
+  color: #64748b;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1;
+  padding: 3.5px 7.5px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: all 140ms ease;
+}
+
+.sena-depth-pill:hover {
+  color: #1e293b;
+}
+
+.sena-depth-pill.is-active {
+  background: #ffffff;
+  color: #0f172a;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.1);
+}
+
+.sena-depth-pill.is-deep.is-active {
+  background: var(--role-accent);
+  color: #ffffff;
+  box-shadow: 0 1px 5px rgba(14, 165, 233, 0.28);
+}
+
+.sena-sfx-mode-hint {
+  font-size: 10px;
+  line-height: 1.4;
+  color: #64748b;
+}
+
+.sena-volume-slider {
+  flex: 1 1 auto;
+  min-width: 56px;
+  height: 4px;
+  accent-color: var(--role-accent);
+  cursor: pointer;
+}
+
+.sena-volume-pct {
+  font-size: 10px;
+  font-weight: 700;
+  color: #64748b;
+  min-width: 26px;
+  text-align: right;
+}
+
+.sena-skin-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-bottom: 7px;
+  border-bottom: 1px dashed rgba(203, 213, 225, 0.85);
+}
+
+.sena-skin-picker-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.sena-skin-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.sena-skin-card {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  padding: 6px 8px;
+  border-radius: 10px;
+  border: 1px solid rgba(203, 213, 225, 0.9);
+  background: #f8fafc;
+  color: #475569;
+  font-size: 10.5px;
+  font-weight: 650;
+  cursor: pointer;
+  transition: border-color 140ms ease, box-shadow 140ms ease, transform 140ms ease;
+}
+
+.sena-skin-card:hover {
+  border-color: var(--skin-accent);
+  background: #ffffff;
+  transform: translateY(-1px);
+}
+
+.sena-skin-card.is-active {
+  border-color: var(--skin-accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--skin-accent) 20%, transparent);
+  color: #0f172a;
+  background: color-mix(in srgb, var(--skin-accent) 9%, #ffffff);
+}
+
+.sena-skin-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sena-skin-swatches {
+  display: inline-flex;
+  flex: 0 0 auto;
+}
+
+.sena-skin-swatches > span {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  margin-left: -2px;
+  box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.12);
+}
+
+.sena-magic-settings-card {
+  background: linear-gradient(180deg, #ffffff 0%, #f8fbff 100%);
+  border-color: rgba(125, 211, 252, 0.65);
+}
+
+.sena-magic-shortcut-badge {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--role-accent);
+  background: var(--role-soft-bg);
+  border: 1px solid var(--role-border);
+  border-radius: 999px;
+  padding: 2px 7px;
+  white-space: nowrap;
+}
+
+.sena-magic-stats-strip {
+  margin-top: 2px;
+  padding: 5.5px 8px;
+  border-radius: 8px;
+  background: rgba(241, 245, 249, 0.88);
+  border: 1px solid rgba(226, 232, 240, 0.95);
+  font-size: 10px;
+  font-weight: 600;
+  color: #475569;
+  line-height: 1.38;
 }

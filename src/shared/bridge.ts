@@ -17,7 +17,7 @@ class DesktopPetBridge {
   private listeners = new Set<(msg: SharedPetBusMessage) => void>();
 
   constructor() {
-    if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
+    if (typeof window !== 'undefined' && !isTauriRuntime() && 'BroadcastChannel' in window) {
       this.channel = new BroadcastChannel(CHANNEL_NAME);
       this.channel.onmessage = (ev: MessageEvent<SharedPetBusMessage>) => {
         this.listeners.forEach((cb) => cb(ev.data));
@@ -26,34 +26,36 @@ class DesktopPetBridge {
   }
 
   emit(msg: SharedPetBusMessage): void {
-    this.listeners.forEach((cb) => cb(msg));
-    this.channel?.postMessage(msg);
-
     if (isTauriRuntime()) {
       import('@tauri-apps/api/event')
         .then(({ emit }) => emit('sena://bus', msg))
-        .catch(() => {});
+        .catch(() => this.listeners.forEach(cb => cb(msg)));
+      return;
     }
+    this.listeners.forEach(cb => cb(msg));
+    this.channel?.postMessage(msg);
   }
 
   subscribe(callback: (msg: SharedPetBusMessage) => void): () => void {
     this.listeners.add(callback);
+    let active = true;
     let unlistenTauri: (() => void) | null = null;
 
     if (isTauriRuntime()) {
       import('@tauri-apps/api/event')
         .then(({ listen }) =>
           listen<SharedPetBusMessage>('sena://bus', (event) => {
-            callback(event.payload);
+            if (active) callback(event.payload);
           })
         )
         .then((unlisten) => {
-          unlistenTauri = unlisten;
+          if (active) unlistenTauri = unlisten; else unlisten();
         })
         .catch(() => {});
     }
 
     return () => {
+      active = false;
       this.listeners.delete(callback);
       if (unlistenTauri) unlistenTauri();
     };

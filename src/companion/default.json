@@ -1,0 +1,748 @@
+{
+  "version": 1,
+  "persona": {
+    "name": {
+      "zh-CN": "星奈",
+      "en": "Sena"
+    },
+    "role": {
+      "zh-CN": "住在键轴微光和光标星芒之间的白狐炼金师。贴上窗沿就会摊开迷你星月小本子，你打字时握笔沙沙速记，停手时抬头伴读。",
+      "en": "A white fox alchemist born between a switch light and a cursor spark. On a window ledge she opens her mini star notebook, scribbling as you type and looking up to read when you pause."
+    },
+    "traits": {
+      "warmth": 0.84,
+      "curiosity": 0.72,
+      "playfulness": 0.57,
+      "reserve": 0.79,
+      "patience": 0.93
+    },
+    "voice": {
+      "oralRatio": 0.82,
+      "maxChars": {
+        "zh-CN": 32,
+        "en": 88
+      },
+      "catchphrase": {
+        "zh-CN": "耳朵在呢。",
+        "en": "I'm all ears."
+      },
+      "emoticons": false
+    },
+    "baseline": "calm"
+  },
+  "thresholds": {
+    "comboGapMs": 650,
+    "comboCount": 3,
+    "burstHz": 6,
+    "sustainMs": 18000,
+    "listenMs": 2000,
+    "restMs": 6000,
+    "idleMs": 9000,
+    "longIdleMs": 75000,
+    "breakMs": 2700000,
+    "breakResetMs": 300000,
+    "nightStart": 22,
+    "nightEnd": 6,
+    "gestureGapMs": 900,
+    "speechGapMs": 18000,
+    "maxSpeechPerMinute": 2,
+    "historySize": 8
+  },
+  "states": {
+    "offWall": {"clip": "peeking_loop", "speed": 1, "fallback": "peeking_loop"},
+    "ready": {"clip": "peeking_loop", "speed": 1.25, "fallback": "peeking_loop"},
+    "ack": {"clip": "peeking_loop", "speed": 1.75, "fallback": "peeking_loop"},
+    "rhythm": {"clip": "peeking_loop", "speed": 2.1, "fallback": "peeking_loop"},
+    "focus": {"clip": "peeking_loop", "speed": 1.8, "fallback": "peeking_loop"},
+    "listening": {"clip": "peeking_listen_loop", "speed": 1.05, "fallback": "peeking_loop"},
+    "resting": {"clip": "peeking_rest_loop", "speed": 0.78, "fallback": "peeking_loop"}
+  },
+  "rules": [
+    {
+      "id": "arrive.settle", "scene": "arrive",
+      "from": ["offWall"], "to": "ready",
+      "emotion": "calm", "gesture": "ear", "priority": 95, "weight": 5,
+      "cooldownMs": 0, "durationMs": 680, "speakChance": 0.72
+    },
+    {
+      "id": "arrive.peek", "scene": "arrive",
+      "from": ["offWall"], "to": "ready",
+      "emotion": "curious", "gesture": "nod", "priority": 95, "weight": 3,
+      "cooldownMs": 22000, "durationMs": 560, "speakChance": 0.8
+    },
+    {
+      "id": "tap.listen", "scene": "tap",
+      "from": ["ready", "ack", "rhythm", "focus", "listening", "resting"], "to": "ack",
+      "emotion": "curious", "gesture": "ear", "priority": 50, "weight": 5,
+      "cooldownMs": 0, "durationMs": 420, "speakChance": 0.09
+    },
+    {
+      "id": "tap.answer", "scene": "tap",
+      "from": ["ready", "ack", "rhythm", "focus", "listening", "resting"], "to": "ack",
+      "emotion": "calm", "gesture": "nod", "priority": 50, "weight": 2,
+      "cooldownMs": 3200, "durationMs": 520, "speakChance": 0.13
+    },
+    {
+      "id": "run.count", "scene": "run",
+      "from": ["ready", "ack", "rhythm", "focus", "listening", "resting"], "to": "rhythm",
+      "emotion": "focused", "gesture": "nod", "priority": 60, "weight": 4,
+      "cooldownMs": 0, "durationMs": 640, "speakChance": 0.1
+    },
+    {
+      "id": "run.sway", "scene": "run",
+      "from": ["ready", "ack", "rhythm", "focus", "listening", "resting"], "to": "rhythm",
+      "emotion": "playful", "gesture": "ear", "priority": 60, "weight": 3,
+      "cooldownMs": 3600, "durationMs": 610, "speakChance": 0.16
+    },
+    {
+      "id": "burst.beat", "scene": "burst",
+      "from": ["ready", "ack", "rhythm", "focus", "listening", "resting"], "to": "rhythm",
+      "emotion": "focused", "gesture": "nod", "priority": 70, "weight": 4,
+      "cooldownMs": 0, "durationMs": 520, "speakChance": 0.1
+    },
+    {
+      "id": "burst.spark", "scene": "burst",
+      "from": ["ready", "ack", "rhythm", "focus", "listening", "resting"], "to": "rhythm",
+      "emotion": "playful", "gesture": "spark", "priority": 70, "weight": 3,
+      "cooldownMs": 3200, "durationMs": 680, "speakChance": 0.17
+    },
+    {
+      "id": "sustain.steady", "scene": "sustain",
+      "from": ["ready", "ack", "rhythm", "focus", "listening", "resting"], "to": "focus",
+      "emotion": "focused", "gesture": "still", "priority": 80, "weight": 5,
+      "cooldownMs": 0, "durationMs": 1800, "speakChance": 0.08
+    },
+    {
+      "id": "sustain.breathe", "scene": "sustain",
+      "from": ["ready", "ack", "rhythm", "focus", "listening", "resting"], "to": "focus",
+      "emotion": "calm", "gesture": "ear", "priority": 80, "weight": 1,
+      "cooldownMs": 24000, "durationMs": 1200, "speakChance": 0.1
+    },
+    {
+      "id": "pause.listen", "scene": "pause",
+      "from": ["ready", "ack", "rhythm", "focus", "listening", "resting"], "to": "listening",
+      "emotion": "curious", "gesture": "ear", "priority": 40, "weight": 5,
+      "cooldownMs": 0, "durationMs": 1100, "speakChance": 0.17
+    },
+    {
+      "id": "pause.wait", "scene": "pause",
+      "from": ["ready", "ack", "rhythm", "focus", "listening", "resting"], "to": "listening",
+      "emotion": "calm", "gesture": "still", "priority": 40, "weight": 3,
+      "cooldownMs": 4500, "durationMs": 1600, "speakChance": 0.16
+    },
+    {
+      "id": "rest.settle", "scene": "rest",
+      "from": ["ready", "ack", "rhythm", "focus", "listening", "resting"], "to": "resting",
+      "emotion": "calm", "gesture": "still", "priority": 42, "weight": 5,
+      "cooldownMs": 0, "durationMs": 1800, "speakChance": 0.22
+    },
+    {
+      "id": "rest.blink", "scene": "rest",
+      "from": ["ready", "ack", "rhythm", "focus", "listening", "resting"], "to": "resting",
+      "emotion": "sleepy", "gesture": "nod", "priority": 42, "weight": 2,
+      "cooldownMs": 60000, "durationMs": 960, "speakChance": 0.19
+    },
+    {
+      "id": "idle.guard", "scene": "idle",
+      "from": ["offWall", "ready", "ack", "rhythm", "focus", "listening", "resting"], "to": "keep",
+      "emotion": "calm", "gesture": "still", "priority": 44, "weight": 3,
+      "cooldownMs": 45000, "durationMs": 1600, "speakChance": 0.18
+    },
+    {
+      "id": "idle.listen", "scene": "idle",
+      "from": ["offWall", "ready", "ack", "rhythm", "focus", "listening", "resting"], "to": "keep",
+      "emotion": "curious", "gesture": "ear", "priority": 44, "weight": 1,
+      "cooldownMs": 120000, "durationMs": 780, "speakChance": 0.22
+    },
+    {
+      "id": "long-idle.doze", "scene": "longIdle",
+      "from": ["offWall", "ready", "ack", "rhythm", "focus", "listening", "resting"], "to": "keep",
+      "emotion": "sleepy", "gesture": "still", "priority": 46, "weight": 3,
+      "cooldownMs": 300000, "durationMs": 2200, "speakChance": 0.45
+    },
+    {
+      "id": "long-idle.nest", "scene": "longIdle",
+      "from": ["offWall", "ready", "ack", "rhythm", "focus", "listening", "resting"], "to": "keep",
+      "emotion": "calm", "gesture": "ear", "priority": 46, "weight": 2,
+      "cooldownMs": 480000, "durationMs": 1200, "speakChance": 0.5
+    },
+    {
+      "id": "break.breathe", "scene": "break",
+      "from": ["offWall", "ready", "ack", "rhythm", "focus", "listening", "resting"], "to": "keep",
+      "emotion": "caring", "gesture": "still", "priority": 85, "weight": 6,
+      "cooldownMs": 2700000, "durationMs": 1900, "speakChance": 1
+    },
+    {
+      "id": "break.stretch", "scene": "break",
+      "from": ["offWall", "ready", "ack", "rhythm", "focus", "listening", "resting"], "to": "keep",
+      "emotion": "caring", "gesture": "nod", "priority": 85, "weight": 2,
+      "cooldownMs": 2700000, "durationMs": 1000, "speakChance": 1
+    },
+    {
+      "id": "night.hush", "scene": "night",
+      "from": ["offWall", "ready", "ack", "rhythm", "focus", "listening", "resting"], "to": "keep",
+      "emotion": "sleepy", "gesture": "still", "priority": 35, "weight": 4,
+      "cooldownMs": 14400000, "durationMs": 2100, "speakChance": 0.65
+    },
+    {
+      "id": "night.glow", "scene": "night",
+      "from": ["offWall", "ready", "ack", "rhythm", "focus", "listening", "resting"], "to": "keep",
+      "emotion": "calm", "gesture": "ear", "priority": 35, "weight": 1,
+      "cooldownMs": 14400000, "durationMs": 1150, "speakChance": 0.6
+    },
+    {
+      "id": "leave.corner", "scene": "leave",
+      "from": ["ready", "ack", "rhythm", "focus", "listening", "resting"], "to": "offWall",
+      "emotion": "calm", "gesture": "still", "priority": 100, "weight": 5,
+      "cooldownMs": 0, "durationMs": 540, "speakChance": 0.38
+    },
+    {
+      "id": "leave.goodbye", "scene": "leave",
+      "from": ["ready", "ack", "rhythm", "focus", "listening", "resting"], "to": "offWall",
+      "emotion": "caring", "gesture": "still", "priority": 100, "weight": 2,
+      "cooldownMs": 22000, "durationMs": 520, "speakChance": 0.35
+    }
+  ],
+  "dialogue": [
+    {
+      "id": "line.arrive.perch", "scenes": ["arrive"], "emotions": ["calm"],
+      "length": "short", "text": {"zh-CN": "趴稳啦。", "en": "Got my perch."},
+      "weight": 4, "cooldownMs": 120000, "minQuietMs": 0
+    },
+    {
+      "id": "line.arrive.ears", "scenes": ["arrive"], "emotions": ["curious"],
+      "length": "short", "text": {"zh-CN": "耳朵在呢。", "en": "I'm all ears."},
+      "weight": 3.8, "cooldownMs": 132000, "minQuietMs": 0
+    },
+    {
+      "id": "line.arrive.peek", "scenes": ["arrive"], "emotions": ["curious"],
+      "length": "short", "text": {"zh-CN": "探个头。", "en": "Mind a little peek?"},
+      "weight": 3.6, "cooldownMs": 144000, "minQuietMs": 0
+    },
+    {
+      "id": "line.arrive.paws", "scenes": ["arrive"], "emotions": ["calm"],
+      "length": "medium", "text": {"zh-CN": "两只爪子都搭稳了。", "en": "Both paws on the ledge. There we go."},
+      "weight": 2.8, "cooldownMs": 156000, "minQuietMs": 0
+    },
+    {
+      "id": "line.arrive.corner", "scenes": ["arrive"], "emotions": ["calm"],
+      "length": "medium", "text": {"zh-CN": "窗边给小奈留了一角呢。", "en": "There's a Sena-sized spot on this ledge."},
+      "weight": 2.5, "cooldownMs": 168000, "minQuietMs": 0
+    },
+    {
+      "id": "line.arrive.ribbon", "scenes": ["arrive"], "emotions": ["curious"],
+      "length": "medium", "text": {"zh-CN": "咦，蝴蝶结也露出来了？", "en": "Oh, can you see my bow from down there?"},
+      "weight": 2.3, "cooldownMs": 180000, "minQuietMs": 0
+    },
+    {
+      "id": "line.arrive.light", "scenes": ["arrive"], "emotions": ["calm"],
+      "length": "long", "text": {"zh-CN": "这里正好。爪子搭在窗沿上，耳尖还能接到一点光。", "en": "Just right. My paws fit the ledge and the light still catches my ears."},
+      "weight": 1.4, "cooldownMs": 192000, "minQuietMs": 0
+    },
+    {
+      "id": "line.arrive.appear", "scenes": ["arrive"], "emotions": ["curious"],
+      "length": "long", "text": {"zh-CN": "先露耳朵，再露一点鼻尖。认出来是小奈了吗？", "en": "Ears first, then a little black nose. Can you tell it's me yet?"},
+      "weight": 1.25, "cooldownMs": 204000, "minQuietMs": 0
+    },
+    {
+      "id": "line.arrive.seat", "scenes": ["arrive"], "emotions": ["calm"],
+      "length": "long", "text": {"zh-CN": "这段窗沿够我趴一会儿。你忙你的，我在这儿。", "en": "This bit of ledge fits me nicely. Go on with your day. I'll sit here."},
+      "weight": 1.1, "cooldownMs": 216000, "minQuietMs": 0
+    },
+    {
+      "id": "line.tap.heard", "scenes": ["tap"], "emotions": ["curious"],
+      "length": "short", "text": {"zh-CN": "听见啦。", "en": "Heard that."},
+      "weight": 4, "cooldownMs": 90000, "minQuietMs": 0
+    },
+    {
+      "id": "line.tap.click", "scenes": ["tap"], "emotions": ["curious"],
+      "length": "short", "text": {"zh-CN": "嗒，一声。", "en": "One little click."},
+      "weight": 3.8, "cooldownMs": 102000, "minQuietMs": 0
+    },
+    {
+      "id": "line.tap.here", "scenes": ["tap"], "emotions": ["calm"],
+      "length": "short", "text": {"zh-CN": "嗯，我在。", "en": "Mm, I'm here."},
+      "weight": 3.6, "cooldownMs": 114000, "minQuietMs": 0
+    },
+    {
+      "id": "line.tap.ear", "scenes": ["tap"], "emotions": ["curious"],
+      "length": "medium", "text": {"zh-CN": "刚才那声，我左耳先听见。", "en": "My left ear caught that one first."},
+      "weight": 2.8, "cooldownMs": 126000, "minQuietMs": 0
+    },
+    {
+      "id": "line.tap.nod", "scenes": ["tap"], "emotions": ["calm"],
+      "length": "medium", "text": {"zh-CN": "我点个头，就算答应啦。", "en": "There's my little nod back to you."},
+      "weight": 2.5, "cooldownMs": 138000, "minQuietMs": 0
+    },
+    {
+      "id": "line.tap.tiny", "scenes": ["tap"], "emotions": ["curious"],
+      "length": "medium", "text": {"zh-CN": "咦，这回只响了一声。", "en": "Oh, just a single beat this time."},
+      "weight": 2.3, "cooldownMs": 150000, "minQuietMs": 0
+    },
+    {
+      "id": "line.tap.answer", "scenes": ["tap"], "emotions": ["calm"],
+      "length": "long", "text": {"zh-CN": "你敲一下，我点一下头。这个暗号倒挺好记。", "en": "One tap from you, one nod from me. That's a code I can remember."},
+      "weight": 1.4, "cooldownMs": 162000, "minQuietMs": 0
+    },
+    {
+      "id": "line.tap.twitch", "scenes": ["tap"], "emotions": ["curious"],
+      "length": "long", "text": {"zh-CN": "刚把耳朵搭下来，一声嗒，又给我叫起来了。", "en": "I'd just let my ears droop. One click and up they went again."},
+      "weight": 1.25, "cooldownMs": 174000, "minQuietMs": 0
+    },
+    {
+      "id": "line.tap.company", "scenes": ["tap"], "emotions": ["calm"],
+      "length": "long", "text": {"zh-CN": "听到这一声，我就把耳朵转过来了。你接着来。", "en": "That click had me turning an ear your way. Carry on when you're ready."},
+      "weight": 1.1, "cooldownMs": 186000, "minQuietMs": 0
+    },
+    {
+      "id": "line.run.beat", "scenes": ["run"], "emotions": ["focused"],
+      "length": "short", "text": {"zh-CN": "跟上了。", "en": "Got the beat."},
+      "weight": 4, "cooldownMs": 105000, "minQuietMs": 0
+    },
+    {
+      "id": "line.run.tail", "scenes": ["run"], "emotions": ["playful"],
+      "length": "short", "text": {"zh-CN": "尾尖打拍。", "en": "My tail's on beat."},
+      "weight": 3.8, "cooldownMs": 117000, "minQuietMs": 0
+    },
+    {
+      "id": "line.run.count", "scenes": ["run"], "emotions": ["playful"],
+      "length": "short", "text": {"zh-CN": "一、二、三。", "en": "One, two, three."},
+      "weight": 3.6, "cooldownMs": 129000, "minQuietMs": 0
+    },
+    {
+      "id": "line.run.ears", "scenes": ["run"], "emotions": ["focused"],
+      "length": "medium", "text": {"zh-CN": "这几拍，耳尖都跟上了。", "en": "My ears caught that little run of taps."},
+      "weight": 2.8, "cooldownMs": 141000, "minQuietMs": 0
+    },
+    {
+      "id": "line.run.boots", "scenes": ["run"], "emotions": ["playful"],
+      "length": "medium", "text": {"zh-CN": "小靴子都想跟着点两下。", "en": "My little boots want in on this beat."},
+      "weight": 2.5, "cooldownMs": 153000, "minQuietMs": 0
+    },
+    {
+      "id": "line.run.steady", "scenes": ["run"], "emotions": ["focused"],
+      "length": "medium", "text": {"zh-CN": "嗯，这个拍子好记。", "en": "Mm, that's a rhythm I can remember."},
+      "weight": 2.3, "cooldownMs": 165000, "minQuietMs": 0
+    },
+    {
+      "id": "line.run.rhythm", "scenes": ["run"], "emotions": ["focused"],
+      "length": "long", "text": {"zh-CN": "连着的这几下有个拍子。我试着跟，正好合上了。", "en": "Those taps have a rhythm. I gave it a try and landed right on the beat."},
+      "weight": 1.4, "cooldownMs": 177000, "minQuietMs": 0
+    },
+    {
+      "id": "line.run.spill", "scenes": ["run"], "emotions": ["playful"],
+      "length": "long", "text": {"zh-CN": "我让左耳数拍，右耳偷懒，谁知它也跟着动。", "en": "Left ear counts, right ear rests. Except the right one keeps joining in."},
+      "weight": 1.25, "cooldownMs": 189000, "minQuietMs": 0
+    },
+    {
+      "id": "line.run.fur", "scenes": ["run"], "emotions": ["playful"],
+      "length": "long", "text": {"zh-CN": "爪子搭着不动，尾巴尖倒是一下也没落。", "en": "My paws are staying put. My tail tip hasn't missed a single beat."},
+      "weight": 1.1, "cooldownMs": 201000, "minQuietMs": 0
+    },
+    {
+      "id": "line.burst.rain", "scenes": ["burst"], "emotions": ["playful"],
+      "length": "short", "text": {"zh-CN": "好密的雨点！", "en": "A flurry of taps!"},
+      "weight": 4, "cooldownMs": 120000, "minQuietMs": 0
+    },
+    {
+      "id": "line.burst.caught", "scenes": ["burst"], "emotions": ["focused"],
+      "length": "short", "text": {"zh-CN": "接住这拍了。", "en": "Caught that beat."},
+      "weight": 3.8, "cooldownMs": 132000, "minQuietMs": 0
+    },
+    {
+      "id": "line.burst.zip", "scenes": ["burst"], "emotions": ["playful"],
+      "length": "short", "text": {"zh-CN": "嗖，好快。", "en": "Whoosh. That was quick."},
+      "weight": 3.6, "cooldownMs": 144000, "minQuietMs": 0
+    },
+    {
+      "id": "line.burst.race", "scenes": ["burst"], "emotions": ["playful"],
+      "length": "medium", "text": {"zh-CN": "我的耳尖差点慢半拍。", "en": "My ear tips nearly missed that one."},
+      "weight": 2.8, "cooldownMs": 156000, "minQuietMs": 0
+    },
+    {
+      "id": "line.burst.focus", "scenes": ["burst"], "emotions": ["focused"],
+      "length": "medium", "text": {"zh-CN": "这一下，我得仔细听。", "en": "That burst took both ears to follow."},
+      "weight": 2.5, "cooldownMs": 168000, "minQuietMs": 0
+    },
+    {
+      "id": "line.burst.lights", "scenes": ["burst"], "emotions": ["playful"],
+      "length": "medium", "text": {"zh-CN": "这么快，星点都挤一块了。", "en": "That was quick. The sparks bunched up."},
+      "weight": 2.3, "cooldownMs": 180000, "minQuietMs": 0
+    },
+    {
+      "id": "line.burst.patter", "scenes": ["burst"], "emotions": ["focused"],
+      "length": "long", "text": {"zh-CN": "忽然密了这么多下，像雨点敲窗。我听着呢。", "en": "All those taps at once sound like rain against a window. I'm listening."},
+      "weight": 1.4, "cooldownMs": 192000, "minQuietMs": 0
+    },
+    {
+      "id": "line.burst.chase", "scenes": ["burst"], "emotions": ["playful"],
+      "length": "long", "text": {"zh-CN": "尾尖刚数到三，耳朵已经先跑出去好几拍啦。", "en": "My tail got as far as three. My ears were already several beats ahead."},
+      "weight": 1.25, "cooldownMs": 204000, "minQuietMs": 0
+    },
+    {
+      "id": "line.burst.ground", "scenes": ["burst"], "emotions": ["focused"],
+      "length": "long", "text": {"zh-CN": "爪子搭牢了。节拍再密一点，我的耳朵也跟得上。", "en": "My paws have a good hold. My ears can take it if the taps bunch up again."},
+      "weight": 1.1, "cooldownMs": 216000, "minQuietMs": 0
+    },
+    {
+      "id": "line.sustain.steady", "scenes": ["sustain"], "emotions": ["focused"],
+      "length": "short", "text": {"zh-CN": "拍子很稳。", "en": "A steady beat."},
+      "weight": 4, "cooldownMs": 180000, "minQuietMs": 0
+    },
+    {
+      "id": "line.sustain.near", "scenes": ["sustain"], "emotions": ["calm"],
+      "length": "short", "text": {"zh-CN": "我陪着呢。", "en": "Keeping you company."},
+      "weight": 3.8, "cooldownMs": 192000, "minQuietMs": 0
+    },
+    {
+      "id": "line.sustain.listening", "scenes": ["sustain"], "emotions": ["focused"],
+      "length": "short", "text": {"zh-CN": "我听着。", "en": "I'm listening."},
+      "weight": 3.6, "cooldownMs": 204000, "minQuietMs": 0
+    },
+    {
+      "id": "line.sustain.close", "scenes": ["sustain"], "emotions": ["calm"],
+      "length": "medium", "text": {"zh-CN": "你接着来，我安静趴会儿。", "en": "Keep going. I'll sit quietly a while."},
+      "weight": 2.8, "cooldownMs": 216000, "minQuietMs": 0
+    },
+    {
+      "id": "line.sustain.pace", "scenes": ["sustain"], "emotions": ["focused"],
+      "length": "medium", "text": {"zh-CN": "这一串，我听出节奏了。", "en": "I've found the rhythm in those taps."},
+      "weight": 2.5, "cooldownMs": 228000, "minQuietMs": 0
+    },
+    {
+      "id": "line.sustain.breath", "scenes": ["sustain"], "emotions": ["calm"],
+      "length": "medium", "text": {"zh-CN": "嗯，跟着这个拍子呼吸。", "en": "Mm. I can breathe along to that beat."},
+      "weight": 2.3, "cooldownMs": 240000, "minQuietMs": 0
+    },
+    {
+      "id": "line.sustain.glow", "scenes": ["sustain"], "emotions": ["focused"],
+      "length": "long", "text": {"zh-CN": "键声一阵接一阵，我把耳尖放低一点，听着正好。", "en": "The taps keep coming. I'll tip my ears down a little. That's just right."},
+      "weight": 1.4, "cooldownMs": 252000, "minQuietMs": 0
+    },
+    {
+      "id": "line.sustain.paws", "scenes": ["sustain"], "emotions": ["calm"],
+      "length": "long", "text": {"zh-CN": "我的爪子在窗沿上搭得暖暖的，正好陪你再待会儿。", "en": "My paws have warmed this bit of ledge. I'm happy to keep you company here."},
+      "weight": 1.25, "cooldownMs": 264000, "minQuietMs": 0
+    },
+    {
+      "id": "line.sustain.ribbon", "scenes": ["sustain"], "emotions": ["focused"],
+      "length": "long", "text": {"zh-CN": "蝴蝶结歪了一点。先随它吧，我还想听这段节奏。", "en": "My bow's gone a bit crooked. It can wait. I'd like to hear this rhythm out."},
+      "weight": 1.1, "cooldownMs": 276000, "minQuietMs": 0
+    },
+    {
+      "id": "line.pause.gap", "scenes": ["pause"], "emotions": ["curious"],
+      "length": "short", "text": {"zh-CN": "咦，空一拍。", "en": "Oh, a little pause."},
+      "weight": 4, "cooldownMs": 120000, "minQuietMs": 1200
+    },
+    {
+      "id": "line.pause.waiting", "scenes": ["pause"], "emotions": ["calm"],
+      "length": "short", "text": {"zh-CN": "慢慢来。", "en": "Take your time."},
+      "weight": 3.8, "cooldownMs": 132000, "minQuietMs": 1200
+    },
+    {
+      "id": "line.pause.ears", "scenes": ["pause"], "emotions": ["curious"],
+      "length": "short", "text": {"zh-CN": "耳朵还听着。", "en": "Still listening."},
+      "weight": 3.6, "cooldownMs": 144000, "minQuietMs": 1200
+    },
+    {
+      "id": "line.pause.space", "scenes": ["pause"], "emotions": ["calm"],
+      "length": "medium", "text": {"zh-CN": "歇这一拍也很舒服。", "en": "There's room for a pause in this beat."},
+      "weight": 2.8, "cooldownMs": 156000, "minQuietMs": 1500
+    },
+    {
+      "id": "line.pause.tilt", "scenes": ["pause"], "emotions": ["curious"],
+      "length": "medium", "text": {"zh-CN": "听，刚好安静下来啦。", "en": "Listen. It's gone quiet for a moment."},
+      "weight": 2.5, "cooldownMs": 168000, "minQuietMs": 1500
+    },
+    {
+      "id": "line.pause.next", "scenes": ["pause"], "emotions": ["calm"],
+      "length": "medium", "text": {"zh-CN": "下一声，等它自己来。", "en": "The next tap can come in its own time."},
+      "weight": 2.3, "cooldownMs": 180000, "minQuietMs": 1500
+    },
+    {
+      "id": "line.pause.listen", "scenes": ["pause"], "emotions": ["curious"],
+      "length": "long", "text": {"zh-CN": "我把耳朵侧过来一点。下一拍什么时候来都行。", "en": "I'll tilt one ear your way. The next beat can turn up whenever it likes."},
+      "weight": 1.4, "cooldownMs": 192000, "minQuietMs": 1800
+    },
+    {
+      "id": "line.pause.breath", "scenes": ["pause"], "emotions": ["calm"],
+      "length": "long", "text": {"zh-CN": "有个空拍正好，我也能慢慢眨一下眼睛。", "en": "A little space in the beat. Just enough for one good, slow blink."},
+      "weight": 1.25, "cooldownMs": 204000, "minQuietMs": 1800
+    },
+    {
+      "id": "line.pause.hold", "scenes": ["pause"], "emotions": ["calm"],
+      "length": "long", "text": {"zh-CN": "我陪你留着这点安静。想好了，咱们再从一拍数起。", "en": "I'll keep this little pause with you. We can count from one when you're ready."},
+      "weight": 1.1, "cooldownMs": 216000, "minQuietMs": 1800
+    },
+    {
+      "id": "line.rest.blink", "scenes": ["rest"], "emotions": ["sleepy"],
+      "length": "short", "text": {"zh-CN": "眨会儿眼。", "en": "Time for a slow blink."},
+      "weight": 4, "cooldownMs": 150000, "minQuietMs": 2000
+    },
+    {
+      "id": "line.rest.soft", "scenes": ["rest"], "emotions": ["calm"],
+      "length": "short", "text": {"zh-CN": "安静了。", "en": "It's quiet now."},
+      "weight": 3.8, "cooldownMs": 162000, "minQuietMs": 2000
+    },
+    {
+      "id": "line.rest.chin", "scenes": ["rest"], "emotions": ["sleepy"],
+      "length": "short", "text": {"zh-CN": "下巴歇会儿。", "en": "Chin down for a bit."},
+      "weight": 3.6, "cooldownMs": 174000, "minQuietMs": 2000
+    },
+    {
+      "id": "line.rest.ledge", "scenes": ["rest"], "emotions": ["calm"],
+      "length": "medium", "text": {"zh-CN": "这块窗沿趴着正舒服。", "en": "This ledge is a comfy place to rest."},
+      "weight": 2.8, "cooldownMs": 186000, "minQuietMs": 3500
+    },
+    {
+      "id": "line.rest.droop", "scenes": ["rest"], "emotions": ["sleepy"],
+      "length": "medium", "text": {"zh-CN": "耳朵也可以歇一歇啦。", "en": "My ears could use a little rest too."},
+      "weight": 2.5, "cooldownMs": 198000, "minQuietMs": 3500
+    },
+    {
+      "id": "line.rest.stay", "scenes": ["rest"], "emotions": ["calm"],
+      "length": "medium", "text": {"zh-CN": "你歇着，小奈陪一会儿。", "en": "I'll stay with you while you take a breather."},
+      "weight": 2.3, "cooldownMs": 210000, "minQuietMs": 3500
+    },
+    {
+      "id": "line.rest.chinrest", "scenes": ["rest"], "emotions": ["sleepy"],
+      "length": "long", "text": {"zh-CN": "两只爪子正好垫下巴。哎，这样趴着可舒服了。", "en": "My paws make a perfect chin rest. Oh, I could get used to this."},
+      "weight": 1.4, "cooldownMs": 222000, "minQuietMs": 5500
+    },
+    {
+      "id": "line.rest.quiet", "scenes": ["rest"], "emotions": ["calm"],
+      "length": "long", "text": {"zh-CN": "静一会儿真好，连尾巴尖都慢慢停下来了。", "en": "It's nice to be still for a bit. Even the tip of my tail is settling down."},
+      "weight": 1.25, "cooldownMs": 234000, "minQuietMs": 5500
+    },
+    {
+      "id": "line.rest.blinkslow", "scenes": ["rest"], "emotions": ["sleepy"],
+      "length": "long", "text": {"zh-CN": "刚才跟了那么多拍，现在轮到我慢慢眨眼啦。", "en": "My ears kept up for all those beats. Now it's my turn for a long blink."},
+      "weight": 1.1, "cooldownMs": 246000, "minQuietMs": 5500
+    },
+    {
+      "id": "line.idle.corner", "scenes": ["idle"], "emotions": ["calm"],
+      "length": "short", "text": {"zh-CN": "小奈在呢。", "en": "Sena's here."},
+      "weight": 4, "cooldownMs": 300000, "minQuietMs": 3000
+    },
+    {
+      "id": "line.idle.ear", "scenes": ["idle"], "emotions": ["curious"],
+      "length": "short", "text": {"zh-CN": "耳尖醒着。", "en": "One ear's awake."},
+      "weight": 3.8, "cooldownMs": 312000, "minQuietMs": 3000
+    },
+    {
+      "id": "line.idle.hush", "scenes": ["idle"], "emotions": ["calm"],
+      "length": "short", "text": {"zh-CN": "陪你静静。", "en": "Quiet company."},
+      "weight": 3.6, "cooldownMs": 324000, "minQuietMs": 3000
+    },
+    {
+      "id": "line.idle.spark", "scenes": ["idle"], "emotions": ["curious"],
+      "length": "medium", "text": {"zh-CN": "那颗小星星还在闪。", "en": "That little cursor star is still twinkling."},
+      "weight": 2.8, "cooldownMs": 336000, "minQuietMs": 5000
+    },
+    {
+      "id": "line.idle.curl", "scenes": ["idle"], "emotions": ["calm"],
+      "length": "medium", "text": {"zh-CN": "尾巴圈起来刚刚好。", "en": "My tail makes a snug little curl."},
+      "weight": 2.5, "cooldownMs": 348000, "minQuietMs": 5000
+    },
+    {
+      "id": "line.idle.ribbon", "scenes": ["idle"], "emotions": ["curious"],
+      "length": "medium", "text": {"zh-CN": "咦，蝴蝶结歪哪边了？", "en": "Hm. Which way is my bow leaning?"},
+      "weight": 2.3, "cooldownMs": 360000, "minQuietMs": 5000
+    },
+    {
+      "id": "line.idle.warm", "scenes": ["idle"], "emotions": ["calm"],
+      "length": "long", "text": {"zh-CN": "我把尾巴盘成一小圈儿。空着的这会儿也很舒服。", "en": "I've curled my tail into a little ring. This quiet stretch feels good."},
+      "weight": 1.4, "cooldownMs": 372000, "minQuietMs": 8000
+    },
+    {
+      "id": "line.idle.dust", "scenes": ["idle"], "emotions": ["curious"],
+      "length": "long", "text": {"zh-CN": "你看过狐耳上的绒毛吗？安静下来才看得清。", "en": "Ever looked at the fluff on a fox ear? It's easier to see when I'm still."},
+      "weight": 1.25, "cooldownMs": 384000, "minQuietMs": 8000
+    },
+    {
+      "id": "line.idle.sit", "scenes": ["idle"], "emotions": ["calm"],
+      "length": "long", "text": {"zh-CN": "这一小会儿就这么坐着吧。我的耳朵也歇口气。", "en": "Let's sit for a little while. My ears could use a breather of their own."},
+      "weight": 1.1, "cooldownMs": 396000, "minQuietMs": 8000
+    },
+    {
+      "id": "line.longIdle.doze", "scenes": ["longIdle"], "emotions": ["sleepy"],
+      "length": "short", "text": {"zh-CN": "打个小盹。", "en": "A little fox nap."},
+      "weight": 4, "cooldownMs": 600000, "minQuietMs": 10000
+    },
+    {
+      "id": "line.longIdle.nest", "scenes": ["longIdle"], "emotions": ["calm"],
+      "length": "short", "text": {"zh-CN": "窝暖啦。", "en": "My spot's warm."},
+      "weight": 3.8, "cooldownMs": 612000, "minQuietMs": 10000
+    },
+    {
+      "id": "line.longIdle.yawn", "scenes": ["longIdle"], "emotions": ["sleepy"],
+      "length": "short", "text": {"zh-CN": "唔，好安静。", "en": "Mmm. So quiet."},
+      "weight": 3.6, "cooldownMs": 624000, "minQuietMs": 10000
+    },
+    {
+      "id": "line.longIdle.tail", "scenes": ["longIdle"], "emotions": ["sleepy"],
+      "length": "medium", "text": {"zh-CN": "尾巴当枕头，正合适。", "en": "My tail makes just the right pillow."},
+      "weight": 2.8, "cooldownMs": 636000, "minQuietMs": 30000
+    },
+    {
+      "id": "line.longIdle.home", "scenes": ["longIdle"], "emotions": ["calm"],
+      "length": "medium", "text": {"zh-CN": "我在角落给你留了座。", "en": "There's a spot for you in my corner."},
+      "weight": 2.5, "cooldownMs": 648000, "minQuietMs": 30000
+    },
+    {
+      "id": "line.longIdle.dream", "scenes": ["longIdle"], "emotions": ["sleepy"],
+      "length": "medium", "text": {"zh-CN": "差点梦到一颗键帽。", "en": "I nearly dreamed up a little keycap."},
+      "weight": 2.3, "cooldownMs": 660000, "minQuietMs": 30000
+    },
+    {
+      "id": "line.longIdle.light", "scenes": ["longIdle"], "emotions": ["calm"],
+      "length": "long", "text": {"zh-CN": "这点微光我替你守着。等你回来，再把耳朵竖起来。", "en": "I'll keep this little light company. My ears will perk up when you're back."},
+      "weight": 1.4, "cooldownMs": 672000, "minQuietMs": 60000
+    },
+    {
+      "id": "line.longIdle.curl", "scenes": ["longIdle"], "emotions": ["sleepy"],
+      "length": "long", "text": {"zh-CN": "蜷起来刚一会儿，自己的尾巴就把鼻尖捂暖了。", "en": "I curled up for a little while and my tail warmed the tip of my nose."},
+      "weight": 1.25, "cooldownMs": 684000, "minQuietMs": 60000
+    },
+    {
+      "id": "line.longIdle.quiet", "scenes": ["longIdle"], "emotions": ["calm"],
+      "length": "long", "text": {"zh-CN": "这儿一直很安静。我待得挺自在，你慢慢来。", "en": "It's been quiet here a while. I'm quite comfy in my corner. Take your time."},
+      "weight": 1.1, "cooldownMs": 696000, "minQuietMs": 60000
+    },
+    {
+      "id": "line.break.water", "scenes": ["break"], "emotions": ["caring"],
+      "length": "short", "text": {"zh-CN": "喝口水吗？", "en": "A sip of water?"},
+      "weight": 4, "cooldownMs": 3600000, "minQuietMs": 1000
+    },
+    {
+      "id": "line.break.stretch", "scenes": ["break"], "emotions": ["caring"],
+      "length": "short", "text": {"zh-CN": "松松肩吧。", "en": "Loosen your shoulders?"},
+      "weight": 3.8, "cooldownMs": 3612000, "minQuietMs": 1000
+    },
+    {
+      "id": "line.break.look", "scenes": ["break"], "emotions": ["caring"],
+      "length": "short", "text": {"zh-CN": "望望远处？", "en": "Look up for a moment?"},
+      "weight": 3.6, "cooldownMs": 3624000, "minQuietMs": 1000
+    },
+    {
+      "id": "line.break.glass", "scenes": ["break"], "emotions": ["caring"],
+      "length": "medium", "text": {"zh-CN": "杯子在手边吗？喝一口吧。", "en": "Is your cup nearby? How about a sip?"},
+      "weight": 2.8, "cooldownMs": 3636000, "minQuietMs": 1500
+    },
+    {
+      "id": "line.break.wrists", "scenes": ["break"], "emotions": ["caring"],
+      "length": "medium", "text": {"zh-CN": "歇半拍，让手腕松一松。", "en": "How about a pause to let your wrists rest?"},
+      "weight": 2.5, "cooldownMs": 3648000, "minQuietMs": 1500
+    },
+    {
+      "id": "line.break.eyes", "scenes": ["break"], "emotions": ["caring"],
+      "length": "medium", "text": {"zh-CN": "陪我看看远处，好吗？", "en": "Want to look at something far away with me?"},
+      "weight": 2.3, "cooldownMs": 3660000, "minQuietMs": 1500
+    },
+    {
+      "id": "line.break.time", "scenes": ["break"], "emotions": ["caring"],
+      "length": "long", "text": {"zh-CN": "你忙了挺久，小奈也守了挺久。咱们一起歇一小会儿？", "en": "You've been busy a while. I've been here a while too. Take a little break together?"},
+      "weight": 1.4, "cooldownMs": 3672000, "minQuietMs": 2000
+    },
+    {
+      "id": "line.break.window", "scenes": ["break"], "emotions": ["caring"],
+      "length": "long", "text": {"zh-CN": "我的耳朵歇过了。你也要不要望望窗外，换个焦点？", "en": "My ears have had a rest. Want to look out a window and give your eyes a turn?"},
+      "weight": 1.25, "cooldownMs": 3684000, "minQuietMs": 2000
+    },
+    {
+      "id": "line.break.tea", "scenes": ["break"], "emotions": ["caring"],
+      "length": "long", "text": {"zh-CN": "我想用尾巴圈个小杯垫。你那边也正好喝口水吗？", "en": "My tail could curl into a tiny coaster. Is this a good moment for a drink?"},
+      "weight": 1.1, "cooldownMs": 3696000, "minQuietMs": 2000
+    },
+    {
+      "id": "line.night.moon", "scenes": ["night"], "emotions": ["sleepy"],
+      "length": "short", "text": {"zh-CN": "夜深啦。", "en": "It's late."},
+      "weight": 4, "cooldownMs": 21600000, "minQuietMs": 1000
+    },
+    {
+      "id": "line.night.low", "scenes": ["night"], "emotions": ["calm"],
+      "length": "short", "text": {"zh-CN": "我小声点。", "en": "I'll keep it soft."},
+      "weight": 3.8, "cooldownMs": 21612000, "minQuietMs": 1000
+    },
+    {
+      "id": "line.night.yawn", "scenes": ["night"], "emotions": ["sleepy"],
+      "length": "short", "text": {"zh-CN": "唔，夜班狐。", "en": "Mm. Night-shift fox."},
+      "weight": 3.6, "cooldownMs": 21624000, "minQuietMs": 1000
+    },
+    {
+      "id": "line.night.ears", "scenes": ["night"], "emotions": ["calm"],
+      "length": "medium", "text": {"zh-CN": "这个点，我把耳朵放低。", "en": "I'll lower my ears at this hour."},
+      "weight": 2.8, "cooldownMs": 21636000, "minQuietMs": 1500
+    },
+    {
+      "id": "line.night.glow", "scenes": ["night"], "emotions": ["sleepy"],
+      "length": "medium", "text": {"zh-CN": "只留一小颗星星亮着。", "en": "One little star can stay on tonight."},
+      "weight": 2.5, "cooldownMs": 21648000, "minQuietMs": 1500
+    },
+    {
+      "id": "line.night.close", "scenes": ["night"], "emotions": ["calm"],
+      "length": "medium", "text": {"zh-CN": "晚一点也有小奈陪着。", "en": "Sena's still here at this hour."},
+      "weight": 2.3, "cooldownMs": 21660000, "minQuietMs": 1500
+    },
+    {
+      "id": "line.night.nightwatch", "scenes": ["night"], "emotions": ["calm"],
+      "length": "long", "text": {"zh-CN": "夜里我喜欢留一点微光。你要是收工，它还会在。", "en": "I like a little glow at night. It'll still be here when you call it a day."},
+      "weight": 1.4, "cooldownMs": 21672000, "minQuietMs": 2000
+    },
+    {
+      "id": "line.night.sleep", "scenes": ["night"], "emotions": ["sleepy"],
+      "length": "long", "text": {"zh-CN": "今晚的尾巴已经蓬成枕头了。困了的话，就歇会儿吧。", "en": "My tail's fluffed up into a pillow tonight. If you're sleepy, take a rest."},
+      "weight": 1.25, "cooldownMs": 21684000, "minQuietMs": 2000
+    },
+    {
+      "id": "line.night.quiet", "scenes": ["night"], "emotions": ["sleepy"],
+      "length": "long", "text": {"zh-CN": "这么晚了，连耳尖都想打盹。我在这儿轻轻陪着。", "en": "At this hour even the tips of my ears get sleepy. I'll keep you quiet company."},
+      "weight": 1.1, "cooldownMs": 21696000, "minQuietMs": 2000
+    },
+    {
+      "id": "line.leave.home", "scenes": ["leave"], "emotions": ["calm"],
+      "length": "short", "text": {"zh-CN": "回窝啦。", "en": "Back to my nook."},
+      "weight": 4, "cooldownMs": 120000, "minQuietMs": 0
+    },
+    {
+      "id": "line.leave.corner", "scenes": ["leave"], "emotions": ["calm"],
+      "length": "short", "text": {"zh-CN": "角落见。", "en": "See you in my corner."},
+      "weight": 3.8, "cooldownMs": 132000, "minQuietMs": 0
+    },
+    {
+      "id": "line.leave.wave", "scenes": ["leave"], "emotions": ["caring"],
+      "length": "short", "text": {"zh-CN": "一会儿见。", "en": "See you in a bit."},
+      "weight": 3.6, "cooldownMs": 144000, "minQuietMs": 0
+    },
+    {
+      "id": "line.leave.tail", "scenes": ["leave"], "emotions": ["calm"],
+      "length": "medium", "text": {"zh-CN": "收好尾巴，我回角落啦。", "en": "Tail tucked in. Back to my corner I go."},
+      "weight": 2.8, "cooldownMs": 156000, "minQuietMs": 0
+    },
+    {
+      "id": "line.leave.rest", "scenes": ["leave"], "emotions": ["caring"],
+      "length": "medium", "text": {"zh-CN": "窗沿让给你，我去歇会儿。", "en": "The ledge is yours. I'm off for a rest."},
+      "weight": 2.5, "cooldownMs": 168000, "minQuietMs": 0
+    },
+    {
+      "id": "line.leave.call", "scenes": ["leave"], "emotions": ["caring"],
+      "length": "medium", "text": {"zh-CN": "找小奈，就看看角落。", "en": "If you want me, peek in the corner."},
+      "weight": 2.3, "cooldownMs": 180000, "minQuietMs": 0
+    },
+    {
+      "id": "line.leave.ledge", "scenes": ["leave"], "emotions": ["calm"],
+      "length": "long", "text": {"zh-CN": "这段窗沿趴得挺暖。等下次见，我再来占这一小块。", "en": "I've warmed up this bit of ledge. I'll claim this little spot again next time."},
+      "weight": 1.4, "cooldownMs": 192000, "minQuietMs": 0
+    },
+    {
+      "id": "line.leave.glow", "scenes": ["leave"], "emotions": ["caring"],
+      "length": "long", "text": {"zh-CN": "我回角落守着那点微光。你想接着敲，随时都行。", "en": "I'll mind the little glow in my corner. Pick up the tapping whenever you like."},
+      "weight": 1.25, "cooldownMs": 204000, "minQuietMs": 0
+    },
+    {
+      "id": "line.leave.ears", "scenes": ["leave"], "emotions": ["calm"],
+      "length": "long", "text": {"zh-CN": "小奈先回窝，蝴蝶结和耳朵也一起撤啦。回头见。", "en": "Back to the nook for me, both ears and the bow included. See you around."},
+      "weight": 1.1, "cooldownMs": 216000, "minQuietMs": 0
+    }
+  ]
+}

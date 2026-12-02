@@ -1,0 +1,1536 @@
+use crate::input_sensor::{
+    ActivitySnapshot, BaseActivityState, CounterReadings, KeyStrikeEvent, KeystrokeSensor,
+};
+use crate::magic_optimizer::{IdleTickOutcome, MagicStatePayload};
+use crate::window_manager::{
+    pet_magic_bubble_pill_hit_logical, pet_window_opaque_hit_logical,
+    should_capture_pet_cursor_with_bubble, PetSpatialMode,
+};
+use crate::window_perch::{ForegroundTarget, ObservationPermit, PerchController};
+use crate::SharedAppState;
+use serde::Serialize;
+use std::sync::{
+    atomic::{AtomicU64, Ordering},
+    Arc, Mutex,
+};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use tauri::{AppHandle, Emitter, Manager};
+use tokio::sync::Notify;
+
+const INPUT_POLL: Duration = Duration::from_millis(8);
+const SAMPLE_PERIOD: Duration = Duration::from_millis(224);
+const STALL: Duration = Duration::from_secs(3);
+const MAX_BATCH_COUNT: u32 = 12;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum NativePointerAction {
+    None,
+    HoverGuard,
+    PressStarted,
+    DragMove(f64, f64),
+    DragFinished(f64, f64),
+    OpenOptimizer,
+    MagicBubbleClick,
+    PatHead,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ActivePetPress {
+    down_x: f64,
+    down_y: f64,
+    grab_dx: f64,
+    grab_dy: f64,
+    max_travel: f64,
+    right_button: bool,
+    alt_down: bool,
+    was_perched: bool,
+    started_on_magic_bubble: bool,
+    native_dragging: bool,
+    yielded_to_os_drag: bool,
+    started_at: Instant,
+}
+
+/// 原生硬件鼠标点击/拖拽仲裁状态机（8ms 分辨率）：
+/// 完全独立于 macOS `WKWebView` / `WryWebView` 内部 `acceptsFirstMouse:` 与 `Accessory` 焦点状态，
+/// 确保用户在贴墙或自由桌面任何状态下单击星奈 100% 首次响应且不误退回待机位。
+#[derive(Default)]
+pub(crate) struct NativePetPointerArbiter {
+    prev_any_down: bool,
+    active_press: Option<ActivePetPress>,
+}
+
+impl NativePetPointerArbiter {
+    #[cfg(test)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn step(
+        &mut self,
+        now: Instant,
+        cursor: (f64, f64),
+        left_down: bool,
+        right_down: bool,
+        alt_down: bool,
+        pet_pos: (f64, f64),
+        perched: bool,
+        external_dragging: bool,
+        pet_visible: bool,
+        unoccluded_fn: impl FnOnce(f64, f64) -> bool,
+    ) -> NativePointerAction {
+        self.step_with_magic_bubble(
+            now,
+            cursor,
+            left_down,
+            right_down,
+            alt_down,
+            pet_pos,
+            perched,
+            external_dragging,
+            pet_visible,
+            false,
+            unoccluded_fn,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn step_with_magic_bubble(
+        &mut self,
+        now: Instant,
+        cursor: (f64, f64),
+        left_down: bool,
+        right_down: bool,
+        alt_down: bool,
+        pet_pos: (f64, f64),
+        perched: bool,
+        external_dragging: bool,
+        pet_visible: bool,
+        magic_bubble_interactive: bool,
+        unoccluded_fn: impl FnOnce(f64, f64) -> bool,
+    ) -> NativePointerAction {
+        let any_down = left_down || right_down;
+        if external_dragging {
+            if let Some(mut press) = self.active_press.take() {
+                press.yielded_to_os_drag = true;
+                if any_down {
+                    self.active_press = Some(press);
+                }
+            }
+            self.prev_any_down = any_down;
+            return NativePointerAction::None;
+        }
+
+        let mode = if perched {
+            PetSpatialMode::WallPerched
+        } else {
+            PetSpatialMode::FreeDesktop
+        };
+        let rel_x = cursor.0 - pet_pos.0;
+        let rel_y = cursor.1 - pet_pos.1;
+        let bubble_hit =
+            magic_bubble_interactive && pet_magic_bubble_pill_hit_logical(rel_x, rel_y, mode);
+        let opaque_hit = bubble_hit || pet_window_opaque_hit_logical(rel_x, rel_y, mode);
+
+        if !self.prev_any_down && any_down {
+            self.prev_any_down = true;
+            if pet_visible && opaque_hit && unoccluded_fn(cursor.0, cursor.1) {
+                self.active_press = Some(ActivePetPress {
+                    down_x: cursor.0,
+                    down_y: cursor.1,
+                    grab_dx: rel_x,
+                    grab_dy: rel_y,
+                    max_travel: 0.0,
+                    right_button: right_down && !left_down,
+                    alt_down,
+                    was_perched: perched,
+                    started_on_magic_bubble: bubble_hit,
+                    native_dragging: false,
+                    yielded_to_os_drag: false,
+                    started_at: now,
+                });
+                return NativePointerAction::PressStarted;
+            }
+            return NativePointerAction::None;
+        }
+
+        if self.prev_any_down && any_down {
+            if let Some(press) = self.active_press.as_mut() {
+                let travel = (cursor.0 - press.down_x).hypot(cursor.1 - press.down_y);
+                if travel > press.max_travel {
+                    press.max_travel = travel;
+                }
+                if alt_down {
+                    press.alt_down = true;
+                }
+                let drag_threshold = if press.was_perched { 10.0 } else { 5.5 };
+                if !press.right_button
+                    && !press.started_on_magic_bubble
+                    && press.max_travel > drag_threshold
+                {
+                    press.native_dragging = true;
+                    return NativePointerAction::DragMove(
+                        cursor.0 - press.grab_dx,
+                        cursor.1 - press.grab_dy,
+                    );
+                }
+                return NativePointerAction::HoverGuard;
+            }
+            return NativePointerAction::None;
+        }
+
+        if self.prev_any_down && !any_down {
+            self.prev_any_down = false;
+            if let Some(press) = self.active_press.take() {
+                if press.yielded_to_os_drag {
+                    return NativePointerAction::None;
+                }
+                if press.native_dragging {
+                    return NativePointerAction::DragFinished(
+                        cursor.0 - press.grab_dx,
+                        cursor.1 - press.grab_dy,
+                    );
+                }
+                let valid_duration =
+                    now.saturating_duration_since(press.started_at) <= Duration::from_millis(1600);
+                let near_window =
+                    (-24.0..=204.0).contains(&rel_x) && (-24.0..=244.0).contains(&rel_y);
+                if valid_duration && near_window {
+                    if press.started_on_magic_bubble && !press.right_button {
+                        return NativePointerAction::MagicBubbleClick;
+                    }
+                    if press.right_button || press.alt_down {
+                        return NativePointerAction::PatHead;
+                    }
+                    return NativePointerAction::OpenOptimizer;
+                }
+            }
+            return NativePointerAction::None;
+        }
+
+        if pet_visible && perched && opaque_hit {
+            return NativePointerAction::HoverGuard;
+        }
+        NativePointerAction::None
+    }
+
+    pub fn is_native_dragging(&self) -> bool {
+        self.active_press.is_some_and(|p| p.native_dragging)
+    }
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CompanionSample {
+    seq: u64,
+    count: u32,
+    elapsed_ms: u64,
+    idle_ms: u64,
+    perched: bool,
+    target_changed: bool,
+    enabled: bool,
+}
+
+struct Batch {
+    seq: u64,
+    count: u32,
+    last_sample: Instant,
+    foreground: Option<(Option<i32>, Option<u32>)>,
+}
+
+impl Batch {
+    fn new(now: Instant) -> Self {
+        Self {
+            seq: 0,
+            count: 0,
+            last_sample: now,
+            foreground: None,
+        }
+    }
+
+    fn record(&mut self, count: u32) {
+        self.count = self.count.saturating_add(count).min(MAX_BATCH_COUNT);
+    }
+
+    fn observe_foreground(&mut self, target: (Option<i32>, Option<u32>)) -> bool {
+        let changed = self
+            .foreground
+            .replace(target)
+            .is_some_and(|old| old != target);
+        if changed {
+            self.count = 0;
+        }
+        changed
+    }
+
+    fn reset(&mut self, now: Instant) {
+        self.count = 0;
+        self.foreground = None;
+        self.last_sample = now;
+    }
+
+    fn finish(
+        &mut self,
+        now: Instant,
+        idle_ms: u64,
+        perched: bool,
+        changed: bool,
+        enabled: bool,
+    ) -> CompanionSample {
+        self.seq += 1;
+        let elapsed = now.saturating_duration_since(self.last_sample);
+        self.last_sample = now;
+        let count = std::mem::take(&mut self.count);
+        CompanionSample {
+            seq: self.seq,
+            count: if enabled { count } else { 0 },
+            elapsed_ms: elapsed.as_millis() as u64,
+            idle_ms: if enabled { idle_ms.min(86_400_000) } else { 0 },
+            perched: enabled && perched,
+            target_changed: enabled && changed,
+            enabled,
+        }
+    }
+}
+
+pub(crate) struct CompanionActivity {
+    pub preference: bool,
+    pub perch: PerchController,
+    pub last_external_pid: Option<i32>,
+    sensor: KeystrokeSensor,
+    sensing: bool,
+    explicit_pulses: u32,
+    strike_seq: u64,
+    strike_emitted_in_batch: bool,
+    revision: Arc<AtomicU64>,
+    batch: Batch,
+    events: Arc<PetOutbox>,
+}
+
+#[derive(Default)]
+struct PendingEvents {
+    interrupt: Option<&'static str>,
+    snapshot: Option<Timed<ActivitySnapshot>>,
+    strike: Option<Timed<KeyStrikeEvent>>,
+    sample: Option<SampleEnvelope>,
+    drag_ended: bool,
+    flight: Option<(ObservationPermit, f64, f64)>,
+    native_drag_pos: Option<(f64, f64)>,
+    cursor_ignore: Option<bool>,
+    native_open_optimizer: bool,
+    native_magic_bubble: bool,
+    native_pat: bool,
+    magic_state: Option<MagicStatePayload>,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Timed<T> {
+    #[serde(flatten)]
+    value: T,
+    observed_at_ms: u64,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SampleEnvelope {
+    sample: CompanionSample,
+    observed_at_ms: u64,
+}
+
+fn epoch_ms(now: SystemTime) -> u64 {
+    now.duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
+#[derive(Default)]
+pub(crate) struct PetOutbox {
+    pending: Mutex<PendingEvents>,
+    ready: Notify,
+}
+
+impl PetOutbox {
+    fn update(&self, update: impl FnOnce(&mut PendingEvents)) {
+        update(&mut self.pending.lock().unwrap());
+        self.ready.notify_one();
+    }
+
+    fn fast_strike(&self, strike: KeyStrikeEvent, observed_at_ms: u64) {
+        self.update(|pending| {
+            pending.strike = Some(Timed {
+                value: strike,
+                observed_at_ms,
+            });
+        });
+    }
+
+    fn batch(
+        &self,
+        mut sample: CompanionSample,
+        strike: Option<KeyStrikeEvent>,
+        snapshot: Option<ActivitySnapshot>,
+        observed_at_ms: u64,
+    ) {
+        self.update(|pending| {
+            let enabled = sample.enabled;
+            if enabled
+                && pending
+                    .sample
+                    .as_ref()
+                    .is_some_and(|prior| prior.sample.target_changed)
+            {
+                sample.target_changed = true;
+            }
+            pending.sample = Some(SampleEnvelope {
+                sample,
+                observed_at_ms,
+            });
+            if let Some(value) = strike {
+                pending.strike = Some(Timed {
+                    value,
+                    observed_at_ms,
+                });
+            } else if !enabled {
+                pending.strike = None;
+            }
+            if let Some(value) = snapshot {
+                pending.snapshot = Some(Timed {
+                    value,
+                    observed_at_ms,
+                });
+            }
+        });
+    }
+
+    fn interrupt(&self, reason: &'static str) {
+        self.update(|pending| {
+            let drag_ended = pending.drag_ended;
+            let cursor_ignore = pending.cursor_ignore;
+            let native_drag_pos = pending.native_drag_pos;
+            let native_open_optimizer = pending.native_open_optimizer;
+            let native_magic_bubble = pending.native_magic_bubble;
+            let native_pat = pending.native_pat;
+            let magic_state = pending.magic_state.clone();
+            *pending = PendingEvents {
+                interrupt: Some(reason),
+                snapshot: Some(Timed {
+                    value: ActivitySnapshot::inactive(),
+                    observed_at_ms: epoch_ms(SystemTime::now()),
+                }),
+                drag_ended,
+                cursor_ignore,
+                native_drag_pos,
+                native_open_optimizer,
+                native_magic_bubble,
+                native_pat,
+                magic_state,
+                ..Default::default()
+            };
+        });
+    }
+
+    fn take(&self) -> PendingEvents {
+        std::mem::take(&mut self.pending.lock().unwrap())
+    }
+}
+
+async fn forward_events(app: AppHandle, outbox: Arc<PetOutbox>) {
+    loop {
+        outbox.ready.notified().await;
+        let handle = app.clone();
+        let pending = outbox.clone();
+        let (done, wait) = tokio::sync::oneshot::channel();
+        if app
+            .run_on_main_thread(move || {
+                let events = pending.take();
+                if let Some((nx, ny)) = events.native_drag_pos {
+                    crate::apply_pet_logical_position(&handle, nx, ny);
+                } else if let Some((permit, x, y)) = events.flight {
+                    if permit.current() {
+                        crate::apply_pet_logical_position(&handle, x, y);
+                    }
+                }
+                if let Some(ignore) = events.cursor_ignore {
+                    if let Some(pet_win) = handle.get_webview_window("pet") {
+                        let _ = pet_win.set_ignore_cursor_events(ignore);
+                    }
+                }
+                if events.native_magic_bubble {
+                    crate::magic_optimizer::handle_magic_bubble_click(&handle);
+                }
+                if events.native_open_optimizer {
+                    crate::dispatch_deduped_pet_click_open_optimizer(&handle);
+                }
+                if events.native_pat {
+                    crate::dispatch_deduped_pet_pat(&handle);
+                }
+                if let Some(magic_payload) = events.magic_state {
+                    let _ = handle.emit("sena://magic-state", &magic_payload);
+                }
+                if let Some(reason) = events.interrupt {
+                    let _ = handle.emit("sena://companion-interrupt", reason);
+                }
+                if events.drag_ended {
+                    let _ = handle.emit("sena://pet-drag-ended", ());
+                }
+                if let Some(value) = events.snapshot {
+                    let _ = handle.emit("sena://activity-tick", value);
+                }
+                if let Some(value) = events.strike {
+                    let _ = handle.emit("sena://key-strike", value);
+                }
+                if let Some(value) = events.sample {
+                    let _ = handle.emit("sena://companion-sample", value);
+                }
+                let _ = done.send(());
+            })
+            .is_err()
+            || wait.await.is_err()
+        {
+            break;
+        }
+    }
+}
+
+impl CompanionActivity {
+    pub fn new() -> (Self, Arc<PetOutbox>) {
+        let now = Instant::now();
+        let events = Arc::new(PetOutbox::default());
+        (
+            Self {
+                preference: false,
+                perch: PerchController::new(),
+                last_external_pid: None,
+                sensor: KeystrokeSensor::at(now),
+                sensing: false,
+                explicit_pulses: 0,
+                strike_seq: 0,
+                strike_emitted_in_batch: false,
+                revision: Arc::new(AtomicU64::new(0)),
+                batch: Batch::new(now),
+                events: events.clone(),
+            },
+            events,
+        )
+    }
+
+    fn next_strike(&mut self, perched: bool) -> KeyStrikeEvent {
+        self.strike_seq = self.strike_seq.wrapping_add(1);
+        let mut strike = self.sensor.desktop_strike(self.strike_seq);
+        if perched {
+            strike.state = BaseActivityState::Peeking;
+        }
+        strike
+    }
+
+    pub fn snapshot(&self) -> ActivitySnapshot {
+        if self.sensing {
+            self.sensor.snapshot()
+        } else {
+            let mut snap = ActivitySnapshot::inactive();
+            if self.perch.is_perched() {
+                snap.state = BaseActivityState::Peeking;
+            }
+            snap
+        }
+    }
+
+    pub fn sync_perched(&self) {
+        self.sensor
+            .set_perching_active(self.sensing && self.perch.is_perched());
+    }
+
+    pub fn send_snapshot(&self) {
+        self.events.update(|pending| {
+            pending.snapshot = Some(Timed {
+                value: self.snapshot(),
+                observed_at_ms: epoch_ms(SystemTime::now()),
+            })
+        });
+    }
+
+    pub fn local_pulse(&mut self, count: u32) {
+        if self.sensing {
+            self.explicit_pulses = self
+                .explicit_pulses
+                .saturating_add(count)
+                .min(MAX_BATCH_COUNT);
+        }
+    }
+
+    pub fn mark_self_copy(&self) {
+        if self.sensing {
+            self.sensor.mark_self_copy();
+        }
+    }
+
+    pub fn mark_self_synthetic_keys(&self, duration: Duration) {
+        self.sensor.mark_self_synthetic_keys(duration);
+    }
+
+    fn reset_sensing(&mut self, sensing: bool, now: Instant) {
+        self.sensing = sensing;
+        self.explicit_pulses = 0;
+        self.strike_emitted_in_batch = false;
+        self.sensor = KeystrokeSensor::at(now);
+        self.perch.reset_observation();
+        self.batch.reset(now);
+    }
+
+    /// 提示词优化窗口获得焦点或用户点击星奈时：停止外部采样，但严格钉住当前贴墙坐标绝不跳回右下角。
+    fn pause_sensing_for_optimizer(&mut self, now: Instant) {
+        self.invalidate_observations();
+        self.sensing = false;
+        self.explicit_pulses = 0;
+        self.strike_emitted_in_batch = false;
+        self.sensor = KeystrokeSensor::at(now);
+        self.perch.hold_for_optimizer_focus(now);
+        self.batch.reset(now);
+        if !self.perch.is_perched() {
+            self.events.interrupt("focus");
+        }
+    }
+
+    pub fn interrupt(&mut self, reason: &'static str) {
+        self.invalidate_observations();
+        self.reset_sensing(false, Instant::now());
+        self.events.interrupt(reason);
+    }
+
+    pub fn set_preference(&mut self, enabled: bool) {
+        if self.preference == enabled {
+            return;
+        }
+        self.preference = enabled;
+        if enabled {
+            self.invalidate_observations();
+            self.reset_sensing(false, Instant::now());
+        } else {
+            self.interrupt("disabled");
+            let sample = self.batch.finish(Instant::now(), 0, false, false, false);
+            self.events
+                .batch(sample, None, None, epoch_ms(SystemTime::now()));
+        }
+    }
+
+    pub fn set_optimizer_open(&mut self, open: bool) {
+        let now = Instant::now();
+        self.perch.set_optimizer_open(open, now);
+        if open {
+            if self.preference && self.sensing {
+                self.pause_sensing_for_optimizer(now);
+            } else {
+                self.invalidate_observations();
+            }
+        }
+        self.sync_perched();
+        self.send_snapshot();
+    }
+
+    pub fn optimizer_focused(&mut self) {
+        let now = Instant::now();
+        self.perch.set_optimizer_open(true, now);
+        if self.preference && self.sensing {
+            self.pause_sensing_for_optimizer(now);
+        } else {
+            self.invalidate_observations();
+            self.perch.hold_for_optimizer_focus(now);
+        }
+    }
+
+    /// 当用户按下/点击桌宠时：立即激活独立点击保护锁，严禁误判外部窗口失焦而飞回待机位。
+    pub fn pet_focused(&mut self) {
+        let now = Instant::now();
+        self.perch.arm_pet_click_guard(now);
+        self.sync_perched();
+        self.send_snapshot();
+    }
+
+    pub fn begin_native_drag(&mut self) {
+        if !self.perch.dragging {
+            self.perch.begin_drag();
+            if self.preference {
+                self.interrupt("drag");
+            } else {
+                self.invalidate_observations();
+            }
+        }
+    }
+
+    pub fn invalidate_observations(&self) {
+        self.revision.fetch_add(1, Ordering::AcqRel);
+    }
+
+    pub fn finish_drag(&mut self, position: Option<(f64, f64)>) {
+        let started = self.perch.dragging;
+        self.invalidate_observations();
+        if let Some((x, y)) = position {
+            self.perch.on_user_manual_drag(x, y);
+        } else {
+            self.perch.dragging = false;
+        }
+        if !started && self.preference {
+            self.interrupt("drag");
+        }
+        self.events.update(|pending| pending.drag_ended = true);
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Availability {
+    Available,
+    FocusedOrHidden,
+    Unauthorized,
+}
+
+async fn availability(app: &AppHandle, check_window: bool) -> Availability {
+    if !check_window {
+        // 8ms 极速按键采样快路径：零主线程调度切换，纳秒级原子读取焦态与密码框状态，杜绝 8~12 键/秒高速输入漏键！
+        let state = app.state::<SharedAppState>();
+        if !crate::window_perch::secure_input_clear() {
+            return Availability::Unauthorized;
+        }
+        if state.optimizer_visible_atomic.load(Ordering::Acquire)
+            || state.optimizer_focused_atomic.load(Ordering::Acquire)
+            || !state.pet_visible_atomic.load(Ordering::Acquire)
+        {
+            return Availability::FocusedOrHidden;
+        }
+        return Availability::Available;
+    }
+
+    let (send, receive) = tokio::sync::oneshot::channel();
+    let handle = app.clone();
+    if app
+        .run_on_main_thread(move || {
+            let st = handle.state::<SharedAppState>();
+            let opt_visible = crate::optimizer_is_visible(&handle);
+            let opt_focused = crate::optimizer_has_keyboard_focus(&handle);
+            let our_frontmost = crate::is_sena_frontmost_app();
+            let pet_on_screen = crate::pet_is_on_screen(&handle);
+            st.optimizer_visible_atomic
+                .store(opt_visible, Ordering::Release);
+            st.optimizer_focused_atomic
+                .store(opt_focused, Ordering::Release);
+            st.pet_visible_atomic
+                .store(pet_on_screen, Ordering::Release);
+
+            let result = if !crate::window_perch::secure_input_clear() {
+                Availability::Unauthorized
+            } else if opt_visible || opt_focused || our_frontmost || !pet_on_screen {
+                Availability::FocusedOrHidden
+            } else {
+                Availability::Available
+            };
+            let _ = send.send(result);
+        })
+        .is_err()
+    {
+        return Availability::Unauthorized;
+    }
+    receive.await.unwrap_or(Availability::Unauthorized)
+}
+
+fn long_gap(monotonic: Instant, wall: SystemTime) -> bool {
+    monotonic.elapsed() > STALL || wall.elapsed().is_ok_and(|elapsed| elapsed > STALL)
+}
+
+fn read_foreground(
+    permit: &ObservationPermit,
+    deadline: Instant,
+    access: &mut Option<Availability>,
+) -> Option<ForegroundTarget> {
+    match permit.probe(deadline, ForegroundTarget::read) {
+        Some(target) if !target.secure_field => Some(target),
+        Some(target) if target.secure_field => {
+            *access = Some(Availability::Unauthorized);
+            None
+        }
+        _ => None,
+    }
+}
+
+pub(crate) async fn run_loop(app: AppHandle, events: Arc<PetOutbox>) {
+    tauri::async_runtime::spawn(forward_events(app.clone(), events.clone()));
+    let mut interval = tokio::time::interval(INPUT_POLL);
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut previous_step = Instant::now();
+    let mut previous_wall = SystemTime::now();
+    let mut last_input = previous_step;
+    let mut last_batch = previous_step - SAMPLE_PERIOD;
+    let mut last_state = previous_step;
+    let mut state_next = false;
+    let mut last_applied_cursor_ignore: Option<bool> = None;
+    let mut pointer_arbiter = NativePetPointerArbiter::default();
+
+    loop {
+        interval.tick().await;
+        let now = Instant::now();
+        let wall = SystemTime::now();
+        let step = now.saturating_duration_since(previous_step);
+        let stalled = long_gap(previous_step, previous_wall);
+        previous_step = now;
+        previous_wall = wall;
+        let input_due = now.saturating_duration_since(last_input) >= INPUT_POLL;
+        let batch_due = stalled || now.saturating_duration_since(last_batch) >= SAMPLE_PERIOD;
+        let legacy_due = batch_due && state_next;
+        let state = app.state::<SharedAppState>();
+        let (permit, enabled, sensing, mut dragging, pet_pos_snapshot, perched_snapshot) = {
+            let mut activity = state.activity.lock().unwrap();
+            if stalled && activity.sensing {
+                activity.interrupt("focus");
+            }
+            (
+                ObservationPermit::new(&activity.revision),
+                activity.preference,
+                activity.sensing,
+                activity.perch.dragging,
+                activity.perch.current_or_home_logical_pos(),
+                activity.perch.is_perched(),
+            )
+        };
+
+        let effective_pet_pos = state
+            .pet_actual_logical_pos
+            .lock()
+            .ok()
+            .and_then(|g| *g)
+            .or(pet_pos_snapshot);
+
+        // 原生 8ms 光标穿透恢复 + 硬件级点击/拖拽仲裁器（零延迟响应贴墙点击，100% 免疫 WebView 吞点击）
+        if let (Some((cx, cy, left_down, right_down, alt_down)), Some((px, py))) = (
+            crate::window_perch::current_pointer_snapshot(),
+            effective_pet_pos,
+        ) {
+            let mode = if perched_snapshot {
+                PetSpatialMode::WallPerched
+            } else {
+                PetSpatialMode::FreeDesktop
+            };
+            let magic_bubble_interactive = state
+                .magic
+                .lock()
+                .map(|m| m.is_bubble_interactive())
+                .unwrap_or(false);
+            let any_dragging = dragging || pointer_arbiter.is_native_dragging();
+            let should_ignore = !should_capture_pet_cursor_with_bubble(
+                cx,
+                cy,
+                px,
+                py,
+                mode,
+                any_dragging,
+                magic_bubble_interactive,
+            );
+            if last_applied_cursor_ignore != Some(should_ignore) {
+                last_applied_cursor_ignore = Some(should_ignore);
+                events.update(|pending| pending.cursor_ignore = Some(should_ignore));
+            }
+
+            let pet_visible = state.pet_visible_atomic.load(Ordering::Acquire);
+            let ptr_action = pointer_arbiter.step_with_magic_bubble(
+                now,
+                (cx, cy),
+                left_down,
+                right_down,
+                alt_down,
+                (px, py),
+                perched_snapshot,
+                dragging && !pointer_arbiter.is_native_dragging(),
+                pet_visible,
+                magic_bubble_interactive,
+                |hit_x, hit_y| {
+                    !crate::is_optimizer_covering_logical_point(&app, hit_x, hit_y)
+                        && crate::window_perch::is_pet_unoccluded_at_point(hit_x, hit_y)
+                },
+            );
+
+            match ptr_action {
+                NativePointerAction::None => {}
+                NativePointerAction::HoverGuard => {
+                    if let Ok(mut activity) = state.activity.lock() {
+                        activity.perch.arm_pet_hover_guard(now);
+                    }
+                }
+                NativePointerAction::PressStarted => {
+                    crate::record_external_pid_before_pet_interaction(&state);
+                    if let Ok(mut activity) = state.activity.lock() {
+                        activity.pet_focused();
+                    }
+                    if last_applied_cursor_ignore != Some(false) {
+                        last_applied_cursor_ignore = Some(false);
+                        events.update(|pending| pending.cursor_ignore = Some(false));
+                    }
+                }
+                NativePointerAction::DragMove(nx, ny) => {
+                    dragging = true;
+                    if let Ok(mut activity) = state.activity.lock() {
+                        activity.begin_native_drag();
+                    }
+                    events.update(|pending| pending.native_drag_pos = Some((nx, ny)));
+                }
+                NativePointerAction::DragFinished(nx, ny) => {
+                    dragging = false;
+                    events.update(|pending| pending.native_drag_pos = Some((nx, ny)));
+                    if let Ok(mut activity) = state.activity.lock() {
+                        activity.finish_drag(Some((nx, ny)));
+                    }
+                }
+                NativePointerAction::MagicBubbleClick => {
+                    if let Ok(mut activity) = state.activity.lock() {
+                        activity.perch.arm_pet_hover_guard(now);
+                    }
+                    events.update(|pending| pending.native_magic_bubble = true);
+                }
+                NativePointerAction::OpenOptimizer => {
+                    if let Ok(mut activity) = state.activity.lock() {
+                        activity.pet_focused();
+                    }
+                    events.update(|pending| pending.native_open_optimizer = true);
+                }
+                NativePointerAction::PatHead => {
+                    if let Ok(mut activity) = state.activity.lock() {
+                        activity.perch.arm_pet_hover_guard(now);
+                    }
+                    events.update(|pending| pending.native_pat = true);
+                }
+            }
+        }
+
+        if dragging
+            && !pointer_arbiter.is_native_dragging()
+            && crate::window_perch::drag_button_released()
+        {
+            let position = crate::pet_logical_position(&app);
+            let mut activity = state.activity.lock().unwrap();
+            if permit.current() && activity.perch.dragging {
+                activity.finish_drag(position);
+            }
+        }
+
+        let should_check =
+            enabled && !dragging && !stalled && (batch_due || (sensing && input_due));
+        let mut access = if should_check {
+            Some(availability(&app, batch_due).await)
+        } else {
+            None
+        };
+
+        // 第一优先级：零阻塞捕获硬件按键计数并在第一时间触发钢琴/八音盒/石子音效，
+        // 绝不允许耗时的跨进程 AXUIElement 树遍历阻塞或吞并 8~12 键/秒高速连击！
+        let observed_at = Instant::now();
+        let raw = if matches!(access, Some(Availability::Available)) {
+            CounterReadings::capture(input_due, batch_due, legacy_due, || permit.current())
+        } else {
+            CounterReadings::default()
+        };
+        if input_due {
+            last_input = observed_at;
+        }
+
+        let (count, woke_from_idle) = {
+            let mut activity = state.activity.lock().unwrap();
+            if long_gap(now, wall) && activity.sensing {
+                activity.interrupt("focus");
+            }
+            if permit.current() {
+                match (activity.sensing, access) {
+                    (false, Some(Availability::Available)) => {
+                        let keep_perched = activity.perch.is_perched();
+                        activity.sensing = true;
+                        activity.explicit_pulses = 0;
+                        activity.strike_emitted_in_batch = false;
+                        activity.sensor = KeystrokeSensor::at(observed_at);
+                        if !keep_perched {
+                            activity.perch.reset_observation();
+                        }
+                        activity.batch.reset(observed_at);
+                    }
+                    (true, Some(Availability::FocusedOrHidden)) => {
+                        activity.pause_sensing_for_optimizer(observed_at)
+                    }
+                    (true, Some(Availability::Unauthorized)) => activity.interrupt("disabled"),
+                    _ => {}
+                }
+            }
+
+            if permit.current()
+                && activity.sensing
+                && matches!(access, Some(Availability::Available))
+            {
+                let idle_before_ms = activity.sensor.idle_ms(observed_at);
+                let local = std::mem::take(&mut activity.explicit_pulses);
+                activity.sensor.record_pulses(local, observed_at);
+                let count = activity
+                    .sensor
+                    .tick_fast_45ms(&raw, observed_at)
+                    .saturating_add(local);
+                if count > 0 {
+                    activity.perch.keyboard_engaged(observed_at);
+                    let perched_now = activity.perch.is_perched();
+                    let emit_wall_ms = epoch_ms(SystemTime::now());
+                    let strike = activity.next_strike(perched_now);
+                    let strike_seq = strike.seq;
+                    activity.strike_emitted_in_batch = true;
+                    if !batch_due {
+                        activity.events.fast_strike(strike, emit_wall_ms);
+                    }
+                    state.audio.trigger(crate::audio_engine::SfxCue::TypingKey {
+                        perched: perched_now,
+                        seq: strike_seq,
+                        count: count.clamp(1, 4) as u8,
+                        local_panel: false,
+                    });
+                }
+                if batch_due {
+                    activity.sensor.apply_pointer(&raw, observed_at);
+                }
+                let woke = count > 0 && !activity.perch.is_perched() && idle_before_ms > 1_200;
+                (count, woke)
+            } else {
+                (0, false)
+            }
+        };
+
+        if count > 0 {
+            let is_en = state.ui_locale_en.load(Ordering::Relaxed);
+            let magic_sc = state
+                .user_prefs
+                .lock()
+                .map(|p| p.magic_optimize.shortcut.clone())
+                .unwrap_or_else(|_| "Alt+E".to_string());
+            let (outcome, need_lock) = {
+                let mut m = state.magic.lock().unwrap();
+                let out = m.on_fast_keystroke(observed_at, &magic_sc, is_en);
+                (out, m.is_perch_lock_needed())
+            };
+            match outcome {
+                IdleTickOutcome::NoChange => {}
+                IdleTickOutcome::EmitState(payload) => {
+                    if let Ok(mut act) = state.activity.lock() {
+                        act.perch.set_magic_cast_active(need_lock, observed_at);
+                    }
+                    events.update(|pending| pending.magic_state = Some(payload));
+                }
+                IdleTickOutcome::AutoMuted { payload, .. } => {
+                    if let Ok(mut act) = state.activity.lock() {
+                        act.perch.set_magic_cast_active(need_lock, observed_at);
+                    }
+                    events.update(|pending| pending.magic_state = Some(payload));
+                    crate::magic_optimizer::update_stats_and_persist(&app, |s| {
+                        s.auto_muted = s.auto_muted.saturating_add(1)
+                    });
+                }
+                IdleTickOutcome::SuggestTriggered { .. } => {}
+            }
+        }
+
+        // 第二优先级：仅在 224ms 批处理拍点或空闲首键唤醒时执行跨进程 AXUIElement 吸附与 10s 魔法空闲探测，
+        // 避免高速打字每 8ms 反复触发 Chrome/Electron IPC 卡顿。
+        let deadline = Instant::now() + Duration::from_millis(200);
+        let need_ax_probe =
+            (batch_due || woke_from_idle) && matches!(access, Some(Availability::Available)) && permit.current();
+        let target = if need_ax_probe {
+            read_foreground(&permit, deadline, &mut access)
+        } else {
+            None
+        };
+        let editable_probe = if batch_due && target.is_some() {
+            let magic_on = state
+                .user_prefs
+                .lock()
+                .map(|p| p.magic_optimize.enabled)
+                .unwrap_or(true);
+            if magic_on {
+                target.as_ref().and_then(|fg| {
+                    permit.probe(deadline, || {
+                        crate::window_perch::probe_focused_editable_input(fg)
+                    })
+                })
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        let (mut model, changed) = {
+            let mut activity = state.activity.lock().unwrap();
+            if let Some(ext_pid) = target.as_ref().and_then(ForegroundTarget::pid) {
+                activity.last_external_pid = Some(ext_pid);
+            }
+            if permit.current() && activity.sensing {
+                if matches!(access, Some(Availability::Unauthorized)) {
+                    activity.interrupt("disabled");
+                    (None, false)
+                } else if target.as_ref().is_some_and(|t| t.our_app_frontmost) {
+                    activity.pause_sensing_for_optimizer(observed_at);
+                    (None, false)
+                } else {
+                    let changed = batch_due
+                        && target
+                            .as_ref()
+                            .is_some_and(|t| activity.batch.observe_foreground(t.identity()));
+                    if count > 0 && !changed {
+                        activity.batch.record(count);
+                    }
+                    let model = (target.is_some() && (woke_from_idle || batch_due || changed))
+                        .then(|| activity.perch.clone());
+                    (model, changed)
+                }
+            } else {
+                (None, false)
+            }
+        };
+
+        if let (Some(perch), Some(target)) = (model.as_mut(), target.as_ref()) {
+            if permit
+                .probe(deadline, || {
+                    perch.observe_frame(
+                        target,
+                        observed_at,
+                        count > 0,
+                        batch_due,
+                        legacy_due,
+                        changed,
+                    );
+                })
+                .is_none()
+            {
+                model = None;
+            }
+        }
+
+        let slow_access =
+            if permit.current() && need_ax_probe && observed_at.elapsed() > Duration::from_millis(44) {
+                Some(availability(&app, batch_due).await)
+            } else {
+                None
+            };
+
+        let flight = {
+            let mut activity = state.activity.lock().unwrap();
+            if activity.sensing && permit.current() {
+                match slow_access {
+                    Some(Availability::Unauthorized) => activity.interrupt("disabled"),
+                    Some(Availability::FocusedOrHidden) => {
+                        activity.pause_sensing_for_optimizer(observed_at)
+                    }
+                    _ if long_gap(now, wall) => activity.interrupt("focus"),
+                    _ => {
+                        if let Some(perch) = model {
+                            activity.perch = perch;
+                        } else if (batch_due || changed) && target.is_none() {
+                            activity.perch.note_missing_target(observed_at);
+                        }
+                        activity.perch.expire_hold(Instant::now());
+                        activity.sync_perched();
+                    }
+                }
+            }
+
+            let emit_wall_ms = epoch_ms(SystemTime::now());
+            if batch_due {
+                let active = activity.sensing && permit.current();
+                let snapshot = if legacy_due {
+                    let elapsed = observed_at
+                        .saturating_duration_since(last_state)
+                        .as_secs_f32()
+                        .clamp(0.05, 1.0);
+                    last_state = observed_at;
+                    Some(if active {
+                        activity.sensor.tick_state_450ms(&raw, observed_at, elapsed)
+                    } else {
+                        activity.snapshot()
+                    })
+                } else {
+                    None
+                };
+                state_next = !state_next;
+                last_batch = Instant::now();
+                let perched = activity.perch.is_perched();
+                let idle_ms = if active {
+                    activity.sensor.idle_ms(observed_at)
+                } else {
+                    0
+                };
+                let sample = activity
+                    .batch
+                    .finish(observed_at, idle_ms, perched, changed, active);
+                let already_sent = std::mem::replace(&mut activity.strike_emitted_in_batch, false);
+                let strike = if active && (count > 0 || (sample.count > 0 && !already_sent)) {
+                    let s = activity.next_strike(perched);
+                    if !already_sent && sample.count > 0 {
+                        state.audio.trigger(crate::audio_engine::SfxCue::TypingKey {
+                            perched,
+                            seq: s.seq,
+                            count: 1,
+                            local_panel: false,
+                        });
+                    }
+                    Some(s)
+                } else {
+                    None
+                };
+
+                let magic_settings = state
+                    .user_prefs
+                    .lock()
+                    .map(|p| p.magic_optimize.clone())
+                    .unwrap_or_default();
+                let is_en = state.ui_locale_en.load(Ordering::Relaxed);
+                let opt_open = state.optimizer_visible_atomic.load(Ordering::Acquire);
+                let fallback_probe = crate::window_perch::FocusedEditableProbe::default();
+                let probe_ref = editable_probe.as_ref().unwrap_or(&fallback_probe);
+                let (magic_out, need_magic_lock) = {
+                    let mut m = state.magic.lock().unwrap();
+                    let out = m.on_probe_tick(
+                        probe_ref,
+                        idle_ms,
+                        &magic_settings,
+                        active,
+                        opt_open,
+                        is_en,
+                        observed_at,
+                    );
+                    (out, m.is_perch_lock_needed())
+                };
+                activity
+                    .perch
+                    .set_magic_cast_active(need_magic_lock, observed_at);
+                match magic_out {
+                    IdleTickOutcome::NoChange => {}
+                    IdleTickOutcome::EmitState(payload) => {
+                        activity
+                            .events
+                            .update(|pending| pending.magic_state = Some(payload));
+                    }
+                    IdleTickOutcome::SuggestTriggered {
+                        payload,
+                        record_exposure,
+                    } => {
+                        state.audio.trigger(crate::audio_engine::SfxCue::MagicSuggest);
+                        activity
+                            .events
+                            .update(|pending| pending.magic_state = Some(payload));
+                        if record_exposure {
+                            let app_clone = app.clone();
+                            tauri::async_runtime::spawn(async move {
+                                crate::magic_optimizer::update_stats_and_persist(
+                                    &app_clone,
+                                    |s| s.exposures = s.exposures.saturating_add(1),
+                                );
+                            });
+                        }
+                    }
+                    IdleTickOutcome::AutoMuted { payload, .. } => {
+                        activity
+                            .events
+                            .update(|pending| pending.magic_state = Some(payload));
+                        let app_clone = app.clone();
+                        tauri::async_runtime::spawn(async move {
+                            crate::magic_optimizer::update_stats_and_persist(&app_clone, |s| {
+                                s.auto_muted = s.auto_muted.saturating_add(1)
+                            });
+                        });
+                    }
+                }
+
+                activity
+                    .events
+                    .batch(sample, strike, snapshot, emit_wall_ms);
+            }
+            activity
+                .perch
+                .step_flight(step.as_secs_f64().min(0.25))
+                .map(|(x, y)| (ObservationPermit::new(&activity.revision), x, y))
+        };
+        if let Some(flight) = flight {
+            events.update(|pending| pending.flight = Some(flight));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn native_pointer_arbiter_opens_optimizer_on_perched_click_and_ignores_input_box_overlap() {
+        let mut arbiter = NativePetPointerArbiter::default();
+        let t0 = Instant::now();
+        let pet_pos = (440.0, 662.0);
+
+        // 1) 鼠标悬停在贴墙星奈头部/狐耳 (rel_y = 48.0) -> 激活 HoverGuard
+        assert_eq!(
+            arbiter.step(
+                t0,
+                (440.0 + 92.0, 662.0 + 48.0),
+                false,
+                false,
+                false,
+                pet_pos,
+                true,
+                false,
+                true,
+                |_, _| true
+            ),
+            NativePointerAction::HoverGuard
+        );
+
+        // 2) 左键在贴墙星奈身上按下并抬起（移动 2pt <= 10pt 阈值） -> 100% 触发 OpenOptimizer
+        assert_eq!(
+            arbiter.step(
+                t0 + Duration::from_millis(8),
+                (440.0 + 92.0, 662.0 + 96.0),
+                true,
+                false,
+                false,
+                pet_pos,
+                true,
+                false,
+                true,
+                |_, _| true
+            ),
+            NativePointerAction::PressStarted
+        );
+        assert_eq!(
+            arbiter.step(
+                t0 + Duration::from_millis(72),
+                (440.0 + 93.0, 662.0 + 97.0),
+                false,
+                false,
+                false,
+                pet_pos,
+                true,
+                false,
+                true,
+                |_, _| true
+            ),
+            NativePointerAction::OpenOptimizer
+        );
+
+        // 3) 点击底部输入框重叠区 (rel_y = 190.0 > 179.0) -> 完全穿透，绝不误弹优化框
+        assert_eq!(
+            arbiter.step(
+                t0 + Duration::from_millis(200),
+                (440.0 + 92.0, 662.0 + 190.0),
+                true,
+                false,
+                false,
+                pet_pos,
+                true,
+                false,
+                true,
+                |_, _| true
+            ),
+            NativePointerAction::None
+        );
+        assert_eq!(
+            arbiter.step(
+                t0 + Duration::from_millis(248),
+                (440.0 + 92.0, 662.0 + 190.0),
+                false,
+                false,
+                false,
+                pet_pos,
+                true,
+                false,
+                true,
+                |_, _| true
+            ),
+            NativePointerAction::None
+        );
+
+        // 4) 按住贴墙星奈拖动超过 10pt -> 平滑转入 DragMove / DragFinished，抬起绝不误弹优化框
+        assert_eq!(
+            arbiter.step(
+                t0 + Duration::from_millis(400),
+                (440.0 + 90.0, 662.0 + 120.0),
+                true,
+                false,
+                false,
+                pet_pos,
+                true,
+                false,
+                true,
+                |_, _| true
+            ),
+            NativePointerAction::PressStarted
+        );
+        assert_eq!(
+            arbiter.step(
+                t0 + Duration::from_millis(432),
+                (440.0 + 115.0, 662.0 + 135.0),
+                true,
+                false,
+                false,
+                pet_pos,
+                true,
+                false,
+                true,
+                |_, _| true
+            ),
+            NativePointerAction::DragMove(465.0, 677.0)
+        );
+        assert_eq!(
+            arbiter.step(
+                t0 + Duration::from_millis(480),
+                (440.0 + 120.0, 662.0 + 140.0),
+                false,
+                false,
+                false,
+                pet_pos,
+                true,
+                false,
+                true,
+                |_, _| true
+            ),
+            NativePointerAction::DragFinished(470.0, 682.0)
+        );
+
+    }
+
+    #[test]
+    fn counts_are_bounded_elapsed_is_observed_and_reset_keeps_the_sequence() {
+        let t = Instant::now();
+        let mut batch = Batch::new(t);
+        batch.record(8);
+        batch.record(u32::MAX);
+        let first = batch.finish(t + Duration::from_millis(242), 9, true, false, true);
+        assert_eq!((first.seq, first.count, first.elapsed_ms), (1, 12, 242));
+        batch.record(6);
+        batch.reset(t + Duration::from_secs(12));
+        let off = batch.finish(t + Duration::from_secs(12), 91, true, true, false);
+        assert_eq!(
+            (
+                off.seq,
+                off.count,
+                off.idle_ms,
+                off.perched,
+                off.target_changed
+            ),
+            (2, 0, 0, false, false)
+        );
+        let next = batch.finish(t + Duration::from_secs(13), u64::MAX, false, false, true);
+        assert_eq!((next.seq, next.count, next.idle_ms), (3, 0, 86_400_000));
+    }
+
+    #[test]
+    fn external_window_changes_are_reported_once_including_within_one_process() {
+        let mut batch = Batch::new(Instant::now());
+        assert!(!batch.observe_foreground((Some(12), Some(4))));
+        batch.record(7);
+        assert!(batch.observe_foreground((Some(12), Some(5))));
+        assert_eq!(batch.count, 0);
+        assert!(!batch.observe_foreground((Some(12), Some(5))));
+        assert!(batch.observe_foreground((Some(14), Some(5))));
+        assert!(batch.observe_foreground((None, None)));
+        assert!(!batch.observe_foreground((None, None)));
+    }
+
+    #[test]
+    fn wire_format_exposes_only_anonymous_batch_values() {
+        let t = Instant::now();
+        let sample = Batch::new(t).finish(t + Duration::from_millis(225), 225, true, false, true);
+        assert_eq!(
+            serde_json::to_value(sample).unwrap(),
+            serde_json::json!({
+                "seq": 1, "count": 0, "elapsedMs": 225, "idleMs": 225,
+                "perched": true, "targetChanged": false, "enabled": true
+            })
+        );
+    }
+
+    #[test]
+    fn toggling_off_flushes_counters_and_pending_feedback_before_reactivation() {
+        let (mut activity, events) = CompanionActivity::new();
+        activity.set_preference(true);
+        assert!(!activity.sensing);
+        activity.reset_sensing(true, Instant::now());
+        activity.local_pulse(9);
+        assert_eq!(activity.explicit_pulses, 9);
+        activity.set_preference(false);
+        let frame = events.take();
+        assert_eq!(frame.interrupt, Some("disabled"));
+        assert!(matches!(
+            frame.snapshot.map(|v| v.value),
+            Some(ActivitySnapshot {
+                state: crate::input_sensor::BaseActivityState::Idle,
+                ..
+            })
+        ));
+        assert!(matches!(
+            frame.sample.map(|v| v.sample),
+            Some(CompanionSample {
+                enabled: false,
+                count: 0,
+                ..
+            })
+        ));
+        activity.local_pulse(12);
+        assert_eq!(activity.explicit_pulses, 0);
+        assert_eq!(activity.batch.count, 0);
+        activity.set_preference(true);
+        activity.local_pulse(12);
+        assert_eq!(activity.batch.count, 0);
+        assert!(!activity.sensing);
+    }
+
+    #[test]
+    fn a_stalled_renderer_only_receives_the_latest_batch_and_hard_interrupt() {
+        let now = Instant::now();
+        let (mut activity, events) = CompanionActivity::new();
+        let mut batch = Batch::new(now);
+        for _ in 0..2000 {
+            batch.record(3);
+            let keys = batch.finish(now, 0, false, false, true);
+            let strike = Some(activity.sensor.desktop_strike(keys.seq));
+            events.batch(keys, strike, None, 1000);
+        }
+        activity.interrupt("drag");
+        let quiet = batch.finish(now, 0, false, false, false);
+        events.batch(quiet, None, None, 2000);
+        let latest = events.take();
+        assert_eq!(latest.interrupt, Some("drag"));
+        assert!(latest.strike.is_none());
+        let latest = latest.sample.unwrap();
+        assert_eq!(latest.sample.seq, 2001);
+        assert_eq!(latest.observed_at_ms, 2000);
+        assert!(events.take().sample.is_none());
+        let fresh = batch.finish(now, 0, false, false, true);
+        assert_eq!(activity.sensor.desktop_strike(fresh.seq).seq, 2002);
+    }
+
+    #[test]
+    fn perched_and_unperched_strikes_preserve_distinct_states() {
+        let (mut activity, _) = CompanionActivity::new();
+        activity.reset_sensing(true, Instant::now());
+        activity.sensor.record_pulses(2, Instant::now());
+        let desk = activity.next_strike(false);
+        assert_eq!(desk.state, BaseActivityState::Typing);
+        let wall = activity.next_strike(true);
+        assert_eq!(wall.state, BaseActivityState::Peeking);
+        assert!(wall.seq > desk.seq);
+    }
+
+    #[test]
+    fn turning_off_cancels_a_foreign_probe_before_it_can_apply() {
+        use std::sync::Barrier;
+        let (mut activity, _) = CompanionActivity::new();
+        activity.set_preference(true);
+        let gate = Mutex::new(activity);
+        let started = Barrier::new(2);
+        let resume = Barrier::new(2);
+        std::thread::scope(|scope| {
+            let task = scope.spawn(|| {
+                let permit = ObservationPermit::new(&gate.lock().unwrap().revision);
+                permit.probe(Instant::now() + Duration::from_secs(2), || {
+                    started.wait();
+                    resume.wait();
+                })
+            });
+            started.wait();
+            gate.try_lock().unwrap().set_preference(false);
+            resume.wait();
+            assert!(task.join().unwrap().is_none());
+        });
+    }
+}

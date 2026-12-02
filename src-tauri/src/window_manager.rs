@@ -1,5 +1,108 @@
 use serde::Serialize;
 
+/// 桌宠空间姿态模式（与点击分发、弹窗展示及音频子系统完全解耦）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PetSpatialMode {
+    FreeDesktop,
+    WallPerched,
+}
+
+pub const PET_LOGICAL_WIDTH: f64 = 180.0;
+pub const PET_LOGICAL_HEIGHT: f64 = 220.0;
+pub const PERCHED_VISIBLE_TOP_Y: f64 = 42.0;
+pub const PERCHED_RIM_CLIP_Y: f64 = 179.0;
+
+/// 纯确定性桌宠不透明热区判定（逻辑像素坐标系，原点为 pet 窗口左上角）：
+/// - `WallPerched`（贴墙扒边态）：完整覆盖星奈直立看屏幕敲键盘精灵的狐耳顶端至键盘底沿 `y ∈ [42.0, 179.0]`，
+///   同时保证 `y > 179.0` 外部输入框重叠带与 `y < 42.0` 顶部留白 100% 穿透；
+/// - `FreeDesktop`（自由桌面态）：角色主体与尾巴区域捕获鼠标，四周透明边缘穿透。
+#[inline]
+pub fn pet_window_opaque_hit_logical(rel_x: f64, rel_y: f64, mode: PetSpatialMode) -> bool {
+    if !rel_x.is_finite()
+        || !rel_y.is_finite()
+        || !(0.0..=PET_LOGICAL_WIDTH).contains(&rel_x)
+        || !(0.0..=PET_LOGICAL_HEIGHT).contains(&rel_y)
+    {
+        return false;
+    }
+
+    match mode {
+        PetSpatialMode::WallPerched => {
+            if !(PERCHED_VISIBLE_TOP_Y..=PERCHED_RIM_CLIP_Y).contains(&rel_y) {
+                return false;
+            }
+            let in_body = (34.0..=152.0).contains(&rel_x);
+            let in_tail = (18.0..=74.0).contains(&rel_x) && rel_y >= 92.0;
+            in_body || in_tail
+        }
+        PetSpatialMode::FreeDesktop => {
+            let in_body = (28.0..=154.0).contains(&rel_x) && (22.0..=202.0).contains(&rel_y);
+            let in_tail = (18.0..=78.0).contains(&rel_x) && (90.0..=188.0).contains(&rel_y);
+            in_body || in_tail
+        }
+    }
+}
+
+
+/// 魔法提示气泡胶囊热区（逻辑像素坐标系）：
+/// 仅在存在可交互的魔法提醒/首次授权确认/撤回原文气泡时启用，位于角色头顶区域，绝不遮挡星奈躯干点击热区。
+#[inline]
+pub fn pet_magic_bubble_pill_hit_logical(rel_x: f64, rel_y: f64, mode: PetSpatialMode) -> bool {
+    if !rel_x.is_finite() || !rel_y.is_finite() || !(8.0..=172.0).contains(&rel_x) {
+        return false;
+    }
+    match mode {
+        PetSpatialMode::WallPerched => (4.0..=44.0).contains(&rel_y),
+        PetSpatialMode::FreeDesktop => (2.0..=42.0).contains(&rel_y),
+    }
+}
+
+/// 根据全局逻辑光标坐标与 pet 窗口当前逻辑左上角坐标，判断是否应当捕获鼠标事件（`ignore_cursor_events = false`）。
+/// 解决 macOS `NSWindow.ignoresMouseEvents = YES` 后 WebView 无法再收到 `mousemove` 恢复可点击状态的单向锁死缺陷。
+#[inline]
+pub fn should_capture_pet_cursor(
+    cursor_lx: f64,
+    cursor_ly: f64,
+    pet_lx: f64,
+    pet_ly: f64,
+    mode: PetSpatialMode,
+    is_dragging: bool,
+) -> bool {
+    should_capture_pet_cursor_with_bubble(
+        cursor_lx,
+        cursor_ly,
+        pet_lx,
+        pet_ly,
+        mode,
+        is_dragging,
+        false,
+    )
+}
+
+#[inline]
+pub fn should_capture_pet_cursor_with_bubble(
+    cursor_lx: f64,
+    cursor_ly: f64,
+    pet_lx: f64,
+    pet_ly: f64,
+    mode: PetSpatialMode,
+    is_dragging: bool,
+    magic_bubble_interactive: bool,
+) -> bool {
+    if is_dragging {
+        return true;
+    }
+    let rel_x = cursor_lx - pet_lx;
+    let rel_y = cursor_ly - pet_ly;
+    if !(0.0..=PET_LOGICAL_WIDTH).contains(&rel_x) || !(0.0..=PET_LOGICAL_HEIGHT).contains(&rel_y) {
+        return true;
+    }
+    if magic_bubble_interactive && pet_magic_bubble_pill_hit_logical(rel_x, rel_y, mode) {
+        return true;
+    }
+    pet_window_opaque_hit_logical(rel_x, rel_y, mode)
+}
+
 /// 32x32 降采样角色不透明遮罩（仅占 128 bytes），用于动态切换鼠标穿透
 pub struct AlphaMask32 {
     rows: [u32; 32],
@@ -76,4 +179,78 @@ pub fn compute_popup_anchor(
         x: raw_x.clamp(min_x, max_x),
         y: ideal_y.clamp(min_y, max_y),
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn perched_hit_test_passes_through_composer_strip_and_recovers_on_sena_body() {
+        let pet_lx = 540.0;
+        let pet_ly = 620.0;
+
+        // 1. 光标位于底部 y > 177 的外部输入框重叠区 -> 必须穿透 (capture = false)
+        assert!(!should_capture_pet_cursor(
+            pet_lx + 90.0,
+            pet_ly + 192.0,
+            pet_lx,
+            pet_ly,
+            PetSpatialMode::WallPerched,
+            false
+        ));
+
+        // 2. 光标从底部输入框上移至星奈贴墙脸部/躯干 (rel_y = 96.0 / 150.0) -> 立即恢复可点击 (capture = true)
+        assert!(should_capture_pet_cursor(
+            pet_lx + 92.0,
+            pet_ly + 96.0,
+            pet_lx,
+            pet_ly,
+            PetSpatialMode::WallPerched,
+            false
+        ));
+        assert!(should_capture_pet_cursor(
+            pet_lx + 92.0,
+            pet_ly + 150.0,
+            pet_lx,
+            pet_ly,
+            PetSpatialMode::WallPerched,
+            false
+        ));
+
+        // 3. 光标位于顶部透明留白 (rel_y = 32.0) -> 穿透 (capture = false)
+        assert!(!should_capture_pet_cursor(
+            pet_lx + 92.0,
+            pet_ly + 32.0,
+            pet_lx,
+            pet_ly,
+            PetSpatialMode::WallPerched,
+            false
+        ));
+
+        // 4. 多显示器负坐标空间（上方副屏 y = -460.0）下几何判定保持一致
+        assert!(should_capture_pet_cursor(
+            -320.0 + 88.0,
+            -460.0 + 120.0,
+            -320.0,
+            -460.0,
+            PetSpatialMode::WallPerched,
+            false
+        ));
+    }
+
+    #[test]
+    fn popup_anchor_clamps_cleanly_across_screen_edges_and_secondary_monitors() {
+        // 右侧空间充裕时默认在星奈左侧弹出，尖角朝右
+        let left_pop = compute_popup_anchor(1200, 620, 180, 220, 412, 280, 0, 25, 1512, 957);
+        assert_eq!(left_pop.pointer_side, "right");
+        assert_eq!(left_pop.x, 1200 - 412 - 12);
+
+        // 贴靠屏幕左边缘的外部输入框时自动翻转到星奈右侧弹出，尖角朝左
+        let right_pop = compute_popup_anchor(120, 80, 180, 220, 412, 280, 0, 25, 1512, 957);
+        assert_eq!(right_pop.pointer_side, "left");
+        assert_eq!(right_pop.x, 120 + 180 + 12);
+        assert!(right_pop.y >= 25 + 16);
+    }
+
 }

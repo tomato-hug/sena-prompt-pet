@@ -1,14 +1,136 @@
 use serde::Serialize;
-use std::collections::{HashSet, VecDeque};
+use std::collections::HashSet;
 use std::ffi::{c_char, c_void, CString};
 use std::ptr;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub const PET_RIM_ANCHOR_X: f64 = 94.0;
 pub const PET_RIM_ANCHOR_Y: f64 = 178.0;
 
-const PERCH_HOLD_AFTER_TYPING_SECS: f32 = 12.0;
+const PERCH_IDLE_TIMEOUT: Duration = Duration::from_secs(12);
+const FOCUS_HANDOFF_GRACE: Duration = Duration::from_millis(320);
+const OVERLAY_POPUP_HOLD_GRACE: Duration = Duration::from_millis(4500);
 const MANUAL_DRAG_PAUSE_SECS: f32 = 15.0;
+// The first visible pixels of the perched sprite are 133 pt above its grip.
+const VISIBLE_PERCH_HEADROOM: f64 = 136.0;
+// Keep the entire 178pt-above-grip pet window (including top magic bubble) clear of the macOS menu bar / notch.
+const MIN_DISPLAY_TOP_RIM_CLEARANCE: f64 = PET_RIM_ANCHOR_Y + 28.0;
+
+/// 纯函数：识别模型选择器下拉框、浮动菜单、Popover、Dialog、Tooltip 等临时浮层节点语义。
+/// 用于防止 Codex 等 Electron/React 应用打开模型列表时：
+/// 1) 将上方浮层菜单误吸收进输入框外框高度（引发上跳）；
+/// 2) 将 `<button role="combobox">` 或弹层内搜索框误判为主输入框；
+/// 3) 在遍历 DOM 末尾 Portal 时耗尽 AX 节点预算。
+pub(crate) fn is_transient_overlay_semantics(
+    role: &str,
+    subrole: Option<&str>,
+    dom_classes: &[&str],
+    dom_id: Option<&str>,
+) -> bool {
+    if matches!(
+        role,
+        "AXMenu"
+            | "AXMenuBar"
+            | "AXMenuBarItem"
+            | "AXMenuItem"
+            | "AXPopUpButton"
+            | "AXMenuButton"
+            | "AXPopover"
+            | "AXListBox"
+            | "AXSheet"
+            | "AXDialog"
+            | "AXHelpTag"
+    ) {
+        return true;
+    }
+
+    if matches!(
+        subrole,
+        Some("AXFloatingWindow" | "AXDialog" | "AXSystemDialog" | "AXTooltip")
+    ) {
+        return true;
+    }
+
+    let has_overlay_token = |raw: &str| -> bool {
+        let lower = raw.to_ascii_lowercase();
+        const OVERLAY_TOKENS: &[&str] = &[
+            "radix-popper",
+            "data-radix-popper",
+            "floating-ui",
+            "cmdk",
+            "popover",
+            "dropdown",
+            "listbox",
+            "select-content",
+            "select-viewport",
+            "menu-content",
+            "context-menu",
+            "model-picker",
+            "model-selector",
+            "model-menu",
+            "tooltip",
+            "dialog-content",
+            "modal-overlay",
+        ];
+        OVERLAY_TOKENS.iter().any(|tok| lower.contains(tok))
+            || lower == "menu"
+            || lower == "portal"
+            || lower == "dialog"
+    };
+
+    if dom_classes.iter().any(|c| has_overlay_token(c)) {
+        return true;
+    }
+    if dom_id.is_some_and(has_overlay_token) {
+        return true;
+    }
+    false
+}
+
+#[derive(Clone)]
+pub(crate) struct ObservationPermit {
+    pub revision: u64,
+    generation: Arc<AtomicU64>,
+}
+
+thread_local! {
+    // Scoped to a single synchronous AX traversal. Helpers can stop between
+    // individual attributes even deep in Chromium's accessibility tree.
+    static AX_PROBE: std::cell::RefCell<Option<(ObservationPermit, Instant)>> = const { std::cell::RefCell::new(None) };
+}
+
+impl ObservationPermit {
+    pub fn new(generation: &Arc<AtomicU64>) -> Self {
+        Self {
+            revision: generation.load(Ordering::Acquire),
+            generation: generation.clone(),
+        }
+    }
+
+    pub fn current(&self) -> bool {
+        self.generation.load(Ordering::Acquire) == self.revision
+    }
+
+    pub fn probe<T>(&self, until: Instant, inspect: impl FnOnce() -> T) -> Option<T> {
+        if !self.current() || Instant::now() >= until {
+            return None;
+        }
+        let previous = AX_PROBE.replace(Some((self.clone(), until)));
+        let result = inspect();
+        AX_PROBE.replace(previous);
+        (self.current() && Instant::now() < until).then_some(result)
+    }
+}
+
+fn may_probe() -> bool {
+    AX_PROBE.with_borrow(|scope| {
+        scope
+            .as_ref()
+            .is_none_or(|(permit, until)| permit.current() && Instant::now() < *until)
+    })
+}
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -26,6 +148,38 @@ pub struct DetectedRimTarget {
     pub win_logical_y: f64,
     pub app_name: String,
     pub source: &'static str,
+    composer: Option<ComposerBounds>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ComposerBounds {
+    window_id: u32,
+    left: f64,
+    right: f64,
+    top: f64,
+    bottom: f64,
+}
+
+impl ComposerBounds {
+    fn contains(self, (x, y): (f64, f64)) -> bool {
+        (self.left..=self.right).contains(&x) && (self.top..=self.bottom).contains(&y)
+    }
+
+    fn grew_above(self, previous: Self) -> bool {
+        self.window_id == previous.window_id
+            && (self.left - previous.left).abs() <= 8.0
+            && (self.right - previous.right).abs() <= 8.0
+            && (self.bottom - previous.bottom).abs() <= 8.0
+            && previous.top - self.top >= 12.0
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub(crate) struct PerchProbeOutcome {
+    pub target: Option<DetectedRimTarget>,
+    /// 当前焦点是否位于同一宿主窗口的模型选择菜单/下拉框/Popover 浮层中
+    pub focused_in_overlay: bool,
+    pub window_id: Option<u32>,
 }
 
 #[cfg(target_os = "macos")]
@@ -78,6 +232,57 @@ mod macos_ax {
         pub fn bottom(&self) -> f64 {
             self.origin.y + self.size.height
         }
+        fn intersects(&self, other: CGRect) -> bool {
+            self.origin.x < other.right()
+                && self.right() > other.origin.x
+                && self.origin.y < other.bottom()
+                && self.bottom() > other.origin.y
+        }
+        fn union(self, other: Self) -> Self {
+            let x = self.origin.x.min(other.origin.x);
+            let y = self.origin.y.min(other.origin.y);
+            Self {
+                origin: CGPoint { x, y },
+                size: CGSize {
+                    width: self.right().max(other.right()) - x,
+                    height: self.bottom().max(other.bottom()) - y,
+                },
+            }
+        }
+    }
+
+    struct ComposerSurface {
+        bounds: CGRect,
+        badge: Option<CGRect>,
+    }
+
+    impl ComposerSurface {
+        fn grip(&self) -> (f64, f64) {
+            let frame = self.bounds;
+            let min = frame.origin.x + 80.0;
+            // Leave space for the question's navigation and dismiss buttons.
+            let max = (frame.right() - 140.0).max(min);
+            let x = (frame.origin.x + frame.size.width * 0.68).clamp(min, max);
+            let y = frame.origin.y;
+            let Some(badge) = self.badge.filter(|b| {
+                b.origin.y < y && b.bottom() > y - VISIBLE_PERCH_HEADROOM && b.bottom() <= y + 12.0
+            }) else {
+                return (x, y);
+            };
+            // The tail extends further left than the paws. Keep the entire sprite clear.
+            let right = badge.right() + 78.0;
+            let left = badge.origin.x - 50.0;
+            if x >= right || x <= left {
+                return (x, y);
+            }
+            if right <= max {
+                return (right, y);
+            }
+            if left >= min {
+                return (left, y);
+            }
+            (badge.origin.x + badge.size.width / 2.0, badge.origin.y)
+        }
     }
 
     #[link(name = "CoreFoundation", kind = "framework")]
@@ -115,23 +320,31 @@ mod macos_ax {
             value_callbacks: *const c_void,
         ) -> CFDictionaryRef;
 
-        fn CFNumberGetValue(
-            number: CFNumberRef,
-            the_type: i32,
-            value_ptr: *mut c_void,
-        ) -> bool;
+        fn CFNumberGetValue(number: CFNumberRef, the_type: i32, value_ptr: *mut c_void) -> bool;
         fn CFBooleanGetValue(boolean: CFBooleanRef) -> bool;
         fn CFGetTypeID(cf: CFTypeRef) -> usize;
         fn CFBooleanGetTypeID() -> usize;
+        fn CFStringGetTypeID() -> usize;
+        fn CFArrayGetTypeID() -> usize;
     }
 
     #[link(name = "CoreGraphics", kind = "framework")]
     extern "C" {
+        fn CGGetDisplaysWithPoint(
+            point: CGPoint,
+            max: u32,
+            displays: *mut u32,
+            count: *mut u32,
+        ) -> i32;
+        fn CGDisplayBounds(display: u32) -> CGRect;
         fn CGWindowListCopyWindowInfo(option: u32, relative_to_window: u32) -> CFArrayRef;
-        fn CGRectMakeWithDictionaryRepresentation(
-            dict: CFDictionaryRef,
-            rect: *mut CGRect,
-        ) -> bool;
+        fn CGEventSourceCounterForEventType(state_id: i32, event_type: u32) -> u32;
+        fn CGEventSourceButtonState(state_id: i32, button: u32) -> bool;
+        fn CGEventSourceFlagsState(state_id: i32) -> u64;
+        fn CGEventCreate(source: CFTypeRef) -> CFTypeRef;
+        fn CGEventGetLocation(event: CFTypeRef) -> CGPoint;
+        fn CGRectMakeWithDictionaryRepresentation(dict: CFDictionaryRef, rect: *mut CGRect)
+            -> bool;
     }
 
     #[link(name = "ApplicationServices", kind = "framework")]
@@ -140,6 +353,8 @@ mod macos_ax {
         fn AXIsProcessTrustedWithOptions(the_dict: CFDictionaryRef) -> bool;
         fn AXUIElementCreateSystemWide() -> AXUIElementRef;
         fn AXUIElementCreateApplication(pid: i32) -> AXUIElementRef;
+        fn AXUIElementSetMessagingTimeout(element: AXUIElementRef, seconds: f32) -> i32;
+        fn AXUIElementGetPid(element: AXUIElementRef, pid: *mut i32) -> i32;
         fn AXUIElementSetAttributeValue(
             element: AXUIElementRef,
             attribute: CFStringRef,
@@ -181,7 +396,7 @@ mod macos_ax {
     }
 
     unsafe fn cfstring_to_rust(cf: CFStringRef) -> Option<String> {
-        if cf.is_null() {
+        if cf.is_null() || CFGetTypeID(cf) != CFStringGetTypeID() {
             return None;
         }
         let len = CFStringGetLength(cf);
@@ -204,6 +419,9 @@ mod macos_ax {
     }
 
     unsafe fn copy_ax_attr(elem: AXUIElementRef, attr: &str) -> Option<CfGuard> {
+        if !may_probe() {
+            return None;
+        }
         let key = make_cfstring(attr)?;
         let mut out: CFTypeRef = ptr::null();
         let code = AXUIElementCopyAttributeValue(elem, key.0, &mut out);
@@ -217,6 +435,38 @@ mod macos_ax {
     unsafe fn read_ax_string(elem: AXUIElementRef, attr: &str) -> Option<String> {
         let val = copy_ax_attr(elem, attr)?;
         cfstring_to_rust(val.0)
+    }
+
+    unsafe fn collect_dom_classes(value: CFTypeRef) -> Vec<String> {
+        if !value.is_null() && CFGetTypeID(value) == CFArrayGetTypeID() {
+            let count = CFArrayGetCount(value).min(24);
+            let mut out = Vec::with_capacity(count as usize);
+            for i in 0..count {
+                if let Some(s) = cfstring_to_rust(CFArrayGetValueAtIndex(value, i)) {
+                    out.push(s);
+                }
+            }
+            return out;
+        }
+        if let Some(raw) = cfstring_to_rust(value) {
+            return raw.split_whitespace().map(str::to_string).collect();
+        }
+        Vec::new()
+    }
+
+    unsafe fn class_list_matches(value: CFTypeRef, matches: impl Fn(&str) -> bool) -> bool {
+        if !value.is_null() && CFGetTypeID(value) == CFArrayGetTypeID() {
+            return (0..CFArrayGetCount(value)).any(|i| {
+                cfstring_to_rust(CFArrayGetValueAtIndex(value, i))
+                    .as_deref()
+                    .is_some_and(&matches)
+            });
+        }
+        cfstring_to_rust(value).is_some_and(|classes| classes.split_whitespace().any(matches))
+    }
+
+    unsafe fn class_list_contains(value: CFTypeRef, class: &str) -> bool {
+        class_list_matches(value, |candidate| candidate == class)
     }
 
     unsafe fn read_ax_bool(elem: AXUIElementRef, attr: &str) -> Option<bool> {
@@ -253,8 +503,389 @@ mod macos_ax {
         }
     }
 
+    /// 判断单个 AX 节点本身是否属于下拉菜单、模型选择器弹层或 Popover/Dialog
+    unsafe fn is_transient_overlay_node(elem: AXUIElementRef) -> bool {
+        let role = read_ax_string(elem, "AXRole").unwrap_or_default();
+        // 只读 AXComboBox（如 Codex 中 `<button role="combobox">` 模型切换按钮）属于弹出选择器而非文本输入框
+        if role == "AXComboBox" && read_ax_bool(elem, "AXEditable") != Some(true) {
+            return true;
+        }
+        let subrole = read_ax_string(elem, "AXSubrole");
+        let classes_vec = copy_ax_attr(elem, "AXDOMClassList")
+            .map(|v| collect_dom_classes(v.0))
+            .unwrap_or_default();
+        // 保留 Codex 内联问题请求卡片（`@container/request-card`）作为合法输入框上沿组件
+        if classes_vec.iter().any(|c| c == "@container/request-card") {
+            return false;
+        }
+        let class_refs: Vec<&str> = classes_vec.iter().map(String::as_str).collect();
+        let dom_id = read_ax_string(elem, "AXDOMIdentifier");
+        super::is_transient_overlay_semantics(
+            &role,
+            subrole.as_deref(),
+            &class_refs,
+            dom_id.as_deref(),
+        )
+    }
+
+    /// 检查节点或其祖先链（最多向上 10 层至 AXWebArea/AXWindow）是否位于浮动菜单/模型选择弹层内部
+    unsafe fn is_inside_transient_overlay(elem: AXUIElementRef) -> bool {
+        if is_transient_overlay_node(elem) {
+            return true;
+        }
+        let mut next = copy_ax_attr(elem, "AXParent");
+        for _ in 0..10 {
+            let Some(parent) = next else {
+                break;
+            };
+            let role = read_ax_string(parent.0, "AXRole").unwrap_or_default();
+            if matches!(role.as_str(), "AXWebArea" | "AXWindow" | "AXApplication") {
+                break;
+            }
+            if is_transient_overlay_node(parent.0) {
+                return true;
+            }
+            next = copy_ax_attr(parent.0, "AXParent");
+        }
+        false
+    }
+
     pub fn is_accessibility_trusted() -> bool {
         unsafe { AXIsProcessTrusted() }
+    }
+
+    #[repr(C)]
+    #[derive(Debug, Clone, Copy, Default)]
+    struct CFRange {
+        location: isize,
+        length: isize,
+    }
+
+    const K_AX_VALUE_CFRANGE_TYPE: u32 = 4;
+
+    unsafe fn cfstring_to_rust_with_limit(cf: CFStringRef, max_bytes: isize) -> Option<String> {
+        if cf.is_null() || CFGetTypeID(cf) != CFStringGetTypeID() {
+            return None;
+        }
+        let len = CFStringGetLength(cf);
+        let max_sz = CFStringGetMaximumSizeForEncoding(len, K_CF_STRING_ENCODING_UTF8) + 2;
+        if max_sz <= 0 || max_sz > max_bytes {
+            return None;
+        }
+        let mut buf = vec![0u8; max_sz as usize];
+        if CFStringGetCString(
+            cf,
+            buf.as_mut_ptr() as *mut c_char,
+            max_sz,
+            K_CF_STRING_ENCODING_UTF8,
+        ) {
+            let nul = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+            String::from_utf8(buf[..nul].to_vec()).ok()
+        } else {
+            None
+        }
+    }
+
+    unsafe fn read_ax_marked_ime_composing(elem: AXUIElementRef) -> bool {
+        let Some(val) = copy_ax_attr(elem, "AXMarkedTextRange") else {
+            return false;
+        };
+        let mut range = CFRange::default();
+        AXValueGetValue(
+            val.0,
+            K_AX_VALUE_CFRANGE_TYPE,
+            &mut range as *mut _ as *mut c_void,
+        ) && range.length > 0
+    }
+
+    unsafe fn read_editable_text_value(elem: AXUIElementRef) -> Option<String> {
+        if let Some(val) = copy_ax_attr(elem, "AXValue") {
+            if let Some(s) = cfstring_to_rust_with_limit(val.0, 32_768) {
+                if !s.is_empty() {
+                    return Some(s);
+                }
+            }
+        }
+        let children = copy_ax_attr(elem, "AXChildren")?;
+        let mut parts: Vec<String> = Vec::new();
+        let mut stack: Vec<(CfGuard, usize)> = Vec::new();
+        let n = CFArrayGetCount(children.0).min(32);
+        for idx in (0..n).rev() {
+            if let Some(cg) = retain_guard(CFArrayGetValueAtIndex(children.0, idx)) {
+                stack.push((cg, 1));
+            }
+        }
+        let mut visited = 0usize;
+        while let Some((node, depth)) = stack.pop() {
+            visited += 1;
+            if visited > 48 {
+                break;
+            }
+            let role = read_ax_string(node.0, "AXRole").unwrap_or_default();
+            if role == "AXStaticText" {
+                if let Some(val) = copy_ax_attr(node.0, "AXValue") {
+                    if let Some(s) = cfstring_to_rust_with_limit(val.0, 16_384) {
+                        if !s.is_empty() {
+                            parts.push(s);
+                        }
+                    }
+                }
+                continue;
+            }
+            if depth < 4 && matches!(role.as_str(), "AXGroup" | "AXTextArea" | "AXParagraph") {
+                if let Some(sub) = copy_ax_attr(node.0, "AXChildren") {
+                    let sn = CFArrayGetCount(sub.0).min(24);
+                    for idx in (0..sn).rev() {
+                        if let Some(cg) = retain_guard(CFArrayGetValueAtIndex(sub.0, idx)) {
+                            stack.push((cg, depth + 1));
+                        }
+                    }
+                }
+            }
+        }
+        if parts.is_empty() {
+            None
+        } else {
+            Some(parts.join("\n"))
+        }
+    }
+
+    unsafe fn has_terminal_dom_or_ancestor(elem: AXUIElementRef) -> bool {
+        let check_one = |node: AXUIElementRef| -> bool {
+            if let Some(classes) = copy_ax_attr(node, "AXDOMClassList") {
+                if collect_dom_classes(classes.0).iter().any(|c| {
+                    let l = c.to_ascii_lowercase();
+                    l.contains("xterm") || l == "terminal" || l.contains("terminal-wrapper")
+                }) {
+                    return true;
+                }
+            }
+            if let Some(dom_id) = read_ax_string(node, "AXDOMIdentifier") {
+                let l = dom_id.to_ascii_lowercase();
+                if l.contains("xterm") || l.contains("terminal") {
+                    return true;
+                }
+            }
+            if let Some(desc) = read_ax_string(node, "AXRoleDescription") {
+                let l = desc.to_lowercase();
+                if l.contains("terminal") || l.contains("终端") {
+                    return true;
+                }
+            }
+            false
+        };
+        if check_one(elem) {
+            return true;
+        }
+        let mut next = copy_ax_attr(elem, "AXParent");
+        for _ in 0..6 {
+            let Some(parent) = next else {
+                break;
+            };
+            let role = read_ax_string(parent.0, "AXRole").unwrap_or_default();
+            if matches!(role.as_str(), "AXWindow" | "AXApplication") {
+                break;
+            }
+            if check_one(parent.0) {
+                return true;
+            }
+            next = copy_ax_attr(parent.0, "AXParent");
+        }
+        false
+    }
+
+    pub(super) fn probe_focused_editable(foreground: &super::ForegroundTarget) -> super::FocusedEditableProbe {
+        let Some(pid) = foreground.pid else {
+            return super::FocusedEditableProbe {
+                is_secure: foreground.secure_field || !super::secure_input_clear(),
+                ..Default::default()
+            };
+        };
+        let (window_id, app_name, win_rect) = match foreground.window.as_ref() {
+            Some((wid, owner, rect)) => (Some(*wid), owner.clone(), Some(*rect)),
+            None => (None, String::new(), None),
+        };
+        let app_is_terminal = super::is_terminal_host_app_name(&app_name);
+        if !super::secure_input_clear() || foreground.secure_field {
+            return super::FocusedEditableProbe {
+                pid: Some(pid),
+                window_id,
+                app_name,
+                is_editable: false,
+                is_terminal: app_is_terminal,
+                is_secure: true,
+                is_ime_composing: false,
+                text_value: None,
+            };
+        }
+        if app_is_terminal || !is_accessibility_trusted() || !may_probe() {
+            return super::FocusedEditableProbe {
+                pid: Some(pid),
+                window_id,
+                app_name,
+                is_editable: false,
+                is_terminal: app_is_terminal,
+                is_secure: false,
+                is_ime_composing: false,
+                text_value: None,
+            };
+        }
+
+        unsafe {
+            let app_el = AXUIElementCreateApplication(pid);
+            if app_el.is_null() {
+                return super::FocusedEditableProbe {
+                    pid: Some(pid),
+                    window_id,
+                    app_name,
+                    ..Default::default()
+                };
+            }
+            let _app_guard = CfGuard(app_el);
+            AXUIElementSetMessagingTimeout(app_el, 0.085);
+
+            let focused_opt = copy_ax_attr(app_el, "AXFocusedUIElement").or_else(|| {
+                let sys = AXUIElementCreateSystemWide();
+                if sys.is_null() {
+                    None
+                } else {
+                    let _sys_g = CfGuard(sys);
+                    copy_ax_attr(sys, "AXFocusedUIElement").filter(|focused| {
+                        let mut owner = 0;
+                        AXUIElementGetPid(focused.0, &mut owner) == K_AX_ERROR_SUCCESS
+                            && owner == pid
+                    })
+                }
+            });
+
+            let Some(focused) = focused_opt else {
+                return super::FocusedEditableProbe {
+                    pid: Some(pid),
+                    window_id,
+                    app_name,
+                    ..Default::default()
+                };
+            };
+            AXUIElementSetMessagingTimeout(focused.0, 0.085);
+
+            if read_ax_string(focused.0, "AXSubrole").as_deref() == Some("AXSecureTextField") {
+                return super::FocusedEditableProbe {
+                    pid: Some(pid),
+                    window_id,
+                    app_name,
+                    is_editable: false,
+                    is_terminal: false,
+                    is_secure: true,
+                    is_ime_composing: false,
+                    text_value: None,
+                };
+            }
+
+            if has_terminal_dom_or_ancestor(focused.0) {
+                return super::FocusedEditableProbe {
+                    pid: Some(pid),
+                    window_id,
+                    app_name,
+                    is_editable: false,
+                    is_terminal: true,
+                    is_secure: false,
+                    is_ime_composing: false,
+                    text_value: None,
+                };
+            }
+
+            if is_inside_transient_overlay(focused.0) {
+                return super::FocusedEditableProbe {
+                    pid: Some(pid),
+                    window_id,
+                    app_name,
+                    ..Default::default()
+                };
+            }
+
+            let fallback_win = win_rect.unwrap_or(CGRect {
+                origin: CGPoint { x: -10_000.0, y: -10_000.0 },
+                size: CGSize { width: 30_000.0, height: 30_000.0 },
+            });
+
+            let mut editor_guard: Option<CfGuard> = None;
+            if let Some(r) = read_ax_rect(focused.0) {
+                if is_editable_composer_node(focused.0, r, fallback_win) {
+                    editor_guard = retain_guard(focused.0);
+                }
+            } else {
+                let role = read_ax_string(focused.0, "AXRole").unwrap_or_default();
+                if matches!(role.as_str(), "AXTextArea" | "AXTextField")
+                    || read_ax_bool(focused.0, "AXEditable") == Some(true)
+                {
+                    editor_guard = retain_guard(focused.0);
+                }
+            }
+
+            if editor_guard.is_none() {
+                let mut cur = copy_ax_attr(focused.0, "AXParent");
+                for _ in 0..4 {
+                    let Some(parent) = cur else {
+                        break;
+                    };
+                    let role = read_ax_string(parent.0, "AXRole").unwrap_or_default();
+                    if matches!(role.as_str(), "AXWebArea" | "AXWindow" | "AXApplication") {
+                        break;
+                    }
+                    if let Some(r) = read_ax_rect(parent.0) {
+                        if is_editable_composer_node(parent.0, r, fallback_win) {
+                            editor_guard = Some(parent);
+                            break;
+                        }
+                    }
+                    cur = copy_ax_attr(parent.0, "AXParent");
+                }
+            }
+
+            let Some(editor) = editor_guard else {
+                return super::FocusedEditableProbe {
+                    pid: Some(pid),
+                    window_id,
+                    app_name,
+                    ..Default::default()
+                };
+            };
+
+            let is_ime_composing =
+                read_ax_marked_ime_composing(focused.0) || read_ax_marked_ime_composing(editor.0);
+            let text_value =
+                read_editable_text_value(focused.0).or_else(|| read_editable_text_value(editor.0));
+
+            super::FocusedEditableProbe {
+                pid: Some(pid),
+                window_id,
+                app_name,
+                is_editable: true,
+                is_terminal: false,
+                is_secure: false,
+                is_ime_composing,
+                text_value,
+            }
+        }
+    }
+
+    pub(super) fn focused_secure_field(pid: i32) -> bool {
+        if !may_probe() {
+            return false;
+        }
+        unsafe {
+            let app = AXUIElementCreateApplication(pid);
+            if app.is_null() {
+                return false;
+            }
+            let _app = CfGuard(app);
+            AXUIElementSetMessagingTimeout(app, 0.10);
+            let Some(focus) = copy_ax_attr(app, "AXFocusedUIElement") else {
+                return false;
+            };
+            AXUIElementSetMessagingTimeout(focus.0, 0.10);
+            read_ax_string(focus.0, "AXSubrole").as_deref() == Some("AXSecureTextField")
+        }
     }
 
     pub fn prompt_accessibility_permission() -> bool {
@@ -297,6 +928,24 @@ mod macos_ax {
                 | "finder"
                 | "访达"
         )
+    }
+
+    #[cfg(test)]
+    fn is_web_browser_host(name: &str) -> bool {
+        let lower = name.to_lowercase();
+        const BROWSERS: &[&str] = &[
+            "chrome",
+            "safari",
+            "arc",
+            "edge",
+            "firefox",
+            "brave",
+            "dia",
+            "zen",
+            "vivaldi",
+            "opera",
+        ];
+        BROWSERS.iter().any(|b| lower.contains(b))
     }
 
     fn is_ai_or_chat_companion_app(name: &str) -> bool {
@@ -350,7 +999,151 @@ mod macos_ax {
         KEYWORDS.iter().any(|kw| lower.contains(kw))
     }
 
-    pub fn find_frontmost_external_window(our_pid: i32) -> Option<(i32, String, CGRect)> {
+    /// 零权限开销读取全局逻辑光标坐标（用于原生修复 NSWindow.ignoresMouseEvents 单向穿透锁死）
+    pub fn current_cursor_position() -> Option<(f64, f64)> {
+        unsafe {
+            let event = CGEventCreate(ptr::null());
+            if event.is_null() {
+                return None;
+            }
+            let _event = CfGuard(event);
+            let location = CGEventGetLocation(event);
+            if location.x.is_finite() && location.y.is_finite() {
+                Some((location.x, location.y))
+            } else {
+                None
+            }
+        }
+    }
+
+    pub fn current_pointer_snapshot() -> Option<(f64, f64, bool, bool, bool)> {
+        const ALT_MASK: u64 = 1 << 19;
+        let (x, y) = current_cursor_position()?;
+        unsafe {
+            let left_down = CGEventSourceButtonState(0, 0);
+            let right_down = CGEventSourceButtonState(0, 1);
+            let alt_down = (CGEventSourceFlagsState(0) & ALT_MASK) != 0;
+            Some((x, y, left_down, right_down, alt_down))
+        }
+    }
+
+    pub fn is_pet_unoccluded_at_point(x: f64, y: f64, our_pid: i32) -> bool {
+        unsafe {
+            let arr = CGWindowListCopyWindowInfo(CG_WINDOW_LIST_OPTS, 0);
+            if arr.is_null() {
+                return true;
+            }
+            let _arr_guard = CfGuard(arr);
+
+            let Some(k_layer) = make_cfstring("kCGWindowLayer") else {
+                return true;
+            };
+            let Some(k_pid) = make_cfstring("kCGWindowOwnerPID") else {
+                return true;
+            };
+            let Some(k_owner) = make_cfstring("kCGWindowOwnerName") else {
+                return true;
+            };
+            let Some(k_bounds) = make_cfstring("kCGWindowBounds") else {
+                return true;
+            };
+
+            let count = CFArrayGetCount(arr);
+            for i in 0..count {
+                let dict = CFArrayGetValueAtIndex(arr, i);
+                if dict.is_null() {
+                    continue;
+                }
+                let bounds_dict = CFDictionaryGetValue(dict, k_bounds.0);
+                if bounds_dict.is_null() {
+                    continue;
+                }
+                let mut rect = CGRect::default();
+                if !CGRectMakeWithDictionaryRepresentation(bounds_dict, &mut rect) {
+                    continue;
+                }
+                if x < rect.origin.x
+                    || x > rect.right()
+                    || y < rect.origin.y
+                    || y > rect.bottom()
+                {
+                    continue;
+                }
+
+                let mut layer: i32 = 0;
+                let layer_num = CFDictionaryGetValue(dict, k_layer.0);
+                if !layer_num.is_null() {
+                    let _ = CFNumberGetValue(
+                        layer_num,
+                        K_CF_NUMBER_SINT32_TYPE,
+                        &mut layer as *mut _ as *mut c_void,
+                    );
+                }
+
+                let mut pid: i32 = 0;
+                let pid_num = CFDictionaryGetValue(dict, k_pid.0);
+                if !pid_num.is_null() {
+                    let _ = CFNumberGetValue(
+                        pid_num,
+                        K_CF_NUMBER_SINT32_TYPE,
+                        &mut pid as *mut _ as *mut c_void,
+                    );
+                }
+
+                if pid == our_pid {
+                    let is_pet_size = (rect.size.width - 180.0).abs() <= 8.0
+                        && (rect.size.height - 220.0).abs() <= 8.0;
+                    if is_pet_size {
+                        return true;
+                    }
+                    // 命中了本进程更高层级的窗口（如 level=26 的提示词优化框或托盘菜单）
+                    return false;
+                }
+
+                if layer < 25 {
+                    // 已遍历到常规应用窗口层（layer < 25），说明上方没有任何浮层遮挡 pet (level = 25)
+                    return true;
+                }
+
+                if (25..2000).contains(&layer) {
+                    let owner_name = cfstring_to_rust(CFDictionaryGetValue(dict, k_owner.0))
+                        .unwrap_or_default();
+                    let lower = owner_name.to_lowercase();
+                    // 跳过全屏透明合成器辅助层（如 WindowServer / Dock 全屏透明层）
+                    let is_fullscreen_compositor =
+                        rect.size.width >= 1200.0 && rect.size.height >= 720.0;
+                    if is_fullscreen_compositor
+                        || matches!(lower.as_str(), "windowserver" | "dock")
+                    {
+                        continue;
+                    }
+                    // 存在真实的系统高优弹出菜单（如 Spotlight、状态栏菜单）遮挡该点
+                    return false;
+                }
+            }
+            true
+        }
+    }
+
+    pub fn new_click_position(previous: &mut Option<u32>) -> Option<(f64, f64)> {
+        if !may_probe() {
+            return None;
+        }
+        unsafe {
+            // Poll a click count only. Cursor motion while reading should not wake the pet.
+            let count = CGEventSourceCounterForEventType(0, 1);
+            let delta = count.wrapping_sub(previous.replace(count)?);
+            if !(1..64).contains(&delta) || !may_probe() {
+                return None;
+            }
+            current_cursor_position()
+        }
+    }
+
+    pub(super) fn find_foreground_window(front_pid: i32) -> Option<(u32, String, CGRect)> {
+        if !may_probe() {
+            return None;
+        }
         unsafe {
             let arr = CGWindowListCopyWindowInfo(CG_WINDOW_LIST_OPTS, 0);
             if arr.is_null() {
@@ -362,6 +1155,7 @@ mod macos_ax {
             let k_pid = make_cfstring("kCGWindowOwnerPID")?;
             let k_owner = make_cfstring("kCGWindowOwnerName")?;
             let k_bounds = make_cfstring("kCGWindowBounds")?;
+            let k_number = make_cfstring("kCGWindowNumber")?;
 
             let count = CFArrayGetCount(arr);
             for i in 0..count {
@@ -393,8 +1187,7 @@ mod macos_ax {
                     pid_num,
                     K_CF_NUMBER_SINT32_TYPE,
                     &mut pid as *mut _ as *mut c_void,
-                ) || pid <= 0
-                    || pid == our_pid
+                ) || pid != front_pid
                 {
                     continue;
                 }
@@ -418,14 +1211,24 @@ mod macos_ax {
                     continue;
                 }
 
-                return Some((pid, owner_name, rect));
+                let number = CFDictionaryGetValue(dict, k_number.0);
+                let mut window_id = 0_u32;
+                if !number.is_null()
+                    && CFNumberGetValue(
+                        number,
+                        K_CF_NUMBER_SINT32_TYPE,
+                        &mut window_id as *mut _ as *mut c_void,
+                    )
+                {
+                    return Some((window_id, owner_name, rect));
+                }
             }
             None
         }
     }
 
     pub fn prewarm_electron_ax_tree(pid: i32, activated_ax_pids: &mut HashSet<i32>) {
-        if !is_accessibility_trusted() || activated_ax_pids.contains(&pid) {
+        if !may_probe() || !is_accessibility_trusted() || activated_ax_pids.contains(&pid) {
             return;
         }
         unsafe {
@@ -433,9 +1236,15 @@ mod macos_ax {
             if !app_el.is_null() {
                 let _g = CfGuard(app_el);
                 if let Some(k_manual) = make_cfstring("AXManualAccessibility") {
+                    if !may_probe() {
+                        return;
+                    }
                     let _ = AXUIElementSetAttributeValue(app_el, k_manual.0, kCFBooleanTrue);
                 }
                 if let Some(k_enhanced) = make_cfstring("AXEnhancedUserInterface") {
+                    if !may_probe() {
+                        return;
+                    }
                     let _ = AXUIElementSetAttributeValue(app_el, k_enhanced.0, kCFBooleanTrue);
                 }
                 activated_ax_pids.insert(pid);
@@ -443,78 +1252,116 @@ mod macos_ax {
         }
     }
 
-    unsafe fn is_editable_composer_node(elem: AXUIElementRef) -> Option<CGRect> {
-        let role = read_ax_string(elem, "AXRole").unwrap_or_default();
-        let subrole = read_ax_string(elem, "AXSubrole").unwrap_or_default();
-        let is_text_role = matches!(
-            role.as_str(),
-            "AXTextArea" | "AXTextField" | "AXSearchField" | "AXComboBox"
-        );
-        let is_editable_attr = read_ax_bool(elem, "AXEditable").unwrap_or(false);
-        let has_sel_range = copy_ax_attr(elem, "AXSelectedTextRange").is_some();
-        let dom_classes = read_ax_string(elem, "AXDOMClassList").unwrap_or_default();
-
-        let qualifies = is_text_role
-            || is_editable_attr
-            || subrole.contains("Editable")
-            || dom_classes.contains("ProseMirror")
-            || (role == "AXGroup" && has_sel_range);
-
-        if !qualifies {
-            return None;
-        }
-
-        let rect = read_ax_rect(elem)?;
-        if rect.size.width >= 115.0 && rect.size.height >= 18.0 && rect.size.height <= 460.0 {
-            Some(rect)
-        } else {
-            None
-        }
+    /// 剔除浏览器顶部地址栏 / Omnibox / 页内查找条，避免未聚焦底部对话输入框时误吸附到浏览器顶部
+    fn is_browser_top_chrome_bar(rect: CGRect, win: CGRect) -> bool {
+        win.size.height >= 340.0
+            && rect.origin.y < win.origin.y + 88.0
+            && rect.bottom() < win.origin.y + 148.0
     }
 
-    unsafe fn search_composer_in_subtree(root: AXUIElementRef) -> Option<(CfGuard, CGRect)> {
-        let mut queue: VecDeque<(CfGuard, usize)> = VecDeque::new();
-        if let Some(rg) = retain_guard(root) {
-            queue.push_back((rg, 0));
-        }
+    fn has_rich_editor_dom_class(classes: &[String]) -> bool {
+        const EDITOR_CLASSES: &[&str] = &[
+            "ProseMirror",
+            "ql-editor",
+            "cm-content",
+            "lexical-editor",
+            "tiptap",
+            "monaco-mouse-cursor-text",
+            "rich-textarea",
+            "textarea",
+        ];
+        classes
+            .iter()
+            .any(|c| EDITOR_CLASSES.iter().any(|ec| c == ec))
+    }
 
+    unsafe fn is_editable_composer_node(
+        elem: AXUIElementRef,
+        rect: CGRect,
+        win: CGRect,
+    ) -> bool {
+        if rect.size.width < 115.0
+            || rect.size.height < 18.0
+            || is_browser_top_chrome_bar(rect, win)
+        {
+            return false;
+        }
+        let role = read_ax_string(elem, "AXRole").unwrap_or_default();
+        let subrole = read_ax_string(elem, "AXSubrole");
+        if subrole.as_deref() == Some("AXSecureTextField") {
+            return false;
+        }
+        // 1) 过滤只读 AXComboBox 与临时浮层（模型菜单等）；
+        // 2) 彻底移除旧版 `AXGroup + AXSelectedTextRange` 误判分支——在 Gemini / ChatGPT 网页中，
+        //    选中或点击只读对话消息气泡也会暴露 AXSelectedTextRange，曾导致桌宠直接趴进历史对话区内部遮挡正文！
+        let editable_flag = read_ax_bool(elem, "AXEditable") == Some(true);
+        if is_inside_transient_overlay(elem) {
+            return false;
+        }
+        let is_text_role = matches!(role.as_str(), "AXTextArea" | "AXTextField")
+            || (role == "AXComboBox" && editable_flag);
+        if is_text_role || editable_flag || subrole.is_some_and(|s| s.contains("Editable")) {
+            return true;
+        }
+        copy_ax_attr(elem, "AXDOMClassList")
+            .map(|v| collect_dom_classes(v.0))
+            .is_some_and(|classes| has_rich_editor_dom_class(&classes))
+    }
+
+    unsafe fn search_composer_in_subtree(
+        root: AXUIElementRef,
+        win: CGRect,
+    ) -> Option<(CfGuard, CGRect)> {
+        // Chromium puts the composer after the transcript, sometimes over 30 AX levels deep.
+        // Visit the last children first so a long transcript cannot exhaust the node budget,
+        // while pruning transient popup/menu/listbox portals appended to document.body!
+        let mut stack = vec![(retain_guard(root)?, 0)];
         let mut visited = 0usize;
         let mut best_fallback: Option<(CfGuard, CGRect)> = None;
 
-        while let Some((node, depth)) = queue.pop_front() {
+        while let Some((node, depth)) = stack.pop() {
             visited += 1;
-            if visited > 200 {
+            if visited > 360 {
                 break;
             }
 
             if depth > 0 {
-                if let Some(rect) = is_editable_composer_node(node.0) {
-                    let is_focused = read_ax_bool(node.0, "AXFocused").unwrap_or(false);
-                    if is_focused {
-                        return Some((node, rect));
+                if is_transient_overlay_node(node.0) {
+                    continue;
+                }
+                if let Some(rect) = read_ax_rect(node.0) {
+                    if !rect.intersects(win)
+                        || best_fallback
+                            .as_ref()
+                            .is_some_and(|(_, best)| rect.bottom() < best.origin.y)
+                    {
+                        continue;
                     }
-                    let replace = match &best_fallback {
-                        None => true,
-                        Some((_, prev_r)) => rect.origin.y >= prev_r.origin.y,
-                    };
-                    if replace {
-                        if let Some(cloned) = retain_guard(node.0) {
-                            best_fallback = Some((cloned, rect));
+                    if is_editable_composer_node(node.0, rect, win) {
+                        if read_ax_bool(node.0, "AXFocused") == Some(true) {
+                            return Some((node, rect));
                         }
+                        if best_fallback
+                            .as_ref()
+                            .map_or(true, |(_, r)| rect.origin.y > r.origin.y)
+                        {
+                            best_fallback = Some((node, rect));
+                        }
+                        continue;
                     }
                 }
             }
 
-            if depth >= 10 {
+            if depth >= 64 {
                 continue;
             }
 
             if let Some(children_arr) = copy_ax_attr(node.0, "AXChildren") {
-                let n = CFArrayGetCount(children_arr.0).min(28);
-                for idx in 0..n {
+                let n = CFArrayGetCount(children_arr.0);
+                for idx in (n - 32).max(0)..n {
                     let child_ptr = CFArrayGetValueAtIndex(children_arr.0, idx);
                     if let Some(cg) = retain_guard(child_ptr) {
-                        queue.push_back((cg, depth + 1));
+                        stack.push((cg, depth + 1));
                     }
                 }
             }
@@ -524,20 +1371,35 @@ mod macos_ax {
     }
 
     /// 判断某个节点是否是聊天历史滚动流（防止向上合并时把主对话消息流并入输入框容器）
-    unsafe fn is_chat_history_scroll_node(elem: AXUIElementRef, rect: CGRect, win_rect: CGRect) -> bool {
+    unsafe fn is_chat_history_scroll_node(
+        elem: AXUIElementRef,
+        rect: CGRect,
+        win_rect: CGRect,
+        at_viewport: bool,
+    ) -> bool {
+        if !has_transcript_extent(rect, win_rect, at_viewport) {
+            return false;
+        }
         let role = read_ax_string(elem, "AXRole").unwrap_or_default();
-        if matches!(role.as_str(), "AXScrollArea" | "AXList" | "AXTable" | "AXOutline")
-            && rect.size.height >= 160.0
+        if matches!(role.as_str(), "AXRadioGroup" | "AXListBox")
+            || copy_ax_attr(elem, "AXDOMClassList")
+                .is_some_and(|v| class_list_contains(v.0, "@container/request-card"))
+        {
+            return false;
+        }
+        if matches!(
+            role.as_str(),
+            "AXScrollArea" | "AXList" | "AXTable" | "AXOutline"
+        ) && (rect.size.height >= 160.0 || rect.origin.y <= win_rect.origin.y + 92.0)
         {
             return true;
         }
-        // 从窗口顶部标题栏附近一直铺下来的主消息容器
-        if rect.origin.y <= win_rect.origin.y + 108.0
+        if at_viewport
+            && rect.origin.y <= win_rect.origin.y + 108.0
             && rect.size.height >= (win_rect.size.height * 0.34).max(200.0)
         {
             return true;
         }
-        // 检查一层直接子节点是否包裹了聊天历史 AXScrollArea
         if let Some(children) = copy_ax_attr(elem, "AXChildren") {
             let n = CFArrayGetCount(children.0).min(8);
             for i in 0..n {
@@ -558,11 +1420,17 @@ mod macos_ax {
         false
     }
 
-    /// 检查父容器在当前输入框卡片 `cur_rect` 上方是否已经包含了主对话消息流
+    fn has_transcript_extent(rect: CGRect, win: CGRect, at_viewport: bool) -> bool {
+        let header = if at_viewport { 108.0 } else { 40.0 };
+        rect.origin.y <= win.origin.y + header
+            || (at_viewport && rect.size.height >= win.size.height * 0.52)
+    }
+
     unsafe fn parent_contains_chat_history_above(
         parent: AXUIElementRef,
         cur_rect: CGRect,
         win_rect: CGRect,
+        at_viewport: bool,
     ) -> bool {
         let Some(children) = copy_ax_attr(parent, "AXChildren") else {
             return false;
@@ -576,9 +1444,8 @@ mod macos_ax {
             let Some(cr) = read_ax_rect(child) else {
                 continue;
             };
-            // 只检查位于当前输入区上方的兄弟节点
             if cr.bottom() <= cur_rect.origin.y + 20.0
-                && is_chat_history_scroll_node(child, cr, win_rect)
+                && is_chat_history_scroll_node(child, cr, win_rect, at_viewport)
             {
                 return true;
             }
@@ -586,161 +1453,376 @@ mod macos_ax {
         false
     }
 
-    /// 吸收紧贴在输入框容器正上方的兄弟附加卡片（例如 Codex 澄清问题卡片 `問題 1 of 3`、待上传图片预览条、引用代码块或计划确认条）
-    unsafe fn absorb_stacked_upper_sibling_trays(
-        container_parent: AXUIElementRef,
-        mut cur_rect: CGRect,
-        win_rect: CGRect,
-    ) -> CGRect {
-        let Some(children) = copy_ax_attr(container_parent, "AXChildren") else {
-            return cur_rect;
-        };
-        let n = CFArrayGetCount(children.0).min(24);
-        let mut candidates: Vec<CGRect> = Vec::new();
-        let max_tray_h = (win_rect.size.height * 0.42).clamp(180.0, 320.0);
-        let min_tray_top = (win_rect.origin.y + 124.0).max(136.0);
-
-        for i in 0..n {
-            let sib = CFArrayGetValueAtIndex(children.0, i);
-            if sib.is_null() {
-                continue;
-            }
-            let Some(sr) = read_ax_rect(sib) else {
-                continue;
-            };
-            if sr.size.height < 22.0 || sr.size.height > max_tray_h || sr.origin.y < min_tray_top {
-                continue;
-            }
-            // 水平方向必须属于同一对话主列
-            let aligned_x = (sr.origin.x - cur_rect.origin.x).abs() <= 68.0
-                && (sr.size.width - cur_rect.size.width).abs() <= 170.0;
-            if !aligned_x {
-                continue;
-            }
-            if is_chat_history_scroll_node(sib, sr, win_rect) {
-                continue;
-            }
-            candidates.push(sr);
+    unsafe fn contains_thumbnail(elem: AXUIElementRef, depth: usize) -> bool {
+        let role = read_ax_string(elem, "AXRole").unwrap_or_default();
+        if role == "AXImage" {
+            return read_ax_rect(elem)
+                .is_some_and(|r| r.size.width >= 32.0 && r.size.height >= 32.0);
         }
-
-        // 从下往上逐层吸收紧邻在输入框上沿（间距 -8..=26pt）的附加卡片（最多向上合并 3 层）
-        candidates.sort_by(|a, b| {
-            b.bottom()
-                .partial_cmp(&a.bottom())
-                .unwrap_or(std::cmp::Ordering::Equal)
-        });
-
-        let mut merged_layers = 0usize;
-        for sr in candidates {
-            if merged_layers >= 3 {
-                break;
-            }
-            let gap = cur_rect.origin.y - sr.bottom();
-            if gap >= -8.0 && gap <= 26.0 && sr.origin.y < cur_rect.origin.y {
-                let new_bottom = cur_rect.bottom().max(sr.bottom());
-                let new_left = cur_rect.origin.x.min(sr.origin.x);
-                let new_right = cur_rect.right().max(sr.right());
-                cur_rect = CGRect {
-                    origin: CGPoint {
-                        x: new_left,
-                        y: sr.origin.y,
-                    },
-                    size: CGSize {
-                        width: new_right - new_left,
-                        height: new_bottom - sr.origin.y,
-                    },
-                };
-                merged_layers += 1;
-            }
+        if depth == 0 || !matches!(role.as_str(), "AXGroup" | "AXList" | "AXButton" | "AXLink") {
+            return false;
         }
-        cur_rect
+        copy_ax_attr(elem, "AXChildren").is_some_and(|children| {
+            (0..CFArrayGetCount(children.0).min(6)).any(|i| {
+                let child = CFArrayGetValueAtIndex(children.0, i);
+                !child.is_null() && contains_thumbnail(child, depth - 1)
+            })
+        })
     }
 
-    /// 完整回溯整个复合对话框/输入卡片外框（覆盖多行文本撑高、上方附图缩略图、引用块及 Codex `問題 1 of 3` 等复合卡片）
+    fn merge_upper_trays(mut card: CGRect, mut trays: Vec<(CGRect, bool)>) -> CGRect {
+        trays.sort_by(|(a, _), (b, _)| b.bottom().total_cmp(&a.bottom()));
+        let bottom = card.bottom();
+        for (tray, thumbnail) in trays {
+            let aligned = (tray.origin.x - card.origin.x).abs() <= 68.0
+                && (tray.size.width - card.size.width).abs() <= 170.0;
+            let inside_column =
+                tray.origin.x >= card.origin.x - 16.0 && tray.right() <= card.right() + 16.0;
+            // 支持吸收 Gemini / Claude 输入框顶部的文件胶囊条、上下文引用条（宽度 >= 42% 且 >= 180pt），
+            // 同时严格排除悬浮“回到底部”圆按钮等小尺寸无关控件（如 33x32pt）
+            let wide_chip_tray =
+                inside_column && tray.size.width >= (card.size.width * 0.42).max(180.0);
+            let gap = card.origin.y - tray.bottom();
+            if (aligned || wide_chip_tray || (thumbnail && inside_column))
+                && (-8.0..=28.0).contains(&gap)
+                && tray.origin.y < card.origin.y
+            {
+                card.origin.y = tray.origin.y;
+                card.size.height = bottom - tray.origin.y;
+            }
+        }
+        card
+    }
+
+    unsafe fn absorb_stacked_upper_sibling_trays(
+        parent: AXUIElementRef,
+        card: CGRect,
+        win: CGRect,
+        at_viewport: bool,
+    ) -> CGRect {
+        let Some(children) = copy_ax_attr(parent, "AXChildren") else {
+            return card;
+        };
+        let mut trays = Vec::new();
+        for i in 0..CFArrayGetCount(children.0).min(32) {
+            let sib = CFArrayGetValueAtIndex(children.0, i);
+            if sib.is_null() || is_transient_overlay_node(sib) {
+                continue;
+            }
+            let Some(r) = read_ax_rect(sib) else {
+                continue;
+            };
+            if r.size.height < 22.0
+                || r.origin.y < win.origin.y
+                || r.origin.y >= card.origin.y
+                || r.bottom() > card.origin.y + 8.0
+                || r.right() <= card.origin.x
+                || r.origin.x >= card.right()
+                || is_chat_history_scroll_node(sib, r, win, at_viewport)
+            {
+                continue;
+            }
+            let role = read_ax_string(sib, "AXRole").unwrap_or_default();
+            if !matches!(
+                role.as_str(),
+                "AXGroup"
+                    | "AXImage"
+                    | "AXList"
+                    | "AXScrollArea"
+                    | "AXToolbar"
+                    | "AXButton"
+                    | "AXLink"
+            ) {
+                continue;
+            }
+            let thumbnail = r.size.width < card.size.width - 170.0 && contains_thumbnail(sib, 2);
+            if matches!(role.as_str(), "AXButton" | "AXLink") && !thumbnail {
+                continue;
+            }
+            trays.push((r, thumbnail));
+        }
+        merge_upper_trays(card, trays)
+    }
+
+    /// 纯几何裁剪：当粘贴长段优化提示词（如 30~80 行）使内层可滚动编辑器 (`ql-editor` / `ProseMirror` / `AXTextArea`)
+    /// 内容高度远超外层滚动容器 (`AXScrollArea` 或限高复合输入胶囊) 时，Chromium/Electron/WebKit 会将内层节点的
+    /// `AXPosition.y` 汇报为未裁剪的虚拟滚动坐标 `bottom - contentHeight`（冲向屏幕顶部甚至变为负值）或将 `bottom`
+    /// 汇报至屏幕下方。在向上遍历祖先链时，先将溢出的虚拟边界裁剪回外层真实可见滚动视口，彻底杜绝粘贴后桌宠飞向屏幕顶部！
+    fn clip_scrolled_composer_bounds(
+        editor: CGRect,
+        card: CGRect,
+        parent: CGRect,
+        parent_role: &str,
+        win: CGRect,
+    ) -> Option<(CGRect, CGRect)> {
+        let within_win = parent.origin.y >= win.origin.y - 2.0
+            && parent.bottom() <= win.bottom() + 6.0
+            && parent.origin.x >= win.origin.x - 2.0
+            && parent.right() <= win.right() + 2.0;
+        if !within_win {
+            return None;
+        }
+        let wraps_x = parent.origin.x <= editor.origin.x + 28.0
+            && parent.right() >= editor.right() - 28.0;
+        let bounded_scrollport = parent.size.height >= 24.0
+            && parent.size.height <= (win.size.height * 0.54).clamp(200.0, 480.0)
+            && (parent_role == "AXScrollArea" || parent.size.width <= win.size.width - 20.0);
+        if !wraps_x || !bounded_scrollport {
+            return None;
+        }
+        let overflows_top = card.origin.y < parent.origin.y - 2.0;
+        let overflows_bottom = card.bottom() > parent.bottom() + 4.0;
+        if (!overflows_top && !overflows_bottom) || card.size.height <= parent.size.height + 6.0 {
+            return None;
+        }
+        let vis_top = card.origin.y.max(parent.origin.y);
+        let vis_bottom = card.bottom().min(parent.bottom());
+        if vis_bottom - vis_top < 20.0 {
+            return None;
+        }
+        let ed_top = editor.origin.y.max(parent.origin.y);
+        let ed_bottom = editor.bottom().min(parent.bottom()).max(ed_top + 18.0);
+        let clipped_editor = CGRect {
+            origin: CGPoint {
+                x: editor.origin.x,
+                y: ed_top,
+            },
+            size: CGSize {
+                width: editor.size.width,
+                height: ed_bottom - ed_top,
+            },
+        };
+        let card_x = card.origin.x.min(parent.origin.x);
+        let card_right = card.right().max(parent.right());
+        let card_top = if overflows_top {
+            parent.origin.y
+        } else {
+            card.origin.y.min(parent.origin.y)
+        };
+        let card_bottom = if overflows_bottom {
+            parent.bottom()
+        } else {
+            card.bottom().max(parent.bottom())
+        };
+        let clipped_card = CGRect {
+            origin: CGPoint {
+                x: card_x,
+                y: card_top,
+            },
+            size: CGSize {
+                width: card_right - card_x,
+                height: (card_bottom - card_top).max(20.0),
+            },
+        };
+        Some((clipped_editor, clipped_card))
+    }
+
+    fn encloses_composer(parent: CGRect, editor: CGRect, card: CGRect, win: CGRect) -> bool {
+        let extra_width = parent.size.width - card.size.width;
+        // 兼容 Gemini (`.input-area-container` / `<rich-textarea>`)、ChatGPT、Claude 等宽体圆角复合输入胶囊：
+        // 内层 contenteditable 节点往往仅占中间窄列且距胶囊上边线有 24~72pt 内边距/文件芯片区，两侧工具按钮额外拓宽可达 300~520pt！
+        let bounded_pill = parent.size.width <= win.size.width - 28.0
+            && parent.size.height <= (win.size.height * 0.46).clamp(180.0, 420.0)
+            && parent.origin.y >= editor.origin.y - 84.0
+            && parent.bottom() <= editor.bottom() + 112.0;
+        let input_row = card.size.width <= editor.size.width + 16.0
+            && parent.origin.y >= editor.origin.y - 68.0
+            && parent.bottom() <= editor.bottom() + 96.0;
+        parent.origin.y >= win.origin.y - 2.0
+            && parent.bottom() <= win.bottom() + 4.0
+            && parent.origin.y <= editor.origin.y + 2.0
+            && (-4.0..=145.0).contains(&(parent.bottom() - card.bottom()))
+            && parent.origin.x <= editor.origin.x + 24.0
+            && parent.right() >= editor.right() - 24.0
+            && parent.origin.x >= win.origin.x - 2.0
+            && parent.right() <= win.right() + 2.0
+            && (extra_width >= -8.0
+                && (extra_width <= 300.0 || input_row || (extra_width <= 520.0 && bounded_pill)))
+    }
+
+    fn is_composer_viewport(
+        rect: CGRect,
+        card: CGRect,
+        win: CGRect,
+        role: &str,
+        thread_scroller: bool,
+    ) -> bool {
+        thread_scroller
+            || (rect.origin.y <= win.origin.y + 92.0
+                && rect.size.height >= win.size.height * 0.58
+                && win.size.height > 420.0
+                && (role == "AXScrollArea"
+                    || rect.size.width >= win.size.width - 32.0
+                    || rect.size.width > card.size.width + 300.0))
+    }
+
+    // The Codex layout shell also contains a change-count badge and transparent
+    // padding. Only the actual question and input surfaces share a painted rim.
+    unsafe fn codex_composer_surface(shell: AXUIElementRef) -> Option<ComposerSurface> {
+        let mut bounds: Option<CGRect> = None;
+        let mut badge_candidates: Vec<CGRect> = Vec::new();
+        let mut stack = vec![(retain_guard(shell)?, 0)];
+        for _ in 0..72 {
+            let Some((node, depth)) = stack.pop() else {
+                break;
+            };
+            if is_transient_overlay_node(node.0) {
+                continue;
+            }
+            if read_ax_string(node.0, "AXRole").as_deref() != Some("AXGroup") {
+                continue;
+            }
+            if let Some(classes) = copy_ax_attr(node.0, "AXDOMClassList") {
+                if class_list_matches(classes.0, |c| {
+                    c.starts_with("ComposerLayoutBody-") || c == "@container/request-card"
+                }) {
+                    if let Some(r) = read_ax_rect(node.0) {
+                        bounds = Some(bounds.map_or(r, |old| old.union(r)));
+                    }
+                    continue;
+                }
+                if class_list_contains(classes.0, "w-fit")
+                    && class_list_contains(classes.0, "rounded-3xl")
+                {
+                    if let Some(r) = read_ax_rect(node.0) {
+                        badge_candidates.push(r);
+                    }
+                    continue;
+                }
+            }
+            if depth < 8 {
+                if let Some(children) = copy_ax_attr(node.0, "AXChildren") {
+                    for i in 0..CFArrayGetCount(children.0).min(20) {
+                        if let Some(child) = retain_guard(CFArrayGetValueAtIndex(children.0, i)) {
+                            stack.push((child, depth + 1));
+                        }
+                    }
+                }
+            }
+        }
+        bounds.map(|b| {
+            // 仅接受严格位于 ComposerLayoutBody 上方（而非底部模型选择胶囊栏）且高度 <= 48pt 的变更徽标
+            let badge = badge_candidates
+                .into_iter()
+                .filter(|r| {
+                    r.size.height <= 48.0
+                        && r.origin.y < b.origin.y
+                        && r.bottom() <= b.origin.y + 10.0
+                })
+                .min_by(|a, c| a.origin.y.total_cmp(&c.origin.y));
+            ComposerSurface { bounds: b, badge }
+        })
+    }
+
     unsafe fn snap_to_outer_composer_card(
         elem: AXUIElementRef,
         inner_rect: CGRect,
         win_rect: CGRect,
-    ) -> CGRect {
-        let mut best_rect = inner_rect;
-        let mut best_elem = retain_guard(elem);
-        let mut cur_parent = copy_ax_attr(elem, "AXParent");
-
-        let max_composer_h = (win_rect.size.height * 0.56).clamp(260.0, 500.0);
-        let is_compact_popup_win = win_rect.size.height <= 420.0 && win_rect.origin.y >= 136.0;
-
-        for _ in 0..12 {
-            let Some(parent_guard) = cur_parent else {
+    ) -> Option<ComposerSurface> {
+        let mut effective_editor = inner_rect;
+        let mut card = inner_rect;
+        let mut next = copy_ax_attr(elem, "AXParent");
+        for _ in 0..24 {
+            let Some(parent) = next else {
                 break;
             };
-            let p_role = read_ax_string(parent_guard.0, "AXRole").unwrap_or_default();
-            if matches!(p_role.as_str(), "AXWindow" | "AXApplication") {
+            let role = read_ax_string(parent.0, "AXRole").unwrap_or_default();
+            if role == "AXToolbar" || is_transient_overlay_node(parent.0) {
+                return None;
+            }
+            if matches!(role.as_str(), "AXWindow" | "AXWebArea") {
+                card = absorb_stacked_upper_sibling_trays(parent.0, card, win_rect, true);
+                break;
+            }
+            if role == "AXApplication" {
                 break;
             }
 
-            if let Some(p_rect) = read_ax_rect(parent_guard.0) {
-                // 若父容器已触及主聊天消息流或整列全高视口，先吸收紧邻在输入框正上方的附加卡片，再干净停止回溯
-                let spans_full_chat_pane = !is_compact_popup_win
-                    && p_rect.origin.y <= win_rect.origin.y + 92.0
-                    && p_rect.size.height >= win_rect.size.height * 0.58;
-
-                if spans_full_chat_pane
-                    || is_chat_history_scroll_node(parent_guard.0, p_rect, win_rect)
-                    || parent_contains_chat_history_above(parent_guard.0, best_rect, win_rect)
-                {
-                    best_rect =
-                        absorb_stacked_upper_sibling_trays(parent_guard.0, best_rect, win_rect);
-                    break;
-                }
-
-                let dy_top_from_inner = inner_rect.origin.y - p_rect.origin.y;
-                let dy_bottom = p_rect.bottom() - best_rect.bottom();
-                let dw = p_rect.size.width - inner_rect.size.width;
-                let stays_in_column = p_rect.origin.x <= inner_rect.origin.x + 24.0
-                    && p_rect.right() >= inner_rect.right() - 24.0
-                    && dw >= -8.0
-                    && dw <= 300.0;
-
-                if p_rect.origin.y >= 136.0
-                    && dy_top_from_inner >= -2.0
-                    && dy_top_from_inner <= 340.0
-                    && dy_bottom >= -4.0
-                    && dy_bottom <= 145.0
-                    && p_rect.size.height <= max_composer_h
-                    && stays_in_column
-                {
-                    best_rect = p_rect;
-                    best_elem = retain_guard(parent_guard.0);
+            let classes = copy_ax_attr(parent.0, "AXDOMClassList");
+            if classes.as_ref().is_some_and(|c| {
+                class_list_contains(c.0, "after:h-(--thread-composer-bottom-inset)")
+            }) {
+                if let Some(surface) = codex_composer_surface(parent.0) {
+                    return Some(surface);
                 }
             }
-
-            cur_parent = copy_ax_attr(parent_guard.0, "AXParent");
-        }
-
-        // 再对最终外层卡片的直接父容器检查一次紧邻上沿的兄弟附加卡片（兜底尚未触发全高断点的中间层）
-        if let Some(top_card) = best_elem {
-            if let Some(imm_parent) = copy_ax_attr(top_card.0, "AXParent") {
-                best_rect = absorb_stacked_upper_sibling_trays(imm_parent.0, best_rect, win_rect);
+            let bounds = read_ax_rect(parent.0);
+            let pane = bounds.is_some_and(|r| {
+                let thread_scroller = role == "AXGroup"
+                    && classes
+                        .as_ref()
+                        .is_some_and(|v| class_list_contains(v.0, "thread-scroll-container"));
+                is_composer_viewport(r, card, win_rect, &role, thread_scroller)
+            });
+            let has_history = parent_contains_chat_history_above(parent.0, card, win_rect, pane);
+            if !pane && !has_history {
+                if let Some(rect) = bounds {
+                    if let Some((clipped_ed, clipped_card)) =
+                        clip_scrolled_composer_bounds(effective_editor, card, rect, &role, win_rect)
+                    {
+                        effective_editor = clipped_ed;
+                        card = clipped_card;
+                    }
+                }
+                if let Some(rect) =
+                    bounds.filter(|&r| encloses_composer(r, effective_editor, card, win_rect))
+                {
+                    let top = card.origin.y.min(rect.origin.y);
+                    let bottom = card.bottom().max(rect.bottom());
+                    card = CGRect {
+                        origin: CGPoint {
+                            x: rect.origin.x,
+                            y: top,
+                        },
+                        size: CGSize {
+                            width: rect.size.width,
+                            height: bottom - top,
+                        },
+                    };
+                }
             }
+            card =
+                absorb_stacked_upper_sibling_trays(parent.0, card, win_rect, pane || has_history);
+            if pane || has_history {
+                break;
+            }
+            next = copy_ax_attr(parent.0, "AXParent");
         }
+        if card.origin.y < win_rect.origin.y && card.bottom() > win_rect.origin.y + 32.0 {
+            let bottom = card.bottom().min(win_rect.bottom());
+            card.origin.y = win_rect.origin.y;
+            card.size.height = (bottom - win_rect.origin.y).max(20.0);
+            effective_editor.origin.y = effective_editor.origin.y.max(win_rect.origin.y);
+            effective_editor.size.height = (bottom - effective_editor.origin.y).max(18.0);
+        }
+        (!is_full_document_editor(effective_editor, card, win_rect)).then_some(ComposerSurface {
+            bounds: card,
+            badge: None,
+        })
+    }
 
-        best_rect
+    fn is_full_document_editor(editor: CGRect, card: CGRect, win: CGRect) -> bool {
+        editor.size.height > 460.0
+            && editor.size.height >= win.size.height * 0.80
+            && editor.origin.y <= win.origin.y + 100.0
+            && editor.bottom() >= win.bottom() - 48.0
+            && (card.origin.y - editor.origin.y).abs() <= 4.0
     }
 
     fn query_focused_input_box(
         pid: i32,
         win_rect: CGRect,
         activated_ax_pids: &mut HashSet<i32>,
-    ) -> Option<CGRect> {
+    ) -> (Option<ComposerSurface>, bool) {
         if !is_accessibility_trusted() {
-            return None;
+            return (None, false);
         }
         prewarm_electron_ax_tree(pid, activated_ax_pids);
 
         unsafe {
             let app_el = AXUIElementCreateApplication(pid);
             if app_el.is_null() {
-                return None;
+                return (None, false);
             }
             let _app_guard = CfGuard(app_el);
 
@@ -750,86 +1832,589 @@ mod macos_ax {
                     None
                 } else {
                     let _sys_g = CfGuard(sys);
-                    copy_ax_attr(sys, "AXFocusedUIElement")
+                    copy_ax_attr(sys, "AXFocusedUIElement").filter(|focused| {
+                        let mut owner = 0;
+                        AXUIElementGetPid(focused.0, &mut owner) == K_AX_ERROR_SUCCESS
+                            && owner == pid
+                    })
                 }
             });
 
+            let mut focused_in_overlay = false;
             if let Some(focused) = focused_opt {
-                if let Some(direct_rect) = is_editable_composer_node(focused.0) {
-                    let snapped = snap_to_outer_composer_card(focused.0, direct_rect, win_rect);
-                    if snapped.origin.y >= 136.0 {
-                        return Some(snapped);
-                    }
+                let f_role = read_ax_string(focused.0, "AXRole").unwrap_or_default();
+                if matches!(f_role.as_str(), "AXButton" | "AXPopUpButton" | "AXComboBox")
+                    || is_inside_transient_overlay(focused.0)
+                {
+                    focused_in_overlay = true;
                 }
 
-                if let Some((inner_node, inner_rect)) = search_composer_in_subtree(focused.0) {
-                    let snapped = snap_to_outer_composer_card(inner_node.0, inner_rect, win_rect);
-                    if snapped.origin.y >= 136.0 {
-                        return Some(snapped);
+                if !focused_in_overlay {
+                    if let Some(rect) = read_ax_rect(focused.0).filter(|&r| {
+                        r.intersects(win_rect) && is_editable_composer_node(focused.0, r, win_rect)
+                    }) {
+                        return (snap_to_outer_composer_card(focused.0, rect, win_rect), false);
+                    }
+
+                    if let Some((node, rect)) = search_composer_in_subtree(focused.0, win_rect) {
+                        return (snap_to_outer_composer_card(node.0, rect, win_rect), false);
                     }
                 }
             }
 
             if let Some(foc_win) = copy_ax_attr(app_el, "AXFocusedWindow") {
-                if let Some((inner_node, inner_rect)) = search_composer_in_subtree(foc_win.0) {
-                    let snapped = snap_to_outer_composer_card(inner_node.0, inner_rect, win_rect);
-                    if snapped.origin.y >= 136.0 {
-                        return Some(snapped);
-                    }
+                if let Some((node, rect)) = search_composer_in_subtree(foc_win.0, win_rect) {
+                    return (
+                        snap_to_outer_composer_card(node.0, rect, win_rect),
+                        focused_in_overlay,
+                    );
                 }
             }
 
-            None
+            (None, focused_in_overlay)
         }
     }
 
-    pub fn detect_best_perch_target(
-        our_pid: i32,
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn codex_grips_the_painted_question_rim_clear_of_the_changes_badge() {
+            let surface = ComposerSurface {
+                bounds: rect(537.0, 656.0, 720.0, 314.0),
+                badge: Some(rect(799.0, 613.0, 195.0, 36.0)),
+            };
+            let (x, y) = surface.grip();
+            assert_eq!(y, 656.0);
+            assert!(x >= 1072.0 && x <= 1117.0);
+        }
+
+        #[test]
+        fn a_narrow_composer_uses_the_badges_own_rim_when_neither_side_is_free() {
+            let surface = ComposerSurface {
+                bounds: rect(100.0, 700.0, 320.0, 180.0),
+                badge: Some(rect(165.0, 655.0, 190.0, 36.0)),
+            };
+            assert_eq!(surface.grip(), (260.0, 655.0));
+        }
+
+        #[link(name = "CoreFoundation", kind = "framework")]
+        extern "C" {
+            fn CFArrayCreate(
+                allocator: CFTypeRef,
+                values: *const CFTypeRef,
+                count: isize,
+                callbacks: CFTypeRef,
+            ) -> CFArrayRef;
+        }
+
+        #[test]
+        fn chromium_class_list_is_not_a_cf_string() {
+            unsafe {
+                let class = make_cfstring("ProseMirror").unwrap();
+                let array = CfGuard(CFArrayCreate(ptr::null(), &class.0, 1, ptr::null()));
+                assert_eq!(cfstring_to_rust(array.0), None);
+                assert!(class_list_contains(array.0, "ProseMirror"));
+                assert!(class_list_contains(class.0, "ProseMirror"));
+                assert!(!class_list_contains(array.0, "Prose"));
+            }
+        }
+
+        fn rect(x: f64, y: f64, width: f64, height: f64) -> CGRect {
+            CGRect {
+                origin: CGPoint { x, y },
+                size: CGSize { width, height },
+            }
+        }
+
+        #[test]
+        fn question_and_thumbnail_raise_the_rim_without_moving_it_sideways() {
+            let row = rect(200.0, 762.0, 660.0, 80.0);
+            let question = rect(200.0, 594.0, 660.0, 160.0);
+            let photo = rect(212.0, 522.0, 80.0, 64.0);
+            let merged = merge_upper_trays(row, vec![(photo, true), (question, false)]);
+            assert_eq!(
+                (
+                    merged.origin.x,
+                    merged.origin.y,
+                    merged.right(),
+                    merged.bottom()
+                ),
+                (200.0, 522.0, 860.0, 842.0)
+            );
+            assert_eq!(merge_upper_trays(row, vec![(photo, true)]).origin.y, 762.0);
+            assert_eq!(merge_upper_trays(row, vec![]).origin.y, 762.0);
+        }
+
+        #[test]
+        fn unrelated_controls_and_images_outside_the_column_leave_the_rim_in_place() {
+            let row = rect(200.0, 762.0, 660.0, 80.0);
+            let button = rect(512.0, 706.0, 33.0, 32.0);
+            let sidebar_image = rect(60.0, 690.0, 80.0, 64.0);
+            let merged = merge_upper_trays(row, vec![(button, false), (sidebar_image, true)]);
+            assert_eq!(merged.origin.y, 762.0);
+        }
+
+        #[test]
+        fn tall_composer_on_an_upper_display_is_selected_by_its_column_and_bottom() {
+            let win = rect(80.0, -720.0, 900.0, 720.0);
+            let row = rect(200.0, -98.0, 660.0, 80.0);
+            let editor = rect(215.0, -83.0, 580.0, 35.0);
+            let composer = rect(200.0, -646.0, 660.0, 628.0);
+            assert!(encloses_composer(composer, editor, row, win));
+            assert!(!encloses_composer(
+                rect(40.0, -646.0, 1100.0, 628.0),
+                editor,
+                row,
+                win
+            ));
+        }
+
+        #[test]
+        fn narrow_answer_field_acquires_the_width_of_its_composer_row() {
+            let win = rect(80.0, 140.0, 900.0, 720.0);
+            let editor = rect(215.0, 777.0, 220.0, 35.0);
+            let row = rect(200.0, 762.0, 660.0, 80.0);
+            let panel = rect(200.0, 594.0, 660.0, 248.0);
+            assert!(encloses_composer(row, editor, editor, win));
+            assert!(encloses_composer(panel, editor, row, win));
+        }
+
+        #[test]
+        fn split_conversation_scroll_area_is_not_an_outer_composer_card() {
+            let win = rect(0.0, 30.0, 1920.0, 956.0);
+            let scroller = rect(521.0, 76.0, 752.0, 910.0);
+            for card in [
+                rect(521.0, 872.0, 752.0, 114.0),
+                rect(521.0, 742.0, 752.0, 244.0),
+            ] {
+                assert!(is_composer_viewport(scroller, card, win, "AXGroup", true));
+                assert!(is_composer_viewport(
+                    rect(521.0, 140.0, 752.0, 846.0),
+                    card,
+                    win,
+                    "AXGroup",
+                    true
+                ));
+                assert!(!is_composer_viewport(card, card, win, "AXGroup", false));
+            }
+        }
+
+        #[test]
+        fn a_full_document_and_a_short_answer_in_a_tall_panel_are_distinct() {
+            let win = rect(80.0, 140.0, 900.0, 720.0);
+            let document = rect(80.0, 172.0, 900.0, 688.0);
+            assert!(is_full_document_editor(document, document, win));
+            let answer = rect(215.0, 777.0, 220.0, 35.0);
+            assert!(!is_full_document_editor(
+                answer,
+                rect(200.0, 214.0, 660.0, 628.0),
+                win
+            ));
+        }
+
+        #[test]
+        fn an_options_list_at_the_web_area_boundary_is_not_transcript_sized() {
+            let win = rect(80.0, 140.0, 900.0, 720.0);
+            assert!(!has_transcript_extent(
+                rect(200.0, 578.0, 660.0, 176.0),
+                win,
+                true
+            ));
+            assert!(has_transcript_extent(
+                rect(200.0, 172.0, 660.0, 398.0),
+                win,
+                true
+            ));
+        }
+
+        #[test]
+        fn transient_overlay_semantics_rejects_codex_model_menus_and_combobox_popovers() {
+            assert!(is_transient_overlay_semantics("AXMenu", None, &[], None));
+            assert!(is_transient_overlay_semantics("AXListBox", None, &[], None));
+            assert!(is_transient_overlay_semantics("AXPopUpButton", None, &[], None));
+            assert!(is_transient_overlay_semantics(
+                "AXGroup",
+                None,
+                &["radix-popper-content-wrapper", "z-50"],
+                None
+            ));
+            assert!(is_transient_overlay_semantics(
+                "AXGroup",
+                None,
+                &["flex", "select-content"],
+                Some("codex-model-selector")
+            ));
+            assert!(!is_transient_overlay_semantics(
+                "AXGroup",
+                None,
+                &["ComposerLayoutBody-abc123", "rounded-2xl"],
+                None
+            ));
+            assert!(!is_transient_overlay_semantics(
+                "AXGroup",
+                None,
+                &["@container/request-card"],
+                None
+            ));
+        }
+
+        #[test]
+        fn gemini_wide_rounded_pill_and_chip_bar_snap_to_outer_top_line_while_rejecting_url_bar() {
+            let win = rect(0.0, 25.0, 1440.0, 900.0);
+            // 浏览器顶部 Omnibox 地址栏必须被排除
+            let url_bar = rect(140.0, 62.0, 920.0, 34.0);
+            assert!(is_browser_top_chrome_bar(url_bar, win));
+
+            // Gemini 底部圆角输入胶囊：内层 ql-editor (y=816, w=480) -> 中层行 (y=804, w=520) -> 外层胶囊壳 (y=768, w=860, +340pt 宽)
+            let ql_editor = rect(360.0, 816.0, 480.0, 28.0);
+            assert!(!is_browser_top_chrome_bar(ql_editor, win));
+            let inner_row = rect(336.0, 804.0, 520.0, 52.0);
+            let gemini_pill = rect(290.0, 768.0, 860.0, 122.0);
+            assert!(encloses_composer(inner_row, ql_editor, ql_editor, win));
+            assert!(encloses_composer(gemini_pill, ql_editor, inner_row, win));
+
+            // 胶囊内顶部上下文文件引用条（非缩略图，宽 420pt）也能将上沿抬升至真实外框上边线
+            let context_chips = rect(304.0, 738.0, 420.0, 28.0);
+            let merged = merge_upper_trays(gemini_pill, vec![(context_chips, false)]);
+            assert_eq!(merged.origin.y, 738.0);
+            assert!(is_web_browser_host("Google Chrome"));
+            assert!(!is_web_browser_host("Codex"));
+        }
+
+        #[test]
+        fn pasted_multiline_prompt_clips_virtual_scroll_y_instead_of_jumping_to_screen_top() {
+            let win = rect(0.0, 25.0, 1440.0, 900.0);
+            let scroll_area = rect(336.0, 624.0, 520.0, 232.0); // bottom = 856
+            let gemini_pill = rect(290.0, 596.0, 860.0, 294.0); // bottom = 890
+
+            // 场景 A：按 Option+E 自动粘贴 55 行优化结果后，光标停在末尾，内层 ql-editor 的虚拟 origin.y 冲到 y=96（甚至负值 -40）
+            for scrolled_editor in [
+                rect(360.0, 96.0, 480.0, 748.0),
+                rect(360.0, -40.0, 480.0, 884.0),
+            ] {
+                let (clipped_ed, clipped_card) = clip_scrolled_composer_bounds(
+                    scrolled_editor,
+                    scrolled_editor,
+                    scroll_area,
+                    "AXScrollArea",
+                    win,
+                )
+                .expect("scrollport must clip scrolled-out virtual origin.y");
+                assert_eq!(clipped_ed.origin.y, 624.0);
+                assert_eq!(clipped_card.origin.y, 624.0);
+                assert!(encloses_composer(
+                    gemini_pill,
+                    clipped_ed,
+                    clipped_card,
+                    win
+                ));
+            }
+
+            // 场景 B：粘贴长文本后滚动条停在顶部（origin.y = 636, bottom = 1384 冲出屏幕底部）
+            let top_scrolled_editor = rect(360.0, 636.0, 480.0, 748.0);
+            let (clipped_ed_b, clipped_card_b) = clip_scrolled_composer_bounds(
+                top_scrolled_editor,
+                top_scrolled_editor,
+                scroll_area,
+                "AXGroup",
+                win,
+            )
+            .expect("bounded container must clip overflowed bottom");
+            assert_eq!(clipped_card_b.bottom(), 856.0);
+            assert!(encloses_composer(
+                gemini_pill,
+                clipped_ed_b,
+                clipped_card_b,
+                win
+            ));
+
+            // 场景 C：顶部安全净空必须完整留出 178pt 桌宠高度 + 28pt macOS 菜单栏/刘海高度（杜绝跳进屏幕顶部）
+            assert!(!has_display_top_clearance(180.0, 0.0));
+            assert!(has_display_top_clearance(208.0, 0.0));
+        }
+    }
+
+    #[inline]
+    fn has_display_top_clearance(rim_y: f64, display_top_y: f64) -> bool {
+        rim_y - display_top_y >= MIN_DISPLAY_TOP_RIM_CLEARANCE
+    }
+
+    fn has_room_above_rim(x: f64, y: f64) -> bool {
+        let mut display = 0;
+        let mut count = 0;
+        unsafe {
+            CGGetDisplaysWithPoint(CGPoint { x, y }, 1, &mut display, &mut count) == 0
+                && count == 1
+                && has_display_top_clearance(y, CGDisplayBounds(display).origin.y)
+        }
+    }
+
+    pub(super) fn detect_best_perch_target(
+        foreground: &ForegroundTarget,
         activated_ax_pids: &mut HashSet<i32>,
-    ) -> Option<DetectedRimTarget> {
-        let (pid, owner_name, win_rect) = find_frontmost_external_window(our_pid)?;
-
-        // 第一优先级：定位完整复合输入框/问题/附图卡片的最外层上边框，随框体增高实时上移
-        if let Some(input_rect) = query_focused_input_box(pid, win_rect, activated_ax_pids) {
-            let min_cx = input_rect.origin.x + 80.0;
-            // 右侧预留 140pt 避开卡片右上角的分页器/关闭按钮（如 `< 1 of 3 > x`）
-            let max_cx = (input_rect.right() - 140.0).max(min_cx);
-            let target_cx = (input_rect.origin.x + input_rect.size.width * 0.68).clamp(min_cx, max_cx);
-            let target_rim_y = input_rect.origin.y;
-
-            return Some(DetectedRimTarget {
-                win_logical_x: target_cx - PET_RIM_ANCHOR_X,
-                win_logical_y: target_rim_y - PET_RIM_ANCHOR_Y,
-                app_name: owner_name,
-                source: "input_box",
-            });
+        idle_watch: bool,
+    ) -> PerchProbeOutcome {
+        if !may_probe() {
+            return PerchProbeOutcome::default();
         }
-
-        // 第二优先级：顶部空间充裕的浮动对话框窗口上边框
-        if win_rect.origin.y >= 136.0
-            && win_rect.size.height <= 780.0
-            && is_ai_or_chat_companion_app(&owner_name)
+        static TIMEOUT: std::sync::Once = std::sync::Once::new();
+        TIMEOUT.call_once(|| unsafe {
+            let system = AXUIElementCreateSystemWide();
+            if !system.is_null() {
+                let _owner = CfGuard(system);
+                AXUIElementSetMessagingTimeout(system, 0.075);
+            }
+        });
+        let Some(pid) = foreground.pid else {
+            return PerchProbeOutcome::default();
+        };
+        let Some((window_id, owner_name, win_rect)) = foreground.window.as_ref() else {
+            return PerchProbeOutcome::default();
+        };
+        let (window_id, win_rect) = (*window_id, *win_rect);
+        if idle_watch && (!is_ai_or_chat_companion_app(owner_name) || !is_accessibility_trusted())
         {
-            let min_cx = win_rect.origin.x + 88.0;
-            let max_cx = (win_rect.right() - 120.0).max(min_cx);
-            let target_cx = (win_rect.origin.x + win_rect.size.width * 0.72).clamp(min_cx, max_cx);
-            let target_rim_y = win_rect.origin.y + 1.5;
-
-            return Some(DetectedRimTarget {
-                win_logical_x: target_cx - PET_RIM_ANCHOR_X,
-                win_logical_y: target_rim_y - PET_RIM_ANCHOR_Y,
-                app_name: owner_name,
-                source: "window_rim",
-            });
+            return PerchProbeOutcome {
+                target: None,
+                focused_in_overlay: false,
+                window_id: Some(window_id),
+            };
         }
 
+        // 唯一定位目标：完整复合输入框/问题/附图卡片的最外层真实可见上边框；
+        // 彻底移除旧版 `window_rim` 窗口顶部标题栏兜底，防止快捷键粘贴或焦点切换瞬间桌宠跳往窗口顶部标题栏！
+        let (surface_opt, focused_in_overlay) =
+            query_focused_input_box(pid, win_rect, activated_ax_pids);
+        if let Some(surface) = surface_opt {
+            let input_rect = surface.bounds;
+            let (target_cx, raw_rim_y) = surface.grip();
+            // 预留 2.0pt 外框抗遮挡安全间隙，使星奈键盘底沿严丝合缝悬贴在 Gemini 等圆角输入框上边线外侧，零像素侵入对话框！
+            let target_rim_y = raw_rim_y - 2.0;
+            if !has_room_above_rim(target_cx, target_rim_y) {
+                return PerchProbeOutcome {
+                    target: None,
+                    focused_in_overlay,
+                    window_id: Some(window_id),
+                };
+            }
+
+            return PerchProbeOutcome {
+                target: Some(DetectedRimTarget {
+                    win_logical_x: target_cx - PET_RIM_ANCHOR_X,
+                    win_logical_y: target_rim_y - PET_RIM_ANCHOR_Y,
+                    app_name: owner_name.clone(),
+                    source: "input_box",
+                    composer: Some(ComposerBounds {
+                        window_id,
+                        left: input_rect.origin.x,
+                        right: input_rect.right(),
+                        top: input_rect.origin.y,
+                        bottom: input_rect.bottom(),
+                    }),
+                }),
+                focused_in_overlay,
+                window_id: Some(window_id),
+            };
+        }
+
+        PerchProbeOutcome {
+            target: None,
+            focused_in_overlay,
+            window_id: Some(window_id),
+        }
+    }
+}
+
+/// 跨模块暴露：读取全局逻辑鼠标坐标，供 `companion_activity` 轮询修复贴墙窗口点击穿透状态。
+#[allow(dead_code)]
+pub(crate) fn current_cursor_logical_position() -> Option<(f64, f64)> {
+    #[cfg(target_os = "macos")]
+    {
+        macos_ax::current_cursor_position()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
         None
     }
 }
 
+/// 跨模块暴露：零权限开销读取全局逻辑光标与左右键/Option 状态 `(x, y, left_down, right_down, alt_down)`。
+pub(crate) fn current_pointer_snapshot() -> Option<(f64, f64, bool, bool, bool)> {
+    #[cfg(target_os = "macos")]
+    {
+        macos_ax::current_pointer_snapshot()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        None
+    }
+}
+
+/// 检查屏幕逻辑坐标 `(x, y)` 处的桌宠窗口是否未被更高层级窗口（如提示词优化框、托盘弹出菜单、Spotlight）遮挡。
+pub(crate) fn is_pet_unoccluded_at_point(x: f64, y: f64) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        macos_ax::is_pet_unoccluded_at_point(x, y, std::process::id() as i32)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (x, y);
+        true
+    }
+}
+
+/// Only this local opaque identity is compared. Neither PID nor window ID is
+/// serialized. An app with no usable window still participates in focus changes.
+pub(crate) struct ForegroundTarget {
+    pid: Option<i32>,
+    pub our_app_frontmost: bool,
+    pub secure_field: bool,
+    #[cfg(target_os = "macos")]
+    window: Option<(u32, String, macos_ax::CGRect)>,
+}
+
+impl ForegroundTarget {
+    pub fn read() -> Self {
+        #[cfg(target_os = "macos")]
+        {
+            let our_pid = std::process::id() as i32;
+            let (pid, our_app_frontmost) = crate::macos_native::with_autorelease_pool(|| {
+                match crate::macos_native::get_frontmost_pid() {
+                    Some(p) if p == our_pid => (None, true),
+                    Some(p) if p > 0 => (Some(p), false),
+                    _ => (None, false),
+                }
+            });
+            let ax_trusted = macos_ax::is_accessibility_trusted();
+            let secure_field = ax_trusted && pid.is_some_and(macos_ax::focused_secure_field);
+            let window = if secure_field {
+                None
+            } else {
+                pid.and_then(macos_ax::find_foreground_window)
+            };
+            Self {
+                window,
+                pid,
+                our_app_frontmost,
+                secure_field,
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            Self {
+                pid: None,
+                our_app_frontmost: false,
+                secure_field: false,
+            }
+        }
+    }
+
+    pub fn pid(&self) -> Option<i32> {
+        self.pid
+    }
+
+    pub fn identity(&self) -> (Option<i32>, Option<u32>) {
+        #[cfg(target_os = "macos")]
+        let window = self.window.as_ref().map(|w| w.0);
+        #[cfg(not(target_os = "macos"))]
+        let window = None;
+        (self.pid, window)
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FocusedEditableProbe {
+    pub pid: Option<i32>,
+    pub window_id: Option<u32>,
+    pub app_name: String,
+    pub is_editable: bool,
+    pub is_terminal: bool,
+    pub is_secure: bool,
+    pub is_ime_composing: bool,
+    pub text_value: Option<String>,
+}
+
+pub fn is_terminal_host_app_name(name: &str) -> bool {
+    let lower = name.trim().to_lowercase();
+    if lower.is_empty() {
+        return false;
+    }
+    const TERMINAL_HOSTS: &[&str] = &[
+        "terminal",
+        "iterm",
+        "warp",
+        "alacritty",
+        "kitty",
+        "wezterm",
+        "hyper",
+        "ghostty",
+        "tabby",
+        "termius",
+        "royal tsx",
+        "终端",
+    ];
+    TERMINAL_HOSTS.iter().any(|kw| lower.contains(kw))
+}
+
+pub(crate) fn probe_focused_editable_input(target: &ForegroundTarget) -> FocusedEditableProbe {
+    #[cfg(target_os = "macos")]
+    {
+        macos_ax::probe_focused_editable(target)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = target;
+        FocusedEditableProbe::default()
+    }
+}
+
+pub(crate) fn secure_input_clear() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        #[link(name = "Carbon", kind = "framework")]
+        extern "C" {
+            fn IsSecureEventInputEnabled() -> u8;
+        }
+        unsafe { IsSecureEventInputEnabled() == 0 }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        true
+    }
+}
+
+pub(crate) fn accessibility_trusted() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        macos_ax::is_accessibility_trusted()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        false
+    }
+}
+
+/// Only used while completing a drag the user initiated on the pet itself.
+pub(crate) fn drag_button_released() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        #[link(name = "CoreGraphics", kind = "framework")]
+        extern "C" {
+            fn CGEventSourceButtonState(state: i32, button: u32) -> bool;
+        }
+        unsafe { !CGEventSourceButtonState(0, 0) }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        true
+    }
+}
+
+#[derive(Clone)]
 pub struct PerchController {
     pub auto_perch_enabled: bool,
-    our_pid: i32,
     home_logical_pos: Option<(f64, f64)>,
     current_logical_pos: Option<(f64, f64)>,
     flight_start_pos: Option<(f64, f64)>,
@@ -839,9 +2424,20 @@ pub struct PerchController {
     flight_arc_height: f64,
 
     active_target: Option<DetectedRimTarget>,
-    last_typing_at: Option<Instant>,
+    recent_released_target: Option<(DetectedRimTarget, Instant)>,
+    target_lost_since: Option<Instant>,
+    overlay_hold_until: Option<Instant>,
+    interaction_lock_until: Option<Instant>,
+    suppress_growth_wake_until: Option<Instant>,
+    optimizer_open: bool,
+    magic_cast_active: bool,
+    last_engaged_at: Option<Instant>,
+    observed_composer: Option<ComposerBounds>,
+    #[cfg(target_os = "macos")]
+    last_click_count: Option<u32>,
     last_probe_at: Option<Instant>,
     manual_drag_pause_until: Option<Instant>,
+    pub(crate) dragging: bool,
     #[cfg(target_os = "macos")]
     activated_ax_pids: HashSet<i32>,
 }
@@ -850,7 +2446,6 @@ impl PerchController {
     pub fn new() -> Self {
         Self {
             auto_perch_enabled: true,
-            our_pid: std::process::id() as i32,
             home_logical_pos: None,
             current_logical_pos: None,
             flight_start_pos: None,
@@ -859,15 +2454,35 @@ impl PerchController {
             flight_duration_secs: 0.22,
             flight_arc_height: -12.0,
             active_target: None,
-            last_typing_at: None,
+            recent_released_target: None,
+            target_lost_since: None,
+            overlay_hold_until: None,
+            interaction_lock_until: None,
+            suppress_growth_wake_until: None,
+            optimizer_open: false,
+            magic_cast_active: false,
+            last_engaged_at: None,
+            observed_composer: None,
+            #[cfg(target_os = "macos")]
+            last_click_count: None,
             last_probe_at: None,
             manual_drag_pause_until: None,
+            dragging: false,
             #[cfg(target_os = "macos")]
             activated_ax_pids: HashSet::new(),
         }
     }
 
+    pub fn current_or_home_logical_pos(&self) -> Option<(f64, f64)> {
+        self.current_logical_pos.or(self.home_logical_pos)
+    }
+
     pub fn set_home_logical_pos(&mut self, x: f64, y: f64) {
+        self.observed_composer = None;
+        self.recent_released_target = None;
+        self.target_lost_since = None;
+        self.overlay_hold_until = None;
+        self.interaction_lock_until = None;
         self.home_logical_pos = Some((x, y));
         self.current_logical_pos = Some((x, y));
         self.flight_target_pos = None;
@@ -876,6 +2491,12 @@ impl PerchController {
     }
 
     pub fn on_user_manual_drag(&mut self, new_logical_x: f64, new_logical_y: f64) {
+        self.dragging = false;
+        self.observed_composer = None;
+        self.recent_released_target = None;
+        self.target_lost_since = None;
+        self.overlay_hold_until = None;
+        self.interaction_lock_until = None;
         self.home_logical_pos = Some((new_logical_x, new_logical_y));
         self.current_logical_pos = Some((new_logical_x, new_logical_y));
         self.active_target = None;
@@ -885,10 +2506,130 @@ impl PerchController {
             Some(Instant::now() + Duration::from_secs_f32(MANUAL_DRAG_PAUSE_SECS));
     }
 
+    pub(crate) fn begin_drag(&mut self) {
+        self.dragging = true;
+        self.observed_composer = None;
+        self.recent_released_target = None;
+        self.target_lost_since = None;
+        self.overlay_hold_until = None;
+        self.interaction_lock_until = None;
+        self.active_target = None;
+        self.flight_target_pos = None;
+    }
+
+    pub(crate) fn reset_observation(&mut self) {
+        self.observed_composer = None;
+        self.recent_released_target = None;
+        self.target_lost_since = None;
+        self.overlay_hold_until = None;
+        self.interaction_lock_until = None;
+        self.last_probe_at = None;
+        self.last_engaged_at = None;
+        #[cfg(target_os = "macos")]
+        {
+            self.last_click_count = None;
+            self.activated_ax_pids.clear();
+        }
+        if self.is_perched() && !self.optimizer_open && !self.magic_cast_active {
+            self.release_to_home();
+        }
+    }
+
+    #[inline]
+    pub(crate) fn is_interaction_locked(&self, now: Instant) -> bool {
+        self.optimizer_open
+            || self.magic_cast_active
+            || self
+                .interaction_lock_until
+                .is_some_and(|until| now < until)
+    }
+
+    fn extend_interaction_lock(&mut self, until: Instant) {
+        self.interaction_lock_until = Some(match self.interaction_lock_until {
+            Some(prev) if prev > until => prev,
+            _ => until,
+        });
+    }
+
+    /// 当鼠标移入贴墙态星奈身体热区时预先锁定贴墙状态（1.8s），
+    /// 防止用户正准备点击星奈或刚移开输入框光标的瞬间触发超时退回待机位。
+    pub(crate) fn arm_pet_hover_guard(&mut self, now: Instant) {
+        if self.is_perched() && !self.dragging {
+            self.target_lost_since = None;
+            self.last_engaged_at = Some(now);
+            self.extend_interaction_lock(now + Duration::from_millis(1800));
+        }
+    }
+
+    /// 当用户按下/点击贴墙星奈或唤出提示词优化面板时，独立锁定贴墙坐标（绝不被 `focused_in_overlay == false` 清空！）。
+    pub(crate) fn arm_pet_click_guard(&mut self, now: Instant) {
+        self.target_lost_since = None;
+        self.last_probe_at = None;
+        if self.is_perched() {
+            self.last_engaged_at = Some(now);
+            self.extend_interaction_lock(now + Duration::from_secs(5));
+        } else if !self.dragging {
+            if let Some((recent, released_at)) = self.recent_released_target.take() {
+                if now.saturating_duration_since(released_at) <= Duration::from_millis(1200) {
+                    let (tx, ty) = (recent.win_logical_x, recent.win_logical_y);
+                    self.active_target = Some(recent);
+                    self.last_engaged_at = Some(now);
+                    self.extend_interaction_lock(now + Duration::from_secs(5));
+                    self.start_flight_to(tx, ty, true);
+                }
+            }
+        }
+    }
+
+    /// 同步提示词优化窗口显隐状态：面板打开期间永久钉住当前贴墙位（不受 12s 空闲超时影响），
+    /// 关闭面板交还宿主焦点时续期 3.0s 缓冲锁，杜绝开关面板过程退回右下角。
+    pub(crate) fn set_optimizer_open(&mut self, open: bool, now: Instant) {
+        if open {
+            self.optimizer_open = true;
+            self.arm_pet_click_guard(now);
+        } else {
+            let was_open = std::mem::replace(&mut self.optimizer_open, false);
+            if was_open && self.is_perched() {
+                self.target_lost_since = None;
+                self.last_engaged_at = Some(now);
+                self.extend_interaction_lock(now + Duration::from_millis(3000));
+            }
+        }
+    }
+
+    pub(crate) fn set_magic_cast_active(&mut self, active: bool, now: Instant) {
+        if active {
+            self.magic_cast_active = true;
+            self.suppress_growth_wake_until = Some(now + Duration::from_secs(6));
+            if self.is_perched() {
+                self.target_lost_since = None;
+                self.last_engaged_at = Some(now);
+                self.extend_interaction_lock(now + Duration::from_secs(6));
+            }
+        } else {
+            let was_active = std::mem::replace(&mut self.magic_cast_active, false);
+            if was_active {
+                self.suppress_growth_wake_until = Some(now + Duration::from_millis(3500));
+                if self.is_perched() {
+                    self.target_lost_since = None;
+                    self.last_engaged_at = Some(now);
+                    self.extend_interaction_lock(now + Duration::from_millis(3000));
+                }
+            }
+        }
+    }
+
+    pub(crate) fn hold_for_optimizer_focus(&mut self, now: Instant) {
+        self.arm_pet_click_guard(now);
+    }
+
     pub fn set_auto_perch_enabled(&mut self, enabled: bool) {
         self.auto_perch_enabled = enabled;
-        if !enabled && self.active_target.is_some() {
-            self.release_to_home();
+        if !enabled {
+            self.optimizer_open = false;
+            self.magic_cast_active = false;
+            self.interaction_lock_until = None;
+            self.reset_observation();
         }
     }
 
@@ -896,12 +2637,7 @@ impl PerchController {
         self.active_target.is_some()
     }
 
-    pub fn status(&self) -> PerchSettingsStatus {
-        #[cfg(target_os = "macos")]
-        let trusted = macos_ax::is_accessibility_trusted();
-        #[cfg(not(target_os = "macos"))]
-        let trusted = false;
-
+    pub fn status(&self, trusted: bool) -> PerchSettingsStatus {
         PerchSettingsStatus {
             auto_perch_enabled: self.auto_perch_enabled,
             accessibility_trusted: trusted,
@@ -911,10 +2647,11 @@ impl PerchController {
         }
     }
 
-    /// `same_app_adjust`: 当已贴附在同一应用的输入框上，且输入框因换行/贴图/弹出问题卡而增高或缩回时，
-    /// 采用 1.5pt 高灵敏阈值与 0.12s 无抛物线平滑平移，让桌宠像真正趴在框沿一样随框体同步升降！
+    /// A rising edge must clear new content on the next frame. Downward
+    /// adjustments can ease into place without covering the card.
     fn start_flight_to(&mut self, tx: f64, ty: f64, same_app_adjust: bool) {
-        let min_delta = if same_app_adjust { 1.5 } else { 3.5 };
+        // 亚像素与 2pt DPI 布局取整死区：消除 Electron 模型切换按钮文字变化引发的 1~2pt 重排微抖
+        let min_delta = if same_app_adjust { 2.2 } else { 3.5 };
         if let Some((prev_tx, prev_ty)) = self.flight_target_pos {
             if (prev_tx - tx).hypot(prev_ty - ty) < min_delta {
                 return;
@@ -924,15 +2661,34 @@ impl PerchController {
                 return;
             }
         }
-        let start = self
+        let mut start = self
             .current_logical_pos
             .or(self.home_logical_pos)
             .unwrap_or((tx, ty));
         let dist = (start.0 - tx).hypot(start.1 - ty);
 
-        if same_app_adjust && dist < 240.0 {
+        let same_column = same_app_adjust
+            && self
+                .active_target
+                .as_ref()
+                .is_some_and(|old| (old.win_logical_x - tx).abs() <= 64.0);
+        if same_column
+            && self
+                .active_target
+                .as_ref()
+                .is_some_and(|old| ty < old.win_logical_y)
+        {
+            start.1 = start.1.min(ty);
+        }
+        if same_column || (same_app_adjust && dist < 240.0) {
             self.flight_duration_secs = 0.12;
             self.flight_arc_height = 0.0;
+        } else if same_app_adjust {
+            self.flight_duration_secs = 0.16;
+            self.flight_arc_height = 0.0;
+        } else if self.active_target.is_some() {
+            self.flight_duration_secs = 0.18;
+            self.flight_arc_height = -4.0;
         } else {
             self.flight_duration_secs = 0.22;
             self.flight_arc_height = -12.0;
@@ -940,131 +2696,266 @@ impl PerchController {
 
         self.flight_start_pos = Some(start);
         self.flight_target_pos = Some((tx, ty));
-        self.flight_progress = 0.0;
+        self.flight_progress = if start == (tx, ty) { 1.0 } else { 0.0 };
     }
 
     pub fn release_to_home(&mut self) {
-        self.active_target = None;
+        if let Some(prev) = self.active_target.take() {
+            self.recent_released_target = Some((prev, Instant::now()));
+        }
+        self.target_lost_since = None;
+        self.overlay_hold_until = None;
+        self.interaction_lock_until = None;
         if let Some((hx, hy)) = self.home_logical_pos {
             self.start_flight_to(hx, hy, false);
         }
     }
 
-    pub fn on_keystroke_activity(&mut self, optimizer_visible: bool) -> Option<String> {
-        let now = Instant::now();
-        self.last_typing_at = Some(now);
-
-        if !self.auto_perch_enabled || optimizer_visible {
-            return None;
-        }
-        if let Some(pause_until) = self.manual_drag_pause_until {
-            if now < pause_until {
-                return None;
-            }
-        }
-
-        // 已贴边时加密至 110ms 检测一次高度变化，多行换行/贴图撑高零滞后响应
-        let probe_interval_ms = if self.active_target.is_some() {
-            110
-        } else {
-            220
-        };
-        let should_probe = self
-            .last_probe_at
-            .map(|t| now.duration_since(t) >= Duration::from_millis(probe_interval_ms))
-            .unwrap_or(true);
-        if !should_probe {
-            return None;
-        }
-        self.last_probe_at = Some(now);
-
-        #[cfg(target_os = "macos")]
-        {
-            if let Some(target) =
-                macos_ax::detect_best_perch_target(self.our_pid, &mut self.activated_ax_pids)
-            {
-                let prev_app = self.active_target.as_ref().map(|a| a.app_name.clone());
-                let is_same_app = prev_app.as_deref() == Some(target.app_name.as_str());
-                let greeted_app = if !is_same_app {
-                    Some(target.app_name.clone())
-                } else {
-                    None
-                };
-                self.start_flight_to(target.win_logical_x, target.win_logical_y, is_same_app);
-                self.active_target = Some(target);
-                return greeted_app;
-            } else if self.active_target.is_some() {
-                self.release_to_home();
-            }
-        }
-
-        None
-    }
-
-    /// 已贴边状态下的 225ms 快速边框高度同步（即使不敲键盘，粘贴图片、弹出/关闭问题卡也能即时跟随升降）
-    pub fn sync_perched_rim_fast(&mut self, optimizer_visible: bool) {
-        if self.active_target.is_none() || !self.auto_perch_enabled || optimizer_visible {
+    pub(crate) fn note_missing_target(&mut self, now: Instant) {
+        if !self.is_perched() {
+            self.target_lost_since = None;
             return;
         }
-        #[cfg(target_os = "macos")]
+        if self.is_interaction_locked(now)
+            || self.overlay_hold_until.is_some_and(|until| now < until)
         {
-            if let Some(updated) =
-                macos_ax::detect_best_perch_target(self.our_pid, &mut self.activated_ax_pids)
-            {
-                let same_app = self
-                    .active_target
-                    .as_ref()
-                    .map(|a| a.app_name == updated.app_name)
-                    .unwrap_or(false);
-                self.start_flight_to(updated.win_logical_x, updated.win_logical_y, same_app);
-                self.active_target = Some(updated);
-            }
-        }
-    }
-
-    pub fn maintain_450ms(&mut self, optimizer_visible: bool) {
-        #[cfg(target_os = "macos")]
-        {
-            if self.auto_perch_enabled && self.active_target.is_none() {
-                if let Some((pid, _, _)) = macos_ax::find_frontmost_external_window(self.our_pid) {
-                    macos_ax::prewarm_electron_ax_tree(pid, &mut self.activated_ax_pids);
-                }
-            }
-        }
-
-        if self.active_target.is_none() {
+            self.target_lost_since = None;
             return;
         }
-        let now = Instant::now();
-        let typing_idle = self
-            .last_typing_at
-            .map(|t| now.duration_since(t).as_secs_f32())
-            .unwrap_or(999.0);
-
-        if !self.auto_perch_enabled || typing_idle >= PERCH_HOLD_AFTER_TYPING_SECS {
+        if self.hold_expired(now) {
             self.release_to_home();
             return;
         }
+        let lost_since = *self.target_lost_since.get_or_insert(now);
+        if now.saturating_duration_since(lost_since) >= FOCUS_HANDOFF_GRACE {
+            self.release_to_home();
+        }
+    }
 
-        if optimizer_visible {
+    fn can_follow(&self, optimizer_focused: bool, now: Instant) -> bool {
+        self.auto_perch_enabled
+            && !optimizer_focused
+            && !self.optimizer_open
+            && !self.dragging
+            && !self
+                .manual_drag_pause_until
+                .is_some_and(|until| now < until)
+    }
+
+    fn hold_expired(&self, now: Instant) -> bool {
+        if self.is_interaction_locked(now) {
+            return false;
+        }
+        self.last_engaged_at
+            .is_none_or(|last| now.duration_since(last) >= PERCH_IDLE_TIMEOUT)
+    }
+
+    fn click_hits_current_perched_pet(&self, click: (f64, f64)) -> bool {
+        let Some(cur) = self.active_target.as_ref() else {
+            return false;
+        };
+        let rel_x = click.0 - cur.win_logical_x;
+        let rel_y = click.1 - cur.win_logical_y;
+        crate::window_manager::pet_window_opaque_hit_logical(
+            rel_x,
+            rel_y,
+            crate::window_manager::PetSpatialMode::WallPerched,
+        )
+    }
+
+    pub(crate) fn observe_probe_outcome(
+        &mut self,
+        outcome: PerchProbeOutcome,
+        now: Instant,
+        key_pressed: bool,
+        click: Option<(f64, f64)>,
+    ) {
+        // 防御：若轮询观测到的硬件鼠标点击本身就落在当前贴墙星奈身上，直接激活点击保护锁，绝不当作输入框失焦！
+        if self.is_perched() && click.is_some_and(|pt| self.click_hits_current_perched_pet(pt)) {
+            self.arm_pet_click_guard(now);
             return;
         }
 
+        if outcome.focused_in_overlay && self.is_perched() {
+            let same_window = match (
+                self.active_target.as_ref().and_then(|t| t.composer),
+                outcome.window_id,
+            ) {
+                (Some(prev_comp), Some(wid)) => prev_comp.window_id == wid,
+                _ => true,
+            };
+            if same_window {
+                self.last_engaged_at = Some(now);
+                self.overlay_hold_until = Some(now + OVERLAY_POPUP_HOLD_GRACE);
+                self.target_lost_since = None;
+                // 若在模型菜单展开期间检测到可疑的向上跳变或降级为 window_rim，冻结当前坐标不跳动
+                if let Some(ref next_target) = outcome.target {
+                    if let Some(ref cur_target) = self.active_target {
+                        if (cur_target.source == "input_box" && next_target.source == "window_rim")
+                            || next_target.win_logical_y < cur_target.win_logical_y - 4.0
+                        {
+                            return;
+                        }
+                    }
+                } else {
+                    return;
+                }
+            }
+        } else if !outcome.focused_in_overlay {
+            // 仅清除模型下拉菜单临时锁；严禁触碰桌宠点击/悬停锁 (`interaction_lock_until`) 与优化框打开锁 (`optimizer_open`)！
+            self.overlay_hold_until = None;
+        }
+
+        // 若正处于点击/悬停星奈或打开优化框保护期内，当外部文本光标因点击暂离输入框（target 为 None 或降级为 window_rim）时，
+        // 严格冻结既有贴墙坐标，彻底切断「点击星奈 -> 宿主光标改变 -> 退回待机位」的错误耦合！
+        if self.is_perched() && self.is_interaction_locked(now) {
+            if outcome.target.is_none()
+                || (self
+                    .active_target
+                    .as_ref()
+                    .is_some_and(|cur| cur.source == "input_box")
+                    && outcome
+                        .target
+                        .as_ref()
+                        .is_some_and(|next| next.source == "window_rim"))
+            {
+                self.target_lost_since = None;
+                return;
+            }
+        }
+
+        // 防止已锁定在某窗口 input_box 时被同窗口的 window_rim 降级覆盖引发上下跳动
+        if let (Some(cur), Some(next)) = (self.active_target.as_ref(), outcome.target.as_ref()) {
+            if cur.source == "input_box"
+                && next.source == "window_rim"
+                && cur.app_name == next.app_name
+                && cur
+                    .composer
+                    .zip(outcome.window_id)
+                    .is_none_or(|(c, wid)| c.window_id == wid)
+            {
+                self.note_missing_target(now);
+                return;
+            }
+        }
+
+        self.observe_target(outcome.target, now, key_pressed, click);
+    }
+
+    fn observe_target(
+        &mut self,
+        target: Option<DetectedRimTarget>,
+        now: Instant,
+        key_pressed: bool,
+        click: Option<(f64, f64)>,
+    ) {
+        let composer = target.as_ref().and_then(|target| target.composer);
+        let allow_growth_wake = !self.magic_cast_active
+            && !self
+                .suppress_growth_wake_until
+                .is_some_and(|until| now < until);
+        let engaged = key_pressed
+            || composer.is_some_and(|bounds| {
+                click.is_some_and(|point| bounds.contains(point))
+                    || (allow_growth_wake
+                        && self
+                            .observed_composer
+                            .is_some_and(|old| bounds.grew_above(old)))
+            });
+        // Keep the last bounds after an idle return so a later question can wake her.
+        if composer.is_some() || !self.is_perched() {
+            self.observed_composer = composer;
+        }
+        if engaged {
+            self.last_engaged_at = Some(now);
+        }
+        if !engaged && !self.is_perched() {
+            return;
+        }
+        if self.hold_expired(now) {
+            self.target_lost_since = None;
+            if self.is_perched() {
+                self.release_to_home();
+            }
+            return;
+        }
+        let Some(target) = target else {
+            self.note_missing_target(now);
+            return;
+        };
+        self.target_lost_since = None;
+        let same_app = self
+            .active_target
+            .as_ref()
+            .is_some_and(|old| old.app_name == target.app_name);
+        self.start_flight_to(target.win_logical_x, target.win_logical_y, same_app);
+        self.active_target = Some(target);
+    }
+
+    pub(crate) fn keyboard_engaged(&mut self, now: Instant) {
+        if self.can_follow(false, now) {
+            self.last_engaged_at = Some(now);
+        }
+    }
+
+    pub(crate) fn expire_hold(&mut self, now: Instant) {
+        if self.is_perched() && self.hold_expired(now) {
+            self.release_to_home();
+        }
+    }
+
+    /// Called on a temporary model outside the UI lock. Keyboard acquisition,
+    /// click/cold-card watching and rim tracking share one geometry traversal.
+    pub(crate) fn observe_frame(
+        &mut self,
+        foreground: &ForegroundTarget,
+        now: Instant,
+        key_pressed: bool,
+        batch_due: bool,
+        legacy_due: bool,
+        target_changed: bool,
+    ) {
+        if !self.can_follow(false, now) {
+            self.observed_composer = None;
+            #[cfg(target_os = "macos")]
+            {
+                self.last_click_count = None;
+            }
+            return;
+        }
         #[cfg(target_os = "macos")]
         {
-            match macos_ax::detect_best_perch_target(self.our_pid, &mut self.activated_ax_pids) {
-                Some(updated) => {
-                    let same_app = self
-                        .active_target
-                        .as_ref()
-                        .map(|a| a.app_name == updated.app_name)
-                        .unwrap_or(false);
-                    self.start_flight_to(updated.win_logical_x, updated.win_logical_y, same_app);
-                    self.active_target = Some(updated);
-                }
-                None => {
-                    self.release_to_home();
-                }
+            let click = if batch_due {
+                macos_ax::new_click_position(&mut self.last_click_count)
+            } else {
+                None
+            };
+            let key_acquisition = key_pressed && !self.is_perched();
+            let regular_probe =
+                legacy_due || (batch_due && (self.is_perched() || click.is_some() || target_changed));
+            if !key_acquisition && !regular_probe {
+                return;
+            }
+            if !target_changed
+                && click.is_none()
+                && self.last_probe_at.is_some_and(|last| {
+                    now.saturating_duration_since(last) < Duration::from_millis(200)
+                })
+            {
+                return;
+            }
+            self.last_probe_at = Some(now);
+            let cold_watch = !key_pressed && !self.is_perched() && click.is_none();
+            let outcome =
+                macos_ax::detect_best_perch_target(foreground, &mut self.activated_ax_pids, cold_watch);
+            if outcome.target.is_some()
+                || outcome.focused_in_overlay
+                || batch_due
+                || legacy_due
+                || target_changed
+                || key_acquisition
+            {
+                self.observe_probe_outcome(outcome, now, key_pressed, click);
             }
         }
     }
@@ -1101,5 +2992,339 @@ pub fn request_macos_accessibility_prompt() -> bool {
     #[cfg(not(target_os = "macos"))]
     {
         false
+    }
+}
+
+#[cfg(test)]
+mod follow_tests {
+    use super::*;
+
+    fn composer(window_id: u32, top: f64, bottom: f64) -> DetectedRimTarget {
+        DetectedRimTarget {
+            win_logical_x: 440.0,
+            win_logical_y: top - PET_RIM_ANCHOR_Y,
+            app_name: "Codex".into(),
+            source: "input_box",
+            composer: Some(ComposerBounds {
+                window_id,
+                left: 200.0,
+                right: 860.0,
+                top,
+                bottom,
+            }),
+        }
+    }
+
+    #[test]
+    fn a_late_question_wakes_the_pet_once_after_an_idle_return() {
+        let mut perch = PerchController::new();
+        perch.set_home_logical_pos(1100.0, 720.0);
+        let start = Instant::now();
+        let input = composer(71, 840.0, 986.0);
+        perch.observe_target(Some(input.clone()), start, true, None);
+        let idle = start + Duration::from_secs(13);
+        perch.observe_target(Some(input.clone()), idle, false, None);
+        assert!(!perch.is_perched());
+        perch.observe_target(Some(input), idle, false, None);
+        assert!(!perch.is_perched());
+        let question = composer(71, 660.0, 986.0);
+        perch.observe_target(Some(question.clone()), idle, false, None);
+        assert!(perch.is_perched());
+        assert_eq!(perch.step_flight(0.30), Some((440.0, 482.0)));
+        perch.observe_target(Some(question), idle + Duration::from_secs(13), false, None);
+        assert!(!perch.is_perched());
+    }
+
+    #[test]
+    fn a_click_inside_the_composer_wakes_her_without_typing() {
+        let mut perch = PerchController::new();
+        let now = Instant::now();
+        let input = composer(71, 840.0, 986.0);
+        perch.observe_target(Some(input.clone()), now, false, Some((380.0, 500.0)));
+        assert!(!perch.is_perched());
+        perch.observe_target(Some(input), now, false, Some((380.0, 905.0)));
+        assert!(perch.is_perched());
+    }
+
+    #[test]
+    fn moving_or_switching_windows_is_not_composer_growth() {
+        let mut perch = PerchController::new();
+        let now = Instant::now();
+        for (window, top, bottom) in [(71, 840.0, 986.0), (71, 740.0, 886.0), (97, 620.0, 886.0)] {
+            perch.observe_target(Some(composer(window, top, bottom)), now, false, None);
+            assert!(!perch.is_perched());
+        }
+    }
+
+    #[test]
+    fn raised_rim_clears_the_card_on_the_next_frame_and_follows_it_back_down() {
+        let mut perch = PerchController::new();
+        perch.set_home_logical_pos(300.0, 540.0);
+        perch.active_target = Some(DetectedRimTarget {
+            win_logical_x: 300.0,
+            win_logical_y: 540.0,
+            app_name: String::from("Fixture"),
+            source: "input_box",
+            composer: None,
+        });
+        perch.start_flight_to(300.0, 122.0, true);
+        assert_eq!(perch.step_flight(0.0225), Some((300.0, 122.0)));
+        perch.active_target.as_mut().unwrap().win_logical_y = 122.0;
+        perch.start_flight_to(300.0, 540.0, true);
+        let (_, y) = perch.step_flight(0.0225).unwrap();
+        assert!(y > 122.0 && y < 540.0);
+        assert_eq!(perch.step_flight(0.25), Some((300.0, 540.0)));
+    }
+
+    #[test]
+    fn transient_focus_gap_between_inputs_glides_without_returning_home() {
+        let mut perch = PerchController::new();
+        perch.set_home_logical_pos(1100.0, 720.0);
+        let start = Instant::now();
+        let box_a = DetectedRimTarget {
+            win_logical_x: 280.0,
+            win_logical_y: 640.0,
+            app_name: "Claude".into(),
+            source: "input_box",
+            composer: Some(ComposerBounds {
+                window_id: 42,
+                left: 140.0,
+                right: 520.0,
+                top: 818.0,
+                bottom: 920.0,
+            }),
+        };
+        let box_b = DetectedRimTarget {
+            win_logical_x: 720.0,
+            win_logical_y: 480.0,
+            app_name: "Claude".into(),
+            source: "input_box",
+            composer: Some(ComposerBounds {
+                window_id: 42,
+                left: 580.0,
+                right: 960.0,
+                top: 658.0,
+                bottom: 760.0,
+            }),
+        };
+
+        perch.observe_target(Some(box_a), start, true, None);
+        assert!(perch.is_perched());
+        assert_eq!(perch.step_flight(0.30), Some((280.0, 640.0)));
+
+        perch.observe_target(None, start + Duration::from_millis(90), false, None);
+        assert!(perch.is_perched());
+        assert_eq!(perch.flight_target_pos, None);
+        perch.observe_target(None, start + Duration::from_millis(240), false, None);
+        assert!(perch.is_perched());
+
+        perch.observe_target(
+            Some(box_b),
+            start + Duration::from_millis(270),
+            false,
+            Some((700.0, 700.0)),
+        );
+        assert!(perch.is_perched());
+        assert_eq!(perch.flight_arc_height, 0.0);
+        assert_eq!(perch.flight_target_pos, Some((720.0, 480.0)));
+        assert_eq!(perch.step_flight(0.25), Some((720.0, 480.0)));
+
+        let blur_at = start + Duration::from_millis(600);
+        perch.observe_target(None, blur_at, false, None);
+        assert!(perch.is_perched());
+        perch.observe_target(None, blur_at + Duration::from_millis(340), false, None);
+        assert!(!perch.is_perched());
+        assert_eq!(perch.flight_target_pos, Some((1100.0, 720.0)));
+    }
+
+    #[test]
+    fn codex_model_selector_overlay_hold_prevents_vertical_bounce_and_window_rim_jump() {
+        let mut perch = PerchController::new();
+        perch.set_home_logical_pos(1120.0, 760.0);
+        let t0 = Instant::now();
+        let codex_input = composer(77, 840.0, 960.0); // expected win_logical_y = 840 - 178 = 662
+
+        // 1. 用户在 Codex 输入框打字贴墙
+        perch.observe_probe_outcome(
+            PerchProbeOutcome {
+                target: Some(codex_input.clone()),
+                focused_in_overlay: false,
+                window_id: Some(77),
+            },
+            t0,
+            true,
+            None,
+        );
+        assert!(perch.is_perched());
+        assert_eq!(perch.step_flight(0.30), Some((440.0, 662.0)));
+
+        // 2. 用户打开 Codex 模型下拉框，耗时 1.6 秒浏览并选择模型（远超 320ms 普通焦点宽限）
+        //    即便期间浮层遮挡导致 target 为 None 或出现向上偏移伪目标，Y 坐标必须严格锁死在 662.0 不跳动！
+        for step_ms in [120_u64, 480, 950, 1600] {
+            perch.observe_probe_outcome(
+                PerchProbeOutcome {
+                    target: None,
+                    focused_in_overlay: true,
+                    window_id: Some(77),
+                },
+                t0 + Duration::from_millis(step_ms),
+                false,
+                None,
+            );
+            assert!(perch.is_perched());
+            assert_eq!(perch.flight_target_pos, None);
+            assert_eq!(perch.current_or_home_logical_pos(), Some((440.0, 662.0)));
+        }
+
+        // 3. 即使在同一窗口内意外返回了顶部 window_rim 兜底目标，也绝不允许上跳至窗口标题栏
+        let fake_window_rim = DetectedRimTarget {
+            win_logical_x: 440.0,
+            win_logical_y: 40.0,
+            app_name: "Codex".into(),
+            source: "window_rim",
+            composer: None,
+        };
+        perch.observe_probe_outcome(
+            PerchProbeOutcome {
+                target: Some(fake_window_rim),
+                focused_in_overlay: true,
+                window_id: Some(77),
+            },
+            t0 + Duration::from_millis(1800),
+            false,
+            None,
+        );
+        assert_eq!(perch.current_or_home_logical_pos(), Some((440.0, 662.0)));
+        assert_eq!(perch.flight_target_pos, None);
+
+        // 4. 模型选择完毕，焦点回到输入框且发生 1.4pt 的按钮文案宽度微重排 -> 死区吸收零跳动
+        let mut slight_reflow = codex_input;
+        slight_reflow.win_logical_y = 660.8;
+        perch.observe_probe_outcome(
+            PerchProbeOutcome {
+                target: Some(slight_reflow),
+                focused_in_overlay: false,
+                window_id: Some(77),
+            },
+            t0 + Duration::from_millis(2050),
+            false,
+            Some((450.0, 900.0)),
+        );
+        assert_eq!(perch.flight_target_pos, None);
+        assert_eq!(perch.current_or_home_logical_pos(), Some((440.0, 662.0)));
+    }
+
+    #[test]
+    fn clicking_perched_pet_survives_blurred_ax_probes_and_long_optimizer_sessions() {
+        let mut perch = PerchController::new();
+        perch.set_home_logical_pos(1120.0, 760.0);
+        let t0 = Instant::now();
+        let gemini_input = composer(88, 840.0, 956.0); // win_logical_x = 440.0, win_logical_y = 662.0
+
+        perch.observe_probe_outcome(
+            PerchProbeOutcome {
+                target: Some(gemini_input),
+                focused_in_overlay: false,
+                window_id: Some(88),
+            },
+            t0,
+            true,
+            None,
+        );
+        assert!(perch.is_perched());
+        assert_eq!(perch.step_flight(0.30), Some((440.0, 662.0)));
+
+        // 1) 模拟停手 8 秒后用户移动鼠标悬停并点击贴墙星奈，且宿主应用因点击失去输入框光标焦点
+        //    （连续收到 focused_in_overlay = false 且 target = None 的探针结果，曾会清空 overlay_hold_until 并退回待机位！）
+        let click_at = t0 + Duration::from_secs(8);
+        perch.arm_pet_hover_guard(click_at - Duration::from_millis(40));
+        perch.hold_for_optimizer_focus(click_at);
+
+        for elapsed_ms in [224_u64, 450, 900, 1800] {
+            let probe_time = click_at + Duration::from_millis(elapsed_ms);
+            perch.observe_probe_outcome(
+                PerchProbeOutcome {
+                    target: None,
+                    focused_in_overlay: false,
+                    window_id: Some(88),
+                },
+                probe_time,
+                false,
+                Some((440.0 + 92.0, 662.0 + 110.0)),
+            );
+            perch.note_missing_target(probe_time);
+            perch.expire_hold(probe_time);
+            assert!(perch.is_perched());
+            assert_eq!(perch.flight_target_pos, None);
+            assert_eq!(perch.current_or_home_logical_pos(), Some((440.0, 662.0)));
+        }
+
+        // 2) 提示词优化窗口打开长达 45 秒（远超 12 秒空闲阈值）：星奈全程稳钉在贴墙位绝不退回右下角
+        let open_at = click_at + Duration::from_millis(260);
+        perch.set_optimizer_open(true, open_at);
+        let long_edit_at = open_at + Duration::from_secs(45);
+        perch.expire_hold(long_edit_at);
+        perch.note_missing_target(long_edit_at);
+        assert!(perch.is_perched());
+        assert_eq!(perch.current_or_home_logical_pos(), Some((440.0, 662.0)));
+
+        // 3) 关闭提示词优化窗口交还焦点后的 2 秒缓冲期内仍保持稳定贴墙，不发生闪烁跳回
+        let close_at = long_edit_at + Duration::from_millis(100);
+        perch.set_optimizer_open(false, close_at);
+        perch.observe_probe_outcome(
+            PerchProbeOutcome {
+                target: None,
+                focused_in_overlay: false,
+                window_id: Some(88),
+            },
+            close_at + Duration::from_millis(600),
+            false,
+            None,
+        );
+        assert!(perch.is_perched());
+        assert_eq!(perch.current_or_home_logical_pos(), Some((440.0, 662.0)));
+    }
+
+    #[test]
+    fn magic_shortcut_paste_expansion_never_wakes_home_pet_or_jumps_to_top() {
+        let mut perch = PerchController::new();
+        perch.set_home_logical_pos(1120.0, 760.0);
+        let t0 = Instant::now();
+
+        // 1) 用户此前在输入框输入文字后停手超过 12s，星奈已回到右下角待机位 (1120, 760)
+        let short_input = composer(91, 840.0, 956.0);
+        perch.observe_target(Some(short_input.clone()), t0, true, None);
+        assert!(perch.is_perched());
+        let idle_at = t0 + Duration::from_secs(13);
+        perch.observe_target(Some(short_input), idle_at, false, None);
+        assert!(!perch.is_perched());
+        assert_eq!(perch.step_flight(0.30), Some((1120.0, 760.0)));
+
+        // 2) 用户按下 Option+E 施法优化并自动粘贴长文本（框体从 top=840 增高至裁剪后 top=624）
+        //    施法期间及完成后缓冲期内，星奈必须稳留原待机位 (1120, 760)，绝不因粘贴涨高而乱飞！
+        let cast_at = idle_at + Duration::from_secs(1);
+        perch.set_magic_cast_active(true, cast_at);
+        let expanded_after_paste = composer(91, 624.0, 956.0);
+        perch.observe_target(
+            Some(expanded_after_paste.clone()),
+            cast_at + Duration::from_secs(2),
+            false,
+            None,
+        );
+        assert!(!perch.is_perched());
+        assert_eq!(perch.flight_target_pos, None);
+        assert_eq!(perch.current_or_home_logical_pos(), Some((1120.0, 760.0)));
+
+        // 3) 魔法气泡消退后的 3.5 秒抑制期内同样不被残余布局重排唤醒
+        let done_at = cast_at + Duration::from_secs(10);
+        perch.set_magic_cast_active(false, done_at);
+        perch.observe_target(
+            Some(composer(91, 600.0, 956.0)),
+            done_at + Duration::from_millis(800),
+            false,
+            None,
+        );
+        assert!(!perch.is_perched());
+        assert_eq!(perch.current_or_home_logical_pos(), Some((1120.0, 760.0)));
     }
 }

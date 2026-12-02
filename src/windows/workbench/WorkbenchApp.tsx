@@ -5,6 +5,11 @@ import { SenaCharacter } from '../../components/SenaCharacter';
 import { petBridge } from '../../shared/bridge';
 import { I18N_DICT, loadAppLocale } from '../../shared/i18n';
 import { resolvePersona } from '../../shared/personas';
+import { useCompanion } from '../../companion/useCompanion';
+import { usePetSkin } from '../../companion/usePetSkin';
+import { useWorkbenchActivity } from '../../companion/useWorkbenchActivity';
+import { PERCH_HOLD_MS } from '../../shared/perchMotion';
+import { PET_SKINS, petSkinLabel } from '../../shared/petSkin';
 import {
   AppLocale,
   ExpertId,
@@ -22,8 +27,27 @@ const PREVIEW_STATES: PetMotionState[] = [
   'fidget',
   'sleepy',
   'thinking',
+  'magic_cast',
   'happy',
+  'wave_hello',
+  'stretch_break',
+  'sip_cocoa',
+  'groom_ear',
+  'waiting_perk',
+  'console_concern',
 ];
+
+const MANUAL_STATE_HOLD_MS: Partial<Record<PetMotionState, number>> = {
+  fidget: 1100,
+  pat: 950,
+  magic_cast: 5200,
+  wave_hello: 1600,
+  stretch_break: 3200,
+  sip_cocoa: 3000,
+  groom_ear: 1700,
+  waiting_perk: 6000,
+  console_concern: 3000,
+};
 
 export const WorkbenchApp: React.FC = () => {
   const [locale, setLocale] = useState<AppLocale>(() => loadAppLocale());
@@ -39,6 +63,7 @@ export const WorkbenchApp: React.FC = () => {
   const [pinned, setPinned] = useState(true);
   const [petAnchorSide, setPetAnchorSide] = useState<'right' | 'left'>('right');
   const [showHitbox, setShowHitbox] = useState(false);
+  const { skin, chooseSkin } = usePetSkin();
 
   const manualLockUntilRef = useRef<number>(0);
   const strikeSeqRef = useRef<number>(0);
@@ -47,8 +72,24 @@ export const WorkbenchApp: React.FC = () => {
   const typingStartAtRef = useRef<number>(0);
   const danceCooldownUntilRef = useRef<number>(0);
   const stateEnteredAtRef = useRef<number>(Date.now());
-  const lastAnyAtRef = useRef<number>(Date.now());
-
+  const timer = useRef<number>();
+  const companion = useCompanion(locale, () => Date.now() < manualLockUntilRef.current && motionState !== 'peeking');
+  const takeControl = (state: PetMotionState, ms: number, bubble?: string) => {
+    window.clearTimeout(timer.current);
+    companion.interrupt();
+    const now = Date.now();
+    manualLockUntilRef.current = now + ms;
+    stateEnteredAtRef.current = now;
+    setMotionState(state);
+    setBubbleText(bubble);
+    if (state !== 'peeking') timer.current = window.setTimeout(() => {
+      manualLockUntilRef.current = 0;
+      stateEnteredAtRef.current = Date.now();
+      setBubbleText(undefined);
+      setMotionState('idle');
+    }, ms);
+  };
+  useEffect(() => () => window.clearTimeout(timer.current), []);
   const persona = useMemo(() => resolvePersona(activeExpert), [activeExpert]);
 
   useEffect(() => {
@@ -59,125 +100,56 @@ export const WorkbenchApp: React.FC = () => {
     });
   }, []);
 
-  // 浏览器预览环境同样完整运行即时逐键左右落键 + 750ms 防抖 Cooldown + 18s 心流热舞状态机
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.repeat) return;
-      const now = Date.now();
-      lastAnyAtRef.current = now;
-      if (now - lastKeyAtRef.current > 2000) {
-        typingStartAtRef.current = now;
-      }
+  useWorkbenchActivity(() => motionState === 'peeking', (batch, scrolled) => {
+    const now = Date.now();
+    let next = motionState;
+    const previousKeyIdle = now - lastKeyAtRef.current;
+    if (batch.count) {
+      if (previousKeyIdle > 2000) typingStartAtRef.current = now;
       lastKeyAtRef.current = now;
-
-      strikeSeqRef.current += 1;
-      const hand = nextLeftRef.current ? 'left' : 'right';
-      nextLeftRef.current = !nextLeftRef.current;
-
-      setMotionState((cur) => {
-        const nextSt =
-          now < manualLockUntilRef.current
-            ? cur
-            : cur === 'dancing'
-              ? 'dancing'
-              : 'typing';
-        if (nextSt !== cur) stateEnteredAtRef.current = now;
+    }
+    if (motionState === 'peeking') {
+      if (now - lastKeyAtRef.current >= PERCH_HOLD_MS) next = 'idle';
+      if (batch.count) {
         setKeyStrike({
-          hand,
-          seq: strikeSeqRef.current,
-          kpm: 65,
-          state: nextSt,
+          hand: nextLeftRef.current ? 'left' : 'right',
+          seq: ++strikeSeqRef.current,
+          kpm: Math.round((batch.count * 60000) / batch.elapsedMs),
+          state: 'peeking',
         });
-        return nextSt;
-      });
-    };
-
-    const onWheel = () => {
-      const now = Date.now();
-      lastAnyAtRef.current = now;
-      if (now < manualLockUntilRef.current) return;
-      if (now - lastKeyAtRef.current >= 3500) {
-        setMotionState((cur) => {
-          if (cur === 'idle' && now - stateEnteredAtRef.current >= 3000) {
-            stateEnteredAtRef.current = now;
-            return 'browsing';
-          }
-          return cur;
-        });
+        nextLeftRef.current = !nextLeftRef.current;
       }
-    };
-
-    const onCopy = () => {
-      lastAnyAtRef.current = Date.now();
-      setCopiedPulseSeq((n) => n + 1);
-    };
-
-    window.addEventListener('keydown', onKeyDown);
-    window.addEventListener('wheel', onWheel, { passive: true });
-    window.addEventListener('copy', onCopy);
-
-    const timer = window.setInterval(() => {
-      const now = Date.now();
-      if (now < manualLockUntilRef.current) return;
-
-      const keyIdle = now - lastKeyAtRef.current;
-      const anyIdle = now - lastAnyAtRef.current;
+    } else if (now >= manualLockUntilRef.current) {
       const dwell = now - stateEnteredAtRef.current;
-
-      setMotionState((cur) => {
-        if (cur === 'typing') {
-          if (
-            typingStartAtRef.current > 0 &&
-            now - typingStartAtRef.current >= 18000 &&
-            keyIdle < 1000 &&
-            now >= danceCooldownUntilRef.current
-          ) {
-            stateEnteredAtRef.current = now;
-            return 'dancing';
-          }
-          if (keyIdle >= 750 && dwell >= 800) {
-            stateEnteredAtRef.current = now;
-            return 'cooldown';
-          }
-        } else if (cur === 'dancing') {
-          if (keyIdle >= 1000 && dwell >= 5000) {
-            danceCooldownUntilRef.current = now + 25000;
-            typingStartAtRef.current = 0;
-            stateEnteredAtRef.current = now;
-            return 'cooldown';
-          }
-        } else if (cur === 'cooldown') {
-          if (dwell >= 1450) {
-            stateEnteredAtRef.current = now;
-            return 'idle';
-          }
-        } else if (cur === 'browsing') {
-          if (dwell >= 5000) {
-            stateEnteredAtRef.current = now;
-            return 'idle';
-          }
-        } else if (cur === 'idle') {
-          if (anyIdle >= 60000 && dwell >= 3000) {
-            stateEnteredAtRef.current = now;
-            return 'sleepy';
-          }
-        } else if (cur === 'sleepy') {
-          if (anyIdle < 1500) {
-            stateEnteredAtRef.current = now;
-            return 'idle';
-          }
+      if (batch.count) {
+        if (motionState === 'dancing' || (now - typingStartAtRef.current >= 18000 && now >= danceCooldownUntilRef.current)) {
+          next = 'dancing';
+        } else {
+          next = 'typing';
+          setKeyStrike({ hand: nextLeftRef.current ? 'left' : 'right', seq: ++strikeSeqRef.current,
+            kpm: Math.round(batch.count * 60000 / batch.elapsedMs), state: next });
+          nextLeftRef.current = !nextLeftRef.current;
         }
-        return cur;
-      });
-    }, 250);
-
-    return () => {
-      window.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('wheel', onWheel);
-      window.removeEventListener('copy', onCopy);
-      window.clearInterval(timer);
-    };
-  }, []);
+      } else if (motionState === 'typing' && previousKeyIdle >= 750 && dwell >= 800) next = 'cooldown';
+      else if (motionState === 'dancing' && previousKeyIdle >= 1000 && dwell >= 5000) {
+        next = 'cooldown';
+        danceCooldownUntilRef.current = now + 25000;
+      } else if (motionState === 'cooldown' && dwell >= 1450) next = 'idle';
+      else if (motionState === 'browsing' && dwell >= 5000) next = 'idle';
+      else if (motionState === 'idle' && scrolled && previousKeyIdle >= 3500 && dwell >= 3000) next = 'browsing';
+      else if (motionState === 'idle' && batch.idleMs >= 38000) next = 'sleepy';
+      else if (motionState === 'sleepy' && batch.idleMs < 1500) next = 'idle';
+    }
+    if (next !== motionState) {
+      stateEnteredAtRef.current = now;
+      setMotionState(next);
+    }
+    companion.sample({ ...batch, perched: next === 'peeking' });
+  }, () => {
+    companion.interrupt();
+    lastKeyAtRef.current = typingStartAtRef.current = 0;
+    if (Date.now() >= manualLockUntilRef.current || motionState === 'peeking') setMotionState('idle');
+  }, () => { if (motionState !== 'peeking') setCopiedPulseSeq(n => n + 1); });
 
   return (
     <div
@@ -231,13 +203,8 @@ export const WorkbenchApp: React.FC = () => {
               key={st}
               type="button"
               onClick={() => {
-                manualLockUntilRef.current =
-                  Date.now() + (st === 'fidget' ? 1200 : 5000);
-                stateEnteredAtRef.current = Date.now();
-                setMotionState(st);
-                if (st === 'fidget') {
-                  window.setTimeout(() => setMotionState('idle'), 1100);
-                }
+                if (st === 'peeking') lastKeyAtRef.current = Date.now();
+                takeControl(st, MANUAL_STATE_HOLD_MS[st] ?? 5000);
               }}
               style={{
                 padding: '4.5px 9px',
@@ -308,6 +275,66 @@ export const WorkbenchApp: React.FC = () => {
 
       <div
         style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: 7,
+          flexWrap: 'wrap',
+          marginTop: 8,
+          padding: '7px 12px',
+          borderRadius: 12,
+          background: 'rgba(15, 23, 42, 0.35)',
+          border: '1px solid rgba(255,255,255,0.10)',
+        }}
+      >
+        <span style={{ fontSize: 11.5, color: '#CBD5E1', fontWeight: 600 }}>
+          {t.petSkinTitle}
+        </span>
+        {PET_SKINS.map((option) => (
+          <button
+            key={option.id}
+            type="button"
+            aria-pressed={skin === option.id}
+            onClick={() => chooseSkin(option.id)}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              padding: '4px 8px',
+              borderRadius: 999,
+              border: skin === option.id
+                ? `1.5px solid ${option.accent}`
+                : '1px solid rgba(255,255,255,0.16)',
+              background: skin === option.id
+                ? 'rgba(255,253,248,0.94)'
+                : 'rgba(255,255,255,0.07)',
+              color: skin === option.id ? '#1E2438' : '#E2E8F0',
+              fontSize: 11,
+              fontWeight: 600,
+              cursor: 'pointer',
+            }}
+          >
+            <span style={{ display: 'inline-flex' }}>
+              {option.swatches.map((color) => (
+                <span
+                  key={color}
+                  style={{
+                    width: 7,
+                    height: 7,
+                    borderRadius: '50%',
+                    background: color,
+                    marginLeft: -1,
+                    boxShadow: '0 0 0 1px rgba(15,23,42,0.12)',
+                  }}
+                />
+              ))}
+            </span>
+            {petSkinLabel(option.id, locale)}
+          </button>
+        ))}
+      </div>
+
+      <div
+        style={{
           flex: 1,
           display: 'flex',
           alignItems: 'center',
@@ -325,29 +352,13 @@ export const WorkbenchApp: React.FC = () => {
             onClose={() => setPanelOpen(false)}
             onThinkingStart={(expId) => {
               setActiveExpert(expId);
-              manualLockUntilRef.current = Date.now() + 25000;
-              setMotionState('thinking');
-              setBubbleText(t.bubbleThinking);
+              takeControl('thinking', 25000, t.bubbleThinking);
             }}
             onOptimizeDone={(expId) => {
               setActiveExpert(expId);
-              manualLockUntilRef.current = Date.now() + 2400;
-              setMotionState('happy');
-              setBubbleText(t.bubbleDone);
-              window.setTimeout(() => {
-                setBubbleText(undefined);
-                setMotionState('idle');
-              }, 2200);
+              takeControl('happy', 2200, t.bubbleDone);
             }}
-            onPromptCopied={() => {
-              manualLockUntilRef.current = Date.now() + 2400;
-              setMotionState('happy');
-              setBubbleText(t.bubbleCopiedPrompt);
-              window.setTimeout(() => {
-                setBubbleText(undefined);
-                setMotionState('idle');
-              }, 2200);
-            }}
+            onPromptCopied={() => takeControl('happy', 2200, t.bubbleCopiedPrompt)}
           />
         ) : (
           <div
@@ -364,24 +375,21 @@ export const WorkbenchApp: React.FC = () => {
           </div>
         )}
 
-        <div style={{ alignSelf: 'flex-end', marginBottom: 14 }}>
+        <div data-wall-state={companion.state} data-emotion={companion.emotion} data-gesture={companion.pose?.gesture} style={{ alignSelf: 'flex-end', marginBottom: 14 }}>
           <SenaCharacter
+            skin={skin}
             motionState={motionState}
             activeExpert={activeExpert}
             keyStrike={keyStrike}
             copiedPulseSeq={copiedPulseSeq}
-            bubbleText={bubbleText}
+            cancelSerial={companion.cancelSerial}
+            expression={companion.expression}
+            ambient={companion.ambient}
+            wallPose={companion.pose}
+            bubbleText={bubbleText ?? companion.bubble}
             showHitboxGrid={showHitbox}
             onClickPet={() => setPanelOpen((o) => !o)}
-            onPatHead={() => {
-              manualLockUntilRef.current = Date.now() + 1000;
-              setMotionState('pat');
-              setBubbleText(t.bubblePat);
-              window.setTimeout(() => {
-                setBubbleText(undefined);
-                setMotionState('idle');
-              }, 950);
-            }}
+            onPatHead={() => takeControl('pat', 950, t.bubblePat)}
           />
         </div>
       </div>

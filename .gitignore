@@ -1,8 +1,15 @@
 node_modules/
 dist/
 target/
+src-tauri/target/
 bin/
 SenaPromptPet.app/
+星奈桌面版.app/
+.old_sena_app_backup/
+.old_sena_archived_*/
+.sena_old_bundle*/
+.sena_stage_bundle*/
+guochao_skins_v1/
 .DS_Store
 ._*
 *.log

@@ -1,16 +1,52 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { isTauriRuntime, petBridge } from '../shared/bridge';
+import { petBridge } from '../shared/bridge';
 import { CustomArtPack, loadCustomArtPack } from '../shared/customArtStore';
 import { resolvePersona } from '../shared/personas';
-import { ExpertId, KeyStrikePayload, PetMotionState } from '../shared/types';
+import {
+  advanceToPerchClip,
+  approachPerchGrip,
+  isPerchLoop,
+  PERCH_LOOP_FPS,
+  PERCH_LOOP_FRAMES,
+} from '../shared/perchMotion';
+import {
+  evaluatePetClickDispatch,
+  resolvePetSpatialMode,
+} from '../shared/petInteraction';
+import { PetSkinId, resolveSpriteUrl } from '../shared/petSkin';
+import {
+  ExpertId,
+  KeyStrikePayload,
+  PetMotionState,
+} from '../shared/types';
+
+import type { Emotion, GestureCue, WallPose } from '../companion/contracts';
+import { AtlasCache, gestureAmount, loadAtlas } from '../companion/animation';
+import { createCharacterPainter } from './senaExpression';
+
+export interface SenaStagePointerEvent {
+  x: number;
+  y: number;
+  altKey: boolean;
+}
 
 export interface SenaCharacterProps {
+  cancelSerial?: number;
+  wallPose?: WallPose | null;
+  ambient?: GestureCue | null;
+  expression?: Emotion | null;
+  interactive?: boolean;
+  skin?: PetSkinId;
   motionState: PetMotionState;
   activeExpert: ExpertId;
   keyStrike?: KeyStrikePayload | null;
   copiedPulseSeq?: number;
+  magicCasting?: boolean;
+  magicBubbleInteractive?: boolean;
+  onMagicBubbleClick?: () => void;
   bubbleText?: string;
   showHitboxGrid?: boolean;
+  onStageActivate?: (point: SenaStagePointerEvent) => void;
   onClickPet?: () => void;
   onPatHead?: () => void;
 }
@@ -18,7 +54,6 @@ export interface SenaCharacterProps {
 const LOGICAL_W = 180;
 const LOGICAL_H = 220;
 const SPRITE_FW = 360;
-const SPRITE_FH = 440;
 
 interface ClipSpec {
   frames: number;
@@ -27,9 +62,15 @@ interface ClipSpec {
 }
 
 const CLIP_MANIFEST: Record<string, ClipSpec> = {
-  idle_loop: { frames: 16, fps: 12, loop: true },
-  fidget_single: { frames: 12, fps: 18, loop: false },
+  idle_loop: { frames: 24, fps: 10, loop: true },
+  fidget_single: { frames: 16, fps: 14, loop: false },
   pat_single: { frames: 14, fps: 22, loop: false },
+  wave_hello_single: { frames: 24, fps: 16, loop: false },
+  stretch_break_single: { frames: 28, fps: 14, loop: false },
+  sip_cocoa_single: { frames: 30, fps: 14, loop: false },
+  groom_ear_single: { frames: 22, fps: 14, loop: false },
+  waiting_perk_loop: { frames: 24, fps: 10, loop: true },
+  console_concern_single: { frames: 24, fps: 14, loop: false },
 
   typing_start: { frames: 6, fps: 28, loop: false },
   typing_loop: { frames: 16, fps: 22, loop: true },
@@ -37,7 +78,10 @@ const CLIP_MANIFEST: Record<string, ClipSpec> = {
 
   peeking_start: { frames: 8, fps: 24, loop: false },
   typing_to_peeking: { frames: 6, fps: 26, loop: false },
-  peeking_loop: { frames: 24, fps: 20, loop: true },
+  peeking_loop: { frames: PERCH_LOOP_FRAMES, fps: PERCH_LOOP_FPS, loop: true },
+  peeking_listen_loop: { frames: PERCH_LOOP_FRAMES, fps: PERCH_LOOP_FPS, loop: true },
+  peeking_rest_loop: { frames: PERCH_LOOP_FRAMES, fps: PERCH_LOOP_FPS, loop: true },
+  peeking_magic_loop: { frames: PERCH_LOOP_FRAMES, fps: 18, loop: true },
   peeking_end: { frames: 7, fps: 24, loop: false },
   peeking_to_dancing: { frames: 6, fps: 24, loop: false },
 
@@ -56,20 +100,23 @@ const CLIP_MANIFEST: Record<string, ClipSpec> = {
   browsing_end: { frames: 6, fps: 28, loop: false },
 
   sleepy_start: { frames: 6, fps: 20, loop: false },
-  sleepy_loop: { frames: 16, fps: 10, loop: true },
+  sleepy_loop: { frames: 24, fps: 8, loop: true },
   sleepy_end: { frames: 6, fps: 26, loop: false },
 
   thinking_start: { frames: 6, fps: 24, loop: false },
   thinking_loop: { frames: 16, fps: 20, loop: true },
   thinking_end: { frames: 6, fps: 24, loop: false },
 
+  magic_cast_start: { frames: 6, fps: 24, loop: false },
+  magic_cast_loop: { frames: 20, fps: 20, loop: true },
+  magic_cast_end: { frames: 6, fps: 24, loop: false },
+  magic_cast_to_happy: { frames: 5, fps: 24, loop: false },
+
   thinking_to_happy: { frames: 5, fps: 24, loop: false },
   happy_start: { frames: 6, fps: 24, loop: false },
   happy_loop: { frames: 16, fps: 20, loop: true },
   happy_end: { frames: 6, fps: 24, loop: false },
 };
-
-const ALL_CLIP_NAMES = Object.keys(CLIP_MANIFEST);
 
 interface QueuedClip {
   clip: string;
@@ -85,6 +132,7 @@ interface OverlaySparkle {
   life: number;
   maxLife: number;
   color: string;
+  star?: boolean;
 }
 
 const EXIT_CLIP_OF: Partial<Record<PetMotionState, string>> = {
@@ -95,6 +143,7 @@ const EXIT_CLIP_OF: Partial<Record<PetMotionState, string>> = {
   browsing: 'browsing_end',
   sleepy: 'sleepy_end',
   thinking: 'thinking_end',
+  magic_cast: 'magic_cast_end',
   happy: 'happy_end',
 };
 
@@ -105,6 +154,7 @@ const ENTRY_CLIP_OF: Partial<Record<PetMotionState, string>> = {
   browsing: 'browsing_start',
   sleepy: 'sleepy_start',
   thinking: 'thinking_start',
+  magic_cast: 'magic_cast_start',
   happy: 'happy_start',
 };
 
@@ -119,18 +169,51 @@ const LOOP_CLIP_OF: Record<PetMotionState, string> = {
   sleepy: 'sleepy_loop',
   pat: 'pat_single',
   thinking: 'thinking_loop',
+  magic_cast: 'magic_cast_loop',
   happy: 'happy_loop',
+  wave_hello: 'wave_hello_single',
+  stretch_break: 'stretch_break_single',
+  sip_cocoa: 'sip_cocoa_single',
+  groom_ear: 'groom_ear_single',
+  waiting_perk: 'waiting_perk_loop',
+  console_concern: 'console_concern_single',
 };
 
+const ONE_SHOT_STATES = new Set<PetMotionState>([
+  'fidget',
+  'pat',
+  'wave_hello',
+  'stretch_break',
+  'sip_cocoa',
+  'groom_ear',
+  'console_concern',
+]);
+
+function isAnyPerchLoop(clip: string): boolean {
+  return isPerchLoop(clip) || clip === 'peeking_magic_loop';
+}
+
 function isStrikeInteractiveClip(clipName: string): boolean {
-  // 仅桌面全息小键盘 typing_loop 触发左右手敲击；贴墙扒边时无键盘，双手安静枕框伴读，不空敲边框
   return clipName === 'typing_loop';
 }
 
 function configureStrikeFrames(
-  hand: 'left' | 'right'
+  hand: 'left' | 'right' | 'both'
 ): { start: number; end: number } {
   return hand === 'left' ? { start: 0, end: 3.95 } : { start: 8, end: 11.95 };
+}
+
+function configurePerchedStrikeSlice(
+  hand: 'left' | 'right' | 'both',
+  seq: number
+): { start: number; end: number; sparkX: number } {
+  if (hand === 'both' || seq % 9 === 0) {
+    return { start: 17, end: 22.85, sparkX: 94 };
+  }
+  if (hand === 'left') {
+    return { start: 1, end: 7.85, sparkX: 80.5 };
+  }
+  return { start: 9, end: 15.85, sparkX: 107.5 };
 }
 
 function buildTransitionQueue(
@@ -185,6 +268,12 @@ function buildTransitionQueue(
       { clip: 'happy_loop', speedMul: 1.0 },
     ];
   }
+  if (fromState === 'magic_cast' && toState === 'happy') {
+    return [
+      { clip: 'magic_cast_to_happy', speedMul: 1.0 },
+      { clip: 'happy_loop', speedMul: 1.0 },
+    ];
+  }
 
   const queue: QueuedClip[] = [];
   const exitClip = EXIT_CLIP_OF[fromState];
@@ -192,7 +281,7 @@ function buildTransitionQueue(
     queue.push({ clip: exitClip, speedMul });
   }
 
-  if (toState === 'fidget' || toState === 'pat') {
+  if (ONE_SHOT_STATES.has(toState)) {
     queue.push({ clip: LOOP_CLIP_OF[toState], speedMul: 1.0 });
     queue.push({ clip: 'idle_loop', speedMul: 1.0 });
     return queue;
@@ -206,96 +295,286 @@ function buildTransitionQueue(
   return queue;
 }
 
+function drawArcaneMagicCircle(
+  ctx: CanvasRenderingContext2D,
+  nowMs: number,
+  isPerched: boolean
+) {
+  const cx = 94;
+  const cy = isPerched ? 124 : 134;
+  const rx = isPerched ? 52 : 58;
+  const ry = isPerched ? 18 : 22;
+  const rotA = nowMs * 0.0016;
+  const rotB = -nowMs * 0.0024;
+  const pulse = 0.78 + 0.22 * Math.sin(nowMs * 0.005);
+
+  ctx.save();
+  if (isPerched) {
+    ctx.beginPath();
+    ctx.rect(0, 0, LOGICAL_W, 177.5);
+    ctx.clip();
+  }
+
+  const aura = ctx.createRadialGradient(cx, cy - 6, 6, cx, cy - 6, 68);
+  aura.addColorStop(0, `rgba(125, 211, 252, ${(0.24 * pulse).toFixed(3)})`);
+  aura.addColorStop(0.55, `rgba(244, 114, 182, ${(0.12 * pulse).toFixed(3)})`);
+  aura.addColorStop(1, 'rgba(255, 255, 255, 0)');
+  ctx.fillStyle = aura;
+  ctx.beginPath();
+  ctx.arc(cx, cy - 6, 68, 0, Math.PI * 2);
+  ctx.fill();
+
+  // 外层顺时针星轨环
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.scale(1, ry / rx);
+  ctx.rotate(rotA);
+  ctx.strokeStyle = `rgba(56, 189, 248, ${(0.68 * pulse).toFixed(3)})`;
+  ctx.lineWidth = 1.35;
+  ctx.setLineDash([5, 4]);
+  ctx.beginPath();
+  ctx.arc(0, 0, rx, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2;
+    const ox = Math.cos(a) * rx;
+    const oy = Math.sin(a) * rx;
+    ctx.fillStyle = i % 2 === 0 ? '#FDE047' : '#7DD3FC';
+    ctx.beginPath();
+    ctx.arc(ox, oy, 2.3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+
+  // 内层逆时针六芒星法阵环
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.scale(1, ry / rx);
+  ctx.rotate(rotB);
+  const innerR = rx * 0.74;
+  ctx.strokeStyle = `rgba(250, 204, 21, ${(0.72 * pulse).toFixed(3)})`;
+  ctx.lineWidth = 1.15;
+  for (let tri = 0; tri < 2; tri++) {
+    ctx.beginPath();
+    for (let k = 0; k < 3; k++) {
+      const ang = (tri * Math.PI) / 3 + (k * Math.PI * 2) / 3;
+      const px = Math.cos(ang) * innerR;
+      const py = Math.sin(ang) * innerR;
+      if (k === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  ctx.restore();
+}
+
+function drawFourPointSparkle(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  r: number,
+  color: string
+) {
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(x, y - r * 1.6);
+  ctx.quadraticCurveTo(x + r * 0.3, y - r * 0.3, x + r * 1.6, y);
+  ctx.quadraticCurveTo(x + r * 0.3, y + r * 0.3, x, y + r * 1.6);
+  ctx.quadraticCurveTo(x - r * 0.3, y + r * 0.3, x - r * 1.6, y);
+  ctx.quadraticCurveTo(x - r * 0.3, y - r * 0.3, x, y - r * 1.6);
+  ctx.closePath();
+  ctx.fill();
+}
+
+
 export const SenaCharacter: React.FC<SenaCharacterProps> = ({
   motionState,
+  cancelSerial = 0,
+  wallPose = null,
+  ambient = null,
+  expression = null,
+  interactive = true,
+  skin = 'classic',
   activeExpert,
   keyStrike = null,
   copiedPulseSeq = 0,
+  magicCasting = false,
+  magicBubbleInteractive = false,
+  onMagicBubbleClick,
   bubbleText,
   showHitboxGrid = false,
+  onStageActivate,
   onClickPet,
   onPatHead,
 }) => {
   const persona = useMemo(() => resolvePersona(activeExpert), [activeExpert]);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const spriteCacheRef = useRef<Record<string, HTMLImageElement>>({});
-  const customImagesRef = useRef<Record<string, HTMLImageElement>>({});
-  const [customPack, setCustomPack] = useState<CustomArtPack | null>(null);
-  const [spritesReady, setSpritesReady] = useState(false);
 
-  const logicalStateRef = useRef<PetMotionState>('idle');
-  const activeClipRef = useRef<QueuedClip>({ clip: 'idle_loop', speedMul: 1.0 });
+  const [customPack, setCustomPack] = useState<CustomArtPack | null>(null);
+  const atlas = useMemo(() => new AtlasCache<HTMLImageElement>(3, loadAtlas), [customPack]);
+  const faceAtlas = useMemo(() => new AtlasCache<HTMLImageElement>(1, loadAtlas), []);
+  const face = useRef(expression);
+  face.current = expression;
+  const magicCastingRef = useRef(magicCasting);
+  magicCastingRef.current = magicCasting;
+  const command = useRef(wallPose);
+  const accent = useRef<GestureCue | null>(null);
+  const gestureStart = useRef(0);
+  const startOnPreviewPaint = useRef(false);
+  const lastCueReplay = useRef(cancelSerial);
+  useEffect(() => {
+    const next = wallPose ?? ambient;
+    if (
+      next?.serial !== accent.current?.serial ||
+      next?.gesture !== accent.current?.gesture ||
+      (!interactive && cancelSerial !== lastCueReplay.current)
+    ) {
+      gestureStart.current = performance.now();
+      startOnPreviewPaint.current = !interactive && Boolean(next);
+    }
+    accent.current = next;
+    command.current = wallPose;
+    lastCueReplay.current = cancelSerial;
+  }, [wallPose, ambient, cancelSerial, interactive]);
+
+  const previewClip = interactive ? null : wallPose?.clip ?? LOOP_CLIP_OF[motionState];
+  const lastCancel = useRef(cancelSerial);
+  const logicalStateRef = useRef<PetMotionState>(previewClip ? motionState : 'idle');
+  const activeClipRef = useRef<QueuedClip>({ clip: previewClip ?? 'idle_loop', speedMul: 1.0 });
   const clipQueueRef = useRef<QueuedClip[]>([]);
   const frameFloatRef = useRef<number>(0);
-  const peekAmbientCursorRef = useRef<number>(0);
 
-  const pendingStrikeHandRef = useRef<'left' | 'right' | null>(null);
+  const pendingStrikeHandRef = useRef<'left' | 'right' | 'both' | null>(null);
   const strikeBurstEndFrameRef = useRef<number | null>(null);
+  const perchedStrikeEndFrameRef = useRef<number | null>(null);
+  const perchedHoldUntilRef = useRef<number>(0);
+  const lastPerchedHandRef = useRef<'left' | 'right' | 'both'>('right');
   const lastStrikeSeqRef = useRef<number>(0);
+  const lastPeekKeyAtRef = useRef<number>(0);
 
   const springBounceRef = useRef<number>(0);
   const sparklesRef = useRef<OverlaySparkle[]>([]);
   const copiedGlowUntilRef = useRef<number>(0);
   const lastCopiedSeqRef = useRef<number>(0);
-  const clickThroughRef = useRef<boolean>(false);
+
 
   useEffect(() => {
-    let count = 0;
-    ALL_CLIP_NAMES.forEach((name) => {
-      const img = new Image();
-      img.decoding = 'async';
-      img.onload = () => {
-        spriteCacheRef.current[name] = img;
-        count += 1;
-        if (count >= ALL_CLIP_NAMES.length) {
-          setSpritesReady(true);
-        }
-      };
-      img.src = `/sprites/${name}.png`;
-    });
-  }, []);
-
-  useEffect(() => {
+    if (previewClip) {
+      if (cancelSerial !== lastCancel.current || previewClip !== activeClipRef.current.clip) {
+        frameFloatRef.current = 0;
+        clipQueueRef.current = [];
+        activeClipRef.current = { clip: previewClip, speedMul: 1 };
+      }
+      lastCancel.current = cancelSerial;
+      logicalStateRef.current = motionState;
+      return;
+    }
+    if (cancelSerial !== lastCancel.current) {
+      lastCancel.current = cancelSerial;
+      frameFloatRef.current = springBounceRef.current = copiedGlowUntilRef.current = 0;
+      lastPeekKeyAtRef.current = 0;
+      sparklesRef.current = [];
+      pendingStrikeHandRef.current = strikeBurstEndFrameRef.current = null;
+      clipQueueRef.current = [];
+      logicalStateRef.current = 'idle';
+      activeClipRef.current = { clip: 'idle_loop', speedMul: 1 };
+    }
     const prev = logicalStateRef.current;
     if (prev === motionState) return;
     logicalStateRef.current = motionState;
+    if (motionState !== 'peeking') {
+      lastPeekKeyAtRef.current = 0;
+    }
 
     const steps = buildTransitionQueue(prev, motionState);
     if (steps.length > 0) {
       const [first, ...rest] = steps;
-      activeClipRef.current = first;
-      clipQueueRef.current = rest;
-      frameFloatRef.current = first.clip === 'peeking_loop' ? 5.0 : 0.0;
-      peekAmbientCursorRef.current = 0;
+      const curClip = activeClipRef.current.clip;
+      const holdingRim = isAnyPerchLoop(curClip);
+      if (holdingRim && motionState === 'peeking') {
+        clipQueueRef.current = [];
+      } else if (curClip === 'peeking_end' && motionState === 'peeking') {
+        const duckProgress = Math.min(1, Math.max(0, frameFloatRef.current / 6));
+        activeClipRef.current = { clip: 'peeking_start', speedMul: 1.15 };
+        frameFloatRef.current = Math.max(1.2, (1 - duckProgress) * 6.5);
+        clipQueueRef.current = [{ clip: 'peeking_loop', speedMul: 1.0 }];
+      } else if (holdingRim && prev === 'peeking') {
+        clipQueueRef.current = steps;
+      } else {
+        activeClipRef.current = first;
+        clipQueueRef.current = rest;
+        frameFloatRef.current = 0;
+        springBounceRef.current = Math.max(springBounceRef.current, 0.014);
+      }
+      if (motionState === 'peeking') {
+        pendingStrikeHandRef.current = null;
+      }
       strikeBurstEndFrameRef.current = null;
-      springBounceRef.current = Math.max(springBounceRef.current, 0.014);
     }
-  }, [motionState]);
+  }, [motionState, customPack, cancelSerial, previewClip]);
 
   useEffect(() => {
     if (!keyStrike || keyStrike.seq === lastStrikeSeqRef.current) return;
     lastStrikeSeqRef.current = keyStrike.seq;
+    if (magicCastingRef.current) return;
 
     const isPeek =
       logicalStateRef.current === 'peeking' ||
       activeClipRef.current.clip.startsWith('peeking');
 
-    if (isPeek) {
-      // 贴墙扒边时双手安静枕在框沿，仅保留极轻微的头部/耳朵伴读共鸣，不触发任何空敲手势
-      springBounceRef.current = 0.004;
+    if (keyStrike.state === 'peeking' || isPeek) {
+      const nowPerf = performance.now();
+      const prevGap = nowPerf - lastPeekKeyAtRef.current;
+      lastPeekKeyAtRef.current = nowPerf;
+
+      const resolvedHand: 'left' | 'right' | 'both' =
+        keyStrike.hand === 'both' || prevGap < 34
+          ? 'both'
+          : keyStrike.hand === lastPerchedHandRef.current
+            ? lastPerchedHandRef.current === 'left'
+              ? 'right'
+              : 'left'
+            : keyStrike.hand;
+      lastPerchedHandRef.current = resolvedHand;
+      const slice = configurePerchedStrikeSlice(resolvedHand, keyStrike.seq);
+
+      if (isAnyPerchLoop(activeClipRef.current.clip) && nowPerf >= perchedHoldUntilRef.current) {
+        activeClipRef.current = { clip: 'peeking_loop', speedMul: 1.0 };
+        frameFloatRef.current = slice.start;
+        perchedStrikeEndFrameRef.current = slice.end;
+        perchedHoldUntilRef.current = nowPerf + 45;
+      }
+
+      if (sparklesRef.current.length < 10) {
+        sparklesRef.current.push({
+          x: slice.sparkX + (Math.random() - 0.5) * 6,
+          y: 168.5 + Math.random() * 2.0,
+          vx: (Math.random() - 0.5) * 10,
+          vy: -(10 + Math.random() * 8),
+          size: 1.15 + Math.random() * 0.65,
+          life: 0,
+          maxLife: 0.34,
+          color: Math.random() > 0.35 ? '#FDE047' : '#7DD3FC',
+        });
+      }
       return;
     }
 
     springBounceRef.current = 0.014;
-    const spawnKeySpark = (hand: 'left' | 'right') => {
+    const spawnKeySpark = (hand: 'left' | 'right' | 'both') => {
       sparklesRef.current.push({
-        x: hand === 'left' ? 78 : 110,
-        y: 168,
+        x: hand === 'left' ? 79 : 106,
+        y: 150,
         vx: (hand === 'left' ? -1 : 1) * (7 + Math.random() * 9),
-        vy: -(14 + Math.random() * 11),
-        size: 1.6 + Math.random() * 1.1,
+        vy: -(13 + Math.random() * 10),
+        size: 1.5 + Math.random() * 1.0,
         life: 0,
-        maxLife: 0.42,
+        maxLife: 0.4,
         color: '#FDE047',
       });
     };
@@ -318,51 +597,36 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
     copiedGlowUntilRef.current = performance.now() + 2600;
     springBounceRef.current = 0.016;
     const isPeek = logicalStateRef.current === 'peeking';
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 6; i++) {
       sparklesRef.current.push({
-        x: 74 + Math.random() * 40,
+        x: 68 + Math.random() * 52,
         y: (isPeek ? 66 : 32) + Math.random() * 24,
-        vx: (Math.random() - 0.5) * 18,
+        vx: (Math.random() - 0.5) * 20,
         vy: -(14 + Math.random() * 14),
         size: 2.0 + Math.random() * 1.3,
         life: 0,
-        maxLife: 0.9 + Math.random() * 0.4,
-        color: '#FACC15',
+        maxLife: 0.95 + Math.random() * 0.4,
+        color: i % 2 === 0 ? '#FACC15' : '#7DD3FC',
+        star: true,
       });
     }
   }, [copiedPulseSeq]);
 
   useEffect(() => {
-    const reloadCustom = async () => {
-      const pack = await loadCustomArtPack();
-      if (!pack) {
-        customImagesRef.current = {};
-        setCustomPack(null);
-        return;
-      }
-      const map: Record<string, HTMLImageElement> = {};
-      await Promise.all(
-        Object.entries(pack.dataUrls).map(
-          ([k, url]) =>
-            new Promise<void>((resolve) => {
-              const im = new Image();
-              im.onload = () => {
-                map[k] = im;
-                resolve();
-              };
-              im.onerror = () => resolve();
-              im.src = url;
-            })
-        )
-      );
-      customImagesRef.current = map;
-      setCustomPack(pack);
+    let generation = 0;
+    const reload = async () => {
+      const id = ++generation;
+      const pack = await loadCustomArtPack().catch(() => null);
+      if (id === generation) setCustomPack(pack);
     };
-
-    void reloadCustom();
-    return petBridge.subscribe((msg) => {
-      if (msg.type === 'CUSTOM_ART_UPDATED') void reloadCustom();
+    void reload();
+    const stop = petBridge.subscribe((msg) => {
+      if (msg.type === 'CUSTOM_ART_UPDATED') void reload();
     });
+    return () => {
+      ++generation;
+      stop();
+    };
   }, []);
 
   useEffect(() => {
@@ -378,43 +642,130 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
     let rafId = 0;
     let lastTs = performance.now();
     let danceSparkTimer = 0;
+    let magicSparkTimer = 0;
+    let customFrame = 0;
+    let lastPaintedSig = '';
+    const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const paintCharacter = createCharacterPainter();
 
     const renderLoop = (now: number) => {
-      const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
+      if (document.hidden) return;
+      const elapsed = now - lastTs;
+      const reduced = motion.matches;
+      const activeClipName = activeClipRef.current.clip;
+      const isMagicVisualActive =
+        magicCastingRef.current ||
+        activeClipName.startsWith('magic_cast') ||
+        activeClipName === 'peeking_magic_loop';
+      const isQuietLowFpsClip =
+        !isMagicVisualActive &&
+        (activeClipName === 'idle_loop' || activeClipName === 'sleepy_loop') &&
+        clipQueueRef.current.length === 0 &&
+        sparklesRef.current.length === 0 &&
+        springBounceRef.current === 0 &&
+        now >= copiedGlowUntilRef.current &&
+        !(accent.current && now - gestureStart.current < accent.current.durationMs);
+      const targetStepMs = reduced
+        ? 125
+        : isQuietLowFpsClip
+          ? 1000 / 15
+          : 1000 / 30;
+      if (elapsed < targetStepMs - 1) {
+        rafId = requestAnimationFrame(renderLoop);
+        return;
+      }
+      const degraded = elapsed > 140 || reduced;
+      const dt = Math.min(0.125, Math.max(0.001, elapsed / 1000));
       lastTs = now;
 
       const curQueued = activeClipRef.current;
       const spec = CLIP_MANIFEST[curQueued.clip] || CLIP_MANIFEST.idle_loop;
 
-      if (isStrikeInteractiveClip(curQueued.clip)) {
+      if (isAnyPerchLoop(curQueued.clip) && clipQueueRef.current.length > 0) {
+        frameFloatRef.current = degraded ? 0 : approachPerchGrip(frameFloatRef.current, dt);
+        if (frameFloatRef.current === 0) activeClipRef.current = clipQueueRef.current.shift()!;
+      } else if (isAnyPerchLoop(curQueued.clip)) {
+        if (magicCastingRef.current) {
+          perchedStrikeEndFrameRef.current = null;
+          if (curQueued.clip !== 'peeking_magic_loop') {
+            frameFloatRef.current = degraded ? 0 : approachPerchGrip(frameFloatRef.current, dt);
+            if (frameFloatRef.current === 0) {
+              activeClipRef.current = { clip: 'peeking_magic_loop', speedMul: 1.0 };
+            }
+          } else {
+            frameFloatRef.current = (frameFloatRef.current + dt * 18.0) % PERCH_LOOP_FRAMES;
+          }
+        } else if (curQueued.clip === 'peeking_magic_loop') {
+          frameFloatRef.current = degraded ? 0 : approachPerchGrip(frameFloatRef.current, dt);
+          if (frameFloatRef.current === 0) {
+            activeClipRef.current = { clip: 'peeking_loop', speedMul: 1.0 };
+          }
+        } else {
+          const target = command.current;
+          const sincePeekKey =
+            lastPeekKeyAtRef.current > 0 ? now - lastPeekKeyAtRef.current : Infinity;
+          if (interactive && !reduced && sincePeekKey < 900) {
+            if (curQueued.clip !== 'peeking_loop') {
+              activeClipRef.current = { clip: 'peeking_loop', speedMul: 1.0 };
+            }
+            if (perchedStrikeEndFrameRef.current !== null) {
+              frameFloatRef.current += dt * 32.0;
+              if (frameFloatRef.current >= perchedStrikeEndFrameRef.current) {
+                perchedStrikeEndFrameRef.current = null;
+                frameFloatRef.current = 23.0;
+              }
+            } else {
+              const hoverSpan =
+                ((Math.max(23.0, frameFloatRef.current) - 23.0) + dt * 10.5) % 8.95;
+              frameFloatRef.current = 23.0 + hoverSpan;
+            }
+          } else {
+            perchedStrikeEndFrameRef.current = null;
+            let desiredClip = target?.clip ?? 'peeking_loop';
+            let desiredSpeed = target?.speed ?? 1;
+            if (
+              interactive &&
+              !reduced &&
+              lastPeekKeyAtRef.current > 0 &&
+              desiredClip !== 'peeking_rest_loop'
+            ) {
+              desiredClip = 'peeking_listen_loop';
+              desiredSpeed = 1.05;
+            }
+            const pose = advanceToPerchClip(
+              curQueued.clip as 'peeking_loop' | 'peeking_listen_loop' | 'peeking_rest_loop',
+              degraded ? 0 : frameFloatRef.current,
+              desiredClip,
+              desiredSpeed,
+              dt
+            );
+            frameFloatRef.current = pose.frame;
+            if (pose.clip !== curQueued.clip) {
+              activeClipRef.current = { clip: pose.clip, speedMul: 1 };
+            }
+          }
+        }
+      } else if (isStrikeInteractiveClip(curQueued.clip)) {
         if (strikeBurstEndFrameRef.current !== null) {
           frameFloatRef.current += dt * 28.0;
           if (frameFloatRef.current >= strikeBurstEndFrameRef.current) {
             strikeBurstEndFrameRef.current = null;
           }
         } else {
-          // 桌面 typing_loop 停手间隙在待命呼吸帧 (4..7) 柔和停留
           const hoverOffset = ((frameFloatRef.current - 4) + dt * 9.5) % 4.0;
           frameFloatRef.current = 4.0 + Math.max(0, hoverOffset);
         }
-      } else if (curQueued.clip === 'peeking_loop') {
-        // 贴墙扒边全程仅循环 14 帧双臂静枕伴读帧（5..11 目光随字扫读+三节狐尾摆动，17..23 右耳微颤+自然眨眼），彻底跳过抬手拍框帧
-        peekAmbientCursorRef.current =
-          (peekAmbientCursorRef.current + dt * 10.2) % 14.0;
-        const c = peekAmbientCursorRef.current;
-        frameFloatRef.current = c < 7.0 ? 5.0 + c : 17.0 + (c - 7.0);
       } else {
+        const frameCount = spec.frames;
         const effFps = spec.fps * curQueued.speedMul;
         frameFloatRef.current += dt * effFps;
-        if (frameFloatRef.current >= spec.frames) {
+        if (frameFloatRef.current >= frameCount) {
           if (spec.loop && clipQueueRef.current.length === 0) {
-            frameFloatRef.current %= spec.frames;
+            frameFloatRef.current %= frameCount;
           } else if (clipQueueRef.current.length > 0) {
             const nextClip = clipQueueRef.current.shift()!;
             activeClipRef.current = nextClip;
-            frameFloatRef.current =
-              nextClip.clip === 'peeking_loop' ? 5.0 : 0.0;
-            peekAmbientCursorRef.current = 0;
+            frameFloatRef.current = 0;
             if (
               isStrikeInteractiveClip(nextClip.clip) &&
               pendingStrikeHandRef.current
@@ -440,8 +791,15 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
       }
 
       danceSparkTimer += dt;
+      magicSparkTimer += dt;
       const curName = activeClipRef.current.clip;
-      if (curName === 'dancing_loop' && danceSparkTimer >= 0.28) {
+      const isPeekingNow = curName.startsWith('peeking');
+      const castingNow =
+        magicCastingRef.current ||
+        curName.startsWith('magic_cast') ||
+        curName === 'peeking_magic_loop';
+
+      if (!degraded && curName === 'dancing_loop' && danceSparkTimer >= 0.28) {
         danceSparkTimer = 0;
         sparklesRef.current.push({
           x: 42 + Math.random() * 104,
@@ -455,21 +813,112 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
         });
       }
 
+      if (!degraded && castingNow && magicSparkTimer >= 0.14 && sparklesRef.current.length < 18) {
+        magicSparkTimer = 0;
+        const colors = ['#FDE047', '#7DD3FC', '#F9A8D4'];
+        sparklesRef.current.push({
+          x: 46 + Math.random() * 96,
+          y: (isPeekingNow ? 156 : 164) - Math.random() * 48,
+          vx: (Math.random() - 0.5) * 14,
+          vy: -(18 + Math.random() * 16),
+          size: 1.5 + Math.random() * 1.2,
+          life: 0,
+          maxLife: 0.85,
+          color: colors[Math.floor(Math.random() * colors.length)],
+          star: true,
+        });
+      }
+
+      const hasCopyGlow = now < copiedGlowUntilRef.current;
+      const anchorY = isPeekingNow ? 178 : 188;
+      const b = springBounceRef.current;
+
+      if (canvas.dataset.clip !== curName) canvas.dataset.clip = curName;
+      const renderMode = reduced ? 'reduced' : degraded ? 'degraded' : 'normal';
+      if (canvas.dataset.renderMode !== renderMode) canvas.dataset.renderMode = renderMode;
+
+      const pose = isPerchLoop(curName) ? command.current : null;
+      const cue =
+        pose ??
+        (curName === 'peeking_start'
+          ? command.current
+          : isPeekingNow
+            ? null
+            : accent.current);
+      const localAtlas = (name: string) => atlas.get(resolveSpriteUrl(skin, name));
+      const customUrl =
+        customPack?.mode === 'sprite_strip'
+          ? customPack.dataUrls.all
+          : customPack?.dataUrls[logicalStateRef.current] ?? customPack?.dataUrls.idle;
+      const customSheet = atlas.get(customUrl);
+      let sheetName = curName;
+      let sheet = customSheet ?? localAtlas(curName);
+      if (!sheet && pose && pose.fallback !== curName) {
+        sheetName = pose.fallback;
+        sheet = localAtlas(sheetName);
+      }
+      if (!sheet && sheetName !== 'idle_loop') {
+        sheetName = 'idle_loop';
+        sheet = localAtlas(sheetName);
+      }
+
+      let frame = 0;
+      let amount = 0;
+      if (sheet) {
+        if (startOnPreviewPaint.current) {
+          gestureStart.current = now;
+          startOnPreviewPaint.current = false;
+        }
+        const elapsedCue = now - gestureStart.current;
+        amount =
+          cue && elapsedCue < cue.durationMs
+            ? degraded
+              ? 0.9
+              : gestureAmount(elapsedCue, cue.durationMs)
+            : 0;
+        const frames = Math.max(1, Math.floor(sheet.naturalWidth / SPRITE_FW));
+        if (customSheet && customPack?.mode === 'sprite_strip') {
+          customFrame = (customFrame + dt * spec.fps * (pose?.speed ?? 1)) % frames;
+        }
+        const position =
+          customSheet && customPack?.mode === 'sprite_strip'
+            ? customFrame
+            : frameFloatRef.current;
+        frame = reduced ? 0 : Math.floor(position) % frames;
+      }
+
+      const faceImg =
+        face.current && !customSheet && !castingNow
+          ? faceAtlas.get('/sprites/companion_faces.webp')
+          : undefined;
+      if (degraded) sparklesRef.current = [];
+      const hasSparkles = sparklesRef.current.length > 0;
+      const hasAmbientGlow =
+        castingNow ||
+        curName.startsWith('thinking') ||
+        curName.startsWith('dancing') ||
+        hasCopyGlow;
+
+      if (!castingNow && !hasSparkles && !hasAmbientGlow && b === 0 && amount === 0) {
+        const sig = `${skin}|${sheet ? sheetName : 'loading'}|${Boolean(customSheet)}|${frame}|${face.current ?? ''}|${Boolean(faceImg)}|${renderMode}`;
+        if (sig === lastPaintedSig) {
+          rafId = requestAnimationFrame(renderLoop);
+          return;
+        }
+        lastPaintedSig = sig;
+      } else {
+        lastPaintedSig = '';
+      }
+
       ctx.save();
       ctx.scale(dpr, dpr);
       ctx.clearRect(0, 0, LOGICAL_W, LOGICAL_H);
       ctx.imageSmoothingEnabled = true;
       ctx.imageSmoothingQuality = 'high';
 
-      const hasCopyGlow = now < copiedGlowUntilRef.current;
-      const isPeekingNow = curName.startsWith('peeking');
-      const anchorY = isPeekingNow ? 178 : 188;
-
-      if (
-        curName.startsWith('thinking') ||
-        curName.startsWith('dancing') ||
-        hasCopyGlow
-      ) {
+      if (castingNow) {
+        drawArcaneMagicCircle(ctx, now, isPeekingNow);
+      } else if (hasAmbientGlow) {
         const grad = ctx.createRadialGradient(94, 132, 8, 94, 132, 66);
         const tint = hasCopyGlow
           ? 'rgba(250, 204, 21, 0.22)'
@@ -484,9 +933,8 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
         ctx.fill();
       }
 
-      const b = springBounceRef.current;
       ctx.save();
-      if (b > 0) {
+      if (b > 0 && !(command.current && isPerchLoop(curName))) {
         const sx = 1.0 + b;
         const sy = 1.0 - b * 0.85;
         ctx.translate(94, anchorY);
@@ -494,61 +942,22 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
         ctx.translate(-94, -anchorY);
       }
 
-      const activeSpec =
-        CLIP_MANIFEST[activeClipRef.current.clip] || CLIP_MANIFEST.idle_loop;
-      const frameIdx =
-        Math.floor(frameFloatRef.current) % Math.max(1, activeSpec.frames);
-
-      if (customPack) {
-        if (customPack.mode === 'sprite_strip' && customImagesRef.current.all) {
-          const sheet = customImagesRef.current.all;
-          const f = frameIdx % Math.max(1, customPack.frameCount);
-          ctx.drawImage(
-            sheet,
-            f * SPRITE_FW,
-            0,
-            SPRITE_FW,
-            SPRITE_FH,
-            0,
-            0,
-            LOGICAL_W,
-            LOGICAL_H
-          );
-        } else {
-          const fallback =
-            customImagesRef.current[logicalStateRef.current] ||
-            customImagesRef.current.idle;
-          if (fallback) {
-            ctx.drawImage(
-              fallback,
-              0,
-              0,
-              SPRITE_FW,
-              SPRITE_FH,
-              0,
-              0,
-              LOGICAL_W,
-              LOGICAL_H
-            );
-          }
-        }
+      if (sheet) {
+        paintCharacter(ctx, {
+          sheet,
+          frame,
+          clip: customSheet ? null : sheetName,
+          perched: isPeekingNow,
+          expression: castingNow ? null : face.current,
+          faces: faceImg,
+          gesture: castingNow ? undefined : cue?.gesture,
+          amount: castingNow ? 0 : amount,
+          steady: degraded,
+        });
       } else {
-        const sheet =
-          spriteCacheRef.current[activeClipRef.current.clip] ||
-          spriteCacheRef.current.idle_loop;
-        if (sheet) {
-          ctx.drawImage(
-            sheet,
-            frameIdx * SPRITE_FW,
-            0,
-            SPRITE_FW,
-            SPRITE_FH,
-            0,
-            0,
-            LOGICAL_W,
-            LOGICAL_H
-          );
-        }
+        ctx.font = '28px system-ui';
+        ctx.fillStyle = persona.accentHex;
+        ctx.fillText('✦', 83, anchorY - 14);
       }
       ctx.restore();
 
@@ -571,13 +980,18 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
         if (sp.life >= sp.maxLife) continue;
         sp.x += sp.vx * dt;
         sp.y += sp.vy * dt;
-        const alpha = Math.sin((sp.life / sp.maxLife) * Math.PI) * 0.88;
+        if (isPeekingNow && sp.y > 175.5) continue;
+        const alpha = Math.sin((sp.life / sp.maxLife) * Math.PI) * 0.92;
         ctx.save();
         ctx.globalAlpha = alpha;
-        ctx.fillStyle = sp.color;
-        ctx.beginPath();
-        ctx.arc(sp.x, sp.y, sp.size, 0, Math.PI * 2);
-        ctx.fill();
+        if (sp.star) {
+          drawFourPointSparkle(ctx, sp.x, sp.y, sp.size, sp.color);
+        } else {
+          ctx.fillStyle = sp.color;
+          ctx.beginPath();
+          ctx.arc(sp.x, sp.y, sp.size, 0, Math.PI * 2);
+          ctx.fill();
+        }
         ctx.restore();
         alive.push(sp);
       }
@@ -587,97 +1001,132 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
       rafId = requestAnimationFrame(renderLoop);
     };
 
-    rafId = requestAnimationFrame(renderLoop);
-    return () => cancelAnimationFrame(rafId);
-  }, [customPack, persona.accentSoftBg, spritesReady]);
-
-  // 扒边伴写模式下：Y > 177 的区域（即搭过外部输入框上边框的小指尖与下方透明区）100% 鼠标穿透，不阻挡点击输入框
-  const isOpaqueHit = (x: number, y: number): boolean => {
-    if (logicalStateRef.current === 'peeking') {
-      const inPeekBody = x >= 44 && x <= 144 && y >= 62 && y <= 177;
-      const inPeekTail = x >= 18 && x <= 74 && y >= 96 && y <= 177;
-      return inPeekBody || inPeekTail;
-    }
-    const inBody = x >= 42 && x <= 146 && y >= 22 && y <= 202;
-    const inTail = x >= 20 && x <= 78 && y >= 90 && y <= 186;
-    return inBody || inTail;
-  };
-
-  const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
-
-    if (isTauriRuntime()) {
-      const shouldIgnore = !isOpaqueHit(x, y);
-      if (shouldIgnore !== clickThroughRef.current) {
-        clickThroughRef.current = shouldIgnore;
-        import('@tauri-apps/api/core')
-          .then(({ invoke }) =>
-            invoke('set_pet_click_through', { ignore: shouldIgnore })
-          )
-          .catch(() => {});
+    const schedule = () => {
+      cancelAnimationFrame(rafId);
+      if (!document.hidden) {
+        lastTs = performance.now();
+        rafId = requestAnimationFrame(renderLoop);
       }
-    }
-  };
+    };
+    schedule();
+    document.addEventListener('visibilitychange', schedule);
+    return () => {
+      cancelAnimationFrame(rafId);
+      document.removeEventListener('visibilitychange', schedule);
+    };
+  }, [customPack, atlas, faceAtlas, persona.accentSoftBg, persona.accentHex, skin]);
 
-  const isPeekingLayout = motionState === 'peeking';
+  const spatialMode = resolvePetSpatialMode(motionState, Boolean(wallPose));
+  const spatialModeRef = useRef(spatialMode);
+  spatialModeRef.current = spatialMode;
+  const lastFallbackClickAtRef = useRef<number>(0);
+
+  const isPeekingLayout = spatialMode === 'wall_perched';
 
   return (
     <div
       className="sena-pet-stage"
-      onMouseMove={handleMouseMove}
-      onMouseLeave={() => {
-        if (isTauriRuntime() && clickThroughRef.current) {
-          clickThroughRef.current = false;
-          import('@tauri-apps/api/core')
-            .then(({ invoke }) =>
-              invoke('set_pet_click_through', { ignore: false })
-            )
-            .catch(() => {});
-        }
-      }}
+      data-skin={skin}
       style={{
         position: 'relative',
         width: LOGICAL_W,
         height: LOGICAL_H,
         userSelect: 'none',
-        cursor: 'pointer',
+        cursor: interactive ? 'pointer' : undefined,
       }}
-      onClick={(e) => {
-        const rect = e.currentTarget.getBoundingClientRect();
-        const relY = e.clientY - rect.top;
-        const patTop = isPeekingLayout ? 64 : 24;
-        const patBot = isPeekingLayout ? 116 : 78;
-        if (relY >= patTop && relY <= patBot && onPatHead) {
-          onPatHead();
-        } else if (onClickPet) {
-          onClickPet();
-        }
-      }}
+      onClick={
+        interactive
+          ? (e) => {
+              const rect = e.currentTarget.getBoundingClientRect();
+              const relX = e.clientX - rect.left;
+              const relY = e.clientY - rect.top;
+              if (onStageActivate) {
+                onStageActivate({ x: relX, y: relY, altKey: e.altKey });
+                return;
+              }
+              const { action, nextAcceptedClickAtMs } = evaluatePetClickDispatch({
+                x: relX,
+                y: relY,
+                spatialMode: spatialModeRef.current,
+                altKey: e.altKey,
+                dragMovedBeyondThreshold: false,
+                nowMs: Date.now(),
+                lastAcceptedClickAtMs: lastFallbackClickAtRef.current,
+              });
+              lastFallbackClickAtRef.current = nextAcceptedClickAtMs;
+              if (action.type === 'pat_head') {
+                onPatHead?.();
+              } else if (action.type === 'toggle_optimizer') {
+                onClickPet?.();
+              }
+            }
+          : undefined
+      }
     >
       {bubbleText && (
         <div
           style={{
             position: 'absolute',
-            top: isPeekingLayout ? 38 : 2,
-            left: '50%',
-            transform: 'translateX(-50%)',
-            whiteSpace: 'nowrap',
-            background: 'rgba(255, 253, 249, 0.96)',
-            border: `1.2px solid ${persona.accentBorder}`,
-            borderRadius: 999,
-            padding: '3px 10px',
-            fontSize: 11,
-            fontWeight: 600,
-            color: '#252B3B',
-            boxShadow: '0 6px 16px rgba(15, 23, 42, 0.14)',
-            zIndex: 10,
+            top: magicBubbleInteractive ? (isPeekingLayout ? 4 : 2) : 2,
+            left: 0,
+            width: '100%',
+            height: magicBubbleInteractive ? 42 : 68,
+            display: 'flex',
+            flexDirection: 'column',
+            zIndex: 12,
             pointerEvents: 'none',
-            animation: 'senaBubbleFadeIn 200ms ease-out',
           }}
         >
-          {bubbleText}
+          <div
+            role={magicBubbleInteractive ? 'button' : 'status'}
+            onMouseDown={
+              magicBubbleInteractive
+                ? (e) => {
+                    e.stopPropagation();
+                  }
+                : undefined
+            }
+            onClick={
+              magicBubbleInteractive
+                ? (e) => {
+                    e.stopPropagation();
+                    onMagicBubbleClick?.();
+                  }
+                : undefined
+            }
+            style={{
+              position: 'relative',
+              marginTop: !magicBubbleInteractive && isPeekingLayout ? 'auto' : 0,
+              flexShrink: 0,
+              left: '50%',
+              transform: 'translateX(-50%)',
+              width: 'max-content',
+              maxWidth: 174,
+              boxSizing: 'border-box',
+              overflowWrap: 'anywhere',
+              textAlign: 'center',
+              lineHeight: 1.24,
+              background: magicBubbleInteractive
+                ? 'linear-gradient(135deg, rgba(255, 253, 245, 0.98), rgba(240, 249, 255, 0.98))'
+                : 'rgba(255, 253, 249, 0.96)',
+              border: magicBubbleInteractive
+                ? '1.3px solid rgba(56, 189, 248, 0.72)'
+                : `1.2px solid ${persona.accentBorder}`,
+              borderRadius: 14,
+              padding: '3.5px 9px',
+              fontSize: 10.5,
+              fontWeight: 650,
+              color: '#1E293B',
+              boxShadow: magicBubbleInteractive
+                ? '0 6px 18px rgba(14, 165, 233, 0.22)'
+                : '0 6px 16px rgba(15, 23, 42, 0.14)',
+              animation: 'senaBubbleFadeIn 200ms ease-out',
+              pointerEvents: magicBubbleInteractive ? 'auto' : 'none',
+              cursor: magicBubbleInteractive ? 'pointer' : 'default',
+            }}
+          >
+            {bubbleText}
+          </div>
         </div>
       )}
 
@@ -694,10 +1143,10 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
         <div
           style={{
             position: 'absolute',
-            left: 42,
-            top: isPeekingLayout ? 62 : 22,
-            width: 104,
-            height: isPeekingLayout ? 115 : 180,
+            left: isPeekingLayout ? 34 : 42,
+            top: isPeekingLayout ? 42 : 22,
+            width: isPeekingLayout ? 118 : 104,
+            height: isPeekingLayout ? 135 : 180,
             border: '1.5px dashed rgba(56, 189, 248, 0.85)',
             borderRadius: 18,
             background: 'rgba(56, 189, 248, 0.08)',

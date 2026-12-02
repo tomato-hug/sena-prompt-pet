@@ -25,17 +25,21 @@ export type PetMotionState =
   | 'sleepy'
   | 'pat'
   | 'thinking'
-  | 'happy';
+  | 'magic_cast'
+  | 'happy'
+  | 'wave_hello'
+  | 'stretch_break'
+  | 'sip_cocoa'
+  | 'groom_ear'
+  | 'waiting_perk'
+  | 'console_concern';
+
 
 export interface KeyStrikePayload {
-  hand: 'left' | 'right';
+  hand: 'left' | 'right' | 'both';
   seq: number;
   kpm: number;
   state: PetMotionState;
-}
-
-export interface PerchGreetPayload {
-  appName: string;
 }
 
 export interface PerchSettingsStatus {
@@ -72,12 +76,120 @@ export interface ExpertPersona {
 
 export type ModelProviderMode = 'deepseek' | 'custom';
 
+export type ThinkingDepthMode = 'direct' | 'deep';
+
+export type MagicThinkingSetting = 'auto' | ThinkingDepthMode;
+
 export interface ModelSettings {
   providerMode: ModelProviderMode;
   deepseekApiKey: string;
   customBaseUrl: string;
   customModelName: string;
   customApiKey: string;
+}
+
+export type TypingToneMode = 'pebble' | 'piano' | 'music_box' | 'chord_flow';
+
+export type PianoPieceId =
+  | 'fur_elise'
+  | 'turkish_march'
+  | 'minuet_in_g'
+  | 'spring_vivaldi'
+  | 'la_campanella'
+  | 'moonlight'
+  | 'clair_de_lune'
+  | 'chopin_nocturne'
+  | 'gymnopedie_no1'
+  | 'traumerei'
+  | 'canon_in_d'
+  | 'swan_lake'
+  | 'liebestraum'
+  | 'greensleeves'
+  | 'ode_to_joy'
+  | 'hungarian_dance_5'
+  | 'twinkle_variations'
+  | 'auto_cycle';
+
+export type RepertoireCategory = 'all' | 'lively' | 'serene' | 'lyrical' | 'joyful';
+
+export interface AudioSettings {
+  enabled: boolean;
+  typingSoundEnabled: boolean;
+  streamSoundEnabled?: boolean;
+  typingToneMode?: TypingToneMode;
+  pianoPiece?: PianoPieceId;
+  typingVolume: number;
+  interactionVolume: number;
+}
+
+export interface MagicOptimizeStats {
+  exposures: number;
+  triggered: number;
+  succeeded: number;
+  fallbackCopied: number;
+  undone: number;
+  autoMuted: number;
+}
+
+export interface MagicOptimizeSettings {
+  enabled: boolean;
+  consentGranted: boolean;
+  idleThresholdSecs: number;
+  shortcut: string;
+  defaultRole: ExpertSelection;
+  thinkingMode: MagicThinkingSetting;
+  stats: MagicOptimizeStats;
+}
+
+export type MagicPhaseKind =
+  | 'idle'
+  | 'suggest_ready'
+  | 'awaiting_consent'
+  | 'casting'
+  | 'pasting_back'
+  | 'success_undoable'
+  | 'clipboard_fallback'
+  | 'failed_recover';
+
+export interface MagicStatePayload {
+  phase: MagicPhaseKind;
+  shortcutLabel: string;
+  targetApp?: string | null;
+  matchedRoleTitle?: string | null;
+  bubbleText?: string | null;
+  canConfirmConsent: boolean;
+  canTriggerCast: boolean;
+  canCancel: boolean;
+  canUndo: boolean;
+  canMuteApp: boolean;
+}
+
+export interface ClientProfileMirror {
+  locale?: AppLocale;
+  modelSettings?: ModelSettings;
+  customPersonas?: ExpertPersona[];
+  thinkingDepthMap?: Record<string, ThinkingDepthMode>;
+}
+
+export type AgentStatusKind = 'thinking' | 'waiting' | 'done' | 'error' | 'idle';
+
+export interface AgentStatusEventPayload {
+  status: AgentStatusKind;
+  agent?: string | null;
+  message?: string | null;
+}
+
+export interface StoredUserPreferences {
+  autoClearOnOpen: boolean;
+  agentBridgeEnabled: boolean;
+  audio: AudioSettings;
+  magicOptimize: MagicOptimizeSettings;
+  clientProfile?: ClientProfileMirror | null;
+}
+
+export interface LoadedUserPreferences {
+  existsOnDisk: boolean;
+  preferences: StoredUserPreferences;
 }
 
 export interface CandidateRoleItem {
@@ -100,9 +212,11 @@ export interface SharedPetBusMessage {
     | 'OPTIMIZER_TOGGLE'
     | 'PERSONAS_UPDATED'
     | 'CUSTOM_ART_UPDATED'
+    | 'PET_SKIN_CHANGED'
     | 'LOCALE_CHANGED';
   motionState?: PetMotionState;
   activeExpert?: ExpertId;
   locale?: AppLocale;
   bubbleText?: string;
+  skinId?: import('./petSkin').PetSkinId;
 }

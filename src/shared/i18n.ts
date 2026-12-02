@@ -1,4 +1,5 @@
 import { AppLocale, PetMotionState } from './types';
+import type { DialogueLine, Emotion, Gesture, Scene, WallClip } from '../companion/contracts';
 
 const LOCALE_STORAGE_KEY = 'sena_locale_v1';
 
@@ -59,6 +60,94 @@ export interface UiDictionary {
   shortcutApplyBtn: string;
   shortcutApplied: string;
 
+  settingsHubTitle: string;
+  settingsBackBtn: string;
+  settingsTabAll: string;
+  settingsTabSound: string;
+  settingsTabModel: string;
+  settingsTabPet: string;
+  settingsTabSystem: string;
+  settingsSystemSectionTitle: string;
+  settingsPetSectionTitle: string;
+  settingsSoundSectionTitle: string;
+  autoClearToggleLabel: string;
+  autoClearSubHint: string;
+  sfxMasterToggleLabel: string;
+  sfxTypingToggleLabel: string;
+  sfxToneModeLabel: string;
+  sfxTonePebbleShort: string;
+  sfxTonePianoShort: string;
+  sfxToneMusicBoxShort: string;
+  sfxToneChordFlowShort: string;
+  sfxTonePebbleSub: string;
+  sfxTonePianoSub: string;
+  sfxToneMusicBoxSub: string;
+  sfxToneChordFlowSub: string;
+  sfxTonePebbleHint: string;
+  sfxTonePianoHint: string;
+  sfxToneMusicBoxHint: string;
+  sfxToneChordFlowHint: string;
+  sfxPianoPieceLabel: string;
+  sfxSearchPlaceholder: string;
+  sfxCatAll: string;
+  sfxCatLively: string;
+  sfxCatSerene: string;
+  sfxCatLyrical: string;
+  sfxCatJoyful: string;
+  sfxAuditionBtn: string;
+  sfxAutoCycleShort: string;
+  sfxAutoCycleActiveDesc: string;
+  sfxEmptySearchHint: string;
+  sfxResetFilterBtn: string;
+  pianoPieceFurElise: string;
+  pianoPieceOdeToJoy: string;
+  pianoPieceMoonlight: string;
+  pianoPieceAutoCycle: string;
+  sfxVolumeLabel: string;
+  agentBridgeToggleLabel: string;
+  agentBridgeCopyHookBtn: string;
+  agentBridgeHookCopiedBtn: string;
+  agentBridgeTestBtn: string;
+  agentBridgeHelperHint: string;
+
+  magicSectionTitle: string;
+  magicEnableLabel: string;
+  magicEnableSubHint: string;
+  magicConsentLabel: string;
+  magicConsentSubHint: string;
+  magicIdleSecsLabel: string;
+  magicShortcutLabel: string;
+  magicRoleLabel: string;
+  magicDepthLabel: string;
+  magicDepthAuto: string;
+  magicStatsSummary: (s: { exposures: number; triggered: number; succeeded: number; undone: number }) => string;
+
+  companionToggle: string;
+  companionPrivacy: string;
+  companionPermission: string;
+  companionProfile: string;
+  companionConfigError: string;
+  companionBundledFallback: string;
+  companionSettingError: string;
+  petSkinTitle: string;
+  petSkinHint: string;
+  companionPreview: {
+    title: string;
+    loading: string;
+    hint: string;
+    scene: string;
+    line: string;
+    next: string;
+    replay: string;
+    nextAction: string;
+    expression: string;
+    action: string;
+    scenes: Record<Scene, string>;
+    lengths: Record<DialogueLine['length'], string>;
+    emotions: Record<Emotion, string>;
+    gestures: Record<Gesture, string>;
+    poses: Record<WallClip | 'idle' | 'sleepy', string>;
+  };
   perchToggleLabel: string;
   perchAxGrantedBadge: string;
   perchAxGrantBtn: string;
@@ -67,6 +156,11 @@ export interface UiDictionary {
   inputPlaceholder: string;
   pasteBtn: string;
   clearBtn: string;
+  restoreDraftBtn: string;
+  modeDirectShort: string;
+  modeDeepShort: string;
+  modeDirectTip: string;
+  modeDeepTip: string;
   generateBtn: string;
   generatingBtn: string;
   missingDeepseekKeyHint: string;
@@ -82,11 +176,7 @@ export interface UiDictionary {
   bubbleThinking: string;
   bubbleDone: string;
   bubbleCopiedPrompt: string;
-  bubbleSystemCopied: string;
   bubblePat: string;
-  bubbleDanceCheer: string;
-  bubblePeekPrefix: string;
-  bubblePeekSuffix: string;
 
   wbTitle: string;
   wbRatePrefix: string;
@@ -139,6 +229,101 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
     shortcutApplyBtn: '更新',
     shortcutApplied: '已生效',
 
+    settingsHubTitle: '偏好设置',
+    settingsBackBtn: '返回',
+    settingsTabAll: '全部',
+    settingsTabSound: '音效曲库',
+    settingsTabModel: '模型接口',
+    settingsTabPet: '桌宠外观',
+    settingsTabSystem: '联动快捷',
+    settingsSystemSectionTitle: '面板习惯、吸附与外部联动',
+    settingsPetSectionTitle: '桌宠外观与伴随互动',
+    settingsSoundSectionTitle: '敲击音效与世界名曲曲库',
+    autoClearToggleLabel: '打开面板自动清空上次输入',
+    autoClearSubHint: '未复制的草稿可一键恢复，生成过程中绝不误清。',
+    sfxMasterToggleLabel: '互动与反馈音效总开关',
+    sfxTypingToggleLabel: '开启键盘敲击伴奏音效',
+    sfxToneModeLabel: '敲击音色模式',
+    sfxTonePebbleShort: '清脆石子音',
+    sfxTonePianoShort: '古典三角钢琴',
+    sfxToneMusicBoxShort: '晶莹八音盒',
+    sfxToneChordFlowShort: '浮游和弦琴',
+    sfxTonePebbleSub: '纯粹专注轴体',
+    sfxTonePianoSub: '17首名曲连奏',
+    sfxToneMusicBoxSub: '17首钢片琴音',
+    sfxToneChordFlowSub: '和弦+石子底音',
+    sfxTonePebbleHint: '高密度加长轴心石子触感，干脆利落零拖尾（默认专注档）。',
+    sfxTonePianoHint: '17 首世界名曲真半音阶逐键演奏，兼容 8~12 键/秒快打与慢打，停手满 2 秒自动重回曲首。',
+    sfxToneMusicBoxHint: '晶莹钢片琴/卡林巴音色演绎全部 17 首经典旋律，停手满 2 秒自动归零重开。',
+    sfxToneChordFlowHint: 'Fmaj9–G6–Em7–Am9 无穷五声漫步 + 30% 石子触感底音。',
+    sfxPianoPieceLabel: '选择演奏曲目',
+    sfxSearchPlaceholder: '搜曲名 / 作曲家 / 拼音首字母 (如 kn、yg、肖邦、teq)…',
+    sfxCatAll: '全部',
+    sfxCatLively: '轻快',
+    sfxCatSerene: '静谧',
+    sfxCatLyrical: '抒情',
+    sfxCatJoyful: '欢快',
+    sfxAuditionBtn: '试听',
+    sfxAutoCycleShort: '全曲轮换',
+    sfxAutoCycleActiveDesc: '全曲库 17 首名曲智能顺序轮换',
+    sfxEmptySearchHint: '未找到匹配曲目，试试搜作曲家或首字母缩写～',
+    sfxResetFilterBtn: '清空筛选',
+    pianoPieceFurElise: '致爱丽丝',
+    pianoPieceOdeToJoy: '欢乐颂',
+    pianoPieceMoonlight: '月光奏鸣曲',
+    pianoPieceAutoCycle: '名曲轮换',
+    sfxVolumeLabel: '音量',
+    agentBridgeToggleLabel: 'Claude Code / Codex 完工提醒',
+    agentBridgeCopyHookBtn: '复制 Hook',
+    agentBridgeHookCopiedBtn: '已复制 ✓',
+    agentBridgeTestBtn: '试演',
+    agentBridgeHelperHint: '支持本机 127.0.0.1:27431 与 CLI --notify，任务完成或待确认时星奈即时欢呼提醒。',
+
+    magicSectionTitle: '10 秒主动魔法优化',
+    magicEnableLabel: '停手主动提示施法优化',
+    magicEnableSubHint: '在外部输入框输入满 10 字并停手后，星奈轻声提示按快捷键原地优化替换（自动跳过终端与密码框）。',
+    magicConsentLabel: '隐私授权：允许读取输入框发往模型',
+    magicConsentSubHint: '仅在你主动按下魔法快捷键时读取当前输入框，剪贴板 350ms 无损还原，日志零明文留存。',
+    magicIdleSecsLabel: '空闲提醒等待时长',
+    magicShortcutLabel: '一键施法 / 取消快捷键',
+    magicRoleLabel: '默认施法角色',
+    magicDepthLabel: '施法思考深度',
+    magicDepthAuto: '智能',
+    magicStatsSummary: (s) => `本机匿名统计：提醒 ${s.exposures} 次 · 施法 ${s.triggered} 次 · 原地写回 ${s.succeeded} 次 · 撤回 ${s.undone} 次`,
+
+    companionToggle: '回应键盘与桌面活动',
+    companionPrivacy: '仅在本机统计活动次数和停顿。活动数据不保存、不上传。关闭后停止采集。',
+    companionPermission: 'macOS 需要辅助功能权限来读取窗口位置。你可以随时在系统设置中撤销授权。',
+    companionProfile: '本地人格与台词配置',
+    companionConfigError: '配置读取或校验失败。此处沿用上一次有效的配置。',
+    companionBundledFallback: '配置读取或校验失败。此窗口使用内置配置试演。',
+    companionSettingError: '无法读取或保存此设置，请重新打开设置再试。',
+    petSkinTitle: '桌宠皮肤',
+    petSkinHint: '选择后立即同步到桌面星奈，并在下次启动时保留。',
+    companionPreview: {
+      title: '情境试演',
+      loading: '正在载入试演…',
+      hint: '手动预览台词和动作。关闭活动回应也可试演。',
+      scene: '情境',
+      line: '台词',
+      next: '下一句',
+      replay: '重播',
+      nextAction: '切换动作',
+      expression: '表情',
+      action: '动作',
+      scenes: {
+        arrive: '抵达窗沿', tap: '单次敲键', run: '连续敲键', burst: '快速敲键', sustain: '持续输入',
+        pause: '短暂停顿', rest: '停笔休息', idle: '桌面空闲', longIdle: '长时间空闲', break: '休息提醒',
+        night: '深夜相伴', leave: '离开窗沿',
+      },
+      lengths: { short: '短句', medium: '中句', long: '长句' },
+      emotions: { calm: '平静', curious: '好奇', playful: '俏皮', focused: '专注', caring: '关切', sleepy: '困倦' },
+      gestures: { still: '保持姿势', nod: '点头', ear: '侧耳', spark: '闪星' },
+      poses: {
+        peeking_loop: '趴在窗沿', peeking_listen_loop: '趴窗倾听', peeking_rest_loop: '枕袖歇息',
+        idle: '趴桌托腮看屏', sleepy: '抱杯小憩呼吸',
+      },
+    },
     perchToggleLabel: '跟随外部输入框',
     perchAxGrantedBadge: '辅助功能已授权',
     perchAxGrantBtn: '前往开启权限',
@@ -147,6 +332,11 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
     inputPlaceholder: '输入或粘贴原始需求（⌘ + Enter 生成）…',
     pasteBtn: '粘贴',
     clearBtn: '清空',
+    restoreDraftBtn: '恢复上次草稿',
+    modeDirectShort: '直出',
+    modeDeepShort: '思辨',
+    modeDirectTip: '直出执行：直接编译结构化指令（⌘ + D 切换深度思辨）',
+    modeDeepTip: '深度思辨：注入第一性原理、按需追问 3 方案分流与反方证伪（⌘ + D 切换）',
     generateBtn: '生成优化提示词',
     generatingBtn: '生成中…',
     missingDeepseekKeyHint: '请先填写 DeepSeek API Key',
@@ -162,11 +352,7 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
     bubbleThinking: '✦ 正在优化提示词…',
     bubbleDone: '✦ 优化完成！',
     bubbleCopiedPrompt: '✦ 已复制提示词～',
-    bubbleSystemCopied: '已复制文本 ✦ 点我优化提示词',
     bubblePat: '嘿嘿～随时点我优化提示词 ✦',
-    bubbleDanceCheer: '✦ 心流全开！敲击节奏超棒～',
-    bubblePeekPrefix: '✦ 陪你在 ',
-    bubblePeekSuffix: ' 输入～',
 
     wbTitle: '星奈 · 动作状态预览台',
     wbRatePrefix: '状态：',
@@ -174,17 +360,24 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
     wbHitbox: '显示碰撞区',
     wbCollapsedHint: '窗口已收起 — 点击「星奈」唤出提示词优化窗口',
     motionLabels: {
-      idle: '待机正坐',
-      typing: '桌面敲键',
+      idle: '趴桌托腮',
+      typing: '手账伴写',
       peeking: '扒边伴写',
       dancing: '心流热舞',
       cooldown: 'Wink 收尾',
-      browsing: '鼠标托腮',
+      browsing: '双手托腮',
       fidget: '灵动抖耳',
-      sleepy: '抱尾打盹',
+      sleepy: '抱杯小憩',
       pat: '摸头互动',
       thinking: '生成中',
+      magic_cast: '释放魔法',
       happy: '完成欢呼',
+      wave_hello: '挥爪招呼',
+      stretch_break: '桌边伸展',
+      sip_cocoa: '可可小啜',
+      groom_ear: '理理耳毛',
+      waiting_perk: '等你确认',
+      console_concern: '担心你一下',
     },
   },
 
@@ -230,6 +423,101 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
     shortcutApplyBtn: 'Apply',
     shortcutApplied: 'Saved',
 
+    settingsHubTitle: 'Preferences',
+    settingsBackBtn: 'Back',
+    settingsTabAll: 'All',
+    settingsTabSound: 'Sound',
+    settingsTabModel: 'Model',
+    settingsTabPet: 'Pet',
+    settingsTabSystem: 'System',
+    settingsSystemSectionTitle: 'Panel Behavior, Perch & Integrations',
+    settingsPetSectionTitle: 'Pet Appearance & Companion',
+    settingsSoundSectionTitle: 'Typing Sound & Classical Library',
+    autoClearToggleLabel: 'Auto-clear previous input on open',
+    autoClearSubHint: 'Uncopied drafts remain 1-click restorable; active streams stay safe.',
+    sfxMasterToggleLabel: 'Master interaction & typing audio',
+    sfxTypingToggleLabel: 'Enable keyboard typing accompaniment',
+    sfxToneModeLabel: 'Sound Engine',
+    sfxTonePebbleShort: 'Crisp Pebble',
+    sfxTonePianoShort: 'Concert Piano',
+    sfxToneMusicBoxShort: 'Celesta Box',
+    sfxToneChordFlowShort: 'Chord Flow',
+    sfxTonePebbleSub: 'Pure tactile click',
+    sfxTonePianoSub: '17 full classics',
+    sfxToneMusicBoxSub: '17 celesta pieces',
+    sfxToneChordFlowSub: 'Ambient + 30% click',
+    sfxTonePebbleHint: 'Snappy long-pole pebble switch click with zero tail clutter.',
+    sfxTonePianoHint: '17 public-domain classics in true 12-TET; supports fast bursts & resets after 2s idle.',
+    sfxToneMusicBoxHint: 'Plays all 17 classics on crystalline celesta tines; resets cleanly after 2s idle.',
+    sfxToneChordFlowHint: 'Endless Fmaj9–G6–Em7–Am9 pentatonic walk + 30% pebble click.',
+    sfxPianoPieceLabel: 'Repertoire',
+    sfxSearchPlaceholder: 'Search title, composer, or initials (e.g. mozart, chopin, kn)…',
+    sfxCatAll: 'All',
+    sfxCatLively: 'Lively',
+    sfxCatSerene: 'Serene',
+    sfxCatLyrical: 'Lyrical',
+    sfxCatJoyful: 'Joyful',
+    sfxAuditionBtn: 'Preview',
+    sfxAutoCycleShort: 'Shuffle All',
+    sfxAutoCycleActiveDesc: 'Auto-cycles through all 17 masterpieces',
+    sfxEmptySearchHint: 'No matching pieces found.',
+    sfxResetFilterBtn: 'Clear filter',
+    pianoPieceFurElise: 'Für Elise',
+    pianoPieceOdeToJoy: 'Ode to Joy',
+    pianoPieceMoonlight: 'Moonlight',
+    pianoPieceAutoCycle: 'Auto Cycle',
+    sfxVolumeLabel: 'Volume',
+    agentBridgeToggleLabel: 'Claude Code / Codex notifications',
+    agentBridgeCopyHookBtn: 'Copy Hook',
+    agentBridgeHookCopiedBtn: 'Copied ✓',
+    agentBridgeTestBtn: 'Test',
+    agentBridgeHelperHint: 'Supports local 127.0.0.1:27431 & CLI --notify to alert you on task completion or confirmation.',
+
+    magicSectionTitle: '10s Proactive Magic Optimize',
+    magicEnableLabel: 'Suggest magic optimization on idle',
+    magicEnableSubHint: 'After typing ≥10 chars and pausing, Sena offers 1-shortcut in-place prompt optimization (skips terminals & passwords).',
+    magicConsentLabel: 'Privacy Consent: Allow sending input to LLM',
+    magicConsentSubHint: 'Reads focused input only when you press the magic shortcut; restores clipboard in 350ms with zero prompt logs.',
+    magicIdleSecsLabel: 'Idle wait threshold',
+    magicShortcutLabel: 'Cast / Cancel Shortcut',
+    magicRoleLabel: 'Default Magic Role',
+    magicDepthLabel: 'Thinking Mode',
+    magicDepthAuto: 'Auto',
+    magicStatsSummary: (s) => `Local stats: Suggested ${s.exposures} · Cast ${s.triggered} · Applied ${s.succeeded} · Undone ${s.undone}`,
+
+    companionToggle: 'React to keyboard and desktop activity',
+    companionPrivacy: 'Counts activity and pauses on this device. Activity is never saved or uploaded. Turn off to stop collection.',
+    companionPermission: 'macOS requires Accessibility access for window geometry. You can revoke access in System Settings at any time.',
+    companionProfile: 'Local personality and dialogue configuration',
+    companionConfigError: 'The configuration could not be read or validated. This window is using the last valid profile.',
+    companionBundledFallback: 'The configuration could not be read or validated. This window is using the bundled profile for rehearsal.',
+    companionSettingError: 'Could not load or save this setting. Reopen Settings to retry.',
+    petSkinTitle: 'Desk Pet Skin',
+    petSkinHint: 'Changes apply to the desktop pet immediately and persist for the next launch.',
+    companionPreview: {
+      title: 'Scene rehearsal',
+      loading: 'Loading rehearsal…',
+      hint: 'Try lines and actions here, even with activity reactions off.',
+      scene: 'Scene',
+      line: 'Line',
+      next: 'Next line',
+      replay: 'Replay',
+      nextAction: 'Switch action',
+      expression: 'Expression',
+      action: 'Action',
+      scenes: {
+        arrive: 'Arrival', tap: 'Single key', run: 'Typing run', burst: 'Typing burst', sustain: 'Sustained typing',
+        pause: 'Short pause', rest: 'Rest on the ledge', idle: 'Quiet desktop', longIdle: 'Long idle',
+        break: 'Break reminder', night: 'Late night', leave: 'Departure',
+      },
+      lengths: { short: 'Short', medium: 'Medium', long: 'Long' },
+      emotions: { calm: 'Calm', curious: 'Curious', playful: 'Playful', focused: 'Focused', caring: 'Caring', sleepy: 'Sleepy' },
+      gestures: { still: 'Hold still', nod: 'Nod', ear: 'Tilt ears', spark: 'Twinkle' },
+      poses: {
+        peeking_loop: 'Perch on the ledge', peeking_listen_loop: 'Listen at the ledge', peeking_rest_loop: 'Rest on sleeves',
+        idle: 'Chin-rest watching screen', sleepy: 'Warm mug cozy nap',
+      },
+    },
     perchToggleLabel: 'Follow External Input Box',
     perchAxGrantedBadge: 'Accessibility Granted',
     perchAxGrantBtn: 'Grant Permission',
@@ -239,6 +527,11 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
     inputPlaceholder: 'Type or paste your request (⌘ + Enter to generate)…',
     pasteBtn: 'Paste',
     clearBtn: 'Clear',
+    restoreDraftBtn: 'Restore draft',
+    modeDirectShort: 'Direct',
+    modeDeepShort: 'Deep',
+    modeDirectTip: 'Direct Execution: compile structured instructions (⌘ + D to toggle)',
+    modeDeepTip: 'Deep Rigor: first principles, conditional 3-option gate & red-team check (⌘ + D)',
     generateBtn: 'Generate Prompt',
     generatingBtn: 'Generating…',
     missingDeepseekKeyHint: 'Please enter your DeepSeek API Key',
@@ -254,11 +547,7 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
     bubbleThinking: '✦ Optimizing prompt…',
     bubbleDone: '✦ Prompt ready!',
     bubbleCopiedPrompt: '✦ Copied to clipboard~',
-    bubbleSystemCopied: 'Text copied ✦ Click me to optimize',
     bubblePat: 'Hehe~ Click me anytime to optimize prompts ✦',
-    bubbleDanceCheer: '✦ Full flow! Great typing rhythm~',
-    bubblePeekPrefix: '✦ Typing in ',
-    bubblePeekSuffix: ' with you~',
 
     wbTitle: 'Sena · Motion State Preview',
     wbRatePrefix: 'State: ',
@@ -266,17 +555,24 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
     wbHitbox: 'Hitbox',
     wbCollapsedHint: 'Window hidden — click Sena to open the Prompt Optimizer',
     motionLabels: {
-      idle: 'Idle Hub',
-      typing: 'Desk Typing',
+      idle: 'Chin-Rest Watch',
+      typing: 'Note Rhythm',
       peeking: 'Input Perch',
       dancing: 'Flow Dance',
       cooldown: 'Wink Cooldown',
-      browsing: 'Mouse Browse',
+      browsing: 'Double Chin-Cup',
       fidget: 'Ear Fidget',
-      sleepy: 'Sleepy Nap',
+      sleepy: 'Warm Mug Nap',
       pat: 'Head Pat',
       thinking: 'Generating',
+      magic_cast: 'Magic Cast',
       happy: 'Happy Done',
+      wave_hello: 'Paw Wave',
+      stretch_break: 'Desk Stretch',
+      sip_cocoa: 'Cocoa Sip',
+      groom_ear: 'Ear Grooming',
+      waiting_perk: 'Waiting for You',
+      console_concern: 'A Little Worried',
     },
   },
 };

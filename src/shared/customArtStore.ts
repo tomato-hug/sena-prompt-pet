@@ -7,6 +7,26 @@ export interface CustomArtPack {
   dataUrls: Record<string, string>;
 }
 
+// IndexedDB may contain an older or partially written import. Keep image
+// requests within the local formats produced by the artwork importer.
+export function normalizeCustomArtPack(value: unknown): CustomArtPack | null {
+  if (!value || typeof value !== 'object') return null;
+  const pack = value as Partial<CustomArtPack>;
+  const { mode, frameCount, dataUrls } = pack;
+  if (mode !== 'sprite_strip' && mode !== 'four_pose_sheet' && mode !== 'single_portrait') return null;
+  if (!dataUrls || typeof dataUrls !== 'object' || Array.isArray(dataUrls)) return null;
+  const safe: Record<string, string> = {};
+  const keys = mode === 'sprite_strip' ? ['all'] : ['idle', 'typing', 'happy', 'thinking'];
+  for (const key of keys) {
+    const url = dataUrls[key];
+    if (typeof url === 'string' && /^data:image\/(?:png|webp|gif|jpe?g);base64,/i.test(url)) safe[key] = url;
+  }
+  if (!safe[keys[0]]) return null;
+  if (mode === 'sprite_strip' && (typeof frameCount !== 'number' || !Number.isSafeInteger(frameCount) || frameCount < 1 || frameCount > 64)) return null;
+  return { mode, frameCount: mode === 'sprite_strip' ? frameCount! : 1, dataUrls: safe,
+    updatedAt: typeof pack.updatedAt === 'number' && Number.isFinite(pack.updatedAt) ? pack.updatedAt : 0 };
+}
+
 const DB_NAME = 'sena_custom_art_db';
 const STORE_NAME = 'packs';
 const PACK_KEY = 'active_pack';
@@ -32,7 +52,7 @@ export async function loadCustomArtPack(): Promise<CustomArtPack | null> {
     return await new Promise((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, 'readonly');
       const req = tx.objectStore(STORE_NAME).get(PACK_KEY);
-      req.onsuccess = () => resolve((req.result as CustomArtPack) || null);
+      req.onsuccess = () => resolve(normalizeCustomArtPack(req.result));
       req.onerror = () => reject(req.error);
     });
   } catch {

@@ -1,6 +1,5 @@
 use serde::Serialize;
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -20,13 +19,14 @@ const COOLDOWN_DURATION_SECS: f32 = 1.45;
 /// 鼠标浏览伴读最短停留（5.0秒）与冷却时间（10.0秒）；一旦按键盘可 0ms 立即抢占
 const MIN_BROWSING_DWELL_SECS: f32 = 5.0;
 const BROWSING_COOLDOWN_SECS: f32 = 10.0;
-/// 久置进入抱尾打盹阈值（60秒无任何键鼠活动）
-const SLEEPY_IDLE_THRESHOLD_SECS: f32 = 60.0;
+/// 久置进入抱杯小憩呼吸循环阈值（38秒无任何键鼠活动平滑转入捧热可可小憩）
+const SLEEPY_IDLE_THRESHOLD_SECS: f32 = 38.0;
 
 #[cfg(target_os = "macos")]
 #[link(name = "CoreGraphics", kind = "framework")]
 extern "C" {
     fn CGEventSourceCounterForEventType(state_id: i32, event_type: u32) -> u32;
+    fn CGEventSourceFlagsState(state_id: i32) -> u64;
 }
 
 #[cfg(target_os = "macos")]
@@ -43,19 +43,31 @@ extern "C" {
 
 #[cfg(target_os = "macos")]
 #[inline]
-fn read_macos_keydown_counter() -> u32 {
-    unsafe { CGEventSourceCounterForEventType(0, 10) }
+fn read_macos_keydown_counter() -> (u32, bool) {
+    // kCGEventKeyDown excludes modifier-only events and key autorepeat per
+    // CGEventSource.h. An IME key press is activity, never a committed character.
+    const SHORTCUT_FLAGS: u64 = (1 << 18) | (1 << 19) | (1 << 20); // Control, Option, Command
+    unsafe {
+        (CGEventSourceCounterForEventType(0, 10), CGEventSourceFlagsState(0) & SHORTCUT_FLAGS != 0)
+    }
 }
 
 #[cfg(target_os = "macos")]
-fn read_macos_ambient_counters() -> (u32, u32, isize) {
+fn read_macos_pointer_counters() -> (u32, u32) {
     unsafe {
-        let clicks = CGEventSourceCounterForEventType(0, 1)
-            .wrapping_add(CGEventSourceCounterForEventType(0, 3));
-        let scrolls = CGEventSourceCounterForEventType(0, 22);
-        let moves = CGEventSourceCounterForEventType(0, 5);
-        let browse_ops = clicks.wrapping_add(scrolls);
+        // Button downs and scrolls retain the original browsing semantics.
+        let browse = [1, 3, 25, 22].into_iter().fold(0u32, |sum, kind|
+            sum.wrapping_add(CGEventSourceCounterForEventType(0, kind)));
+        // Include ordinary movement, button ups and all three drag types.
+        let motion = [5, 2, 4, 26, 6, 7, 27].into_iter().fold(0u32, |sum, kind|
+            sum.wrapping_add(CGEventSourceCounterForEventType(0, kind)));
+        (browse, motion)
+    }
+}
 
+#[cfg(target_os = "macos")]
+fn read_macos_clipboard_change_count() -> isize {
+    unsafe {
         let mut pb_count: isize = -1;
         let cls = objc_getClass(b"NSPasteboard\0".as_ptr() as *const i8);
         if !cls.is_null() {
@@ -70,7 +82,7 @@ fn read_macos_ambient_counters() -> (u32, u32, isize) {
                 pb_count = msg_send_int(pb, sel_count);
             }
         }
-        (browse_ops, moves, pb_count)
+        pb_count
     }
 }
 
@@ -91,7 +103,7 @@ pub enum BaseActivityState {
 #[serde(rename_all = "camelCase")]
 pub struct KeyStrikeEvent {
     pub hand: &'static str,
-    pub seq: u32,
+    pub seq: u64,
     pub kpm: f32,
     pub state: BaseActivityState,
 }
@@ -106,10 +118,24 @@ pub struct ActivitySnapshot {
     pub clipboard_just_copied: bool,
 }
 
+impl ActivitySnapshot {
+    pub fn inactive() -> Self {
+        Self { ewma_kpm: 0.0, state: BaseActivityState::Idle, sustained_typing_secs: 0.0, idle_secs: 0.0, clipboard_just_copied: false }
+    }
+}
+
+// WindowServer counters can reset, jump after a stall or wrap at u32::MAX.
+// Establish a new baseline before accepting a delta. Shortcut filtering is
+// deliberately approximate: a whole chord between polls has no key metadata.
+fn qualifying_key_delta(previous: Option<(u32, bool)>, current: (u32, bool)) -> u32 {
+    let Some((before, shortcut_was_down)) = previous else { return 0 };
+    let delta = current.0.wrapping_sub(before);
+    if current.1 || shortcut_was_down || delta >= 64 { 0 } else { delta }
+}
+
 struct SensorInner {
     ewma_kpm: f32,
     window_key_accum: u32,
-    strike_seq: u32,
     next_left_hand: bool,
 
     state: BaseActivityState,
@@ -121,16 +147,18 @@ struct SensorInner {
     recent_browse_ops: f32,
 
     last_any_activity_at: Instant,
+    last_input_at: Instant,
     last_typing_at: Option<Instant>,
 
     dance_cooldown_until: Option<Instant>,
     browsing_cooldown_until: Option<Instant>,
     next_fidget_at: Instant,
     ignore_self_copy_until: Option<Instant>,
+    ignore_synthetic_keys_until: Option<Instant>,
     rng_state: u64,
 
     #[cfg(target_os = "macos")]
-    last_hw_keys: Option<u32>,
+    last_hw_keys: Option<(u32, bool)>,
     #[cfg(target_os = "macos")]
     last_hw_browse: Option<u32>,
     #[cfg(target_os = "macos")]
@@ -156,23 +184,52 @@ impl SensorInner {
             self.state_entered_at = now;
         }
     }
+
+    fn accept_hw_keys(&self, previous: Option<(u32, bool)>, hw_keys: (u32, bool), now: Instant) -> u32 {
+        if self.ignore_synthetic_keys_until.is_some_and(|until| now < until) {
+            return 0;
+        }
+        qualifying_key_delta(previous, hw_keys)
+    }
 }
 
 pub struct KeystrokeSensor {
-    pending_pulses: AtomicU32,
     inner: Mutex<SensorInner>,
+}
+
+#[derive(Default)]
+pub(crate) struct CounterReadings {
+    keys: Option<(u32, bool)>,
+    pointer: Option<(u32, u32)>,
+    clipboard: Option<isize>,
+}
+
+impl CounterReadings {
+    pub fn capture(input: bool, batch: bool, legacy: bool, permitted: impl Fn() -> bool) -> Self {
+        #[cfg(target_os = "macos")]
+        {
+            Self {
+                keys: (input && permitted()).then(read_macos_keydown_counter),
+                pointer: (batch && permitted()).then(read_macos_pointer_counters),
+                clipboard: (legacy && permitted()).then(|| crate::macos_native::with_autorelease_pool(read_macos_clipboard_change_count)),
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        { Self::default() }
+    }
 }
 
 impl KeystrokeSensor {
     pub fn new() -> Self {
-        let now = Instant::now();
+        Self::at(Instant::now())
+    }
+
+    pub fn at(now: Instant) -> Self {
         let seed = (now.elapsed().as_nanos() as u64) ^ 0x9E37_79B9_7F4A_7C15;
         Self {
-            pending_pulses: AtomicU32::new(0),
             inner: Mutex::new(SensorInner {
                 ewma_kpm: 0.0,
                 window_key_accum: 0,
-                strike_seq: 0,
                 next_left_hand: true,
                 state: BaseActivityState::Idle,
                 state_entered_at: now,
@@ -181,11 +238,13 @@ impl KeystrokeSensor {
                 high_kpm_secs: 0.0,
                 recent_browse_ops: 0.0,
                 last_any_activity_at: now,
+                last_input_at: now,
                 last_typing_at: None,
                 dance_cooldown_until: None,
                 browsing_cooldown_until: None,
                 next_fidget_at: now + Duration::from_secs(42),
                 ignore_self_copy_until: None,
+                ignore_synthetic_keys_until: None,
                 rng_state: if seed == 0 { 0xCAFE_BABE_1234_5678 } else { seed },
                 #[cfg(target_os = "macos")]
                 last_hw_keys: None,
@@ -199,13 +258,22 @@ impl KeystrokeSensor {
         }
     }
 
-    pub fn record_pulses(&self, count: u32) {
-        self.pending_pulses.fetch_add(count, Ordering::Relaxed);
-    }
-
     pub fn mark_self_copy(&self) {
         if let Ok(mut guard) = self.inner.lock() {
             guard.ignore_self_copy_until = Some(Instant::now() + Duration::from_millis(1800));
+        }
+    }
+
+    /// 屏蔽本进程自身发送的合成快捷键（如 `Cmd+A` / `Cmd+C` / `Cmd+V`），
+    /// 同时推进硬件按键基线计数，防止合成按键误触发打字唤醒、误弹琴音或误消退气泡。
+    pub fn mark_self_synthetic_keys(&self, duration: Duration) {
+        let now = Instant::now();
+        if let Ok(mut guard) = self.inner.lock() {
+            let until = now + duration;
+            guard.ignore_synthetic_keys_until = Some(match guard.ignore_synthetic_keys_until {
+                Some(prev) if prev > until => prev,
+                _ => until,
+            });
         }
     }
 
@@ -224,29 +292,40 @@ impl KeystrokeSensor {
         guard.state
     }
 
-    /// 45ms 高频按键边缘检测（即时响应敲键，支持桌面全息键盘 Typing 与扒边伴写 Peeking 双模式交替挥爪）
-    pub fn tick_fast_45ms(&self) -> Option<KeyStrikeEvent> {
-        let mut delta_keys = self.pending_pulses.swap(0, Ordering::Relaxed);
-        let mut guard = self.inner.lock().ok()?;
-
+    /// Read only the cumulative count. The fast result stays in native memory.
+    #[allow(dead_code)]
+    pub(crate) fn has_new_key_activity(&self, raw: &CounterReadings) -> bool {
         #[cfg(target_os = "macos")]
         {
-            let hw_keys = read_macos_keydown_counter();
-            if let Some(prev_k) = guard.last_hw_keys {
-                let dk = hw_keys.wrapping_sub(prev_k);
-                if dk > 0 && dk < 64 {
-                    delta_keys = delta_keys.saturating_add(dk);
-                }
-            }
-            guard.last_hw_keys = Some(hw_keys);
+            let now = Instant::now();
+            raw.keys.is_some_and(|keys| {
+                let g = self.inner.lock().unwrap();
+                g.accept_hw_keys(g.last_hw_keys, keys, now) > 0
+            })
         }
+        #[cfg(not(target_os = "macos"))]
+        { false }
+    }
 
-        if delta_keys == 0 {
-            return None;
-        }
+    pub(crate) fn tick_fast_45ms(&self, raw: &CounterReadings, now: Instant) -> u32 {
+        #[cfg(target_os = "macos")]
+        let delta = {
+            let mut guard = self.inner.lock().unwrap();
+            let Some(hw_keys) = raw.keys else { return 0; };
+            let prev = guard.last_hw_keys.replace(hw_keys);
+            guard.accept_hw_keys(prev, hw_keys, now)
+        };
+        #[cfg(not(target_os = "macos"))]
+        let delta = 0;
+        self.record_pulses(delta, now);
+        delta
+    }
 
-        let now = Instant::now();
+    pub fn record_pulses(&self, delta_keys: u32, now: Instant) {
+        if delta_keys == 0 { return; }
+        let mut guard = self.inner.lock().unwrap();
         guard.last_any_activity_at = now;
+        guard.last_input_at = now;
         guard.last_typing_at = Some(now);
         guard.window_key_accum = guard.window_key_accum.saturating_add(delta_keys);
 
@@ -261,8 +340,10 @@ impl KeystrokeSensor {
             }
             guard.set_state(BaseActivityState::Typing, now);
         }
+    }
 
-        guard.strike_seq = guard.strike_seq.wrapping_add(1);
+    pub fn desktop_strike(&self, batch_seq: u64) -> KeyStrikeEvent {
+        let mut guard = self.inner.lock().unwrap();
         let hand = if guard.next_left_hand {
             "left"
         } else {
@@ -270,43 +351,53 @@ impl KeystrokeSensor {
         };
         guard.next_left_hand = !guard.next_left_hand;
 
-        Some(KeyStrikeEvent {
+        KeyStrikeEvent {
             hand,
-            seq: guard.strike_seq,
+            seq: batch_seq,
             kpm: (guard.ewma_kpm.max(30.0) * 10.0).round() / 10.0,
             state: guard.state,
-        })
+        }
     }
 
-    /// 450ms 状态机矩阵与冷却/防抖更新
-    pub fn tick_state_450ms(&self) -> ActivitySnapshot {
-        let now = Instant::now();
-        let dt_secs = 0.45_f32;
-        let mut clipboard_just_copied = false;
-
-        let mut guard = self.inner.lock().unwrap();
-
+    pub(crate) fn apply_pointer(&self, raw: &CounterReadings, now: Instant) {
         #[cfg(target_os = "macos")]
         {
-            let (hw_browse, hw_moves, pb_count) = read_macos_ambient_counters();
+            let mut guard = self.inner.lock().unwrap();
+            let Some((hw_browse, hw_moves)) = raw.pointer else { return; };
 
             if let Some(prev_b) = guard.last_hw_browse {
                 let db = hw_browse.wrapping_sub(prev_b);
                 if db > 0 && db < 300 {
                     guard.recent_browse_ops = (guard.recent_browse_ops + (db.min(6) as f32)).min(15.0);
                     guard.last_any_activity_at = now;
+                    guard.last_input_at = now;
                 }
             }
             guard.last_hw_browse = Some(hw_browse);
 
             if let Some(prev_m) = guard.last_hw_moves {
                 let dm = hw_moves.wrapping_sub(prev_m);
-                if dm > 4 && dm < 5000 {
+                if dm > 0 && dm < 5000 {
                     guard.last_any_activity_at = now;
+                    guard.last_input_at = now;
                 }
             }
             guard.last_hw_moves = Some(hw_moves);
+        }
+    }
 
+    pub fn idle_ms(&self, now: Instant) -> u64 {
+        let last = self.inner.lock().unwrap().last_input_at;
+        now.saturating_duration_since(last).as_millis().min(86_400_000) as u64
+    }
+
+    /// 450ms 状态机矩阵与冷却/防抖更新
+    pub(crate) fn tick_state_450ms(&self, raw: &CounterReadings, now: Instant, dt_secs: f32) -> ActivitySnapshot {
+        let mut clipboard_just_copied = false;
+        let mut guard = self.inner.lock().unwrap();
+        #[cfg(target_os = "macos")]
+        {
+            let pb_count = raw.clipboard.unwrap_or(-1);
             if pb_count >= 0 {
                 if let Some(prev_pb) = guard.last_pb_count {
                     if pb_count != prev_pb {
@@ -465,6 +556,88 @@ impl KeystrokeSensor {
             sustained_typing_secs: guard.sustained_typing_secs,
             idle_secs,
             clipboard_just_copied: false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod activity_tests {
+    use super::*;
+
+    #[test]
+    fn closed_capture_gate_returns_no_native_counters() {
+        let raw = CounterReadings::capture(true, true, true, || false);
+        assert!(raw.keys.is_none() && raw.pointer.is_none() && raw.clipboard.is_none());
+    }
+
+    #[test]
+    fn a_new_or_discontinuous_counter_and_observed_shortcuts_contribute_zero() {
+        assert_eq!(qualifying_key_delta(None, (21, false)), 0);
+        assert_eq!(qualifying_key_delta(Some((21, false)), (24, false)), 3);
+        assert_eq!(qualifying_key_delta(Some((21, false)), (24, true)), 0);
+        assert_eq!(qualifying_key_delta(Some((21, true)), (24, false)), 0);
+        assert_eq!(qualifying_key_delta(Some((21, false)), (250, false)), 0);
+        assert_eq!(qualifying_key_delta(Some((250, false)), (4, false)), 0);
+        assert_eq!(qualifying_key_delta(Some((u32::MAX, false)), (1, false)), 2);
+    }
+
+    #[test]
+    fn keyboard_idle_uses_monotonic_time_and_never_backdates_a_session() {
+        let start = Instant::now();
+        let sensor = KeystrokeSensor::at(start);
+        assert_eq!(sensor.idle_ms(start + Duration::from_secs(19)), 19_000);
+        sensor.record_pulses(1, start + Duration::from_secs(20));
+        assert_eq!(sensor.idle_ms(start + Duration::from_secs(23)), 3_000);
+        assert_eq!(sensor.idle_ms(start + Duration::from_secs(200_000)), 86_400_000);
+    }
+
+    #[test]
+    fn synthetic_key_suppression_advances_baseline_without_emitting_false_pulses() {
+        let t0 = Instant::now();
+        let sensor = KeystrokeSensor::at(t0);
+        #[cfg(target_os = "macos")]
+        {
+            let init = CounterReadings {
+                keys: Some((100, false)),
+                pointer: None,
+                clipboard: None,
+            };
+            assert_eq!(sensor.tick_fast_45ms(&init, t0), 0);
+
+            sensor.mark_self_synthetic_keys(Duration::from_millis(450));
+            {
+                let mut g = sensor.inner.lock().unwrap();
+                g.ignore_synthetic_keys_until = Some(t0 + Duration::from_millis(450));
+            }
+            let synth = CounterReadings {
+                keys: Some((102, false)),
+                pointer: None,
+                clipboard: None,
+            };
+            assert_eq!(
+                sensor.tick_fast_45ms(&synth, t0 + Duration::from_millis(40)),
+                0
+            );
+            assert_eq!(sensor.idle_ms(t0 + Duration::from_millis(40)), 40);
+
+            let after_quiet = CounterReadings {
+                keys: Some((102, false)),
+                pointer: None,
+                clipboard: None,
+            };
+            assert_eq!(
+                sensor.tick_fast_45ms(&after_quiet, t0 + Duration::from_millis(500)),
+                0
+            );
+            let real_key = CounterReadings {
+                keys: Some((103, false)),
+                pointer: None,
+                clipboard: None,
+            };
+            assert_eq!(
+                sensor.tick_fast_45ms(&real_key, t0 + Duration::from_millis(520)),
+                1
+            );
         }
     }
 }

@@ -1,7 +1,7 @@
 {
   "name": "sena-prompt-pet",
   "private": true,
-  "version": "0.2.0",
+  "version": "1.0.0",
   "description": "星奈 · 桌面伴侣与专业角色提示词优化助手",
   "type": "module",
   "scripts": {
@@ -9,6 +9,15 @@
     "build": "node ./node_modules/typescript/bin/tsc --noEmit && node ./node_modules/vite/bin/vite.js build",
     "preview": "node ./node_modules/vite/bin/vite.js preview",
     "bake:sprites": "node ./scripts/bake_sprites.mjs",
+    "bake:skin:qingci": "node ./scripts/bake_sprites.mjs --skin=qingci --faces=skip",
+    "bake:skin:jinli": "node ./scripts/bake_sprites.mjs --skin=jinli --faces=skip",
+    "bake:skin:shanhai": "node ./scripts/bake_sprites.mjs --skin=shanhai --faces=skip",
+    "verify:skins": "node ./scripts/verify_skins.mjs",
+    "export:skin-previews": "node ./scripts/export_skin_previews.mjs",
+    "build:skin-gallery": "node ./scripts/build_skin_gallery.mjs",
+    "bake:sfx": "node ./scripts/bake_sfx.mjs",
+    "test:companion": "node --experimental-strip-types --test tests/*.test.ts",
+    "companion:demo": "node --experimental-strip-types scripts/companion-demo.mjs",
     "tauri": "node ./scripts/run_tauri.mjs"
   },
   "dependencies": {
