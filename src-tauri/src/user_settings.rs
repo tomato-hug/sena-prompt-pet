@@ -407,8 +407,13 @@ fn hydrate_profile_credentials_in_memory(profile: &mut serde_json::Value, creds:
     }
 }
 
+fn os_keychain_write_enabled() -> bool {
+    cfg!(target_os = "macos")
+        && std::env::var("SENA_USE_OS_KEYCHAIN").ok().as_deref() == Some("1")
+}
+
 pub fn load_preferences(dir: &Path) -> LoadedUserPreferences {
-    load_preferences_internal(dir, cfg!(target_os = "macos"))
+    load_preferences_internal(dir, os_keychain_write_enabled())
 }
 
 pub fn load_preferences_internal(dir: &Path, use_os_keychain: bool) -> LoadedUserPreferences {
@@ -536,7 +541,7 @@ pub fn save_preferences(
     dir: &Path,
     prefs: StoredUserPreferences,
 ) -> io::Result<StoredUserPreferences> {
-    save_preferences_internal(dir, prefs, cfg!(target_os = "macos"))
+    save_preferences_internal(dir, prefs, os_keychain_write_enabled())
 }
 
 pub fn save_preferences_internal(
