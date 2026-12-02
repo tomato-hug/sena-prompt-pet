@@ -1124,6 +1124,10 @@ pub(crate) async fn run_loop(app: AppHandle, events: Arc<PetOutbox>) {
     let mut last_ax_observer_seq: u64 = 0;
     let mut last_fast_rim_probe_at = previous_step;
     let mut last_typing_activity_at: Option<Instant> = None;
+    // 外部窗口左键点击即时捕获与 Electron AX 树冷唤醒阶梯重探 (+45ms / +175ms / +390ms / +760ms)
+    let mut ext_left_press: Option<(f64, f64, Instant, f64)> = None;
+    let mut ext_click_origin_at: Option<Instant> = None;
+    let mut ext_click_retry_idx: usize = 0;
 
     loop {
         interval.tick().await;
@@ -1207,6 +1211,33 @@ pub(crate) async fn run_loop(app: AppHandle, events: Arc<PetOutbox>) {
                         && crate::window_perch::is_pet_unoccluded_at_point(hit_x, hit_y)
                 },
             );
+
+            // 跟踪非桌宠区域的外部应用鼠标左键点击：在松手瞬间精准锁存点击落点并启动阶梯重探
+            if cursor_over_pet || ptr_action != NativePointerAction::None || any_dragging {
+                ext_left_press = None;
+            } else if left_down {
+                match ext_left_press.as_mut() {
+                    None => {
+                        ext_left_press = Some((cx, cy, now, 0.0));
+                    }
+                    Some((dx, dy, _, max_travel)) => {
+                        let travel = (cx - *dx).hypot(cy - *dy);
+                        if travel > *max_travel {
+                            *max_travel = travel;
+                        }
+                    }
+                }
+            } else if let Some((dx, dy, down_at, max_travel)) = ext_left_press.take() {
+                if max_travel <= 36.0
+                    && now.saturating_duration_since(down_at) <= Duration::from_millis(1200)
+                {
+                    if let Ok(mut activity) = state.activity.lock() {
+                        activity.perch.note_external_click((dx, dy), now);
+                    }
+                    ext_click_origin_at = Some(now);
+                    ext_click_retry_idx = 0;
+                }
+            }
 
             match ptr_action {
                 NativePointerAction::None => {}
@@ -1319,10 +1350,30 @@ pub(crate) async fn run_loop(app: AppHandle, events: Arc<PetOutbox>) {
             }
         }
 
-        let should_check =
-            enabled && !dragging && !stalled && (batch_due || (sensing && input_due));
+        const EXT_CLICK_PROBE_OFFSETS_MS: [u64; 4] = [45, 175, 390, 760];
+        let mut ext_click_probe_due = false;
+        if perched_snapshot {
+            ext_click_origin_at = None;
+        } else if let Some(click_at) = ext_click_origin_at {
+            if let Some(&offset_ms) = EXT_CLICK_PROBE_OFFSETS_MS.get(ext_click_retry_idx) {
+                if now.saturating_duration_since(click_at) >= Duration::from_millis(offset_ms) {
+                    ext_click_probe_due = true;
+                    ext_click_retry_idx += 1;
+                    if ext_click_retry_idx >= EXT_CLICK_PROBE_OFFSETS_MS.len() {
+                        ext_click_origin_at = None;
+                    }
+                }
+            } else {
+                ext_click_origin_at = None;
+            }
+        }
+
+        let should_check = enabled
+            && !dragging
+            && !stalled
+            && (batch_due || ext_click_probe_due || (sensing && input_due));
         let mut access = if should_check {
-            Some(availability(&app, batch_due).await)
+            Some(availability(&app, batch_due || ext_click_probe_due).await)
         } else {
             None
         };
@@ -1450,9 +1501,13 @@ pub(crate) async fn run_loop(app: AppHandle, events: Arc<PetOutbox>) {
                     && observed_at.saturating_duration_since(last_fast_rim_probe_at)
                         >= Duration::from_millis(32)));
 
-        let probe_budget_ms = if batch_due || woke_from_idle { 200 } else { 40 };
+        let probe_budget_ms = if batch_due || woke_from_idle || ext_click_probe_due {
+            200
+        } else {
+            40
+        };
         let deadline = Instant::now() + Duration::from_millis(probe_budget_ms);
-        let need_ax_probe = (batch_due || woke_from_idle || fast_rim_due)
+        let need_ax_probe = (batch_due || woke_from_idle || ext_click_probe_due || fast_rim_due)
             && matches!(access, Some(Availability::Available))
             && permit.current();
         if fast_rim_due && need_ax_probe {
@@ -1482,20 +1537,24 @@ pub(crate) async fn run_loop(app: AppHandle, events: Arc<PetOutbox>) {
             None
         };
 
-        let (mut model, changed) = {
+        let (mut model, changed, prewarm_pid) = {
             let mut activity = state.activity.lock().unwrap();
+            let mut prewarm_pid = None;
             if let Some(ext_pid) = target.as_ref().and_then(ForegroundTarget::pid) {
+                if activity.last_external_pid != Some(ext_pid) {
+                    prewarm_pid = Some(ext_pid);
+                }
                 activity.last_external_pid = Some(ext_pid);
             }
             if permit.current() && activity.sensing {
                 if matches!(access, Some(Availability::Unauthorized)) {
                     activity.interrupt("disabled");
-                    (None, false)
+                    (None, false, None)
                 } else if target.as_ref().is_some_and(|t| t.our_app_frontmost) {
                     activity.pause_sensing_for_optimizer(observed_at);
-                    (None, false)
+                    (None, false, None)
                 } else {
-                    let changed = batch_due
+                    let changed = (batch_due || ext_click_probe_due)
                         && target
                             .as_ref()
                             .is_some_and(|t| activity.batch.observe_foreground(t.identity()));
@@ -1503,17 +1562,25 @@ pub(crate) async fn run_loop(app: AppHandle, events: Arc<PetOutbox>) {
                         activity.batch.record(count);
                     }
                     let model = (target.is_some()
-                        && (woke_from_idle || batch_due || changed || fast_rim_due))
+                        && (woke_from_idle
+                            || batch_due
+                            || ext_click_probe_due
+                            || changed
+                            || fast_rim_due))
                         .then(|| activity.perch.clone());
-                    (model, changed)
+                    (model, changed, prewarm_pid)
                 }
             } else {
-                (None, false)
+                (None, false, prewarm_pid)
             }
         };
 
+        if let Some(pid) = prewarm_pid {
+            let _ = permit.probe(deadline, || crate::window_perch::prewarm_foreground_ax(pid));
+        }
+
         if let (Some(perch), Some(target)) = (model.as_mut(), target.as_ref()) {
-            if fast_rim_due && !batch_due && !woke_from_idle && !changed {
+            if fast_rim_due && !batch_due && !woke_from_idle && !ext_click_probe_due && !changed {
                 if permit
                     .probe(deadline, || {
                         perch.observe_fast_rim(target, observed_at, count > 0, ax_observer_dirty);

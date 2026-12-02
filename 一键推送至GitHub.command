@@ -195,6 +195,12 @@ if git show-ref --tags --verify --quiet "refs/tags/v1.5" && ! gh release view v1
     --notes "实现 Stage 0 本地零损耗确定性规整、五类豁免识别（短句/校对翻译/纯代码正则/文风模仿/超长）、ChaosScore 混乱度门控、零额外网络 RTT 的单流内嵌 @triage: 口语反悔消噪与真实歧义透传协议，以及硬约束词指纹后验对账一键补回机制。" || true
 fi
 
+if git show-ref --tags --verify --quiet "refs/tags/v1.6" && ! gh release view v1.6 -R "$FULL_REPO" >/dev/null 2>&1; then
+  gh release create v1.6 -R "$FULL_REPO" --target release/1.6 \
+    --title "v1.6 Antigravity与跨架构桌面应用输入框点击识别全量修复" \
+    --notes "根治 Antigravity (Antigravity.app / Antigravity IDE) 及 Cursor / Windsurf / VS Code / Slack / Discord / 飞书 / Notion AI / Raycast 等应用在鼠标点击进入输入框时的漏识别问题：支持可编辑 AXComboBox (@file / /slash) 输入框识别、Monaco 1x1 隐藏代理向上回溯并排除源码标签页、8ms 外部点击落点锁存与 Electron AX 树冷唤醒阶梯重探，以及 AXUIElementCopyElementAtPosition 坐标直通与无边框窗口回退。" || true
+fi
+
 git config --unset http.proxy 2>/dev/null || true
 
 echo ""

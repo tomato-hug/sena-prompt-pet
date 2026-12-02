@@ -12,6 +12,9 @@ pub const PET_RIM_ANCHOR_Y: f64 = 178.0;
 const PERCH_IDLE_TIMEOUT: Duration = Duration::from_secs(12);
 const FOCUS_HANDOFF_GRACE: Duration = Duration::from_millis(320);
 const OVERLAY_POPUP_HOLD_GRACE: Duration = Duration::from_millis(4500);
+const PENDING_CLICK_TTL: Duration = Duration::from_millis(1150);
+const CLICK_BOUNDS_PAD_X: f64 = 22.0;
+const CLICK_BOUNDS_PAD_Y: f64 = 20.0;
 const MANUAL_DRAG_PAUSE_SECS: f32 = 15.0;
 // The first visible pixels of the perched sprite are 133 pt above its grip.
 const VISIBLE_PERCH_HEADROOM: f64 = 136.0;
@@ -19,10 +22,7 @@ const VISIBLE_PERCH_HEADROOM: f64 = 136.0;
 const MIN_DISPLAY_TOP_RIM_CLEARANCE: f64 = PET_RIM_ANCHOR_Y + 28.0;
 
 /// 纯函数：识别模型选择器下拉框、浮动菜单、Popover、Dialog、Tooltip 等临时浮层节点语义。
-/// 用于防止 Codex 等 Electron/React 应用打开模型列表时：
-/// 1) 将上方浮层菜单误吸收进输入框外框高度（引发上跳）；
-/// 2) 将 `<button role="combobox">` 或弹层内搜索框误判为主输入框；
-/// 3) 在遍历 DOM 末尾 Portal 时耗尽 AX 节点预算。
+/// 同时避免误伤主输入框外层的定位锚点容器（如 `composer-popover-anchor` / `mention-dropdown-container` / `cmdk-root`）。
 pub(crate) fn is_transient_overlay_semantics(
     role: &str,
     subrole: Option<&str>,
@@ -55,6 +55,17 @@ pub(crate) fn is_transient_overlay_semantics(
 
     let has_overlay_token = |raw: &str| -> bool {
         let lower = raw.to_ascii_lowercase();
+        if lower == "cmdk-root"
+            || lower.ends_with("-anchor")
+            || lower.ends_with("-boundary")
+            || lower.ends_with("-host")
+            || lower.contains("popover-anchor")
+            || lower.contains("dropdown-anchor")
+            || lower.contains("dropdown-container")
+            || lower.contains("popover-boundary")
+        {
+            return false;
+        }
         const OVERLAY_TOKENS: &[&str] = &[
             "radix-popper",
             "data-radix-popper",
@@ -63,13 +74,27 @@ pub(crate) fn is_transient_overlay_semantics(
             "cmdk-dialog",
             "cmdk-popover",
             "cmdk-overlay",
-            "popover",
-            "dropdown",
-            "listbox",
+            "popover-content",
+            "popover-panel",
+            "popover-body",
+            "radix-popover",
+            "ant-popover",
+            "el-popover",
+            "mui-popover",
+            "dropdown-menu",
+            "dropdown-content",
+            "dropdown-list",
+            "ant-dropdown",
+            "arco-dropdown",
+            "listbox-options",
+            "listbox-content",
             "select-content",
             "select-viewport",
             "menu-content",
             "context-menu",
+            "autocomplete-list",
+            "mention-menu",
+            "slash-menu",
             "model-picker",
             "model-selector",
             "model-menu",
@@ -78,9 +103,12 @@ pub(crate) fn is_transient_overlay_semantics(
             "modal-overlay",
         ];
         OVERLAY_TOKENS.iter().any(|tok| lower.contains(tok))
-            || lower == "menu"
-            || lower == "portal"
-            || lower == "dialog"
+            || matches!(
+                lower.as_str(),
+                "menu" | "portal" | "dialog" | "popover" | "dropdown" | "listbox"
+            )
+            || lower.starts_with("listbox-")
+            || lower.ends_with("-listbox")
     };
 
     if dom_classes.iter().any(|c| has_overlay_token(c)) {
@@ -90,6 +118,126 @@ pub(crate) fn is_transient_overlay_semantics(
         return true;
     }
     false
+}
+
+/// 纯函数：区分支持 `@file` / `/slash` 补全的可编辑 `AXComboBox` 对话输入框（如 Antigravity 2.0、Slack、
+/// Discord、飞书、Notion AI、Linear、GitHub Copilot Chat、Raycast AI）与只读 `<button role="combobox">` 模型选择器。
+pub(crate) fn is_editable_combobox_semantics(
+    ax_editable: Option<bool>,
+    value_settable: bool,
+    has_text_caret_or_placeholder: bool,
+    has_editable_child: bool,
+    dom_classes: &[&str],
+    dom_id: Option<&str>,
+) -> bool {
+    let is_picker_trigger = |raw: &str| -> bool {
+        let lower = raw.to_ascii_lowercase();
+        const PICKER_TOKENS: &[&str] = &[
+            "select-trigger",
+            "model-picker",
+            "model-selector",
+            "model-menu",
+            "combobox-button",
+            "dropdown-trigger",
+            "picker-trigger",
+            "listbox-button",
+        ];
+        PICKER_TOKENS.iter().any(|tok| lower.contains(tok))
+    };
+    if dom_classes.iter().any(|c| is_picker_trigger(c)) || dom_id.is_some_and(is_picker_trigger) {
+        return false;
+    }
+    if ax_editable == Some(true)
+        || value_settable
+        || has_text_caret_or_placeholder
+        || has_editable_child
+    {
+        return true;
+    }
+    const COMPOSER_HINTS: &[&str] = &[
+        "prosemirror",
+        "ql-editor",
+        "cm-content",
+        "lexical",
+        "tiptap",
+        "slate",
+        "monaco",
+        "textarea",
+        "composer",
+        "prompt",
+        "chat-input",
+        "antigravity",
+        "aislash",
+        "cmdk-input",
+    ];
+    dom_classes.iter().any(|c| {
+        let lower = c.to_ascii_lowercase();
+        COMPOSER_HINTS.iter().any(|h| lower.contains(h))
+    })
+}
+
+/// 纯函数：区分 VS Code / Antigravity IDE / Cursor / Windsurf / Trae / Kiro 中的 Agent 侧栏/内联对话
+/// Monaco 输入框与主工作区源码文件编辑器（`.editor-instance` / `workbench.parts.editor`）或只读代码块。
+pub(crate) fn classify_monaco_ancestor_chain(
+    self_classes: &[&str],
+    ancestor_hops: &[(&[&str], Option<&str>)],
+) -> bool {
+    let is_readonly = self_classes.iter().any(|c| {
+        let l = c.to_ascii_lowercase();
+        l == "readonly" || l == "read-only" || l == "view-only" || l.contains("monaco-diff-editor")
+    });
+    if is_readonly {
+        return false;
+    }
+
+    const PROMPT_HOST_TOKENS: &[&str] = &[
+        "inline-chat",
+        "zone-widget",
+        "interactive-input",
+        "chat-input",
+        "aislash",
+        "composer",
+        "antigravity",
+        "cascade",
+        "agent-input",
+        "agent-composer",
+        "copilot-chat",
+        "cline",
+        "roo",
+        "continue",
+        "auxiliarybar",
+        "workbench.parts.auxiliarybar",
+        "workbench.parts.sidebar",
+        "workbench.parts.chat",
+        "workbench.panel.chat",
+        "comment-thread-widget",
+    ];
+    const CODE_TAB_TOKENS: &[&str] = &[
+        "editor-instance",
+        "editor-group-container",
+        "workbench.parts.editor",
+        "workbench.editors.files",
+        "monaco-diff-editor",
+    ];
+
+    for (classes, dom_id) in ancestor_hops {
+        let matches_any = |tokens: &[&str]| -> bool {
+            classes.iter().any(|c| {
+                let l = c.to_ascii_lowercase();
+                tokens.iter().any(|t| l.contains(t))
+            }) || dom_id.is_some_and(|id| {
+                let l = id.to_ascii_lowercase();
+                tokens.iter().any(|t| l.contains(t))
+            })
+        };
+        if matches_any(PROMPT_HOST_TOKENS) {
+            return true;
+        }
+        if matches_any(CODE_TAB_TOKENS) {
+            return false;
+        }
+    }
+    true
 }
 
 #[derive(Clone)]
@@ -155,6 +303,13 @@ pub struct DetectedRimTarget {
 }
 
 #[derive(Debug, Clone, Copy)]
+struct PendingClick {
+    point: (f64, f64),
+    window_id: Option<u32>,
+    at: Instant,
+}
+
+#[derive(Debug, Clone, Copy)]
 struct ComposerBounds {
     window_id: u32,
     left: f64,
@@ -164,8 +319,14 @@ struct ComposerBounds {
 }
 
 impl ComposerBounds {
+    #[allow(dead_code)]
     fn contains(self, (x, y): (f64, f64)) -> bool {
         (self.left..=self.right).contains(&x) && (self.top..=self.bottom).contains(&y)
+    }
+
+    fn contains_padded(self, (x, y): (f64, f64), pad_x: f64, pad_y: f64) -> bool {
+        ((self.left - pad_x)..=(self.right + pad_x)).contains(&x)
+            && ((self.top - pad_y)..=(self.bottom + pad_y)).contains(&y)
     }
 
     fn grew_above(self, previous: Self) -> bool {
@@ -396,6 +557,12 @@ mod macos_ax {
             element: AXUIElementRef,
             attribute: CFStringRef,
             settable: *mut u8,
+        ) -> i32;
+        fn AXUIElementCopyElementAtPosition(
+            application: AXUIElementRef,
+            x: f32,
+            y: f32,
+            element: *mut AXUIElementRef,
         ) -> i32;
         fn AXValueGetValue(value: AXValueRef, the_type: u32, value_ptr: *mut c_void) -> bool;
         fn AXObserverCreate(
@@ -717,11 +884,45 @@ mod macos_ax {
         }
     }
 
+    /// 判断 `AXComboBox` 节点是否是支持文本输入的复合输入框（如 Antigravity `@file`/`/slash` 输入框）
+    unsafe fn is_editable_combobox_node(elem: AXUIElementRef) -> bool {
+        let ax_editable = read_ax_bool(elem, "AXEditable");
+        let classes_vec = copy_ax_attr(elem, "AXDOMClassList")
+            .map(|v| collect_dom_classes(v.0))
+            .unwrap_or_default();
+        let class_refs: Vec<&str> = classes_vec.iter().map(String::as_str).collect();
+        let dom_id = read_ax_string(elem, "AXDOMIdentifier");
+        let value_settable = is_ax_attr_settable(elem, "AXValue");
+        let has_caret_or_placeholder = copy_ax_attr(elem, "AXSelectedTextRange").is_some()
+            || copy_ax_attr(elem, "AXInsertionPointLineNumber").is_some()
+            || copy_ax_attr(elem, "AXPlaceholderValue").is_some();
+        let has_editable_child = copy_ax_attr(elem, "AXChildren").is_some_and(|children| {
+            let n = CFArrayGetCount(children.0).min(4);
+            (0..n).any(|i| {
+                let c = CFArrayGetValueAtIndex(children.0, i);
+                !c.is_null() && {
+                    let cr = read_ax_string(c, "AXRole").unwrap_or_default();
+                    matches!(cr.as_str(), "AXTextField" | "AXTextArea")
+                        || read_ax_bool(c, "AXEditable") == Some(true)
+                }
+            })
+        });
+        super::is_editable_combobox_semantics(
+            ax_editable,
+            value_settable,
+            has_caret_or_placeholder,
+            has_editable_child,
+            &class_refs,
+            dom_id.as_deref(),
+        )
+    }
+
     /// 判断单个 AX 节点本身是否属于下拉菜单、模型选择器弹层或 Popover/Dialog
     unsafe fn is_transient_overlay_node(elem: AXUIElementRef) -> bool {
         let role = read_ax_string(elem, "AXRole").unwrap_or_default();
-        // 只读 AXComboBox（如 Codex 中 `<button role="combobox">` 模型切换按钮）属于弹出选择器而非文本输入框
-        if role == "AXComboBox" && read_ax_bool(elem, "AXEditable") != Some(true) {
+        // 只读 AXComboBox（如 Codex 中 `<button role="combobox">` 模型切换按钮）属于弹出选择器，
+        // 而可输入 AXComboBox（如 Antigravity `@file`/`/slash` 对话框）属于合法主输入框！
+        if role == "AXComboBox" && !is_editable_combobox_node(elem) {
             return true;
         }
         let subrole = read_ax_string(elem, "AXSubrole");
@@ -1016,32 +1217,22 @@ mod macos_ax {
                 if is_editable_composer_node(focused.0, r, fallback_win) {
                     editor_guard = retain_guard(focused.0);
                 }
-            } else {
-                let role = read_ax_string(focused.0, "AXRole").unwrap_or_default();
-                if matches!(role.as_str(), "AXTextArea" | "AXTextField")
-                    || read_ax_bool(focused.0, "AXEditable") == Some(true)
-                {
-                    editor_guard = retain_guard(focused.0);
-                }
             }
 
             if editor_guard.is_none() {
-                let mut cur = copy_ax_attr(focused.0, "AXParent");
-                for _ in 0..4 {
-                    let Some(parent) = cur else {
-                        break;
-                    };
-                    let role = read_ax_string(parent.0, "AXRole").unwrap_or_default();
-                    if matches!(role.as_str(), "AXWebArea" | "AXWindow" | "AXApplication") {
-                        break;
-                    }
-                    if let Some(r) = read_ax_rect(parent.0) {
-                        if is_editable_composer_node(parent.0, r, fallback_win) {
-                            editor_guard = Some(parent);
-                            break;
-                        }
-                    }
-                    cur = copy_ax_attr(parent.0, "AXParent");
+                if let Some((host, _)) = climb_to_visible_composer_host(focused.0, fallback_win) {
+                    editor_guard = Some(host);
+                }
+            }
+
+            if editor_guard.is_none() && read_ax_rect(focused.0).is_none() {
+                let role = read_ax_string(focused.0, "AXRole").unwrap_or_default();
+                if (matches!(role.as_str(), "AXTextArea" | "AXTextField")
+                    || (role == "AXComboBox" && is_editable_combobox_node(focused.0))
+                    || read_ax_bool(focused.0, "AXEditable") == Some(true))
+                    && !is_monaco_code_tab_editor(focused.0)
+                {
+                    editor_guard = retain_guard(focused.0);
                 }
             }
 
@@ -1177,12 +1368,34 @@ mod macos_ax {
             "rustrover",
             "android studio",
             "antigravity",
+            "kiro",
+            "cline",
+            "roo",
+            "continue",
             "gemini",
             "deepseek",
+            "qwen",
+            "通义",
+            "doubao",
+            "豆包",
+            "yuanbao",
+            "元宝",
+            "kimi",
+            "poe",
+            "perplexity",
+            "grok",
             "cherry",
             "chatbox",
+            "lobechat",
+            "nextchat",
+            "anythingllm",
+            "msty",
             "lm studio",
             "jan",
+            "raycast",
+            "linear",
+            "craft",
+            "typora",
             "chrome",
             "safari",
             "arc",
@@ -1368,6 +1581,7 @@ mod macos_ax {
             let k_number = make_cfstring("kCGWindowNumber")?;
 
             let count = CFArrayGetCount(arr);
+            let mut floating_fallback: Option<(u32, String, CGRect)> = None;
             for i in 0..count {
                 let dict = CFArrayGetValueAtIndex(arr, i);
                 if dict.is_null() {
@@ -1383,7 +1597,7 @@ mod macos_ax {
                     layer_num,
                     K_CF_NUMBER_SINT32_TYPE,
                     &mut layer as *mut _ as *mut c_void,
-                ) || layer != 0
+                ) || !(0..=10).contains(&layer)
                 {
                     continue;
                 }
@@ -1417,7 +1631,8 @@ mod macos_ax {
                     continue;
                 }
 
-                if rect.size.width < 220.0 || rect.size.height < 110.0 {
+                let min_h = if layer == 0 { 110.0 } else { 76.0 };
+                if rect.size.width < 220.0 || rect.size.height < min_h {
                     continue;
                 }
 
@@ -1430,10 +1645,15 @@ mod macos_ax {
                         &mut window_id as *mut _ as *mut c_void,
                     )
                 {
-                    return Some((window_id, owner_name, rect));
+                    if layer == 0 {
+                        return Some((window_id, owner_name, rect));
+                    }
+                    if floating_fallback.is_none() {
+                        floating_fallback = Some((window_id, owner_name, rect));
+                    }
                 }
             }
-            None
+            floating_fallback
         }
     }
 
@@ -1445,6 +1665,7 @@ mod macos_ax {
             let app_el = AXUIElementCreateApplication(pid);
             if !app_el.is_null() {
                 let _g = CfGuard(app_el);
+                AXUIElementSetMessagingTimeout(app_el, 0.045);
                 if let Some(k_manual) = make_cfstring("AXManualAccessibility") {
                     if !may_probe() {
                         return;
@@ -1461,8 +1682,16 @@ mod macos_ax {
         }
     }
 
-    pub fn prewarm_electron_ax_tree(pid: i32, activated_ax_pids: &HashSet<i32>) {
-        if activated_ax_pids.contains(&pid) {
+    pub(super) fn prewarm_foreground_pid(pid: i32) {
+        set_electron_ax_manual_flags(pid);
+    }
+
+    pub fn prewarm_electron_ax_tree(
+        pid: i32,
+        activated_ax_pids: &HashSet<i32>,
+        force_reassert: bool,
+    ) {
+        if !force_reassert && activated_ax_pids.contains(&pid) {
             return;
         }
         set_electron_ax_manual_flags(pid);
@@ -1480,8 +1709,8 @@ mod macos_ax {
             && settable != 0
     }
 
-    /// 兼容 Claude Desktop (Code 标签页)、VS Code / Cursor / Windsurf / JetBrains JCEF 中
-    /// 独立进程 `<webview>` / OOPIF 子 PID 以及外层 `AXWebArea` 嵌套焦点链（最多向下穿透 3 跳）。
+    /// 兼容 Antigravity、Claude Desktop (Code)、VS Code / Cursor / Windsurf / JetBrains JCEF 中
+    /// 独立进程 `<webview>` / OOPIF 子 PID 以及外层 `AXWindow -> AXWebArea` 深层嵌套焦点链（最多向下穿透 6 跳）。
     unsafe fn resolve_focused_ui_element(
         app_el: AXUIElementRef,
         host_pid: i32,
@@ -1502,21 +1731,24 @@ mod macos_ax {
                     if owner == host_pid {
                         return true;
                     }
-                    // 独立渲染器子进程（如 Electron Webview / OOPIF）：通过几何窗口归属校验
+                    // 独立渲染器子进程（如 Electron Webview / OOPIF）：唤醒子进程 AX 树并校验窗口归属
                     win_rect.is_some_and(|wr| {
                         set_electron_ax_manual_flags(owner);
-                        read_ax_rect(focused.0).is_some_and(|r| r.intersects(wr))
+                        read_ax_rect(focused.0)
+                            .map_or(true, |r| r.intersects(wr))
                     })
                 });
             }
         }
 
         let mut cur = candidate?;
-        for _ in 0..3 {
+        for _ in 0..6 {
             let role = read_ax_string(cur.0, "AXRole").unwrap_or_default();
             if !matches!(
                 role.as_str(),
-                "AXWebArea"
+                "AXWindow"
+                    | "AXSheet"
+                    | "AXWebArea"
                     | "AXGroup"
                     | "AXScrollArea"
                     | "AXSplitGroup"
@@ -1536,6 +1768,13 @@ mod macos_ax {
             };
             if inner.0 == cur.0 {
                 break;
+            }
+            let mut inner_pid = 0;
+            if AXUIElementGetPid(inner.0, &mut inner_pid) == K_AX_ERROR_SUCCESS
+                && inner_pid > 0
+                && inner_pid != host_pid
+            {
+                set_electron_ax_manual_flags(inner_pid);
             }
             AXUIElementSetMessagingTimeout(inner.0, 0.085);
             cur = inner;
@@ -1558,11 +1797,18 @@ mod macos_ax {
             "lexical-editor",
             "tiptap",
             "slate-editor",
+            "DraftEditor-content",
+            "monaco-editor",
             "monaco-mouse-cursor-text",
+            "native-edit-context",
+            "interactive-input-editor",
+            "aislash-editor-input",
+            "antigravity-composer",
             "rich-textarea",
             "prompt-textarea",
             "claude-composer",
             "composer-input",
+            "chat-input",
             "cmdk-input",
             "textarea",
         ];
@@ -1571,6 +1817,56 @@ mod macos_ax {
                 .iter()
                 .any(|ec| c == ec || c.eq_ignore_ascii_case(ec))
         })
+    }
+
+    /// 检查 Monaco 编辑器节点是否属于主工作区源码文件标签页（`.editor-instance` / `workbench.parts.editor`），
+    /// 避免在用户编辑普通代码文件时误把源码标签页识别为提示词对话框，同时完整放行侧栏 Agent / Cmd+K 内联输入框。
+    unsafe fn is_monaco_code_tab_editor(elem: AXUIElementRef) -> bool {
+        let self_classes = copy_ax_attr(elem, "AXDOMClassList")
+            .map(|v| collect_dom_classes(v.0))
+            .unwrap_or_default();
+        let is_monaco_like = self_classes.iter().any(|c| {
+            let l = c.to_ascii_lowercase();
+            l.contains("monaco")
+                || l == "inputarea"
+                || l == "native-edit-context"
+                || l.contains("view-lines")
+        });
+        let mut hop_storage: Vec<(Vec<String>, Option<String>)> = Vec::new();
+        let mut next = copy_ax_attr(elem, "AXParent");
+        let mut saw_monaco_ancestor = is_monaco_like;
+        for _ in 0..12 {
+            let Some(parent) = next else {
+                break;
+            };
+            let role = read_ax_string(parent.0, "AXRole").unwrap_or_default();
+            if matches!(role.as_str(), "AXWindow" | "AXApplication") {
+                break;
+            }
+            let classes = copy_ax_attr(parent.0, "AXDOMClassList")
+                .map(|v| collect_dom_classes(v.0))
+                .unwrap_or_default();
+            if classes.iter().any(|c| c.to_ascii_lowercase().contains("monaco-editor")) {
+                saw_monaco_ancestor = true;
+            }
+            let dom_id = read_ax_string(parent.0, "AXDOMIdentifier");
+            hop_storage.push((classes, dom_id));
+            next = copy_ax_attr(parent.0, "AXParent");
+        }
+        if !saw_monaco_ancestor {
+            return false;
+        }
+        let self_refs: Vec<&str> = self_classes.iter().map(String::as_str).collect();
+        let hop_refs_storage: Vec<Vec<&str>> = hop_storage
+            .iter()
+            .map(|(cls, _)| cls.iter().map(String::as_str).collect())
+            .collect();
+        let hop_pairs: Vec<(&[&str], Option<&str>)> = hop_refs_storage
+            .iter()
+            .zip(hop_storage.iter())
+            .map(|(cls_slice, (_, id))| (cls_slice.as_slice(), id.as_deref()))
+            .collect();
+        !super::classify_monaco_ancestor_chain(&self_refs, &hop_pairs)
     }
 
     unsafe fn is_editable_composer_node(
@@ -1593,22 +1889,208 @@ mod macos_ax {
         if has_terminal_dom_or_ancestor(elem) {
             return false;
         }
-        let editable_flag = read_ax_bool(elem, "AXEditable") == Some(true);
-        if is_inside_transient_overlay(elem) {
+        if is_inside_transient_overlay(elem) || is_monaco_code_tab_editor(elem) {
             return false;
         }
+        let editable_flag = read_ax_bool(elem, "AXEditable") == Some(true);
         let is_text_role = matches!(role.as_str(), "AXTextArea" | "AXTextField")
-            || (role == "AXComboBox" && editable_flag);
+            || (role == "AXComboBox" && (editable_flag || is_editable_combobox_node(elem)));
         if is_text_role || editable_flag || subrole.is_some_and(|s| s.contains("Editable")) {
             return true;
         }
-        // 兼容 Claude Desktop / Claude Code Webview 中未暴露 AXEditable 但 AXValue 可写的 contenteditable 节点
+        // 兼容 Claude Desktop / Antigravity / Webview 中未暴露 AXEditable 但 AXValue 可写的 contenteditable 节点
         if role == "AXGroup" && is_ax_attr_settable(elem, "AXValue") {
             return true;
         }
         copy_ax_attr(elem, "AXDOMClassList")
             .map(|v| collect_dom_classes(v.0))
             .is_some_and(|classes| has_rich_editor_dom_class(&classes))
+    }
+
+    /// 当焦点或点击命中 Monaco `1×1pt` 隐藏代理 `<textarea class="inputarea">` / `.native-edit-context`
+    /// 或富文本编辑器（ProseMirror / Lexical / Slate / 飞书 / Notion / 微信）内部窄行 `AXStaticText` 时，
+    /// 沿 `AXParent` 向上回溯最多 8 跳以定位真实可见的输入框宿主容器。
+    unsafe fn climb_to_visible_composer_host(
+        start_elem: AXUIElementRef,
+        win: CGRect,
+    ) -> Option<(CfGuard, CGRect)> {
+        let start_role = read_ax_string(start_elem, "AXRole").unwrap_or_default();
+        if matches!(
+            start_role.as_str(),
+            "AXButton" | "AXPopUpButton" | "AXMenuItem" | "AXTab" | "AXLink"
+        ) {
+            return None;
+        }
+        let mut cur = copy_ax_attr(start_elem, "AXParent");
+        for _ in 0..8 {
+            let Some(parent) = cur else {
+                break;
+            };
+            let role = read_ax_string(parent.0, "AXRole").unwrap_or_default();
+            if matches!(
+                role.as_str(),
+                "AXWebArea"
+                    | "AXWindow"
+                    | "AXApplication"
+                    | "AXButton"
+                    | "AXPopUpButton"
+                    | "AXMenuItem"
+                    | "AXLink"
+            ) {
+                break;
+            }
+            if is_transient_overlay_node(parent.0) {
+                return None;
+            }
+            if let Some(rect) = read_ax_rect(parent.0) {
+                if rect.intersects(win) && is_editable_composer_node(parent.0, rect, win) {
+                    return Some((parent, rect));
+                }
+            }
+            cur = copy_ax_attr(parent.0, "AXParent");
+        }
+        None
+    }
+
+    /// 当鼠标点击刚发生但宿主应用 `AXFocusedUIElement` 仍停留在外层 `AXWebArea` / `AXWindow` 或异步未就绪时，
+    /// 直接对点击逻辑坐标执行 `AXUIElementCopyElementAtPosition` 命中测试并解析输入框容器。
+    unsafe fn query_composer_at_click_point(
+        app_el: AXUIElementRef,
+        host_pid: i32,
+        click_pt: (f64, f64),
+        win: CGRect,
+    ) -> Option<(CfGuard, CGRect, bool)> {
+        let hit_in_win = (win.origin.x..=win.right()).contains(&click_pt.0)
+            && (win.origin.y..=win.bottom()).contains(&click_pt.1);
+        if !hit_in_win || !may_probe() {
+            return None;
+        }
+        let mut raw_hit: AXUIElementRef = ptr::null();
+        let code = AXUIElementCopyElementAtPosition(
+            app_el,
+            click_pt.0 as f32,
+            click_pt.1 as f32,
+            &mut raw_hit,
+        );
+        let mut hit_guard = if code == K_AX_ERROR_SUCCESS && !raw_hit.is_null() {
+            Some(CfGuard(raw_hit))
+        } else {
+            None
+        };
+        if hit_guard.is_none() {
+            let sys = AXUIElementCreateSystemWide();
+            if !sys.is_null() {
+                let _sys_g = CfGuard(sys);
+                AXUIElementSetMessagingTimeout(sys, 0.065);
+                let mut sys_hit: AXUIElementRef = ptr::null();
+                if AXUIElementCopyElementAtPosition(
+                    sys,
+                    click_pt.0 as f32,
+                    click_pt.1 as f32,
+                    &mut sys_hit,
+                ) == K_AX_ERROR_SUCCESS
+                    && !sys_hit.is_null()
+                {
+                    let cand = CfGuard(sys_hit);
+                    let mut owner = 0;
+                    if AXUIElementGetPid(cand.0, &mut owner) == K_AX_ERROR_SUCCESS && owner > 0 {
+                        if owner == host_pid {
+                            hit_guard = Some(cand);
+                        } else {
+                            set_electron_ax_manual_flags(owner);
+                            if read_ax_rect(cand.0).is_some_and(|r| r.intersects(win)) {
+                                hit_guard = Some(cand);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let hit = hit_guard?;
+        AXUIElementSetMessagingTimeout(hit.0, 0.065);
+        if has_terminal_dom_or_ancestor(hit.0) {
+            return None;
+        }
+        let hit_role = read_ax_string(hit.0, "AXRole").unwrap_or_default();
+        if matches!(hit_role.as_str(), "AXButton" | "AXPopUpButton")
+            || (hit_role == "AXComboBox" && !is_editable_combobox_node(hit.0))
+            || is_inside_transient_overlay(hit.0)
+        {
+            return None;
+        }
+
+        if let Some(r) = read_ax_rect(hit.0) {
+            if r.intersects(win) && is_editable_composer_node(hit.0, r, win) {
+                let ime = read_ax_marked_ime_composing(hit.0);
+                return retain_guard(hit.0).map(|g| (g, r, ime));
+            }
+        }
+        if let Some((host, rect)) = climb_to_visible_composer_host(hit.0, win) {
+            let ime = read_ax_marked_ime_composing(hit.0) || read_ax_marked_ime_composing(host.0);
+            return Some((host, rect, ime));
+        }
+        // 若点击落在复合输入框外层紧凑胶囊留白区（高度 <= 220pt，且非消息流滚动区），允许浅层向下探测 4 层
+        if let Some(hr) = read_ax_rect(hit.0) {
+            if hr.size.height <= 220.0 && !is_chat_history_scroll_node(hit.0, hr, win, false) {
+                let mut stack = vec![(retain_guard(hit.0)?, 0usize)];
+                let mut visited = 0usize;
+                while let Some((node, depth)) = stack.pop() {
+                    visited += 1;
+                    if visited > 32 {
+                        break;
+                    }
+                    if depth > 0 && !is_transient_overlay_node(node.0) {
+                        if let Some(r) = read_ax_rect(node.0) {
+                            if r.intersects(win) && is_editable_composer_node(node.0, r, win) {
+                                let ime = read_ax_marked_ime_composing(node.0);
+                                return Some((node, r, ime));
+                            }
+                        }
+                    }
+                    if depth < 4 {
+                        if let Some(children) = copy_ax_attr(node.0, "AXChildren") {
+                            let n = CFArrayGetCount(children.0).min(12);
+                            for idx in 0..n {
+                                if let Some(cg) = retain_guard(CFArrayGetValueAtIndex(children.0, idx)) {
+                                    stack.push((cg, depth + 1));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// 兼容无边框 Electron / NSPanel 应用（如 Antigravity.app、Raycast、ChatGPT 桌面端、Linear）：
+    /// 当 `AXFocusedWindow` 为空时依次回退 `AXMainWindow` 与 `AXWindows`。
+    unsafe fn resolve_ax_target_windows(app_el: AXUIElementRef, win: CGRect) -> Vec<CfGuard> {
+        let mut out: Vec<CfGuard> = Vec::with_capacity(2);
+        if let Some(foc) = copy_ax_attr(app_el, "AXFocusedWindow") {
+            out.push(foc);
+            return out;
+        }
+        if let Some(main_w) = copy_ax_attr(app_el, "AXMainWindow") {
+            out.push(main_w);
+            return out;
+        }
+        if let Some(wins) = copy_ax_attr(app_el, "AXWindows") {
+            let n = CFArrayGetCount(wins.0).min(6);
+            for i in 0..n {
+                let w = CFArrayGetValueAtIndex(wins.0, i);
+                if !w.is_null() && read_ax_rect(w).map_or(true, |r| r.intersects(win)) {
+                    if let Some(g) = retain_guard(w) {
+                        out.push(g);
+                        if out.len() >= 2 {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        out
     }
 
     unsafe fn search_composer_in_subtree(
@@ -2122,12 +2604,14 @@ mod macos_ax {
         pid: i32,
         window_id: u32,
         win_rect: CGRect,
+        click_hint: Option<(f64, f64)>,
+        force_ax_wake: bool,
         activated_ax_pids: &mut HashSet<i32>,
     ) -> (Option<ComposerSurface>, bool, bool) {
         if !is_accessibility_trusted() {
             return (None, false, false);
         }
-        prewarm_electron_ax_tree(pid, activated_ax_pids);
+        prewarm_electron_ax_tree(pid, activated_ax_pids, force_ax_wake);
 
         unsafe {
             let app_el = AXUIElementCreateApplication(pid);
@@ -2142,7 +2626,10 @@ mod macos_ax {
             let mut focused_in_overlay = false;
             if let Some(focused) = focused_opt {
                 let f_role = read_ax_string(focused.0, "AXRole").unwrap_or_default();
-                if matches!(f_role.as_str(), "AXButton" | "AXPopUpButton" | "AXComboBox")
+                let readonly_combobox =
+                    f_role == "AXComboBox" && !is_editable_combobox_node(focused.0);
+                if matches!(f_role.as_str(), "AXButton" | "AXPopUpButton")
+                    || readonly_combobox
                     || is_inside_transient_overlay(focused.0)
                 {
                     focused_in_overlay = true;
@@ -2161,6 +2648,20 @@ mod macos_ax {
                         return (surface, false, ime);
                     }
 
+                    // 兼容 Antigravity IDE / Cursor / Windsurf / VS Code 中 `1×1pt` Monaco 隐藏 `<textarea class="inputarea">`
+                    // 以及富文本编辑器（ProseMirror / 飞书 / Notion / 微信）内部窄行文本节点：沿 AXParent 向上回溯至可见宿主
+                    if let Some((host, rect)) = climb_to_visible_composer_host(focused.0, win_rect)
+                    {
+                        let ime = read_ax_marked_ime_composing(focused.0)
+                            || read_ax_marked_ime_composing(host.0);
+                        let surface = snap_to_outer_composer_card(host.0, rect, win_rect);
+                        if surface.is_some() {
+                            activated_ax_pids.insert(pid);
+                            store_cached_composer(pid, window_id, host.0);
+                        }
+                        return (surface, false, ime);
+                    }
+
                     if let Some((node, rect)) = search_composer_in_subtree(focused.0, win_rect) {
                         let ime = read_ax_marked_ime_composing(node.0)
                             || read_ax_marked_ime_composing(focused.0);
@@ -2174,15 +2675,31 @@ mod macos_ax {
                 }
             }
 
-            if let Some(foc_win) = copy_ax_attr(app_el, "AXFocusedWindow") {
-                if let Some((node, rect)) = search_composer_in_subtree(foc_win.0, win_rect) {
+            // 坐标命中直通路径：当刚发生鼠标点击但 AXFocusedUIElement 停留在 AXWebArea / AXWindow 时直接按点击点定位
+            if !focused_in_overlay {
+                if let Some(click_pt) = click_hint {
+                    if let Some((node, rect, ime)) =
+                        query_composer_at_click_point(app_el, pid, click_pt, win_rect)
+                    {
+                        let surface = snap_to_outer_composer_card(node.0, rect, win_rect);
+                        if surface.is_some() {
+                            activated_ax_pids.insert(pid);
+                            store_cached_composer(pid, window_id, node.0);
+                            return (surface, false, ime);
+                        }
+                    }
+                }
+            }
+
+            for win_el in resolve_ax_target_windows(app_el, win_rect) {
+                if let Some((node, rect)) = search_composer_in_subtree(win_el.0, win_rect) {
                     let ime = read_ax_marked_ime_composing(node.0);
                     let surface = snap_to_outer_composer_card(node.0, rect, win_rect);
                     if surface.is_some() {
                         activated_ax_pids.insert(pid);
                         store_cached_composer(pid, window_id, node.0);
+                        return (surface, focused_in_overlay, ime);
                     }
-                    return (surface, focused_in_overlay, ime);
                 }
             }
 
@@ -2507,6 +3024,99 @@ mod macos_ax {
             assert!(!has_display_top_clearance(180.0, 0.0));
             assert!(has_display_top_clearance(208.0, 0.0));
         }
+
+        #[test]
+        fn antigravity_combobox_composer_and_monaco_chat_are_accepted_while_code_tabs_and_model_pickers_are_rejected() {
+            // 1) Antigravity 2.0 / Slack / Discord / 飞书 / Notion AI 支持 `@file` / `/slash` 的 role="combobox" 输入框
+            //    即使 AXEditable 为 None，只要 AXValue 可写、带选区/占位符或具备编辑器类名，必须判定为可编辑主输入框！
+            assert!(super::super::is_editable_combobox_semantics(
+                None,
+                true,
+                false,
+                false,
+                &["antigravity-composer", "w-full"],
+                None,
+            ));
+            assert!(super::super::is_editable_combobox_semantics(
+                None,
+                false,
+                true,
+                false,
+                &["chat-combobox-input"],
+                None,
+            ));
+            // Codex `<button role="combobox">` 模型切换按钮必须继续判定为只读选择器浮层，绝不误判为输入框！
+            assert!(!super::super::is_editable_combobox_semantics(
+                Some(false),
+                false,
+                false,
+                false,
+                &["flex", "items-center"],
+                None,
+            ));
+            assert!(!super::super::is_editable_combobox_semantics(
+                Some(true),
+                true,
+                true,
+                false,
+                &["select-trigger"],
+                Some("codex-model-selector"),
+            ));
+
+            // 2) 外层输入区锚点类名 `composer-popover-anchor` / `mention-dropdown-container` 不可被误伤为弹出菜单，
+            //    而真实浮层 `popover-content` / `dropdown-menu` 仍被严格拦截。
+            assert!(!is_transient_overlay_semantics(
+                "AXGroup",
+                None,
+                &["composer-popover-anchor", "mention-dropdown-container"],
+                None,
+            ));
+            assert!(is_transient_overlay_semantics(
+                "AXGroup",
+                None,
+                &["popover-content", "z-50"],
+                None,
+            ));
+            assert!(is_transient_overlay_semantics(
+                "AXGroup",
+                None,
+                &["dropdown-menu"],
+                None,
+            ));
+
+            // 3) Antigravity IDE / Cursor / Windsurf / VS Code 的 Monaco 聊天框与 Cmd+K 内联输入框必须放行，
+            //    而主工作区源码文件标签页（`.editor-instance` / `workbench.parts.editor`）与只读代码块必须拒绝！
+            assert!(is_ai_or_chat_companion_app("Antigravity"));
+            assert!(is_ai_or_chat_companion_app("Antigravity IDE"));
+            assert!(is_ai_or_chat_companion_app("Kiro"));
+            assert!(super::super::classify_monaco_ancestor_chain(
+                &["monaco-editor"],
+                &[
+                    (&["interactive-input-editor"], None),
+                    (&["part", "auxiliarybar"], Some("workbench.parts.auxiliarybar")),
+                ],
+            ));
+            assert!(super::super::classify_monaco_ancestor_chain(
+                &["monaco-editor"],
+                &[
+                    (&["inline-chat", "zone-widget"], None),
+                    (&["editor-instance"], Some("workbench.editors.files.textFileEditor")),
+                    (&["part", "editor"], Some("workbench.parts.editor")),
+                ],
+            ));
+            assert!(!super::super::classify_monaco_ancestor_chain(
+                &["monaco-editor"],
+                &[
+                    (&["editor-container"], None),
+                    (&["editor-instance"], Some("workbench.editors.files.textFileEditor")),
+                    (&["part", "editor"], Some("workbench.parts.editor")),
+                ],
+            ));
+            assert!(!super::super::classify_monaco_ancestor_chain(
+                &["monaco-editor", "readonly"],
+                &[(&["chat-code-block"], None)],
+            ));
+        }
     }
 
     #[cfg(test)]
@@ -2655,6 +3265,8 @@ mod macos_ax {
         idle_watch: bool,
         already_perched_same_win: bool,
         prev_composer: Option<ComposerBounds>,
+        click_hint: Option<(f64, f64)>,
+        force_ax_wake: bool,
     ) -> PerchProbeOutcome {
         if !may_probe() {
             return PerchProbeOutcome::default();
@@ -2674,7 +3286,7 @@ mod macos_ax {
             return PerchProbeOutcome::default();
         };
         let (window_id, win_rect) = (*window_id, *win_rect);
-        // 安全红线：终端宿主（Claude Code CLI TUI 等）不开启自动贴框与合成快捷键回写，杜绝 PTY 误执命令与行为风控风险
+        // 安全红线：终端宿主（Claude Code CLI / Antigravity CLI TUI 等）不开启自动贴框与合成快捷键回写，杜绝 PTY 误执命令与风控风险
         if super::is_terminal_host_app_name(owner_name)
             || (idle_watch && (!is_ai_or_chat_companion_app(owner_name) || !is_accessibility_trusted()))
         {
@@ -2685,8 +3297,14 @@ mod macos_ax {
             };
         }
 
-        let (surface_opt, focused_in_overlay, is_ime_composing) =
-            query_focused_input_box(pid, window_id, win_rect, activated_ax_pids);
+        let (surface_opt, focused_in_overlay, is_ime_composing) = query_focused_input_box(
+            pid,
+            window_id,
+            win_rect,
+            click_hint,
+            force_ax_wake,
+            activated_ax_pids,
+        );
         if let Some(surface) = surface_opt {
             let target = build_surface_target(
                 surface,
@@ -3008,6 +3626,18 @@ pub(crate) fn watch_perched_target_pid(pid: Option<i32>) {
     }
 }
 
+/// 跨模块暴露：当前台切换至新的外部应用 PID 时，提前异步唤醒 Electron/Chromium 无障碍树
+pub(crate) fn prewarm_foreground_ax(pid: i32) {
+    #[cfg(target_os = "macos")]
+    {
+        macos_ax::prewarm_foreground_pid(pid);
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = pid;
+    }
+}
+
 /// 跨模块暴露：无锁读取 AXObserver 是否捕获到宿主输入框移动/缩放/文本高度变更信号
 pub(crate) fn take_ax_observer_dirty(last_seen: &mut u64) -> bool {
     #[cfg(target_os = "macos")]
@@ -3046,10 +3676,12 @@ pub struct PerchController {
     magic_cast_active: bool,
     last_engaged_at: Option<Instant>,
     observed_composer: Option<ComposerBounds>,
+    pending_click: Option<PendingClick>,
     #[cfg(target_os = "macos")]
     last_click_count: Option<u32>,
     last_probe_at: Option<Instant>,
     last_fast_probe_at: Option<Instant>,
+    last_ax_wake_at: Option<(i32, Instant)>,
     manual_drag_pause_until: Option<Instant>,
     pub(crate) dragging: bool,
     #[cfg(target_os = "macos")]
@@ -3081,10 +3713,12 @@ impl PerchController {
             magic_cast_active: false,
             last_engaged_at: None,
             observed_composer: None,
+            pending_click: None,
             #[cfg(target_os = "macos")]
             last_click_count: None,
             last_probe_at: None,
             last_fast_probe_at: None,
+            last_ax_wake_at: None,
             manual_drag_pause_until: None,
             dragging: false,
             #[cfg(target_os = "macos")]
@@ -3145,7 +3779,50 @@ impl PerchController {
         self.spring_vy = 0.0;
     }
 
+    /// 记录在外部窗口发生的真实鼠标点击坐标（由 8ms 硬件快照捕获），
+    /// 并在 1.15s 锁存期内持续驱动冷启动 Electron/Chromium 无障碍树唤醒后的自动贴框。
+    pub(crate) fn note_external_click(&mut self, point: (f64, f64), now: Instant) {
+        if !self.auto_perch_enabled || self.dragging {
+            return;
+        }
+        if self.is_perched() && self.click_hits_current_perched_pet(point) {
+            self.arm_pet_click_guard(now);
+            return;
+        }
+        self.pending_click = Some(PendingClick {
+            point,
+            window_id: None,
+            at: now,
+        });
+    }
+
+    pub(crate) fn has_active_pending_click(&self, now: Instant) -> bool {
+        self.pending_click
+            .is_some_and(|pc| now.saturating_duration_since(pc.at) <= PENDING_CLICK_TTL)
+    }
+
+    fn active_pending_click_point(&mut self, now: Instant, cur_wid: Option<u32>) -> Option<(f64, f64)> {
+        let pc = self.pending_click?;
+        if now.saturating_duration_since(pc.at) > PENDING_CLICK_TTL {
+            self.pending_click = None;
+            return None;
+        }
+        if let (Some(bound_wid), Some(wid)) = (pc.window_id, cur_wid) {
+            if bound_wid != wid {
+                self.pending_click = None;
+                return None;
+            }
+        } else if pc.window_id.is_none() && cur_wid.is_some() {
+            self.pending_click = Some(PendingClick {
+                window_id: cur_wid,
+                ..pc
+            });
+        }
+        Some(pc.point)
+    }
+
     pub(crate) fn reset_observation(&mut self) {
+        let now = Instant::now();
         self.observed_composer = None;
         self.recent_released_target = None;
         self.target_lost_since = None;
@@ -3153,6 +3830,9 @@ impl PerchController {
         self.interaction_lock_until = None;
         self.last_probe_at = None;
         self.last_engaged_at = None;
+        if !self.has_active_pending_click(now) {
+            self.pending_click = None;
+        }
         #[cfg(target_os = "macos")]
         {
             self.last_click_count = None;
@@ -3507,17 +4187,25 @@ impl PerchController {
         click: Option<(f64, f64)>,
     ) {
         let composer = target.as_ref().and_then(|target| target.composer);
+        let effective_click = click.or_else(|| {
+            self.active_pending_click_point(now, composer.map(|c| c.window_id))
+        });
         let allow_growth_wake = !self.magic_cast_active
             && !self
                 .suppress_growth_wake_until
                 .is_some_and(|until| now < until);
+        let click_hit = composer.is_some_and(|bounds| {
+            effective_click.is_some_and(|point| {
+                bounds.contains_padded(point, CLICK_BOUNDS_PAD_X, CLICK_BOUNDS_PAD_Y)
+            })
+        });
         let engaged = key_pressed
+            || click_hit
             || composer.is_some_and(|bounds| {
-                click.is_some_and(|point| bounds.contains(point))
-                    || (allow_growth_wake
-                        && self
-                            .observed_composer
-                            .is_some_and(|old| bounds.grew_above(old)))
+                allow_growth_wake
+                    && self
+                        .observed_composer
+                        .is_some_and(|old| bounds.grew_above(old))
             });
         // Keep the last bounds after an idle return so a later question can wake her.
         if composer.is_some() || !self.is_perched() {
@@ -3525,6 +4213,7 @@ impl PerchController {
         }
         if engaged {
             self.last_engaged_at = Some(now);
+            self.pending_click = None;
         }
         if !engaged && !self.is_perched() {
             return;
@@ -3541,6 +4230,7 @@ impl PerchController {
             return;
         };
         self.target_lost_since = None;
+        self.pending_click = None;
         let same_app = self
             .active_target
             .as_ref()
@@ -3604,6 +4294,8 @@ impl PerchController {
                     false,
                     same_win,
                     self.observed_composer,
+                    None,
+                    false,
                 );
                 self.observe_probe_outcome(outcome, now, key_pressed, None);
             }
@@ -3627,6 +4319,7 @@ impl PerchController {
     ) {
         if !self.can_follow(false, now) {
             self.observed_composer = None;
+            self.pending_click = None;
             #[cfg(target_os = "macos")]
             {
                 self.last_click_count = None;
@@ -3635,28 +4328,54 @@ impl PerchController {
         }
         #[cfg(target_os = "macos")]
         {
-            let click = if batch_due {
-                macos_ax::new_click_position(&mut self.last_click_count)
-            } else {
-                None
-            };
+            let cur_pid = foreground.pid();
+            let cur_wid = foreground.identity().1;
+            if let Some(pt) = batch_due
+                .then(|| macos_ax::new_click_position(&mut self.last_click_count))
+                .flatten()
+            {
+                if !self.has_active_pending_click(now) {
+                    self.pending_click = Some(PendingClick {
+                        point: pt,
+                        window_id: cur_wid,
+                        at: now,
+                    });
+                }
+            }
+            let click = self.active_pending_click_point(now, cur_wid);
             let key_acquisition = key_pressed && !self.is_perched();
+            let click_acquisition = click.is_some() && !self.is_perched();
             let regular_probe =
                 legacy_due || (batch_due && (self.is_perched() || click.is_some() || target_changed));
-            if !key_acquisition && !regular_probe {
+            if !key_acquisition && !click_acquisition && !regular_probe {
                 return;
             }
+            let min_probe_gap = if click_acquisition {
+                Duration::from_millis(38)
+            } else {
+                Duration::from_millis(200)
+            };
             if !target_changed
-                && click.is_none()
-                && self.last_probe_at.is_some_and(|last| {
-                    now.saturating_duration_since(last) < Duration::from_millis(200)
-                })
+                && !key_acquisition
+                && self
+                    .last_probe_at
+                    .is_some_and(|last| now.saturating_duration_since(last) < min_probe_gap)
             {
                 return;
             }
             self.last_probe_at = Some(now);
+            let force_ax_wake = cur_pid.is_some_and(|pid| {
+                (target_changed || click_acquisition)
+                    && self.last_ax_wake_at.is_none_or(|(prev_pid, at)| {
+                        prev_pid != pid || now.saturating_duration_since(at) >= Duration::from_millis(1400)
+                    })
+            });
+            if force_ax_wake {
+                if let Some(pid) = cur_pid {
+                    self.last_ax_wake_at = Some((pid, now));
+                }
+            }
             let cold_watch = !key_pressed && !self.is_perched() && click.is_none();
-            let cur_wid = foreground.identity().1;
             let same_win = self
                 .active_target
                 .as_ref()
@@ -3669,6 +4388,8 @@ impl PerchController {
                 cold_watch,
                 same_win,
                 self.observed_composer,
+                click,
+                force_ax_wake,
             );
             if outcome.target.is_some()
                 || outcome.focused_in_overlay
@@ -3676,6 +4397,7 @@ impl PerchController {
                 || legacy_due
                 || target_changed
                 || key_acquisition
+                || click_acquisition
             {
                 self.observe_probe_outcome(outcome, now, key_pressed, click);
             }
@@ -4169,5 +4891,77 @@ mod follow_tests {
         )
         .expect("top soft clamp");
         assert_eq!((clamped.1, clamped.2), (28.0, "input_box"));
+    }
+
+    #[test]
+    fn pending_click_latch_survives_cold_electron_ax_wakeup_and_focus_handoff_without_keystroke() {
+        let mut perch = PerchController::new();
+        perch.set_home_logical_pos(1120.0, 760.0);
+        let t0 = Instant::now();
+        let antigravity_input = DetectedRimTarget {
+            win_logical_x: 440.0,
+            win_logical_y: 840.0 - PET_RIM_ANCHOR_Y,
+            app_name: "Antigravity".into(),
+            source: "input_box",
+            composer: Some(ComposerBounds {
+                window_id: 302,
+                left: 220.0,
+                right: 880.0,
+                top: 840.0,
+                bottom: 940.0,
+            }),
+        };
+
+        // 1) 用户从星奈面板直接点击 Antigravity 输入框外沿胶囊内边距区 (x=206, y=852，距内框左边 14pt)，
+        //    随后触发 sensing 恢复 (`reset_observation`) + Electron AXManualAccessibility 异步唤醒耗时 380ms。
+        perch.note_external_click((206.0, 852.0), t0);
+        perch.reset_observation();
+        assert!(perch.has_active_pending_click(t0 + Duration::from_millis(50)));
+
+        // 第 1、2 次快速重探（+45ms / +175ms）：Blink 无障碍树尚未构建完毕，返回 target = None
+        for probe_ms in [45_u64, 175] {
+            perch.observe_probe_outcome(
+                PerchProbeOutcome {
+                    target: None,
+                    focused_in_overlay: false,
+                    window_id: Some(302),
+                },
+                t0 + Duration::from_millis(probe_ms),
+                false,
+                None,
+            );
+            assert!(!perch.is_perched());
+            assert!(perch.has_active_pending_click(t0 + Duration::from_millis(probe_ms)));
+        }
+
+        // 第 3 次重探（+390ms）：Electron AX 树就绪并返回输入框，无需敲击任何键盘立即唤醒贴框并清空锁存！
+        perch.observe_probe_outcome(
+            PerchProbeOutcome {
+                target: Some(antigravity_input.clone()),
+                focused_in_overlay: false,
+                window_id: Some(302),
+            },
+            t0 + Duration::from_millis(390),
+            false,
+            None,
+        );
+        assert!(perch.is_perched());
+        assert!(!perch.has_active_pending_click(t0 + Duration::from_millis(390)));
+
+        // 2) 反向验证：若用户仅点击窗口上方的聊天历史阅读区 (y=320)，即使底部输入框仍具焦点，也绝不误贴框！
+        let mut perch_non_input = PerchController::new();
+        perch_non_input.set_home_logical_pos(1120.0, 760.0);
+        perch_non_input.note_external_click((480.0, 320.0), t0);
+        perch_non_input.observe_probe_outcome(
+            PerchProbeOutcome {
+                target: Some(antigravity_input),
+                focused_in_overlay: false,
+                window_id: Some(302),
+            },
+            t0 + Duration::from_millis(60),
+            false,
+            None,
+        );
+        assert!(!perch_non_input.is_perched());
     }
 }
