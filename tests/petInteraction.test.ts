@@ -5,8 +5,10 @@ import {
   classifyPetTouchZone,
   evaluatePetClickDispatch,
   PET_CLICK_DEBOUNCE_MS,
+  POST_DRAG_CLICK_SUPPRESSION_MS,
   resolveCircadianGreetingPeriod,
   resolvePetSpatialMode,
+  shouldSuppressPostDragClick,
 } from '../src/shared/petInteraction.ts';
 import type { PetMotionState } from '../src/shared/types.ts';
 
@@ -230,6 +232,42 @@ test('Alt+Click and Right-Click partition head, cheek, and tail zones in both de
     type: 'touch_tail',
     source: 'perched_alt_pat',
   });
+});
+
+test('shouldSuppressPostDragClick blocks WebKit synthetic click on drag drop even when clientX/Y stayed fixed', () => {
+  // 1) Window moved from screen (1200, 700) to (640, 520) while clientX/Y stayed (90, 110)
+  assert.equal(
+    shouldSuppressPostDragClick({
+      dragging: false,
+      nowMs: 5000,
+      lastDragEndedAtMs: 0,
+      screenDown: { x: 1200, y: 700 },
+      screenUp: { x: 640, y: 520 },
+    }),
+    true
+  );
+
+  // 2) Immediately after drag landed (e.g. +12ms WebKit click synthesis), cooldown blocks toggle_optimizer
+  assert.equal(
+    shouldSuppressPostDragClick({
+      dragging: false,
+      nowMs: 5012,
+      lastDragEndedAtMs: 5000,
+    }),
+    true
+  );
+
+  // 3) Deliberate stationary click after cooldown expires is cleanly allowed
+  assert.equal(
+    shouldSuppressPostDragClick({
+      dragging: false,
+      nowMs: 5000 + POST_DRAG_CLICK_SUPPRESSION_MS + 20,
+      lastDragEndedAtMs: 5000,
+      screenDown: { x: 640, y: 520 },
+      screenUp: { x: 642, y: 521 },
+    }),
+    false
+  );
 });
 
 test('resolveCircadianGreetingPeriod maps morning, afternoon, and late-night windows cleanly', () => {

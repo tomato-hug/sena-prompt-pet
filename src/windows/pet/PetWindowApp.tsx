@@ -16,6 +16,7 @@ import {
   PET_DRAG_HYSTERESIS_PX,
   resolveCircadianGreetingPeriod,
   resolvePetSpatialMode,
+  shouldSuppressPostDragClick,
 } from '../../shared/petInteraction';
 import {
   formatAgentStatusBubble,
@@ -74,6 +75,8 @@ export const PetWindowApp: React.FC = () => {
   const greetedPeriodsRef = useRef<Set<string>>(new Set());
   const suppressClickRef = useRef<boolean>(false);
   const lastAcceptedClickAtRef = useRef<number>(0);
+  const dragStartedAtRef = useRef<number>(0);
+  const lastDragEndedAtRef = useRef<number>(0);
   const prevRustBaseRef = useRef<PetMotionState>('idle');
   const rustPerchedRef = useRef<boolean>(false);
   const motionStateRef = useRef<PetMotionState>('idle');
@@ -385,9 +388,12 @@ export const PetWindowApp: React.FC = () => {
             }).then(keep),
             listen<PetDragMotionPayload>('sena://pet-drag-motion', (ev) => {
               if (!alive) return;
+              const nowMs = Date.now();
               const dm = ev.payload;
               if (dm.phase === 'started') {
                 dragging.current = true;
+                dragStartedAtRef.current = nowMs;
+                lastDragEndedAtRef.current = nowMs;
                 rustPerchedRef.current = false;
                 setRustPerched(false);
                 companion.interrupt();
@@ -396,32 +402,36 @@ export const PetWindowApp: React.FC = () => {
                   leaseTimerRef.current = null;
                 }
                 arbitratorRef.current.clearAll();
-                arbitratorRef.current.setBaseState('idle', Date.now());
+                arbitratorRef.current.setBaseState('idle', nowMs);
                 setDragVx(0);
                 triggerImpulse(0.024);
                 setMotionState('lifted');
               } else if (dm.phase === 'moving') {
                 dragging.current = true;
+                lastDragEndedAtRef.current = nowMs;
                 setDragVx(dm.vx);
                 if (motionStateRef.current !== 'lifted') {
                   setMotionState('lifted');
                 }
               } else if (dm.phase === 'landed') {
                 dragging.current = false;
+                lastDragEndedAtRef.current = nowMs;
                 setDragVx(0);
                 setLandImpulseSeq((n) => n + 1);
                 prevRustBaseRef.current = 'idle';
-                arbitratorRef.current.setBaseState('idle', Date.now());
+                arbitratorRef.current.setBaseState('idle', nowMs);
                 setMotionState('idle');
               }
             }).then(keep),
             listen('sena://pet-drag-ended', () => {
               if (alive) {
+                const nowMs = Date.now();
                 dragging.current = false;
+                lastDragEndedAtRef.current = nowMs;
                 setDragVx(0);
                 if (motionStateRef.current === 'lifted') {
                   setLandImpulseSeq((n) => n + 1);
-                  arbitratorRef.current.setBaseState('idle', Date.now());
+                  arbitratorRef.current.setBaseState('idle', nowMs);
                   setMotionState('idle');
                 }
               }
@@ -573,18 +583,24 @@ export const PetWindowApp: React.FC = () => {
         .catch(() => {});
     }
 
+    // 仅在松手后后续自由移动（距起拖 >180ms 且无按键）时兜底回收异常悬挂状态，
+    // 严禁在 `mouseup` 同步清空 `dragging.current` 导致紧随其后的 WebKit 合成 `click` 误打开优化框！
     const releaseStuckDrag = (ev: MouseEvent) => {
-      if (dragging.current && ev.buttons === 0) {
+      const nowMs = Date.now();
+      if (
+        dragging.current &&
+        ev.buttons === 0 &&
+        nowMs - dragStartedAtRef.current > 180
+      ) {
         dragging.current = false;
+        lastDragEndedAtRef.current = nowMs;
       }
     };
     window.addEventListener('mousemove', releaseStuckDrag);
-    window.addEventListener('mouseup', releaseStuckDrag);
 
     return () => {
       alive = false;
       window.removeEventListener('mousemove', releaseStuckDrag);
-      window.removeEventListener('mouseup', releaseStuckDrag);
       if (leaseTimerRef.current) window.clearTimeout(leaseTimerRef.current);
       if (bubbleTimerRef.current) window.clearTimeout(bubbleTimerRef.current);
       if (touchEmotionTimerRef.current) window.clearTimeout(touchEmotionTimerRef.current);
@@ -757,8 +773,16 @@ export const PetWindowApp: React.FC = () => {
   );
 
   const handleStageActivate = (point: SenaStagePointerEvent) => {
+    const nowMs = Date.now();
+    const postDragSuppressed = shouldSuppressPostDragClick({
+      dragging: dragging.current,
+      nowMs,
+      lastDragEndedAtMs: lastDragEndedAtRef.current,
+    });
     if (isTauriRuntime()) {
-      // Tauri 下由 8ms 原生仲裁器触发，此处保留幂等 260ms 去重兜底防极端 WebView 先达
+      if (postDragSuppressed) {
+        return;
+      }
       const spatialMode = resolvePetSpatialMode(
         effectiveMotionState,
         rustPerched || Boolean(companion.pose)
@@ -768,8 +792,8 @@ export const PetWindowApp: React.FC = () => {
         y: point.y,
         spatialMode,
         altKey: point.altKey,
-        dragMovedBeyondThreshold: dragging.current,
-        nowMs: Date.now(),
+        dragMovedBeyondThreshold: postDragSuppressed,
+        nowMs,
         lastAcceptedClickAtMs: 0,
       });
       if (action.type === 'toggle_optimizer') {
@@ -784,7 +808,7 @@ export const PetWindowApp: React.FC = () => {
       return;
     }
 
-    const dragMoved = suppressClickRef.current || dragging.current;
+    const dragMoved = suppressClickRef.current || postDragSuppressed;
     suppressClickRef.current = false;
 
     const spatialMode = resolvePetSpatialMode(

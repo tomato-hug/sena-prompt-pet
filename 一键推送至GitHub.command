@@ -201,6 +201,12 @@ if git show-ref --tags --verify --quiet "refs/tags/v1.6" && ! gh release view v1
     --notes "根治 Antigravity (Antigravity.app / Antigravity IDE) 及 Cursor / Windsurf / VS Code / Slack / Discord / 飞书 / Notion AI / Raycast 等应用在鼠标点击进入输入框时的漏识别问题：支持可编辑 AXComboBox (@file / /slash) 输入框识别、Monaco 1x1 隐藏代理向上回溯并排除源码标签页、8ms 外部点击落点锁存与 Electron AX 树冷唤醒阶梯重探，以及 AXUIElementCopyElementAtPosition 坐标直通与无边框窗口回退。" || true
 fi
 
+if git show-ref --tags --verify --quiet "refs/tags/v1.7" && ! gh release view v1.7 -R "$FULL_REPO" >/dev/null 2>&1; then
+  gh release create v1.7 -R "$FULL_REPO" --target release/1.7 \
+    --title "v1.7 Antigravity右侧栏精准贴框定位与拖拽放下防误弹优化窗修复" \
+    --notes "修复 Antigravity 右侧栏/分栏识别后跑到右上角问题（拦截侧栏与分栏布局壳、识别空会话欢迎页 AXGroup、限制上方托盘合并高度并优先执行坐标直通命中），同时通过前端 screenX/Y 位移守卫与后端 last_pet_drag_at 双层联防彻底修复拖拽桌宠放下后误弹提示词优化窗口问题。" || true
+fi
+
 git config --unset http.proxy 2>/dev/null || true
 
 echo ""

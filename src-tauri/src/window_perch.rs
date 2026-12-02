@@ -15,7 +15,8 @@ const OVERLAY_POPUP_HOLD_GRACE: Duration = Duration::from_millis(4500);
 const PENDING_CLICK_TTL: Duration = Duration::from_millis(1150);
 const CLICK_BOUNDS_PAD_X: f64 = 22.0;
 const CLICK_BOUNDS_PAD_Y: f64 = 20.0;
-const MANUAL_DRAG_PAUSE_SECS: f32 = 15.0;
+const MANUAL_DRAG_PAUSE_SECS: f32 = 1.2;
+const POST_DRAG_CLICK_RESUME_GRACE: Duration = Duration::from_millis(260);
 // The first visible pixels of the perched sprite are 133 pt above its grip.
 const VISIBLE_PERCH_HEADROOM: f64 = 136.0;
 // Keep the entire 178pt-above-grip pet window (including top magic bubble) clear of the macOS menu bar / notch.
@@ -238,6 +239,61 @@ pub(crate) fn classify_monaco_ancestor_chain(
         }
     }
     true
+}
+
+/// 纯函数：识别 Antigravity / VS Code / Cursor / Windsurf / JetBrains / Webview 中的右侧栏、分栏面板、
+/// 对话滚动视口或应用根布局壳，防止 `snap_to_outer_composer_card` 把整列侧边栏合并为输入框外框导致桌宠爬到右上角。
+pub(crate) fn is_layout_panel_or_viewport_shell(
+    dom_classes: &[&str],
+    dom_id: Option<&str>,
+    rect_height: f64,
+    win_height: f64,
+) -> bool {
+    const PANEL_SHELL_SUBSTRINGS: &[&str] = &[
+        "thread-scroll-container",
+        "conversation-container",
+        "messages-container",
+        "chat-scroll",
+        "workbench.parts.auxiliarybar",
+        "workbench.parts.sidebar",
+        "workbench.parts.chat",
+        "workbench.parts.panel",
+        "workbench.panel.chat",
+        "split-view-view",
+        "pane-body",
+        "interactive-session",
+        "chat-widget",
+        "agent-panel",
+        "cascade-panel",
+        "auxiliarybar",
+    ];
+    let has_shell_token = |raw: &str| -> bool {
+        let l = raw.to_ascii_lowercase();
+        if l.contains("composer") || l.contains("input") || l == "@container/request-card" {
+            return false;
+        }
+        PANEL_SHELL_SUBSTRINGS.iter().any(|tok| l.contains(tok))
+            || (rect_height >= 240.0
+                && matches!(
+                    l.as_str(),
+                    "part" | "sidebar" | "panel" | "webview" | "monaco-workbench"
+                ))
+    };
+    if dom_classes.iter().any(|c| has_shell_token(c)) {
+        return true;
+    }
+    if let Some(id) = dom_id {
+        if has_shell_token(id) {
+            return true;
+        }
+        let lower_id = id.to_ascii_lowercase();
+        if matches!(lower_id.as_str(), "root" | "app" | "__next" | "workbench")
+            && rect_height >= (win_height * 0.50).max(260.0)
+        {
+            return true;
+        }
+    }
+    false
 }
 
 #[derive(Clone)]
@@ -1835,7 +1891,7 @@ mod macos_ax {
         let mut hop_storage: Vec<(Vec<String>, Option<String>)> = Vec::new();
         let mut next = copy_ax_attr(elem, "AXParent");
         let mut saw_monaco_ancestor = is_monaco_like;
-        for _ in 0..12 {
+        for hop in 0..12 {
             let Some(parent) = next else {
                 break;
             };
@@ -1846,11 +1902,17 @@ mod macos_ax {
             let classes = copy_ax_attr(parent.0, "AXDOMClassList")
                 .map(|v| collect_dom_classes(v.0))
                 .unwrap_or_default();
-            if classes.iter().any(|c| c.to_ascii_lowercase().contains("monaco-editor")) {
+            if classes.iter().any(|c| {
+                let l = c.to_ascii_lowercase();
+                l.contains("monaco") || l == "inputarea" || l == "native-edit-context"
+            }) {
                 saw_monaco_ancestor = true;
             }
             let dom_id = read_ax_string(parent.0, "AXDOMIdentifier");
             hop_storage.push((classes, dom_id));
+            if !saw_monaco_ancestor && hop >= 2 {
+                return false;
+            }
             next = copy_ax_attr(parent.0, "AXParent");
         }
         if !saw_monaco_ancestor {
@@ -1885,26 +1947,33 @@ mod macos_ax {
         if subrole.as_deref() == Some("AXSecureTextField") {
             return false;
         }
-        // 严格排除 IDE 内嵌终端 (xterm.js / terminal-wrapper)，杜绝终端 PTY 误判为主输入框
-        if has_terminal_dom_or_ancestor(elem) {
-            return false;
-        }
-        if is_inside_transient_overlay(elem) || is_monaco_code_tab_editor(elem) {
-            return false;
-        }
+        // 先执行低开销自身可编辑性过滤（仅 2~4 次 IPC），避免在 720 节点全树搜索时对普通 AXGroup 展开 28 层祖先遍历超时！
         let editable_flag = read_ax_bool(elem, "AXEditable") == Some(true);
         let is_text_role = matches!(role.as_str(), "AXTextArea" | "AXTextField")
             || (role == "AXComboBox" && (editable_flag || is_editable_combobox_node(elem)));
-        if is_text_role || editable_flag || subrole.is_some_and(|s| s.contains("Editable")) {
-            return true;
+        let is_candidate = if is_text_role
+            || editable_flag
+            || subrole.as_deref().is_some_and(|s| s.contains("Editable"))
+        {
+            true
+        } else if role == "AXGroup" && is_ax_attr_settable(elem, "AXValue") {
+            true
+        } else {
+            copy_ax_attr(elem, "AXDOMClassList")
+                .map(|v| collect_dom_classes(v.0))
+                .is_some_and(|classes| has_rich_editor_dom_class(&classes))
+        };
+        if !is_candidate {
+            return false;
         }
-        // 兼容 Claude Desktop / Antigravity / Webview 中未暴露 AXEditable 但 AXValue 可写的 contenteditable 节点
-        if role == "AXGroup" && is_ax_attr_settable(elem, "AXValue") {
-            return true;
+        // 严格排除 IDE 内嵌终端 (xterm.js / terminal-wrapper)、弹出浮层与主工作区源码标签页
+        if has_terminal_dom_or_ancestor(elem)
+            || is_inside_transient_overlay(elem)
+            || is_monaco_code_tab_editor(elem)
+        {
+            return false;
         }
-        copy_ax_attr(elem, "AXDOMClassList")
-            .map(|v| collect_dom_classes(v.0))
-            .is_some_and(|classes| has_rich_editor_dom_class(&classes))
+        true
     }
 
     /// 当焦点或点击命中 Monaco `1×1pt` 隐藏代理 `<textarea class="inputarea">` / `.native-edit-context`
@@ -2171,13 +2240,17 @@ mod macos_ax {
         if matches!(
             role.as_str(),
             "AXScrollArea" | "AXList" | "AXTable" | "AXOutline"
-        ) && (rect.size.height >= 160.0 || rect.origin.y <= win_rect.origin.y + 92.0)
+        ) && (rect.size.height >= 160.0 || rect.origin.y <= win_rect.origin.y + 116.0)
         {
             return true;
         }
+        // 兼容 Antigravity / Cursor / Claude / Gemini 中新建空会话欢迎页或未溢出消息流 (<div class="flex-1"> 暴露为 AXGroup)
+        if rect.size.height >= (win_rect.size.height * 0.36).max(240.0) {
+            return true;
+        }
         if at_viewport
-            && rect.origin.y <= win_rect.origin.y + 108.0
-            && rect.size.height >= (win_rect.size.height * 0.34).max(200.0)
+            && rect.origin.y <= win_rect.origin.y + 116.0
+            && rect.size.height >= (win_rect.size.height * 0.30).max(200.0)
         {
             return true;
         }
@@ -2202,8 +2275,9 @@ mod macos_ax {
     }
 
     fn has_transcript_extent(rect: CGRect, win: CGRect, at_viewport: bool) -> bool {
-        let header = if at_viewport { 108.0 } else { 40.0 };
+        let header = if at_viewport { 116.0 } else { 96.0 };
         rect.origin.y <= win.origin.y + header
+            || rect.size.height >= (win.size.height * 0.42).max(260.0)
             || (at_viewport && rect.size.height >= win.size.height * 0.52)
     }
 
@@ -2293,7 +2367,10 @@ mod macos_ax {
             let Some(r) = read_ax_rect(sib) else {
                 continue;
             };
+            let is_request_card = copy_ax_attr(sib, "AXDOMClassList")
+                .is_some_and(|v| class_list_contains(v.0, "@container/request-card"));
             if r.size.height < 22.0
+                || (!is_request_card && r.size.height > 220.0)
                 || r.origin.y < win.origin.y
                 || r.origin.y >= card.origin.y
                 || r.bottom() > card.origin.y + 8.0
@@ -2429,12 +2506,13 @@ mod macos_ax {
         thread_scroller: bool,
     ) -> bool {
         thread_scroller
-            || (rect.origin.y <= win.origin.y + 92.0
+            || (rect.origin.y <= win.origin.y + 116.0
                 && rect.size.height >= win.size.height * 0.58
-                && win.size.height > 420.0
+                && win.size.height > 380.0
                 && (role == "AXScrollArea"
                     || rect.size.width >= win.size.width - 32.0
-                    || rect.size.width > card.size.width + 300.0))
+                    || rect.size.width > card.size.width + 300.0
+                    || rect.size.height >= card.size.height + 240.0))
     }
 
     // The Codex layout shell also contains a change-count badge and transparent
@@ -2537,13 +2615,25 @@ mod macos_ax {
                     return Some(surface);
                 }
             }
+            let dom_classes_vec = classes
+                .as_ref()
+                .map(|v| collect_dom_classes(v.0))
+                .unwrap_or_default();
+            let dom_class_refs: Vec<&str> = dom_classes_vec.iter().map(String::as_str).collect();
+            let dom_id = read_ax_string(parent.0, "AXDOMIdentifier");
             let bounds = read_ax_rect(parent.0);
             let pane = bounds.is_some_and(|r| {
-                let thread_scroller = role == "AXGroup"
-                    && classes
-                        .as_ref()
-                        .is_some_and(|v| class_list_contains(v.0, "thread-scroll-container"));
-                is_composer_viewport(r, card, win_rect, &role, thread_scroller)
+                let layout_shell = super::is_layout_panel_or_viewport_shell(
+                    &dom_class_refs,
+                    dom_id.as_deref(),
+                    r.size.height,
+                    win_rect.size.height,
+                );
+                let single_hop_panel_jump = card.origin.y - r.origin.y > 185.0
+                    && r.size.height >= card.size.height + 200.0;
+                layout_shell
+                    || single_hop_panel_jump
+                    || is_composer_viewport(r, card, win_rect, &role, false)
             });
             let has_history = parent_contains_chat_history_above(parent.0, card, win_rect, pane);
             if !pane && !has_history {
@@ -2600,6 +2690,15 @@ mod macos_ax {
             && (card.origin.y - editor.origin.y).abs() <= 4.0
     }
 
+    fn surface_matches_click_hint(surface: &ComposerSurface, click_hint: Option<(f64, f64)>) -> bool {
+        let Some((cx, cy)) = click_hint else {
+            return true;
+        };
+        let b = surface.bounds;
+        ((b.origin.x - 36.0)..=(b.right() + 36.0)).contains(&cx)
+            && ((b.origin.y - 36.0)..=(b.bottom() + 36.0)).contains(&cy)
+    }
+
     fn query_focused_input_box(
         pid: i32,
         window_id: u32,
@@ -2624,7 +2723,8 @@ mod macos_ax {
             let focused_opt = resolve_focused_ui_element(app_el, pid, Some(win_rect));
 
             let mut focused_in_overlay = false;
-            if let Some(focused) = focused_opt {
+            let mut focused_fallback: Option<(CfGuard, ComposerSurface, bool)> = None;
+            if let Some(ref focused) = focused_opt {
                 let f_role = read_ax_string(focused.0, "AXRole").unwrap_or_default();
                 let readonly_combobox =
                     f_role == "AXComboBox" && !is_editable_combobox_node(focused.0);
@@ -2640,52 +2740,66 @@ mod macos_ax {
                         r.intersects(win_rect) && is_editable_composer_node(focused.0, r, win_rect)
                     }) {
                         let ime = read_ax_marked_ime_composing(focused.0);
-                        let surface = snap_to_outer_composer_card(focused.0, rect, win_rect);
-                        if surface.is_some() {
-                            activated_ax_pids.insert(pid);
-                            store_cached_composer(pid, window_id, focused.0);
+                        if let Some(surface) = snap_to_outer_composer_card(focused.0, rect, win_rect) {
+                            if surface_matches_click_hint(&surface, click_hint) {
+                                activated_ax_pids.insert(pid);
+                                store_cached_composer(pid, window_id, focused.0);
+                                return (Some(surface), false, ime);
+                            }
+                            if let Some(retained) = retain_guard(focused.0) {
+                                focused_fallback = Some((retained, surface, ime));
+                            }
                         }
-                        return (surface, false, ime);
-                    }
-
-                    // 兼容 Antigravity IDE / Cursor / Windsurf / VS Code 中 `1×1pt` Monaco 隐藏 `<textarea class="inputarea">`
-                    // 以及富文本编辑器（ProseMirror / 飞书 / Notion / 微信）内部窄行文本节点：沿 AXParent 向上回溯至可见宿主
-                    if let Some((host, rect)) = climb_to_visible_composer_host(focused.0, win_rect)
+                    } else if let Some((host, rect)) =
+                        climb_to_visible_composer_host(focused.0, win_rect)
                     {
+                        // 兼容 Antigravity IDE / Cursor / Windsurf / VS Code 中 `1×1pt` Monaco 隐藏 `<textarea class="inputarea">`
+                        // 以及富文本编辑器（ProseMirror / 飞书 / Notion / 微信）内部窄行文本节点：沿 AXParent 向上回溯至可见宿主
                         let ime = read_ax_marked_ime_composing(focused.0)
                             || read_ax_marked_ime_composing(host.0);
-                        let surface = snap_to_outer_composer_card(host.0, rect, win_rect);
-                        if surface.is_some() {
-                            activated_ax_pids.insert(pid);
-                            store_cached_composer(pid, window_id, host.0);
+                        if let Some(surface) = snap_to_outer_composer_card(host.0, rect, win_rect) {
+                            if surface_matches_click_hint(&surface, click_hint) {
+                                activated_ax_pids.insert(pid);
+                                store_cached_composer(pid, window_id, host.0);
+                                return (Some(surface), false, ime);
+                            }
+                            focused_fallback = Some((host, surface, ime));
                         }
-                        return (surface, false, ime);
-                    }
-
-                    if let Some((node, rect)) = search_composer_in_subtree(focused.0, win_rect) {
-                        let ime = read_ax_marked_ime_composing(node.0)
-                            || read_ax_marked_ime_composing(focused.0);
-                        let surface = snap_to_outer_composer_card(node.0, rect, win_rect);
-                        if surface.is_some() {
-                            activated_ax_pids.insert(pid);
-                            store_cached_composer(pid, window_id, node.0);
-                        }
-                        return (surface, false, ime);
                     }
                 }
             }
 
-            // 坐标命中直通路径：当刚发生鼠标点击但 AXFocusedUIElement 停留在 AXWebArea / AXWindow 时直接按点击点定位
+            // 坐标命中直通路径优先于 720 节点全树搜索：当鼠标点击刚发生但 AXFocusedUIElement 停留在 AXWebArea / 旧分栏时，
+            // 仅需 1 次 IPC (~1ms) 即可精准命中当前点击的输入框，避免子树遍历耗尽时间片或误选分栏顶部搜索框！
             if !focused_in_overlay {
                 if let Some(click_pt) = click_hint {
                     if let Some((node, rect, ime)) =
                         query_composer_at_click_point(app_el, pid, click_pt, win_rect)
                     {
-                        let surface = snap_to_outer_composer_card(node.0, rect, win_rect);
-                        if surface.is_some() {
+                        if let Some(surface) = snap_to_outer_composer_card(node.0, rect, win_rect) {
                             activated_ax_pids.insert(pid);
                             store_cached_composer(pid, window_id, node.0);
-                            return (surface, false, ime);
+                            return (Some(surface), false, ime);
+                        }
+                    }
+                }
+            }
+
+            if let Some((guard, surface, ime)) = focused_fallback {
+                activated_ax_pids.insert(pid);
+                store_cached_composer(pid, window_id, guard.0);
+                return (Some(surface), false, ime);
+            }
+
+            if !focused_in_overlay {
+                if let Some(focused) = focused_opt {
+                    if let Some((node, rect)) = search_composer_in_subtree(focused.0, win_rect) {
+                        let ime = read_ax_marked_ime_composing(node.0)
+                            || read_ax_marked_ime_composing(focused.0);
+                        if let Some(surface) = snap_to_outer_composer_card(node.0, rect, win_rect) {
+                            activated_ax_pids.insert(pid);
+                            store_cached_composer(pid, window_id, node.0);
+                            return (Some(surface), false, ime);
                         }
                     }
                 }
@@ -2694,11 +2808,10 @@ mod macos_ax {
             for win_el in resolve_ax_target_windows(app_el, win_rect) {
                 if let Some((node, rect)) = search_composer_in_subtree(win_el.0, win_rect) {
                     let ime = read_ax_marked_ime_composing(node.0);
-                    let surface = snap_to_outer_composer_card(node.0, rect, win_rect);
-                    if surface.is_some() {
+                    if let Some(surface) = snap_to_outer_composer_card(node.0, rect, win_rect) {
                         activated_ax_pids.insert(pid);
                         store_cached_composer(pid, window_id, node.0);
-                        return (surface, focused_in_overlay, ime);
+                        return (Some(surface), focused_in_overlay, ime);
                     }
                 }
             }
@@ -3115,6 +3228,43 @@ mod macos_ax {
             assert!(!super::super::classify_monaco_ancestor_chain(
                 &["monaco-editor", "readonly"],
                 &[(&["chat-code-block"], None)],
+            ));
+
+            // 4) Antigravity 右侧栏 / Agent Manager 分栏防爬升至右上角回归验证：
+            //    侧栏整列 (1020, 60, 420, 840) 与空会话欢迎区 (1020, 68, 420, 724) 必须被识别为面板视口边界，
+            //    绝不允许把底部输入框 (1028, 792, 404, 108) 的上沿吞并拉高至 y=60 触发右上角 side_rim 偏移！
+            let ag_win = rect(0.0, 25.0, 1440.0, 900.0);
+            let ag_composer_card = rect(1028.0, 792.0, 404.0, 108.0);
+            let ag_right_sidebar = rect(1020.0, 60.0, 420.0, 865.0);
+            assert!(is_composer_viewport(
+                ag_right_sidebar,
+                ag_composer_card,
+                ag_win,
+                "AXGroup",
+                false,
+            ));
+            assert!(super::super::is_layout_panel_or_viewport_shell(
+                &["part", "auxiliarybar"],
+                Some("workbench.parts.auxiliarybar"),
+                865.0,
+                900.0,
+            ));
+            assert!(super::super::is_layout_panel_or_viewport_shell(
+                &["flex", "flex-col", "h-full"],
+                Some("root"),
+                865.0,
+                900.0,
+            ));
+            assert!(!super::super::is_layout_panel_or_viewport_shell(
+                &["antigravity-composer-box", "rounded-xl"],
+                None,
+                108.0,
+                900.0,
+            ));
+            assert!(has_transcript_extent(
+                rect(1020.0, 68.0, 420.0, 724.0),
+                ag_win,
+                false,
             ));
         }
     }
@@ -3682,6 +3832,7 @@ pub struct PerchController {
     last_probe_at: Option<Instant>,
     last_fast_probe_at: Option<Instant>,
     last_ax_wake_at: Option<(i32, Instant)>,
+    manual_drag_ended_at: Option<Instant>,
     manual_drag_pause_until: Option<Instant>,
     pub(crate) dragging: bool,
     #[cfg(target_os = "macos")]
@@ -3719,6 +3870,7 @@ impl PerchController {
             last_probe_at: None,
             last_fast_probe_at: None,
             last_ax_wake_at: None,
+            manual_drag_ended_at: None,
             manual_drag_pause_until: None,
             dragging: false,
             #[cfg(target_os = "macos")]
@@ -3747,6 +3899,7 @@ impl PerchController {
     }
 
     pub fn on_user_manual_drag(&mut self, new_logical_x: f64, new_logical_y: f64) {
+        let now = Instant::now();
         self.dragging = false;
         self.observed_composer = None;
         self.recent_released_target = None;
@@ -3761,8 +3914,9 @@ impl PerchController {
         self.spring_mode = false;
         self.spring_vx = 0.0;
         self.spring_vy = 0.0;
+        self.manual_drag_ended_at = Some(now);
         self.manual_drag_pause_until =
-            Some(Instant::now() + Duration::from_secs_f32(MANUAL_DRAG_PAUSE_SECS));
+            Some(now + Duration::from_secs_f32(MANUAL_DRAG_PAUSE_SECS));
     }
 
     pub(crate) fn begin_drag(&mut self) {
@@ -3781,9 +3935,16 @@ impl PerchController {
 
     /// 记录在外部窗口发生的真实鼠标点击坐标（由 8ms 硬件快照捕获），
     /// 并在 1.15s 锁存期内持续驱动冷启动 Electron/Chromium 无障碍树唤醒后的自动贴框。
+    /// 若用户在放下桌宠 >= 260ms 后主动点击外部输入框，立即解除拖拽冷却并响应贴框！
     pub(crate) fn note_external_click(&mut self, point: (f64, f64), now: Instant) {
         if !self.auto_perch_enabled || self.dragging {
             return;
+        }
+        if self
+            .manual_drag_ended_at
+            .is_none_or(|ended| now.saturating_duration_since(ended) >= POST_DRAG_CLICK_RESUME_GRACE)
+        {
+            self.manual_drag_pause_until = None;
         }
         if self.is_perched() && self.click_hits_current_perched_pet(point) {
             self.arm_pet_click_guard(now);
@@ -4240,6 +4401,12 @@ impl PerchController {
     }
 
     pub(crate) fn keyboard_engaged(&mut self, now: Instant) {
+        if self
+            .manual_drag_ended_at
+            .is_none_or(|ended| now.saturating_duration_since(ended) >= POST_DRAG_CLICK_RESUME_GRACE)
+        {
+            self.manual_drag_pause_until = None;
+        }
         if self.can_follow(false, now) {
             self.last_engaged_at = Some(now);
         }
@@ -4954,7 +5121,7 @@ mod follow_tests {
         perch_non_input.note_external_click((480.0, 320.0), t0);
         perch_non_input.observe_probe_outcome(
             PerchProbeOutcome {
-                target: Some(antigravity_input),
+                target: Some(antigravity_input.clone()),
                 focused_in_overlay: false,
                 window_id: Some(302),
             },
@@ -4963,5 +5130,27 @@ mod follow_tests {
             None,
         );
         assert!(!perch_non_input.is_perched());
+
+        // 3) 拖拽放下桌宠后 >= 260ms 用户主动点击 Antigravity 输入框：立即解除拖拽冷却并精准爬到输入框横线上方！
+        let mut perch_after_drag = PerchController::new();
+        perch_after_drag.on_user_manual_drag(920.0, 680.0);
+        let after_drop = Instant::now() + Duration::from_millis(320);
+        perch_after_drag.note_external_click((480.0, 880.0), after_drop);
+        assert!(perch_after_drag.can_follow(false, after_drop));
+        perch_after_drag.observe_probe_outcome(
+            PerchProbeOutcome {
+                target: Some(antigravity_input),
+                focused_in_overlay: false,
+                window_id: Some(302),
+            },
+            after_drop + Duration::from_millis(45),
+            false,
+            None,
+        );
+        assert!(perch_after_drag.is_perched());
+        assert_eq!(
+            perch_after_drag.step_flight(0.30),
+            Some((440.0, 840.0 - PET_RIM_ANCHOR_Y))
+        );
     }
 }

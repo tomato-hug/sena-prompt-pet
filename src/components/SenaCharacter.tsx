@@ -18,6 +18,7 @@ import {
 import {
   evaluatePetClickDispatch,
   resolvePetSpatialMode,
+  shouldSuppressPostDragClick,
 } from '../shared/petInteraction';
 import { PetSkinId, resolveSpriteUrl } from '../shared/petSkin';
 import {
@@ -1294,6 +1295,7 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
   const spatialModeRef = useRef(spatialMode);
   spatialModeRef.current = spatialMode;
   const lastFallbackClickAtRef = useRef<number>(0);
+  const pressScreenPosRef = useRef<{ x: number; y: number; moved: boolean } | null>(null);
 
   const isPeekingLayout = spatialMode === 'wall_perched';
 
@@ -1308,9 +1310,48 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
         userSelect: 'none',
         cursor: interactive ? 'pointer' : undefined,
       }}
+      onMouseDownCapture={
+        interactive
+          ? (e) => {
+              if (e.button === 0) {
+                pressScreenPosRef.current = {
+                  x: e.screenX,
+                  y: e.screenY,
+                  moved: false,
+                };
+              }
+            }
+          : undefined
+      }
+      onMouseMoveCapture={
+        interactive
+          ? (e) => {
+              const p = pressScreenPosRef.current;
+              if (p && !p.moved && Math.hypot(e.screenX - p.x, e.screenY - p.y) > 5) {
+                p.moved = true;
+              }
+            }
+          : undefined
+      }
       onClick={
         interactive
           ? (e) => {
+              const press = pressScreenPosRef.current;
+              pressScreenPosRef.current = null;
+              if (
+                press &&
+                (press.moved ||
+                  shouldSuppressPostDragClick({
+                    dragging: false,
+                    nowMs: Date.now(),
+                    lastDragEndedAtMs: 0,
+                    screenDown: press,
+                    screenUp: { x: e.screenX, y: e.screenY },
+                    hysteresisPx: 5,
+                  }))
+              ) {
+                return;
+              }
               const rect = e.currentTarget.getBoundingClientRect();
               const relX = e.clientX - rect.left;
               const relY = e.clientY - rect.top;

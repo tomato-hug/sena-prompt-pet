@@ -1258,6 +1258,7 @@ pub(crate) async fn run_loop(app: AppHandle, events: Arc<PetOutbox>) {
                 }
                 NativePointerAction::DragMove(nx, ny) => {
                     dragging = true;
+                    crate::mark_pet_drag_activity(&state, now);
                     if let Ok(mut activity) = state.activity.lock() {
                         activity.begin_native_drag();
                     }
@@ -1274,6 +1275,7 @@ pub(crate) async fn run_loop(app: AppHandle, events: Arc<PetOutbox>) {
                 }
                 NativePointerAction::DragFinished(nx, ny) => {
                     dragging = false;
+                    crate::mark_pet_drag_activity(&state, now);
                     let dm = drag_velocity.on_drag_finished();
                     if dm.is_some() {
                         state.audio.trigger(crate::audio_engine::SfxCue::PetLand);
@@ -1501,12 +1503,12 @@ pub(crate) async fn run_loop(app: AppHandle, events: Arc<PetOutbox>) {
                     && observed_at.saturating_duration_since(last_fast_rim_probe_at)
                         >= Duration::from_millis(32)));
 
-        let probe_budget_ms = if batch_due || woke_from_idle || ext_click_probe_due {
-            200
+        let perch_budget_ms = if batch_due || woke_from_idle || ext_click_probe_due {
+            220
         } else {
-            40
+            45
         };
-        let deadline = Instant::now() + Duration::from_millis(probe_budget_ms);
+        let perch_deadline = Instant::now() + Duration::from_millis(perch_budget_ms);
         let need_ax_probe = (batch_due || woke_from_idle || ext_click_probe_due || fast_rim_due)
             && matches!(access, Some(Availability::Available))
             && permit.current();
@@ -1514,25 +1516,7 @@ pub(crate) async fn run_loop(app: AppHandle, events: Arc<PetOutbox>) {
             last_fast_rim_probe_at = observed_at;
         }
         let target = if need_ax_probe {
-            read_foreground(&permit, deadline, &mut access)
-        } else {
-            None
-        };
-        let editable_probe = if batch_due && target.is_some() {
-            let magic_on = state
-                .user_prefs
-                .lock()
-                .map(|p| p.magic_optimize.enabled)
-                .unwrap_or(true);
-            if magic_on {
-                target.as_ref().and_then(|fg| {
-                    permit.probe(deadline, || {
-                        crate::window_perch::probe_focused_editable_input(fg)
-                    })
-                })
-            } else {
-                None
-            }
+            read_foreground(&permit, perch_deadline, &mut access)
         } else {
             None
         };
@@ -1576,13 +1560,13 @@ pub(crate) async fn run_loop(app: AppHandle, events: Arc<PetOutbox>) {
         };
 
         if let Some(pid) = prewarm_pid {
-            let _ = permit.probe(deadline, || crate::window_perch::prewarm_foreground_ax(pid));
+            let _ = permit.probe(perch_deadline, || crate::window_perch::prewarm_foreground_ax(pid));
         }
 
         if let (Some(perch), Some(target)) = (model.as_mut(), target.as_ref()) {
             if fast_rim_due && !batch_due && !woke_from_idle && !ext_click_probe_due && !changed {
                 if permit
-                    .probe(deadline, || {
+                    .probe(perch_deadline, || {
                         perch.observe_fast_rim(target, observed_at, count > 0, ax_observer_dirty);
                     })
                     .is_none()
@@ -1590,7 +1574,7 @@ pub(crate) async fn run_loop(app: AppHandle, events: Arc<PetOutbox>) {
                     model = None;
                 }
             } else if permit
-                .probe(deadline, || {
+                .probe(perch_deadline, || {
                     perch.observe_frame(
                         target,
                         observed_at,
@@ -1605,6 +1589,28 @@ pub(crate) async fn run_loop(app: AppHandle, events: Arc<PetOutbox>) {
                 model = None;
             }
         }
+
+        // 隔离贴框跟随预算 (perch_deadline) 与 10s 主动魔法检测预算 (magic_deadline)，
+        // 确保 `probe_focused_editable_input` 绝不抢占 `observe_frame` 的 AX IPC 时间片！
+        let editable_probe = if batch_due && target.is_some() {
+            let magic_on = state
+                .user_prefs
+                .lock()
+                .map(|p| p.magic_optimize.enabled)
+                .unwrap_or(true);
+            if magic_on {
+                let magic_deadline = Instant::now() + Duration::from_millis(120);
+                target.as_ref().and_then(|fg| {
+                    permit.probe(magic_deadline, || {
+                        crate::window_perch::probe_focused_editable_input(fg)
+                    })
+                })
+            } else {
+                None
+            }
+        } else {
+            None
+        };
 
         {
             let watch_pid = {

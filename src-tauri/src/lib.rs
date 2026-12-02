@@ -39,6 +39,7 @@ pub const DEFAULT_GLOBAL_SHORTCUT: &str = "Alt+Space";
 const OPTIMIZER_MIN_HEIGHT: f64 = 280.0;
 const OPTIMIZER_AUTO_MAX_HEIGHT: f64 = 480.0;
 const PET_INTERACTION_DEDUP_WINDOW: Duration = Duration::from_millis(260);
+const POST_PET_DRAG_CLICK_SUPPRESS_WINDOW: Duration = Duration::from_millis(550);
 
 fn initial_optimizer_height() -> f64 {
     OPTIMIZER_MIN_HEIGHT
@@ -192,6 +193,7 @@ pub struct SharedAppState {
     pub optimizer_logical_rect: Mutex<(f64, f64, f64, f64)>,
     pub last_pet_click_open_at: Mutex<Option<Instant>>,
     pub last_pet_pat_at: Mutex<Option<Instant>>,
+    pub last_pet_drag_at: Mutex<Option<Instant>>,
     pub touch_combo: Mutex<TouchComboTracker>,
     pub alpha_mask: Mutex<AlphaMask32>,
     pub pinned: Mutex<bool>,
@@ -266,8 +268,29 @@ pub(crate) fn is_optimizer_covering_logical_point(app: &AppHandle, lx: f64, ly: 
     false
 }
 
+pub(crate) fn mark_pet_drag_activity(state: &SharedAppState, now: Instant) {
+    if let Ok(mut guard) = state.last_pet_drag_at.lock() {
+        *guard = Some(now);
+    }
+}
+
+pub(crate) fn is_pet_click_suppressed_by_recent_drag(state: &SharedAppState, now: Instant) -> bool {
+    if state.activity.lock().is_ok_and(|act| act.perch.dragging) {
+        return true;
+    }
+    state
+        .last_pet_drag_at
+        .lock()
+        .ok()
+        .and_then(|g| *g)
+        .is_some_and(|t| now.saturating_duration_since(t) < POST_PET_DRAG_CLICK_SUPPRESS_WINDOW)
+}
+
 pub(crate) fn dispatch_deduped_pet_click_open_optimizer(app: &AppHandle) -> Option<PopupPlacement> {
     let state = app.state::<SharedAppState>();
+    if is_pet_click_suppressed_by_recent_drag(&state, Instant::now()) {
+        return None;
+    }
     if !try_claim_dedup_slot(&state.last_pet_click_open_at, PET_INTERACTION_DEDUP_WINDOW) {
         return None;
     }
@@ -357,6 +380,9 @@ pub(crate) fn dispatch_deduped_pet_touch(
     zone: window_manager::PetTouchZone,
 ) -> bool {
     let state = app.state::<SharedAppState>();
+    if is_pet_click_suppressed_by_recent_drag(&state, Instant::now()) {
+        return false;
+    }
     if !try_claim_dedup_slot(&state.last_pet_pat_at, PET_INTERACTION_DEDUP_WINDOW) {
         return false;
     }
@@ -1629,6 +1655,7 @@ fn trigger_pet_pat_interaction(app: AppHandle, zone: Option<String>) -> bool {
 
 #[tauri::command]
 fn begin_pet_drag(app: AppHandle, state: State<'_, SharedAppState>) {
+    mark_pet_drag_activity(&state, Instant::now());
     let already_dragging = {
         let mut activity = state.activity.lock().unwrap();
         let was = activity.perch.dragging;
@@ -1657,6 +1684,7 @@ fn pet_logical_position(app: &AppHandle) -> Option<(f64, f64)> {
 
 #[tauri::command]
 fn notify_user_dragged_pet(app: AppHandle, state: State<'_, SharedAppState>) {
+    mark_pet_drag_activity(&state, Instant::now());
     let position = pet_logical_position(&app);
     if let Some(pos) = position {
         if let Ok(mut guard) = state.pet_actual_logical_pos.lock() {
@@ -2068,6 +2096,7 @@ pub fn run() {
             optimizer_logical_rect: Mutex::new((0.0, 0.0, 0.0, 0.0)),
             last_pet_click_open_at: Mutex::new(None),
             last_pet_pat_at: Mutex::new(None),
+            last_pet_drag_at: Mutex::new(None),
             touch_combo: Mutex::new(TouchComboTracker::default()),
             alpha_mask: Mutex::new(AlphaMask32::default_center_box()),
             pinned: Mutex::new(false),

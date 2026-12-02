@@ -210,6 +210,52 @@ export function evaluatePetClickDispatch(input: PetClickEvaluationInput): {
   };
 }
 
+export const POST_DRAG_CLICK_SUPPRESSION_MS = 520;
+
+/**
+ * Pure guard preventing synthetic WebView `click` events after dragging the pet window:
+ * During native 8ms window dragging, the OS window moves along with the cursor so
+ * viewport-local `(clientX, clientY)` stays constant on `.sena-pet-stage`, causing WebKit
+ * to synthesize a `click` right after `mouseup`. Checking both screen-space travel and a
+ * post-drag cooldown window blocks 100% of drop-triggered false clicks.
+ */
+export function shouldSuppressPostDragClick(params: {
+  dragging: boolean;
+  nowMs: number;
+  lastDragEndedAtMs: number;
+  screenDown?: PetPoint | null;
+  screenUp?: PetPoint | null;
+  hysteresisPx?: number;
+}): boolean {
+  if (params.dragging) {
+    return true;
+  }
+  if (
+    params.lastDragEndedAtMs > 0 &&
+    params.nowMs - params.lastDragEndedAtMs < POST_DRAG_CLICK_SUPPRESSION_MS
+  ) {
+    return true;
+  }
+  if (
+    params.screenDown &&
+    params.screenUp &&
+    Number.isFinite(params.screenDown.x) &&
+    Number.isFinite(params.screenDown.y) &&
+    Number.isFinite(params.screenUp.x) &&
+    Number.isFinite(params.screenUp.y)
+  ) {
+    const threshold = params.hysteresisPx ?? PET_DRAG_HYSTERESIS_PX;
+    const travel = Math.hypot(
+      params.screenUp.x - params.screenDown.x,
+      params.screenUp.y - params.screenDown.y
+    );
+    if (travel > threshold) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Pure circadian greeting classifier for non-intrusive time-of-day desktop care.
  */

@@ -74,7 +74,7 @@ EOF
 
   security import "$TMP_DIR/cert.p12" -k "$CUSTOM_KC" -P "$KC_PASS" -T /usr/bin/codesign -T /usr/bin/security >/dev/null 2>&1 || return 1
   security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KC_PASS" "$CUSTOM_KC" >/dev/null 2>&1 || true
-  security add-trusted-cert -d -r trustRoot -p codeSign -k "$CUSTOM_KC" "$TMP_DIR/cert.pem" >/dev/null 2>&1 || true
+  security add-trusted-cert -r trustRoot -p codeSign -k "$CUSTOM_KC" "$TMP_DIR/cert.pem" >/dev/null 2>&1 || true
   security find-identity -v -p codesigning "$CUSTOM_KC" 2>/dev/null | grep -q "$CERT_NAME"
 }
 

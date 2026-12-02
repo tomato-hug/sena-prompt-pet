@@ -1,6 +1,6 @@
 [package]
 name = "sena-prompt-pet"
-version = "1.6.0"
+version = "1.7.0"
 description = "星奈 · 桌面伴侣与专业角色提示词优化助手"
 authors = ["Sena Studio"]
 edition = "2021"
