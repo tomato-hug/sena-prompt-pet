@@ -85,6 +85,8 @@ const CLIP_MANIFEST: Record<string, ClipSpec> = {
   walk_end: { frames: 5, fps: 24, loop: false },
   edge_peek_single: { frames: 20, fps: 15, loop: false },
   inspire_nod_single: { frames: 16, fps: 18, loop: false },
+  combo_cheer_single: { frames: 20, fps: 18, loop: false },
+  sleepy_pop_wake_single: { frames: 18, fps: 16, loop: false },
   wave_hello_single: { frames: 24, fps: 16, loop: false },
   stretch_break_single: { frames: 28, fps: 14, loop: false },
   sip_cocoa_single: { frames: 30, fps: 14, loop: false },
@@ -148,12 +150,16 @@ interface OverlaySparkle {
   y: number;
   vx: number;
   vy: number;
+  gravity?: number;
   size: number;
   life: number;
   maxLife: number;
   color: string;
   star?: boolean;
   heart?: boolean;
+  ribbon?: boolean;
+  rot?: number;
+  vRot?: number;
 }
 
 const EXIT_CLIP_OF: Partial<Record<PetMotionState, string>> = {
@@ -200,6 +206,8 @@ const LOOP_CLIP_OF: Record<PetMotionState, string> = {
   walking: 'walk_loop',
   edge_peek: 'edge_peek_single',
   inspire_nod: 'inspire_nod_single',
+  combo_cheer: 'combo_cheer_single',
+  wake_blink: 'sleepy_pop_wake_single',
   thinking: 'thinking_loop',
   magic_cast: 'magic_cast_loop',
   happy: 'happy_loop',
@@ -219,6 +227,8 @@ const ONE_SHOT_STATES = new Set<PetMotionState>([
   'dizzy',
   'edge_peek',
   'inspire_nod',
+  'combo_cheer',
+  'wake_blink',
   'wave_hello',
   'stretch_break',
   'sip_cocoa',
@@ -616,6 +626,43 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
           maxLife: 1.05 + Math.random() * 0.25,
           color: i % 2 === 0 ? '#FDE047' : '#38BDF8',
           star: true,
+        });
+      }
+    } else if (particleBurst.kind === 'confetti') {
+      const palette = ['#FACC15', '#FB7185', '#38BDF8', '#A78BFA', '#34D399', '#F472B6'];
+      for (let i = 0; i < 16; i++) {
+        const ang = -Math.PI * 0.5 + (Math.random() - 0.5) * 1.7;
+        const spd = 36 + Math.random() * 38;
+        sparklesRef.current.push({
+          x: 78 + Math.random() * 32,
+          y: isPeek ? 92 : 76,
+          vx: Math.cos(ang) * spd,
+          vy: Math.sin(ang) * spd - 12,
+          gravity: 64,
+          size: 2.2 + Math.random() * 1.4,
+          life: 0,
+          maxLife: 1.15 + Math.random() * 0.35,
+          color: palette[i % palette.length],
+          ribbon: i % 3 !== 0,
+          star: i % 3 === 0,
+          rot: Math.random() * Math.PI * 2,
+          vRot: (Math.random() - 0.5) * 11,
+        });
+      }
+    } else if (particleBurst.kind === 'sleep_pop') {
+      for (let i = 0; i < 8; i++) {
+        const ang = (i / 8) * Math.PI * 2 + Math.random() * 0.35;
+        const spd = 16 + Math.random() * 16;
+        sparklesRef.current.push({
+          x: 108 + Math.cos(ang) * 4,
+          y: (isPeek ? 118 : 104) + Math.sin(ang) * 4,
+          vx: Math.cos(ang) * spd,
+          vy: Math.sin(ang) * spd - 6,
+          gravity: 22,
+          size: 1.5 + Math.random() * 1.0,
+          life: 0,
+          maxLife: 0.58 + Math.random() * 0.18,
+          color: i % 2 === 0 ? '#7DD3FC' : '#DDD6FE',
         });
       }
     }
@@ -1248,6 +1295,8 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
       for (const sp of sparklesRef.current) {
         sp.life += dt;
         if (sp.life >= sp.maxLife) continue;
+        if (sp.gravity) sp.vy += sp.gravity * dt;
+        if (sp.vRot) sp.rot = (sp.rot ?? 0) + sp.vRot * dt;
         sp.x += sp.vx * dt;
         sp.y += sp.vy * dt;
         if (isPeekingNow && sp.y > 175.5) continue;
@@ -1256,6 +1305,12 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
         ctx.globalAlpha = alpha;
         if (sp.heart) {
           drawMiniHeart(ctx, sp.x + Math.sin(sp.life * 8) * 1.6, sp.y, sp.size, sp.color);
+        } else if (sp.ribbon) {
+          ctx.translate(sp.x, sp.y);
+          ctx.rotate(sp.rot ?? 0);
+          const flutter = 0.55 + 0.45 * Math.abs(Math.cos((sp.rot ?? 0) * 1.7));
+          ctx.fillStyle = sp.color;
+          ctx.fillRect(-sp.size * 1.15, -sp.size * 0.55 * flutter, sp.size * 2.3, sp.size * 1.1 * flutter);
         } else if (sp.star) {
           drawFourPointSparkle(ctx, sp.x, sp.y, sp.size, sp.color);
         } else {

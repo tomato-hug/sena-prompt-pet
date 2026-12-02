@@ -13,3 +13,7 @@ guochao_skins_v1/
 .DS_Store
 ._*
 *.log
+
+# Temporary bundle swap staging
+.sena_retired_*
+.sena_stage_*

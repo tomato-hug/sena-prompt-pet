@@ -27,6 +27,8 @@ export type PetMotionState =
   | 'poke_cheek'
   | 'tail_flick'
   | 'dizzy'
+  | 'combo_cheer'
+  | 'wake_blink'
   | 'lifted'
   | 'walking'
   | 'edge_peek'
@@ -52,6 +54,8 @@ export interface PetStrollPayload {
 
 export interface PetTouchFeedbackPayload {
   zone: PetTouchZone;
+  comboCount?: number;
+  comboTriggered?: boolean;
 }
 
 export interface PetDragMotionPayload {
@@ -66,7 +70,7 @@ export interface PetGazePayload {
 }
 
 export interface PetParticleBurst {
-  kind: 'heart' | 'blush' | 'tail_star' | 'dizzy_star';
+  kind: 'heart' | 'blush' | 'tail_star' | 'dizzy_star' | 'confetti' | 'sleep_pop';
   seq: number;
 }
 

@@ -23,6 +23,8 @@ const ALL_PET_STATES: PetMotionState[] = [
   'poke_cheek',
   'tail_flick',
   'dizzy',
+  'combo_cheer',
+  'wake_blink',
   'lifted',
   'walking',
   'edge_peek',

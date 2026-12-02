@@ -658,6 +658,71 @@ function synthPetDizzy() {
   return finalizeEnvelopeAndNormalize(out, { targetPeak: 0.56 });
 }
 
+function synthPetCombo() {
+  const dur = 0.24;
+  const n = Math.floor(SR * dur);
+  const out = new Float32Array(n);
+  const arpeggio = [
+    { onset: 0.0, hz: 523.25, gain: 0.30 },
+    { onset: 0.032, hz: 659.25, gain: 0.31 },
+    { onset: 0.064, hz: 783.99, gain: 0.32 },
+    { onset: 0.098, hz: 880.0, gain: 0.33 },
+    { onset: 0.134, hz: 1046.5, gain: 0.38 },
+  ];
+  for (let i = 0; i < n; i++) {
+    const t = i / SR;
+    let s = 0;
+    for (const nt of arpeggio) {
+      if (t >= nt.onset) {
+        const dt = t - nt.onset;
+        const env = Math.min(1, dt / 0.0032) * Math.exp(-dt / 0.062);
+        s +=
+          (Math.sin(2 * Math.PI * nt.hz * dt) +
+            0.26 * Math.sin(2 * Math.PI * nt.hz * 2.0 * dt) +
+            0.10 * Math.sin(2 * Math.PI * Math.min(nt.hz * 4.02, 6800) * dt)) *
+          env *
+          nt.gain;
+      }
+    }
+    const fade = t > dur - 0.016 ? (dur - t) / 0.016 : 1;
+    out[i] = Math.tanh(s * 1.15) * fade;
+  }
+  return finalizeEnvelopeAndNormalize(out, { targetPeak: 0.60 });
+}
+
+function synthBubblePop() {
+  const rng = mulberry32(0xb0bb1e03);
+  const dur = 0.095;
+  const n = Math.floor(SR * dur);
+  const noise = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const t = i / SR;
+    noise[i] = (rng() * 2 - 1) * Math.min(1, t / 0.0012) * Math.exp(-t / 0.0065);
+  }
+  const rimAir = biquadFilter(noise, 'bandpass', 2350, 2.6);
+  const out = new Float32Array(n);
+  let phase = 0;
+  for (let i = 0; i < n; i++) {
+    const t = i / SR;
+    const f =
+      t < 0.018
+        ? 540 + 520 * Math.sin(((t / 0.018) * Math.PI) / 2)
+        : 1060 - 660 * Math.min(1, (t - 0.018) / 0.048);
+    phase += (2 * Math.PI * f) / SR;
+    const popEnv = Math.min(1, t / 0.0018) * Math.exp(-t / 0.024);
+    const droplet =
+      t >= 0.022
+        ? Math.sin(2 * Math.PI * 1318.51 * (t - 0.022)) *
+          Math.min(1, (t - 0.022) / 0.0025) *
+          Math.exp(-(t - 0.022) / 0.026) *
+          0.22
+        : 0;
+    const fade = t > dur - 0.012 ? (dur - t) / 0.012 : 1;
+    out[i] = (Math.sin(phase) * 0.52 * popEnv + rimAir[i] * 0.34 + droplet) * fade;
+  }
+  return finalizeEnvelopeAndNormalize(out, { targetPeak: 0.56 });
+}
+
 function synthPanelOpen() {
   const dur = 0.064;
   const n = Math.floor(SR * dur);
@@ -1023,6 +1088,8 @@ writeWavTo(OUT_DIR, 'pet_land.wav', synthPetLand());
 writeWavTo(OUT_DIR, 'pet_poke.wav', synthPetPoke());
 writeWavTo(OUT_DIR, 'pet_tail.wav', synthPetTail());
 writeWavTo(OUT_DIR, 'pet_dizzy.wav', synthPetDizzy());
+writeWavTo(OUT_DIR, 'pet_combo.wav', synthPetCombo());
+writeWavTo(OUT_DIR, 'bubble_pop.wav', synthBubblePop());
 writeWavTo(OUT_DIR, 'panel_open.wav', synthPanelOpen());
 writeWavTo(OUT_DIR, 'ui_done.wav', synthUiDone());
 writeWavTo(OUT_DIR, 'ui_copy.wav', synthUiCopy());

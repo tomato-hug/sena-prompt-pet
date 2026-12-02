@@ -177,6 +177,12 @@ if git show-ref --tags --verify --quiet "refs/tags/v1.2" && ! gh release view v1
     --notes "新增自由桌面安全边界自主轻漫步与左右镜像步态、屏幕边缘探头驻足、剪贴板复制灵光点头反馈，以及晨间/午后/深夜三时段关怀问候。" || true
 fi
 
+if git show-ref --tags --verify --quiet "refs/tags/v1.3" && ! gh release view v1.3 -R "$FULL_REPO" >/dev/null 2>&1; then
+  gh release create v1.3 -R "$FULL_REPO" --target release/1.3 \
+    --title "v1.3 Claude Code GUI输入框修复与P2级交互连击动画包" \
+    --notes "按零封控安全边界修复 Claude Desktop Code / VS Code & Cursor Claude Code 插件输入框识别（隔离终端 PTY 风险），新增三连抚摸升阶欢呼、抱杯小憩呼吸吹泡与戳泡惊醒揉眼、任务完工星彩礼花彩蛋。" || true
+fi
+
 git config --unset http.proxy 2>/dev/null || true
 
 echo ""

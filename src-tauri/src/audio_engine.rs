@@ -356,6 +356,8 @@ pub enum SfxCue {
     PetPokeCheek,
     PetTailFlick,
     PetDizzy,
+    PetCombo,
+    BubblePop,
     PanelOpen,
     OptimizeDone,
     PromptCopied,
@@ -371,6 +373,8 @@ impl SfxCue {
             "pet_poke" => Some(Self::PetPokeCheek),
             "pet_tail" => Some(Self::PetTailFlick),
             "pet_dizzy" => Some(Self::PetDizzy),
+            "pet_combo" => Some(Self::PetCombo),
+            "bubble_pop" => Some(Self::BubblePop),
             "panel_open" => Some(Self::PanelOpen),
             "optimize_done" => Some(Self::OptimizeDone),
             "prompt_copied" => Some(Self::PromptCopied),
@@ -1419,6 +1423,8 @@ const PET_LAND_WAV: &[u8] = include_bytes!("../assets/sfx/pet_land.wav");
 const PET_POKE_WAV: &[u8] = include_bytes!("../assets/sfx/pet_poke.wav");
 const PET_TAIL_WAV: &[u8] = include_bytes!("../assets/sfx/pet_tail.wav");
 const PET_DIZZY_WAV: &[u8] = include_bytes!("../assets/sfx/pet_dizzy.wav");
+const PET_COMBO_WAV: &[u8] = include_bytes!("../assets/sfx/pet_combo.wav");
+const BUBBLE_POP_WAV: &[u8] = include_bytes!("../assets/sfx/bubble_pop.wav");
 const PANEL_OPEN_WAV: &[u8] = include_bytes!("../assets/sfx/panel_open.wav");
 const UI_DONE_WAV: &[u8] = include_bytes!("../assets/sfx/ui_done.wav");
 const UI_COPY_WAV: &[u8] = include_bytes!("../assets/sfx/ui_copy.wav");
@@ -1631,6 +1637,8 @@ mod macos_av {
         pet_poke: VariantVoiceBank,
         pet_tail: VariantVoiceBank,
         pet_dizzy: VariantVoiceBank,
+        pet_combo: VariantVoiceBank,
+        bubble_pop: VariantVoiceBank,
         panel_open: VariantVoiceBank,
         ui_done: VariantVoiceBank,
         ui_copy: VariantVoiceBank,
@@ -1689,6 +1697,8 @@ mod macos_av {
                 pet_poke: VariantVoiceBank::new(&[super::PET_POKE_WAV], 2, false),
                 pet_tail: VariantVoiceBank::new(&[super::PET_TAIL_WAV], 2, false),
                 pet_dizzy: VariantVoiceBank::new(&[super::PET_DIZZY_WAV], 2, false),
+                pet_combo: VariantVoiceBank::new(&[super::PET_COMBO_WAV], 2, false),
+                bubble_pop: VariantVoiceBank::new(&[super::BUBBLE_POP_WAV], 2, false),
                 panel_open: VariantVoiceBank::new(&[super::PANEL_OPEN_WAV], 2, false),
                 ui_done: VariantVoiceBank::new(&[super::UI_DONE_WAV], 2, false),
                 ui_copy: VariantVoiceBank::new(&[super::UI_COPY_WAV], 2, false),
@@ -1783,6 +1793,12 @@ mod macos_av {
                 super::SfxCue::PetDizzy => {
                     self.pet_dizzy.play_variant(0, cfg.interaction_volume * 0.84, 1.0)
                 }
+                super::SfxCue::PetCombo => {
+                    self.pet_combo.play_variant(0, cfg.interaction_volume * 0.92, 1.0)
+                }
+                super::SfxCue::BubblePop => {
+                    self.bubble_pop.play_variant(0, cfg.interaction_volume * 0.86, 1.0)
+                }
                 super::SfxCue::PanelOpen => {
                     self.panel_open.play_variant(0, cfg.interaction_volume, 1.0)
                 }
@@ -1809,6 +1825,8 @@ mod macos_av {
                 + self.pet_poke.total_voices()
                 + self.pet_tail.total_voices()
                 + self.pet_dizzy.total_voices()
+                + self.pet_combo.total_voices()
+                + self.bubble_pop.total_voices()
                 + self.panel_open.total_voices()
                 + self.ui_done.total_voices()
                 + self.ui_copy.total_voices()
@@ -2448,6 +2466,8 @@ mod tests {
             ("pet_poke", PET_POKE_WAV, true),
             ("pet_tail", PET_TAIL_WAV, true),
             ("pet_dizzy", PET_DIZZY_WAV, true),
+            ("pet_combo", PET_COMBO_WAV, true),
+            ("bubble_pop", BUBBLE_POP_WAV, true),
             ("panel_open", PANEL_OPEN_WAV, false),
             ("ui_done", UI_DONE_WAV, false),
             ("ui_copy", UI_COPY_WAV, false),
@@ -2480,7 +2500,7 @@ mod tests {
     #[test]
     fn macos_avfoundation_voice_pool_preloads_all_chromatic_and_switch_wavs() {
         let bank = macos_av::NativeBank::new();
-        // 6*3(18) + 2*2(4) + 5*2(10) + 30*2(60) + 49*3(147) + 3*2(6) + 9*2(18) = 263 voices
-        assert_eq!(bank.total_voices(), 263);
+        // 6*3(18) + 2*2(4) + 5*2(10) + 30*2(60) + 49*3(147) + 3*2(6) + 11*2(22) = 267 voices
+        assert_eq!(bank.total_voices(), 267);
     }
 }

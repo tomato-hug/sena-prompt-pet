@@ -191,6 +191,7 @@ pub struct SharedAppState {
     pub optimizer_logical_rect: Mutex<(f64, f64, f64, f64)>,
     pub last_pet_click_open_at: Mutex<Option<Instant>>,
     pub last_pet_pat_at: Mutex<Option<Instant>>,
+    pub touch_combo: Mutex<TouchComboTracker>,
     pub alpha_mask: Mutex<AlphaMask32>,
     pub pinned: Mutex<bool>,
     pub active_shortcut: Mutex<String>,
@@ -269,10 +270,82 @@ pub(crate) fn dispatch_deduped_pet_click_open_optimizer(app: &AppHandle) -> Opti
     toggle_optimizer_window_internal(app, Some(true)).ok()
 }
 
+const TOUCH_COMBO_WINDOW: Duration = Duration::from_millis(4500);
+const TOUCH_COMBO_COOLDOWN: Duration = Duration::from_millis(8000);
+const TOUCH_COMBO_THRESHOLD: u8 = 3;
+
+#[derive(Debug, Default)]
+pub struct TouchComboTracker {
+    hits: [Option<Instant>; 3],
+    len: usize,
+    cooldown_until: Option<Instant>,
+}
+
+impl TouchComboTracker {
+    pub fn record_hit(&mut self, now: Instant) -> (u8, bool) {
+        let mut kept = [None; 3];
+        let mut k = 0usize;
+        for i in 0..self.len {
+            if let Some(t) = self.hits[i] {
+                if now.saturating_duration_since(t) <= TOUCH_COMBO_WINDOW {
+                    if k < 2 {
+                        kept[k] = Some(t);
+                        k += 1;
+                    } else {
+                        kept[0] = kept[1];
+                        kept[1] = Some(t);
+                    }
+                }
+            }
+        }
+        kept[k] = Some(now);
+        k += 1;
+        self.hits = kept;
+        self.len = k;
+
+        let in_cooldown = self.cooldown_until.is_some_and(|until| now < until);
+        if !in_cooldown && (k as u8) >= TOUCH_COMBO_THRESHOLD {
+            self.hits = [None; 3];
+            self.len = 0;
+            self.cooldown_until = Some(now + TOUCH_COMBO_COOLDOWN);
+            return (TOUCH_COMBO_THRESHOLD, true);
+        }
+        (k as u8, false)
+    }
+}
+
+#[cfg(test)]
+mod touch_combo_tests {
+    use super::*;
+
+    #[test]
+    fn touch_combo_escalates_on_third_hit_and_respects_window_and_cooldown() {
+        let mut tracker = TouchComboTracker::default();
+        let t0 = Instant::now();
+        assert_eq!(tracker.record_hit(t0), (1, false));
+        assert_eq!(tracker.record_hit(t0 + Duration::from_millis(900)), (2, false));
+        assert_eq!(tracker.record_hit(t0 + Duration::from_millis(1800)), (3, true));
+
+        // Cooldown suppresses re-escalation for 8s
+        let cd = t0 + Duration::from_millis(2400);
+        assert_eq!(tracker.record_hit(cd), (1, false));
+        assert_eq!(tracker.record_hit(cd + Duration::from_millis(600)), (2, false));
+        assert_eq!(tracker.record_hit(cd + Duration::from_millis(1200)), (3, false));
+
+        // After window + cooldown expire, 3 fresh hits escalate cleanly again
+        let fresh = t0 + Duration::from_secs(12);
+        assert_eq!(tracker.record_hit(fresh), (1, false));
+        assert_eq!(tracker.record_hit(fresh + Duration::from_secs(2)), (2, false));
+        assert_eq!(tracker.record_hit(fresh + Duration::from_secs(4)), (3, true));
+    }
+}
+
 #[derive(Clone, Copy, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct PetTouchFeedbackPayload {
     zone: window_manager::PetTouchZone,
+    combo_count: u8,
+    combo_triggered: bool,
 }
 
 pub(crate) fn dispatch_deduped_pet_touch(
@@ -283,14 +356,30 @@ pub(crate) fn dispatch_deduped_pet_touch(
     if !try_claim_dedup_slot(&state.last_pet_pat_at, PET_INTERACTION_DEDUP_WINDOW) {
         return false;
     }
-    let cue = match zone {
-        window_manager::PetTouchZone::Head => SfxCue::PetPat,
-        window_manager::PetTouchZone::Cheek => SfxCue::PetPokeCheek,
-        window_manager::PetTouchZone::Tail => SfxCue::PetTailFlick,
+    let (combo_count, combo_triggered) = state
+        .touch_combo
+        .lock()
+        .map(|mut g| g.record_hit(Instant::now()))
+        .unwrap_or((1, false));
+    let cue = if combo_triggered {
+        SfxCue::PetCombo
+    } else {
+        match zone {
+            window_manager::PetTouchZone::Head => SfxCue::PetPat,
+            window_manager::PetTouchZone::Cheek => SfxCue::PetPokeCheek,
+            window_manager::PetTouchZone::Tail => SfxCue::PetTailFlick,
+        }
     };
     state.audio.trigger(cue);
-    let _ = app.emit("sena://pet-touch-feedback", PetTouchFeedbackPayload { zone });
-    if zone == window_manager::PetTouchZone::Head {
+    let _ = app.emit(
+        "sena://pet-touch-feedback",
+        PetTouchFeedbackPayload {
+            zone,
+            combo_count,
+            combo_triggered,
+        },
+    );
+    if zone == window_manager::PetTouchZone::Head && !combo_triggered {
         let _ = app.emit("sena://pet-pat-feedback", ());
     }
     let opt_visible = state.optimizer_visible_atomic.load(Ordering::Acquire);
@@ -1912,6 +2001,7 @@ pub fn run() {
             optimizer_logical_rect: Mutex::new((0.0, 0.0, 0.0, 0.0)),
             last_pet_click_open_at: Mutex::new(None),
             last_pet_pat_at: Mutex::new(None),
+            touch_combo: Mutex::new(TouchComboTracker::default()),
             alpha_mask: Mutex::new(AlphaMask32::default_center_box()),
             pinned: Mutex::new(false),
             active_shortcut: Mutex::new(DEFAULT_GLOBAL_SHORTCUT.to_string()),

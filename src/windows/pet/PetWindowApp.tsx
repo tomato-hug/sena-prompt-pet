@@ -60,6 +60,8 @@ export const PetWindowApp: React.FC = () => {
   const touchEmotionTimerRef = useRef<number | null>(null);
   const particleSeqRef = useRef<number>(0);
   const lastTouchVisualAtRef = useRef<number>(0);
+  const fallbackComboHitsRef = useRef<number[]>([]);
+  const fallbackComboCooldownUntilRef = useRef<number>(0);
   const lastClipboardBubbleAtRef = useRef<number>(0);
   const greetedPeriodsRef = useRef<Set<string>>(new Set());
   const suppressClickRef = useRef<boolean>(false);
@@ -134,12 +136,40 @@ export const PetWindowApp: React.FC = () => {
     }, ms);
   };
 
-  const playTouchZoneVisualOnly = (zone: PetTouchZone) => {
+  const playTouchZoneVisualOnly = (zone: PetTouchZone, comboTriggered = false) => {
     const now = Date.now();
     if (now - lastTouchVisualAtRef.current < 120) return;
     lastTouchVisualAtRef.current = now;
 
     const dict = I18N_DICT[localeRef.current];
+    if (comboTriggered) {
+      emitParticles('confetti');
+      setCopiedPulseSeq((n) => n + 1);
+      if (
+        rustPerchedRef.current ||
+        motionStateRef.current === 'thinking' ||
+        motionStateRef.current === 'magic_cast'
+      ) {
+        flashPerchedEmotion('playful', 1800);
+      } else {
+        prevRustStateRef.current = 'idle';
+        enterP0State('combo_cheer', 1350);
+      }
+      showTemporaryBubble(dict.bubbleComboCheer, 2800);
+      return;
+    }
+
+    if (!rustPerchedRef.current && motionStateRef.current === 'sleepy') {
+      if (isTauriRuntime()) {
+        triggerInteractionSfx('bubble_pop');
+      }
+      emitParticles('sleep_pop');
+      prevRustStateRef.current = 'idle';
+      enterP0State('wake_blink', 1250);
+      showTemporaryBubble(dict.bubbleSleepPopWake, 2500);
+      return;
+    }
+
     const bubble =
       zone === 'cheek'
         ? dict.bubblePokeCheek
@@ -228,6 +258,7 @@ export const PetWindowApp: React.FC = () => {
         showTemporaryBubble(dict.bubbleThinking, 12000);
       } else if (msg.type === 'OPTIMIZER_DONE') {
         if (msg.activeExpert) setActiveExpert(msg.activeExpert);
+        emitParticles('confetti');
         if (!rustPerchedRef.current) {
           enterP0State('happy', 2200);
         } else {
@@ -266,7 +297,9 @@ export const PetWindowApp: React.FC = () => {
         !dragging.current &&
         Date.now() >= p0OverrideUntilRef.current
       ) {
-        window.setTimeout(() => enterAmbientState('groom_ear', 1700), 40);
+        triggerInteractionSfx('bubble_pop');
+        emitParticles('sleep_pop');
+        window.setTimeout(() => enterAmbientState('wake_blink', 1200), 20);
       }
     };
 
@@ -282,6 +315,7 @@ export const PetWindowApp: React.FC = () => {
           enterP0State('magic_cast', 65000);
         }
       } else if (p.phase === 'success_undoable' || p.phase === 'clipboard_fallback') {
+        emitParticles('confetti');
         setCopiedPulseSeq((n) => n + 1);
         if (!rustPerchedRef.current) {
           enterP0State('happy', 3200);
@@ -392,7 +426,7 @@ export const PetWindowApp: React.FC = () => {
             }).then(keep),
             listen<PetTouchFeedbackPayload>('sena://pet-touch-feedback', (ev) => {
               if (alive) {
-                playTouchZoneVisualOnly(ev.payload.zone);
+                playTouchZoneVisualOnly(ev.payload.zone, ev.payload.comboTriggered);
               }
             }).then(keep),
             listen('sena://pet-pat-feedback', () => {
@@ -475,7 +509,10 @@ export const PetWindowApp: React.FC = () => {
               }
               const bubble = formatAgentStatusBubble(p, localeRef.current);
               if (rustPerchedRef.current) {
-                if (p.status === 'done') setCopiedPulseSeq((n) => n + 1);
+                if (p.status === 'done') {
+                  emitParticles('confetti');
+                  setCopiedPulseSeq((n) => n + 1);
+                }
                 if (bubble) showTemporaryBubble(bubble, 5500);
                 return;
               }
@@ -493,6 +530,7 @@ export const PetWindowApp: React.FC = () => {
                 enterP0State('waiting_perk', 6000);
                 if (bubble) showTemporaryBubble(bubble, 6500);
               } else if (p.status === 'done') {
+                emitParticles('confetti');
                 setCopiedPulseSeq((n) => n + 1);
                 enterP0State('happy', 3000);
                 if (bubble) showTemporaryBubble(bubble, 4500);
@@ -652,10 +690,32 @@ export const PetWindowApp: React.FC = () => {
         .catch(() => {});
       return;
     }
-    triggerInteractionSfx(
-      zone === 'cheek' ? 'pet_poke' : zone === 'tail' ? 'pet_tail' : 'pet_pat'
+    const nowMs = Date.now();
+    fallbackComboHitsRef.current = fallbackComboHitsRef.current.filter(
+      (t) => nowMs - t <= 4500
     );
-    playTouchZoneVisualOnly(zone);
+    fallbackComboHitsRef.current.push(nowMs);
+    let comboTriggered = false;
+    if (
+      nowMs >= fallbackComboCooldownUntilRef.current &&
+      fallbackComboHitsRef.current.length >= 3
+    ) {
+      comboTriggered = true;
+      fallbackComboHitsRef.current = [];
+      fallbackComboCooldownUntilRef.current = nowMs + 8000;
+    }
+    triggerInteractionSfx(
+      comboTriggered
+        ? 'pet_combo'
+        : motionStateRef.current === 'sleepy'
+          ? 'bubble_pop'
+          : zone === 'cheek'
+            ? 'pet_poke'
+            : zone === 'tail'
+              ? 'pet_tail'
+              : 'pet_pat'
+    );
+    playTouchZoneVisualOnly(zone, comboTriggered);
   };
 
   const invokeMagicBubbleAction = () => {

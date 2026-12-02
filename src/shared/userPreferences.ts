@@ -316,6 +316,8 @@ export type InteractionSfxName =
   | 'pet_poke'
   | 'pet_tail'
   | 'pet_dizzy'
+  | 'pet_combo'
+  | 'bubble_pop'
   | 'panel_open'
   | 'optimize_done'
   | 'prompt_copied'

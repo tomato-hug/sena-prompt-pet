@@ -185,6 +185,8 @@ export interface UiDictionary {
   bubbleMorning: string;
   bubbleAfternoon: string;
   bubbleLateNight: string;
+  bubbleComboCheer: string;
+  bubbleSleepPopWake: string;
 
   wbTitle: string;
   wbRatePrefix: string;
@@ -369,6 +371,8 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
     bubbleMorning: '早安～今天也一起精神满满地开工吧 ✦',
     bubbleAfternoon: '午后喝口热饮，放松一下肩膀吧 ☕',
     bubbleLateNight: '夜深啦，记得让眼睛稍微歇一歇哦 🌙',
+    bubbleComboCheer: '哇～三连摸头杀！星彩礼花全开 ✦',
+    bubbleSleepPopWake: '啵！呼呼泡泡破掉啦…揉揉眼睛醒醒神 ✦',
 
     wbTitle: '星奈 · 动作状态预览台',
     wbRatePrefix: '状态：',
@@ -392,6 +396,8 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
       walking: '桌面轻漫步',
       edge_peek: '屏边探头',
       inspire_nod: '灵光点头',
+      combo_cheer: '连击星彩欢呼',
+      wake_blink: '戳泡揉眼醒神',
       thinking: '生成中',
       magic_cast: '释放魔法',
       happy: '完成欢呼',
@@ -579,6 +585,8 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
     bubbleMorning: 'Good morning~ Ready for a great day together! ✦',
     bubbleAfternoon: 'Afternoon tea break~ Sip something warm ☕',
     bubbleLateNight: 'Getting late~ Remember to rest your eyes 🌙',
+    bubbleComboCheer: 'Yay~ Triple-pat combo! Starlight confetti burst ✦',
+    bubbleSleepPopWake: 'Pop! My snooze bubble burst… rubbing my eyes awake ✦',
 
     wbTitle: 'Sena · Motion State Preview',
     wbRatePrefix: 'State: ',
@@ -602,6 +610,8 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
       walking: 'Desktop Stroll',
       edge_peek: 'Edge Peek',
       inspire_nod: 'Eureka Nod',
+      combo_cheer: 'Combo Star Cheer',
+      wake_blink: 'Bubble-Pop Wake',
       thinking: 'Generating',
       magic_cast: 'Magic Cast',
       happy: 'Happy Done',

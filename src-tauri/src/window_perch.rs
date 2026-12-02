@@ -59,7 +59,10 @@ pub(crate) fn is_transient_overlay_semantics(
             "radix-popper",
             "data-radix-popper",
             "floating-ui",
-            "cmdk",
+            "cmdk-list",
+            "cmdk-dialog",
+            "cmdk-popover",
+            "cmdk-overlay",
             "popover",
             "dropdown",
             "listbox",
@@ -259,10 +262,15 @@ mod macos_ax {
     impl ComposerSurface {
         fn grip(&self) -> (f64, f64) {
             let frame = self.bounds;
-            let min = frame.origin.x + 80.0;
+            let (left_pad, right_pad, ratio) = if frame.size.width < 280.0 {
+                (56.0, 64.0, 0.58)
+            } else {
+                (80.0, 140.0, 0.68)
+            };
+            let min = frame.origin.x + left_pad;
             // Leave space for the question's navigation and dismiss buttons.
-            let max = (frame.right() - 140.0).max(min);
-            let x = (frame.origin.x + frame.size.width * 0.68).clamp(min, max);
+            let max = (frame.right() - right_pad).max(min);
+            let x = (frame.origin.x + frame.size.width * ratio).clamp(min, max);
             let y = frame.origin.y;
             let Some(badge) = self.badge.filter(|b| {
                 b.origin.y < y && b.bottom() > y - VISIBLE_PERCH_HEADROOM && b.bottom() <= y + 12.0
@@ -364,6 +372,11 @@ mod macos_ax {
             element: AXUIElementRef,
             attribute: CFStringRef,
             value: *mut CFTypeRef,
+        ) -> i32;
+        fn AXUIElementIsAttributeSettable(
+            element: AXUIElementRef,
+            attribute: CFStringRef,
+            settable: *mut u8,
         ) -> i32;
         fn AXValueGetValue(value: AXValueRef, the_type: u32, value_ptr: *mut c_void) -> bool;
     }
@@ -744,19 +757,8 @@ mod macos_ax {
             let _app_guard = CfGuard(app_el);
             AXUIElementSetMessagingTimeout(app_el, 0.085);
 
-            let focused_opt = copy_ax_attr(app_el, "AXFocusedUIElement").or_else(|| {
-                let sys = AXUIElementCreateSystemWide();
-                if sys.is_null() {
-                    None
-                } else {
-                    let _sys_g = CfGuard(sys);
-                    copy_ax_attr(sys, "AXFocusedUIElement").filter(|focused| {
-                        let mut owner = 0;
-                        AXUIElementGetPid(focused.0, &mut owner) == K_AX_ERROR_SUCCESS
-                            && owner == pid
-                    })
-                }
-            });
+            set_electron_ax_manual_flags(pid);
+            let focused_opt = resolve_focused_ui_element(app_el, pid, win_rect);
 
             let Some(focused) = focused_opt else {
                 return super::FocusedEditableProbe {
@@ -949,6 +951,9 @@ mod macos_ax {
     }
 
     fn is_ai_or_chat_companion_app(name: &str) -> bool {
+        if super::is_terminal_host_app_name(name) {
+            return false;
+        }
         let lower = name.to_lowercase();
         const KEYWORDS: &[&str] = &[
             "workbuddy",
@@ -962,6 +967,14 @@ mod macos_ax {
             "zed",
             "code",
             "visual studio",
+            "intellij",
+            "pycharm",
+            "webstorm",
+            "goland",
+            "clion",
+            "rider",
+            "rustrover",
+            "android studio",
             "antigravity",
             "gemini",
             "deepseek",
@@ -969,10 +982,6 @@ mod macos_ax {
             "chatbox",
             "lm studio",
             "jan",
-            "warp",
-            "iterm",
-            "terminal",
-            "终端",
             "chrome",
             "safari",
             "arc",
@@ -1227,8 +1236,8 @@ mod macos_ax {
         }
     }
 
-    pub fn prewarm_electron_ax_tree(pid: i32, activated_ax_pids: &mut HashSet<i32>) {
-        if !may_probe() || !is_accessibility_trusted() || activated_ax_pids.contains(&pid) {
+    fn set_electron_ax_manual_flags(pid: i32) {
+        if !may_probe() || !is_accessibility_trusted() || pid <= 0 {
             return;
         }
         unsafe {
@@ -1247,9 +1256,90 @@ mod macos_ax {
                     }
                     let _ = AXUIElementSetAttributeValue(app_el, k_enhanced.0, kCFBooleanTrue);
                 }
-                activated_ax_pids.insert(pid);
             }
         }
+    }
+
+    pub fn prewarm_electron_ax_tree(pid: i32, activated_ax_pids: &HashSet<i32>) {
+        if activated_ax_pids.contains(&pid) {
+            return;
+        }
+        set_electron_ax_manual_flags(pid);
+    }
+
+    unsafe fn is_ax_attr_settable(elem: AXUIElementRef, attr: &str) -> bool {
+        if !may_probe() {
+            return false;
+        }
+        let Some(key) = make_cfstring(attr) else {
+            return false;
+        };
+        let mut settable: u8 = 0;
+        AXUIElementIsAttributeSettable(elem, key.0, &mut settable) == K_AX_ERROR_SUCCESS
+            && settable != 0
+    }
+
+    /// 兼容 Claude Desktop (Code 标签页)、VS Code / Cursor / Windsurf / JetBrains JCEF 中
+    /// 独立进程 `<webview>` / OOPIF 子 PID 以及外层 `AXWebArea` 嵌套焦点链（最多向下穿透 3 跳）。
+    unsafe fn resolve_focused_ui_element(
+        app_el: AXUIElementRef,
+        host_pid: i32,
+        win_rect: Option<CGRect>,
+    ) -> Option<CfGuard> {
+        let mut candidate = copy_ax_attr(app_el, "AXFocusedUIElement");
+        if candidate.is_none() {
+            let sys = AXUIElementCreateSystemWide();
+            if !sys.is_null() {
+                let _sys_g = CfGuard(sys);
+                AXUIElementSetMessagingTimeout(sys, 0.085);
+                candidate = copy_ax_attr(sys, "AXFocusedUIElement").filter(|focused| {
+                    let mut owner = 0;
+                    if AXUIElementGetPid(focused.0, &mut owner) != K_AX_ERROR_SUCCESS || owner <= 0
+                    {
+                        return false;
+                    }
+                    if owner == host_pid {
+                        return true;
+                    }
+                    // 独立渲染器子进程（如 Electron Webview / OOPIF）：通过几何窗口归属校验
+                    win_rect.is_some_and(|wr| {
+                        set_electron_ax_manual_flags(owner);
+                        read_ax_rect(focused.0).is_some_and(|r| r.intersects(wr))
+                    })
+                });
+            }
+        }
+
+        let mut cur = candidate?;
+        for _ in 0..3 {
+            let role = read_ax_string(cur.0, "AXRole").unwrap_or_default();
+            if !matches!(
+                role.as_str(),
+                "AXWebArea"
+                    | "AXGroup"
+                    | "AXScrollArea"
+                    | "AXSplitGroup"
+                    | "AXLayoutArea"
+                    | "AXUnknown"
+            ) {
+                break;
+            }
+            if role == "AXGroup"
+                && (read_ax_bool(cur.0, "AXEditable") == Some(true)
+                    || is_ax_attr_settable(cur.0, "AXValue"))
+            {
+                break;
+            }
+            let Some(inner) = copy_ax_attr(cur.0, "AXFocusedUIElement") else {
+                break;
+            };
+            if inner.0 == cur.0 {
+                break;
+            }
+            AXUIElementSetMessagingTimeout(inner.0, 0.085);
+            cur = inner;
+        }
+        Some(cur)
     }
 
     /// 剔除浏览器顶部地址栏 / Omnibox / 页内查找条，避免未聚焦底部对话输入框时误吸附到浏览器顶部
@@ -1266,13 +1356,20 @@ mod macos_ax {
             "cm-content",
             "lexical-editor",
             "tiptap",
+            "slate-editor",
             "monaco-mouse-cursor-text",
             "rich-textarea",
+            "prompt-textarea",
+            "claude-composer",
+            "composer-input",
+            "cmdk-input",
             "textarea",
         ];
-        classes
-            .iter()
-            .any(|c| EDITOR_CLASSES.iter().any(|ec| c == ec))
+        classes.iter().any(|c| {
+            EDITOR_CLASSES
+                .iter()
+                .any(|ec| c == ec || c.eq_ignore_ascii_case(ec))
+        })
     }
 
     unsafe fn is_editable_composer_node(
@@ -1280,7 +1377,7 @@ mod macos_ax {
         rect: CGRect,
         win: CGRect,
     ) -> bool {
-        if rect.size.width < 115.0
+        if rect.size.width < 96.0
             || rect.size.height < 18.0
             || is_browser_top_chrome_bar(rect, win)
         {
@@ -1291,9 +1388,10 @@ mod macos_ax {
         if subrole.as_deref() == Some("AXSecureTextField") {
             return false;
         }
-        // 1) 过滤只读 AXComboBox 与临时浮层（模型菜单等）；
-        // 2) 彻底移除旧版 `AXGroup + AXSelectedTextRange` 误判分支——在 Gemini / ChatGPT 网页中，
-        //    选中或点击只读对话消息气泡也会暴露 AXSelectedTextRange，曾导致桌宠直接趴进历史对话区内部遮挡正文！
+        // 严格排除 IDE 内嵌终端 (xterm.js / terminal-wrapper)，杜绝终端 PTY 误判为主输入框
+        if has_terminal_dom_or_ancestor(elem) {
+            return false;
+        }
         let editable_flag = read_ax_bool(elem, "AXEditable") == Some(true);
         if is_inside_transient_overlay(elem) {
             return false;
@@ -1301,6 +1399,10 @@ mod macos_ax {
         let is_text_role = matches!(role.as_str(), "AXTextArea" | "AXTextField")
             || (role == "AXComboBox" && editable_flag);
         if is_text_role || editable_flag || subrole.is_some_and(|s| s.contains("Editable")) {
+            return true;
+        }
+        // 兼容 Claude Desktop / Claude Code Webview 中未暴露 AXEditable 但 AXValue 可写的 contenteditable 节点
+        if role == "AXGroup" && is_ax_attr_settable(elem, "AXValue") {
             return true;
         }
         copy_ax_attr(elem, "AXDOMClassList")
@@ -1314,14 +1416,14 @@ mod macos_ax {
     ) -> Option<(CfGuard, CGRect)> {
         // Chromium puts the composer after the transcript, sometimes over 30 AX levels deep.
         // Visit the last children first so a long transcript cannot exhaust the node budget,
-        // while pruning transient popup/menu/listbox portals appended to document.body!
+        // while never pruning focused sidebar composers (e.g. Claude Code IDE panel) located above bottom bars!
         let mut stack = vec![(retain_guard(root)?, 0)];
         let mut visited = 0usize;
         let mut best_fallback: Option<(CfGuard, CGRect)> = None;
 
         while let Some((node, depth)) = stack.pop() {
             visited += 1;
-            if visited > 360 {
+            if visited > 720 {
                 break;
             }
 
@@ -1330,11 +1432,7 @@ mod macos_ax {
                     continue;
                 }
                 if let Some(rect) = read_ax_rect(node.0) {
-                    if !rect.intersects(win)
-                        || best_fallback
-                            .as_ref()
-                            .is_some_and(|(_, best)| rect.bottom() < best.origin.y)
-                    {
+                    if !rect.intersects(win) {
                         continue;
                     }
                     if is_editable_composer_node(node.0, rect, win) {
@@ -1358,7 +1456,7 @@ mod macos_ax {
 
             if let Some(children_arr) = copy_ax_attr(node.0, "AXChildren") {
                 let n = CFArrayGetCount(children_arr.0);
-                for idx in (n - 32).max(0)..n {
+                for idx in (n - 48).max(0)..n {
                     let child_ptr = CFArrayGetValueAtIndex(children_arr.0, idx);
                     if let Some(cg) = retain_guard(child_ptr) {
                         stack.push((cg, depth + 1));
@@ -1619,12 +1717,12 @@ mod macos_ax {
 
     fn encloses_composer(parent: CGRect, editor: CGRect, card: CGRect, win: CGRect) -> bool {
         let extra_width = parent.size.width - card.size.width;
-        // 兼容 Gemini (`.input-area-container` / `<rich-textarea>`)、ChatGPT、Claude 等宽体圆角复合输入胶囊：
-        // 内层 contenteditable 节点往往仅占中间窄列且距胶囊上边线有 24~72pt 内边距/文件芯片区，两侧工具按钮额外拓宽可达 300~520pt！
-        let bounded_pill = parent.size.width <= win.size.width - 28.0
-            && parent.size.height <= (win.size.height * 0.46).clamp(180.0, 420.0)
-            && parent.origin.y >= editor.origin.y - 84.0
-            && parent.bottom() <= editor.bottom() + 112.0;
+        // 兼容 Gemini、ChatGPT、Claude Desktop (Code) 与 VS Code / Cursor 窄侧栏复合输入胶囊：
+        // 内层 contenteditable 节点往往仅占中间窄列且距胶囊上边线有 24~84pt 内边距/上下文芯片区，外框可贴近侧栏宽度！
+        let bounded_pill = parent.size.width <= win.size.width - 8.0
+            && parent.size.height <= (win.size.height * 0.48).clamp(180.0, 440.0)
+            && parent.origin.y >= editor.origin.y - 92.0
+            && parent.bottom() <= editor.bottom() + 116.0;
         let input_row = card.size.width <= editor.size.width + 16.0
             && parent.origin.y >= editor.origin.y - 68.0
             && parent.bottom() <= editor.bottom() + 96.0;
@@ -1637,7 +1735,7 @@ mod macos_ax {
             && parent.origin.x >= win.origin.x - 2.0
             && parent.right() <= win.right() + 2.0
             && (extra_width >= -8.0
-                && (extra_width <= 300.0 || input_row || (extra_width <= 520.0 && bounded_pill)))
+                && (extra_width <= 300.0 || input_row || (extra_width <= 640.0 && bounded_pill)))
     }
 
     fn is_composer_viewport(
@@ -1722,13 +1820,23 @@ mod macos_ax {
         let mut effective_editor = inner_rect;
         let mut card = inner_rect;
         let mut next = copy_ax_attr(elem, "AXParent");
-        for _ in 0..24 {
+        for hop in 0..24 {
             let Some(parent) = next else {
                 break;
             };
             let role = read_ax_string(parent.0, "AXRole").unwrap_or_default();
-            if role == "AXToolbar" || is_transient_overlay_node(parent.0) {
-                return None;
+            if role == "AXToolbar" {
+                let parent_h = read_ax_rect(parent.0).map_or(0.0, |r| r.size.height);
+                if hop < 2 && parent_h <= 56.0 && inner_rect.size.height <= 42.0 {
+                    return None;
+                }
+                break;
+            }
+            if is_transient_overlay_node(parent.0) {
+                if hop == 0 {
+                    return None;
+                }
+                break;
             }
             if matches!(role.as_str(), "AXWindow" | "AXWebArea") {
                 card = absorb_stacked_upper_sibling_trays(parent.0, card, win_rect, true);
@@ -1825,20 +1933,9 @@ mod macos_ax {
                 return (None, false);
             }
             let _app_guard = CfGuard(app_el);
+            AXUIElementSetMessagingTimeout(app_el, 0.085);
 
-            let focused_opt = copy_ax_attr(app_el, "AXFocusedUIElement").or_else(|| {
-                let sys = AXUIElementCreateSystemWide();
-                if sys.is_null() {
-                    None
-                } else {
-                    let _sys_g = CfGuard(sys);
-                    copy_ax_attr(sys, "AXFocusedUIElement").filter(|focused| {
-                        let mut owner = 0;
-                        AXUIElementGetPid(focused.0, &mut owner) == K_AX_ERROR_SUCCESS
-                            && owner == pid
-                    })
-                }
-            });
+            let focused_opt = resolve_focused_ui_element(app_el, pid, Some(win_rect));
 
             let mut focused_in_overlay = false;
             if let Some(focused) = focused_opt {
@@ -1853,21 +1950,30 @@ mod macos_ax {
                     if let Some(rect) = read_ax_rect(focused.0).filter(|&r| {
                         r.intersects(win_rect) && is_editable_composer_node(focused.0, r, win_rect)
                     }) {
-                        return (snap_to_outer_composer_card(focused.0, rect, win_rect), false);
+                        let surface = snap_to_outer_composer_card(focused.0, rect, win_rect);
+                        if surface.is_some() {
+                            activated_ax_pids.insert(pid);
+                        }
+                        return (surface, false);
                     }
 
                     if let Some((node, rect)) = search_composer_in_subtree(focused.0, win_rect) {
-                        return (snap_to_outer_composer_card(node.0, rect, win_rect), false);
+                        let surface = snap_to_outer_composer_card(node.0, rect, win_rect);
+                        if surface.is_some() {
+                            activated_ax_pids.insert(pid);
+                        }
+                        return (surface, false);
                     }
                 }
             }
 
             if let Some(foc_win) = copy_ax_attr(app_el, "AXFocusedWindow") {
                 if let Some((node, rect)) = search_composer_in_subtree(foc_win.0, win_rect) {
-                    return (
-                        snap_to_outer_composer_card(node.0, rect, win_rect),
-                        focused_in_overlay,
-                    );
+                    let surface = snap_to_outer_composer_card(node.0, rect, win_rect);
+                    if surface.is_some() {
+                        activated_ax_pids.insert(pid);
+                    }
+                    return (surface, focused_in_overlay);
                 }
             }
 
@@ -1878,6 +1984,64 @@ mod macos_ax {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        #[test]
+        fn claude_code_cmdk_root_and_narrow_sidebar_composer_are_accepted_while_terminals_are_blocked() {
+            // 1) Claude Desktop (Code) / Claude Code IDE Webview 外层 <div class="cmdk-root"> 绝不可被误判为弹出菜单，
+            //    而真正的命令面板列表 `cmdk-list` / `cmdk-dialog` / `cmdk-popover` 仍被严格拦截。
+            assert!(!is_transient_overlay_semantics(
+                "AXGroup",
+                None,
+                &["cmdk-root", "claude-composer-shell"],
+                None
+            ));
+            assert!(!is_transient_overlay_semantics(
+                "AXTextArea",
+                None,
+                &["cmdk-input", "ProseMirror"],
+                None
+            ));
+            assert!(is_transient_overlay_semantics(
+                "AXGroup",
+                None,
+                &["cmdk-list", "z-50"],
+                None
+            ));
+            assert!(is_transient_overlay_semantics(
+                "AXGroup",
+                None,
+                &["cmdk-dialog"],
+                None
+            ));
+
+            // 2) VS Code / Cursor / JetBrains 窄侧边栏 Claude Code 输入框（宽 256pt，贴近 268pt 面板宽度）
+            //    既能正确被外层胶囊吸收，又能算出安全的握持 X 坐标。
+            let narrow_win = rect(1120.0, 40.0, 268.0, 860.0);
+            let inner_pm = rect(1138.0, 782.0, 104.0, 28.0);
+            let outer_card = rect(1126.0, 748.0, 256.0, 96.0);
+            assert!(has_rich_editor_dom_class(&[String::from("claude-composer")]));
+            assert!(has_rich_editor_dom_class(&[String::from("cmdk-input")]));
+            assert!(encloses_composer(outer_card, inner_pm, inner_pm, narrow_win));
+            let surface = ComposerSurface {
+                bounds: outer_card,
+                badge: None,
+            };
+            let (gx, gy) = surface.grip();
+            assert_eq!(gy, 748.0);
+            assert!(gx >= 1126.0 + 56.0 && gx <= 1126.0 + 256.0 - 64.0);
+
+            // 3) 安全与风控红线：Claude Desktop / Cursor / VS Code / JetBrains 允许识别，
+            //    而所有终端模拟器（Claude Code CLI TUI 宿主）严格排除在自动贴框与自动读写之外。
+            assert!(is_ai_or_chat_companion_app("Claude"));
+            assert!(is_ai_or_chat_companion_app("Cursor"));
+            assert!(is_ai_or_chat_companion_app("Visual Studio Code"));
+            assert!(is_ai_or_chat_companion_app("IntelliJ IDEA"));
+            assert!(!is_ai_or_chat_companion_app("Terminal"));
+            assert!(!is_ai_or_chat_companion_app("iTerm2"));
+            assert!(!is_ai_or_chat_companion_app("Warp"));
+            assert!(!is_ai_or_chat_companion_app("Ghostty"));
+            assert!(!is_ai_or_chat_companion_app("终端"));
+        }
 
         #[test]
         fn codex_grips_the_painted_question_rim_clear_of_the_changes_badge() {
@@ -2174,7 +2338,9 @@ mod macos_ax {
             return PerchProbeOutcome::default();
         };
         let (window_id, win_rect) = (*window_id, *win_rect);
-        if idle_watch && (!is_ai_or_chat_companion_app(owner_name) || !is_accessibility_trusted())
+        // 安全红线：终端宿主（Claude Code CLI TUI 等）不开启自动贴框与合成快捷键回写，杜绝 PTY 误执命令与行为风控风险
+        if super::is_terminal_host_app_name(owner_name)
+            || (idle_watch && (!is_ai_or_chat_companion_app(owner_name) || !is_accessibility_trusted()))
         {
             return PerchProbeOutcome {
                 target: None,

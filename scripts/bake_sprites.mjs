@@ -5052,16 +5052,60 @@ function renderRigFrame(p, rig, skinLook = look) {
 
   if (rig.sleepBubbleProgress >= 0) {
     const zp = rig.sleepBubbleProgress;
-    p.draw([{ op: 'OVAL', cx: CX + 34, cy: 62 - zp * 10, rx: 2.4, ry: 2.4 }], {
-      fill: [226, 242, 255, 0.75 * (1 - zp)],
-      stroke: [148, 196, 242, 0.8 * (1 - zp)],
-      lw: 0.8,
-    });
-    p.draw([{ op: 'OVAL', cx: CX + 41, cy: 50 - zp * 8, rx: 3.6, ry: 3.6 }], {
-      fill: [226, 242, 255, 0.65],
-      stroke: [148, 196, 242, 0.75],
-      lw: 0.9,
-    });
+    if (zp <= 1.0) {
+      const bcx = rig.headX + 12.2 + zp * 3.8;
+      const bcy = rig.headY + dy + 17.6 - zp * 4.8;
+      const brx = 3.2 + zp * 6.4;
+      const bry = 3.0 + zp * 5.9;
+      p.draw([{ op: 'OVAL', cx: bcx, cy: bcy, rx: brx, ry: bry }], {
+        grad: {
+          type: 'radial',
+          cx: bcx - brx * 0.28,
+          cy: bcy - bry * 0.3,
+          r: brx * 1.15,
+          stops: [
+            { p: 0.0, c: [255, 255, 255, 0.56] },
+            { p: 0.62, c: [214, 240, 255, 0.42] },
+            { p: 1.0, c: [196, 181, 253, 0.52] },
+          ],
+        },
+        stroke: [125, 211, 252, 0.82],
+        lw: 0.95,
+      });
+      p.draw([{ op: 'OVAL', cx: bcx - brx * 0.34, cy: bcy - bry * 0.34, rx: brx * 0.26, ry: bry * 0.17, rot: -0.42 }], {
+        fill: [255, 255, 255, 0.86],
+      });
+      p.draw([{ op: 'OVAL', cx: CX + 34, cy: 64 - zp * 8, rx: 2.1, ry: 2.1 }], {
+        fill: [226, 242, 255, 0.62 * (0.45 + zp * 0.55)],
+        stroke: [148, 196, 242, 0.72],
+        lw: 0.75,
+      });
+      p.draw([{ op: 'OVAL', cx: CX + 41.5, cy: 52 - zp * 6.5, rx: 3.1, ry: 3.1 }], {
+        fill: [226, 242, 255, 0.54 * (0.45 + zp * 0.55)],
+        stroke: [148, 196, 242, 0.68],
+        lw: 0.82,
+      });
+    } else {
+      const popU = Math.min(1, zp - 1.0);
+      const alpha = Math.max(0, 1 - popU);
+      const pcx = rig.headX + 16.0;
+      const pcy = rig.headY + dy + 12.8;
+      const ringR = 9.5 + popU * 9.5;
+      p.draw([{ op: 'OVAL', cx: pcx, cy: pcy, rx: ringR, ry: ringR * 0.94 }], {
+        stroke: [125, 211, 252, 0.75 * alpha],
+        lw: 0.95,
+        dash: [2.8, 3.2],
+      });
+      for (let k = 0; k < 6; k++) {
+        const ang = (k / 6) * Math.PI * 2 + 0.35;
+        const dist = 7.0 + popU * 12.5;
+        const dx = pcx + Math.cos(ang) * dist;
+        const dyDrop = pcy + Math.sin(ang) * dist * 0.88;
+        p.draw([{ op: 'OVAL', cx: dx, cy: dyDrop, rx: 1.5 * alpha + 0.3, ry: 1.5 * alpha + 0.3 }], {
+          fill: k % 2 === 0 ? [125, 211, 252, 0.88 * alpha] : [244, 182, 255, 0.86 * alpha],
+        });
+      }
+    }
   }
 
   if ((rig.dizzyHaloPhase ?? -1) >= 0) {
@@ -5768,6 +5812,7 @@ function buildSleepyLoopRig(f, total = SLEEPY_LOOP_FRAMES) {
   r.mugSteamPhase = (f / total) % 1.0;
   r.mugTiltDeg = -2.2 + breathWave * 0.9;
   r.mouthMode = f >= 9 && f <= 16 ? 'sleep_dot' : 'soft_smile';
+  r.sleepBubbleProgress = f === 0 ? -1 : 0.08 + inhale * 0.86;
   r.topStarScale = 0.44 + inhale * 0.12;
   return r;
 }
@@ -5969,6 +6014,112 @@ function buildDizzySingleRig(f, total = 18) {
   r.extraBlush = env > 0.22;
   r.dizzyHaloPhase = env > 0.08 ? u : -1;
   r.topStarScale = 0.0;
+  return r;
+}
+
+function buildComboCheerSingleRig(f, total = 20) {
+  if (f === 0 || f === total - 1) return makeIdleNeutralRig();
+  const u = f / (total - 1);
+  const env = u < 0.15
+    ? easeOutCubic(u / 0.15)
+    : u > 0.78
+      ? 1 - easeInOutCubic((u - 0.78) / 0.22)
+      : 1;
+  const hop = Math.sin(u * Math.PI * 2);
+  const lift = Math.max(0, Math.sin(((u - 0.08) / 0.76) * Math.PI)) * env;
+  const wave = Math.sin(u * Math.PI * 4);
+  const r = makeIdleNeutralRig();
+  r.bolsterScale = Math.max(0, 1 - env * 1.15);
+  r.cushPress = u < 0.14 ? 1.6 * Math.sin((u / 0.14) * Math.PI) : 0;
+  r.bodyDy = -lift * 6.4 + (u < 0.12 ? 1.4 : 0);
+  const danceArms = getPresetArms('dancing', -wave * 3.8 * env - lift * 2.2, wave * 3.8 * env - lift * 2.2);
+  r.leftArm = lerpArm(IDLE_ZERO.leftArm, danceArms.left, env);
+  r.rightArm = lerpArm(IDLE_ZERO.rightArm, danceArms.right, env);
+  r.armOrder = env > 0.2 ? 'after_head' : 'before_head';
+  r.wandScale = env;
+  r.wandLDeg = -24 + wave * 20;
+  r.wandRDeg = 24 + wave * 20;
+  r.skirtSwayX = wave * 3.2 * env;
+  r.bowSwayX = wave * 1.6 * env;
+  r.rightFootSwing = lift * 3.6 + wave * 1.8 * env;
+  r.leftFootSwing = lift * 2.8 - wave * 1.8 * env;
+  r.headX = CX + wave * 1.6 * env;
+  r.headY = 91 - lift * 1.8;
+  r.headTiltDeg = 2.6 * (1 - env) + wave * 4.8 * env;
+  r.lookX = wave * 0.9 * env;
+  r.lookY = -0.5 * env;
+  r.earLDeg = -2.0 - env * 9.5 + wave * 4.5 * env;
+  r.earRDeg = 3.5 + env * 9.5 + wave * 4.5 * env;
+  r.hairLagX = -wave * 1.2 * env;
+  r.tailRootDeg = wave * 13.5 * env;
+  r.tailMidShift = Math.sin(u * Math.PI * 4 - 0.7) * 4.6 * env;
+  r.tailTipShift = Math.sin(u * Math.PI * 4 - 1.3) * 7.2 * env;
+  r.eyeMode = u > 0.32 && u < 0.68 ? 'happy_arc' : env > 0.2 ? 'sparkle' : 'normal';
+  r.mouthMode = env > 0.22 ? 'smile_open' : 'soft_smile';
+  r.extraBlush = env > 0.18;
+  r.chestStarScale = env * 0.85;
+  r.chestStarRgb = [250, 204, 72, 1];
+  r.chestStarRot = u * 240;
+  r.heartAlpha = env;
+  r.heartProgress = u;
+  r.topStarScale = 0.82 + env * 0.36 + Math.max(0, hop) * 0.1;
+  r.topStarRgb = [250, 204, 72, 1];
+  return r;
+}
+
+function buildSleepyPopWakeSingleRig(f, total = 18) {
+  if (f === total - 1) return makeIdleNeutralRig();
+  const u = f / (total - 1);
+  if (f <= 2) {
+    const r = buildSleepyBaseRig();
+    r.sleepBubbleProgress = 0.72 + (f / 2) * 0.26;
+    r.bodyDy = 0.8;
+    return r;
+  }
+  if (f <= 6) {
+    const popT = (f - 3) / 3;
+    const sleepy = buildSleepyBaseRig();
+    const startled = makeIdleNeutralRig();
+    startled.bolsterScale = 0.25;
+    startled.mugScale = 0.75 * (1 - popT * 0.5);
+    startled.frontHugTail = popT < 0.55;
+    startled.bodyDy = -1.6 * Math.sin(popT * Math.PI);
+    startled.headX = CX - 1.2;
+    startled.headY = 90.4;
+    startled.headTiltDeg = -1.8;
+    startled.earLDeg = -12.5;
+    startled.earRDeg = 13.0;
+    startled.eyeMode = 'wide';
+    startled.mouthMode = 'small_o';
+    startled.extraBlush = true;
+    const r = lerpRig(sleepy, startled, easeOutCubic(Math.min(1, (f - 2) / 3)));
+    r.sleepBubbleProgress = 1.08 + popT * 0.86;
+    r.eyeMode = f === 3 ? 'blink_half' : 'wide';
+    r.mouthMode = 'small_o';
+    return r;
+  }
+  const wakeT = (f - 7) / (total - 2 - 7);
+  const rubEnv = Math.sin(Math.min(1, wakeT) * Math.PI);
+  const r = makeIdleNeutralRig();
+  r.bolsterScale = easeInOutCubic(Math.min(1, wakeT * 1.15));
+  r.mugScale = Math.max(0, (1 - wakeT * 1.6) * 0.35);
+  r.bodyDy = -rubEnv * 0.6;
+  const rubArms = getPresetArms('groom_ear', 0, 5.2, -5.8);
+  r.leftArm = IDLE_ZERO.leftArm;
+  r.rightArm = lerpArm(IDLE_ZERO.rightArm, rubArms.right, rubEnv);
+  r.armOrder = 'after_head';
+  r.headX = CX + rubEnv * 1.5;
+  r.headY = 91 + rubEnv * 1.1;
+  r.headTiltDeg = 2.6 + rubEnv * 3.8;
+  r.lookX = rubEnv * 0.6;
+  r.lookY = 0.45;
+  r.earLDeg = -2.0 - rubEnv * 4.5;
+  r.earRDeg = 3.5 + rubEnv * 5.2;
+  r.tailRootDeg = Math.sin(u * Math.PI * 2) * 4.5 * (1 - wakeT * 0.5);
+  r.eyeMode = wakeT < 0.45 ? 'blink_closed' : wakeT < 0.78 ? 'relaxed' : 'normal';
+  r.mouthMode = wakeT < 0.5 ? 'cat' : 'soft_smile';
+  r.extraBlush = rubEnv > 0.25;
+  r.sleepBubbleProgress = -1;
   return r;
 }
 
@@ -6679,6 +6830,8 @@ bakeStrip('walk_end.png', 5, (f, n) =>
 );
 bakeStrip('edge_peek_single.png', 20, buildEdgePeekSingleRig);
 bakeStrip('inspire_nod_single.png', 16, buildInspireNodSingleRig);
+bakeStrip('combo_cheer_single.png', 20, buildComboCheerSingleRig);
+bakeStrip('sleepy_pop_wake_single.png', 18, buildSleepyPopWakeSingleRig);
 bakeStrip('wave_hello_single.png', 24, buildWaveHelloSingleRig);
 bakeStrip('stretch_break_single.png', 28, buildStretchBreakSingleRig);
 bakeStrip('sip_cocoa_single.png', 30, buildSipCocoaSingleRig);
