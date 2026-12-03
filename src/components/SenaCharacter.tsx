@@ -46,9 +46,11 @@ import {
 import {
   drawDeliveryCheckmarkBadge,
   drawExpertPropOverlay,
+  drawStarCursorLayer,
   drawThemedArcaneMagicCircle,
   resolveClipHeadAnchor,
   shouldShowExpertOverlay,
+  StarCursorController,
 } from './expertOverlay';
 import { createCharacterPainter } from './senaExpression';
 
@@ -81,6 +83,7 @@ export interface SenaCharacterProps {
   gazeOffset?: { x: number; y: number } | null;
   particleBurst?: PetParticleBurst | null;
   magicCasting?: boolean;
+  farewell?: boolean;
   magicBubbleInteractive?: boolean;
   onMagicBubbleClick?: () => void;
   bubbleText?: string;
@@ -120,7 +123,7 @@ const CLIP_MANIFEST: Record<string, ClipSpec> = {
   sleepy_pop_wake_single: { frames: 18, fps: 16, loop: false },
   wave_hello_single: { frames: 24, fps: 16, loop: false },
   stretch_break_single: { frames: 28, fps: 14, loop: false },
-  sip_cocoa_single: { frames: 30, fps: 14, loop: false },
+  sip_cocoa_single: { frames: 36, fps: 14, loop: false },
   groom_ear_single: { frames: 22, fps: 14, loop: false },
   waiting_perk_loop: { frames: 24, fps: 10, loop: true },
   console_concern_single: { frames: 24, fps: 14, loop: false },
@@ -283,6 +286,7 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
   gazeOffset = null,
   particleBurst = null,
   magicCasting = false,
+  farewell = false,
   magicBubbleInteractive = false,
   onMagicBubbleClick,
   bubbleText,
@@ -354,6 +358,8 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
   facingDirRef.current = facingDir;
   const magicCastingRef = useRef(magicCasting);
   magicCastingRef.current = magicCasting;
+  const farewellRef = useRef(farewell);
+  farewellRef.current = farewell;
   const command = useRef(wallPose);
   const accent = useRef<GestureCue | null>(null);
   const gestureStart = useRef(0);
@@ -417,6 +423,9 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
   const copiedGlowUntilRef = useRef<number>(0);
   const lastCopiedSeqRef = useRef<number>(0);
   const expertOverlayAlphaRef = useRef<number>(0);
+  const starCursorRef = useRef<StarCursorController>(
+    new StarCursorController({ immediate: !interactive, bootNowMs: performance.now() })
+  );
 
   const dragVxRef = useRef<number>(0);
   const railSlidingRef = useRef<boolean>(railSliding);
@@ -458,6 +467,7 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
       logicalStateRef.current === 'peeking' ||
       activeClipRef.current.clip.startsWith('peeking');
     if (particleBurst.kind === 'heart') {
+      starCursorRef.current.notifyPat(performance.now());
       for (let i = 0; i < 6; i++) {
         sparklesRef.current.push({
           x: 70 + Math.random() * 48,
@@ -513,6 +523,7 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
         });
       }
     } else if (particleBurst.kind === 'confetti') {
+      starCursorRef.current.notifyCombo(performance.now());
       const palette = ['#FACC15', '#FB7185', '#38BDF8', '#A78BFA', '#34D399', '#F472B6'];
       for (let i = 0; i < 16; i++) {
         const ang = -Math.PI * 0.5 + (Math.random() - 0.5) * 1.7;
@@ -621,6 +632,7 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
     if (!keyStrike || keyStrike.seq === lastStrikeSeqRef.current) return;
     lastStrikeSeqRef.current = keyStrike.seq;
     if (magicCastingRef.current) return;
+    starCursorRef.current.notifyKeyStrike(performance.now());
 
     const isPeek =
       logicalStateRef.current === 'peeking' ||
@@ -793,6 +805,13 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
       const overlayFading =
         Math.abs((wantExpertOverlay ? 1 : 0) - expertOverlayAlphaRef.current) > 0.01 ||
         expertOverlayAlphaRef.current > 0.02;
+      const starAnimating = starCursorRef.current.isAnimatingContinuously({
+        nowMs: now,
+        clipName: activeClipName,
+        motionState: logicalStateRef.current,
+        castingOrThinking: isSummonCircleActive,
+        farewell: farewellRef.current,
+      });
       const physicsMoving =
         Math.abs(pendulumAngleRef.current) > 0.04 ||
         Math.abs(pendulumVelRef.current) > 0.2 ||
@@ -802,6 +821,7 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
         gazeDelta > 0.008 ||
         gestureActive ||
         overlayFading ||
+        starAnimating ||
         hasCopyGlowNow;
       const isQuietLowFpsClip =
         !isSummonCircleActive &&
@@ -1177,11 +1197,13 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
         !hasSparkles &&
         !hasAmbientGlow &&
         !hasPhysicsTransform &&
+        !starAnimating &&
         overlayAlpha <= 0.01 &&
         b === 0 &&
         amount === 0
       ) {
-        const sig = `${skin}|${sheet ? sheetName : 'loading'}|${Boolean(customSheet)}|${frame}|${facingDirRef.current}|${effectiveExpression ?? ''}|${Boolean(faceImg)}|${renderMode}|${currentDpr}`;
+        const breathBucket = reduced ? 0 : Math.floor(now / 65);
+        const sig = `${skin}|${sheet ? sheetName : 'loading'}|${Boolean(customSheet)}|${frame}|${facingDirRef.current}|${effectiveExpression ?? ''}|${Boolean(faceImg)}|${renderMode}|${currentDpr}|${starCursorRef.current.currentPhase}|${breathBucket}`;
         if (sig === lastPaintedSig) {
           rafId = requestAnimationFrame(renderLoop);
           return;
@@ -1296,14 +1318,32 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
       }
       ctx.restore();
 
+      const starSample = starCursorRef.current.step({
+        nowMs: now,
+        dt,
+        head: headAnchor,
+        perched: sheetPerched,
+        mirrorWalk,
+        clipName: sheetName,
+        motionState: logicalStateRef.current,
+        castingOrThinking: summonCircleNow,
+        accentHex: persona.accentHex,
+        farewell: farewellRef.current,
+        reducedMotion: reduced,
+      });
+
       if (hasCopyGlow) {
         const remain = (copiedGlowUntilRef.current - now) / 2600;
-        const headForStar = resolveClipHeadAnchor(
-          customSheet ? null : sheetName,
-          frame,
-          sheetPerched
+        drawDeliveryCheckmarkBadge(
+          ctx,
+          remain,
+          sheetPerched,
+          headAnchor.y,
+          starSample.x,
+          starSample.y
         );
-        drawDeliveryCheckmarkBadge(ctx, remain, sheetPerched, headForStar.y);
+      } else if (!customSheet) {
+        drawStarCursorLayer(ctx, starSample, sheetPerched);
       }
 
       const alive: OverlaySparkle[] = [];

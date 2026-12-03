@@ -64,6 +64,7 @@ export const PetWindowApp: React.FC = () => {
   const [gazeOffset, setGazeOffset] = useState<{ x: number; y: number } | null>(null);
   const [particleBurst, setParticleBurst] = useState<PetParticleBurst | null>(null);
   const [touchEmotion, setTouchEmotion] = useState<Emotion | null>(null);
+  const [farewell, setFarewell] = useState<boolean>(false);
   const { skin } = usePetSkin();
 
   const arbitratorRef = useRef<PreemptiveMotionArbitrator>(
@@ -592,6 +593,11 @@ export const PetWindowApp: React.FC = () => {
                 playDizzyVisualOnly();
               }
             }).then(keep),
+            listen('sena://pet-farewell', () => {
+              if (alive) {
+                setFarewell(true);
+              }
+            }).then(keep),
             listen<PetTouchFeedbackPayload>('sena://pet-touch-feedback', (ev) => {
               if (alive) {
                 playTouchZoneVisualOnly(ev.payload.zone, ev.payload.comboTriggered);
@@ -777,7 +783,7 @@ export const PetWindowApp: React.FC = () => {
         enterAmbientState('stretch_break', 2250);
         showTemporaryBubble(dict.bubbleMorning, 3400);
       } else if (period === 'afternoon') {
-        enterAmbientState('sip_cocoa', 2350);
+        enterAmbientState('sip_cocoa', 2650);
         showTemporaryBubble(dict.bubbleAfternoon, 3400);
       } else {
         enterAmbientState('console_concern', 2100);
@@ -1050,6 +1056,7 @@ export const PetWindowApp: React.FC = () => {
         gazeOffset={gazeOffset}
         particleBurst={particleBurst}
         magicCasting={isMagicCastingNow}
+        farewell={farewell}
         magicBubbleInteractive={isMagicBubbleInteractive}
         onMagicBubbleClick={invokeMagicBubbleAction}
         cancelSerial={companion.cancelSerial}

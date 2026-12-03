@@ -1,7 +1,7 @@
 {
   "name": "sena-prompt-pet",
   "private": true,
-  "version": "1.9.0",
+  "version": "2.0.0",
   "license": "Apache-2.0",
   "author": "tomato-hug",
   "description": "星奈 · 桌面伴侣与专业角色提示词优化助手 (Sena · Desktop Companion & AI Prompt Optimizer)",

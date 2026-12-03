@@ -23,7 +23,7 @@ export const AMBIENT_IDLE_ROTATION: readonly {
 }[] = [
   { state: 'groom_ear', holdMs: 1850 },
   { state: 'stretch_break', holdMs: 2250 },
-  { state: 'sip_cocoa', holdMs: 2350 },
+  { state: 'sip_cocoa', holdMs: 2650 },
 ];
 
 const STATE_PRIORITY: Record<PetMotionState, MotionPriorityLevel> = {

@@ -539,6 +539,516 @@ export function drawExpertPropOverlay(
   ctx.restore();
 }
 
+export type StarCursorPhase =
+  | 'boot_wait'
+  | 'spawning'
+  | 'visible'
+  | 'despawning'
+  | 'hidden';
+
+export interface StarCursorSample {
+  phase: StarCursorPhase;
+  visible: boolean;
+  x: number;
+  y: number;
+  scaleX: number;
+  scaleY: number;
+  rotDeg: number;
+  alpha: number;
+  strokeHex: string;
+  glowRgba: string;
+  flashRingProgress: number;
+  emberProgress: number;
+}
+
+export const STAR_SPAWN_MS = 460;
+export const STAR_DESPAWN_MS = 320;
+export const STAR_BOOT_DELAY_MS = 120;
+
+function clamp01(v: number): number {
+  return Math.max(0, Math.min(1, v));
+}
+
+function easeOutCubicLocal(t: number): number {
+  const u = 1 - clamp01(t);
+  return 1 - u * u * u;
+}
+
+function easeInCubicLocal(t: number): number {
+  const u = clamp01(t);
+  return u * u * u;
+}
+
+function easeOutBackLocal(t: number, s = 1.70158): number {
+  const u = clamp01(t) - 1;
+  return 1 + u * u * ((s + 1) * u + s);
+}
+
+export function shouldHideOverheadStar(params: {
+  clipName: string;
+  motionState: string;
+  farewell?: boolean;
+}): boolean {
+  if (params.farewell) return true;
+  if (params.motionState === 'sleepy' || params.motionState === 'dizzy') {
+    return true;
+  }
+  const c = params.clipName;
+  return c === 'sleepy_start' || c === 'sleepy_loop' || c === 'dizzy_single';
+}
+
+/**
+ * Layer `10_FoxEars_StarCursor` 独立 60fps 生命态星芒控制器：
+ * - 入场 460ms 三段式（0~110ms 星核闪点 -> 110~280ms easeOutBack 弹开 -> 280~460ms ζ=0.76, ω=24 阻尼落位）
+ * - 出场 320ms 三段式（0~90ms 内聚蓄光 -> 90~220ms 上浮 -11.5pt 坍缩 -> 220~320ms 双星屑消散）
+ * - 水平 90ms 二阶弹簧惯性跟随 + 八大场景状态机同步响应
+ */
+export class StarCursorController {
+  private phase: StarCursorPhase;
+  private bootAtMs: number;
+  private phaseStartMs: number;
+  private x = 94;
+  private vx = 0;
+  private baseY = 19;
+  private initializedAnchor = false;
+  private spinAngleDeg = 0;
+  private lastKeyStrikeMs = -1e9;
+  private lastPatMs = -1e9;
+  private lastComboMs = -1e9;
+
+  constructor(opts?: { immediate?: boolean; bootNowMs?: number }) {
+    const now = opts?.bootNowMs ?? 0;
+    this.bootAtMs = now;
+    this.phaseStartMs = now;
+    this.phase = opts?.immediate ? 'visible' : 'boot_wait';
+  }
+
+  get currentPhase(): StarCursorPhase {
+    return this.phase;
+  }
+
+  notifyKeyStrike(nowMs: number): void {
+    this.lastKeyStrikeMs = nowMs;
+  }
+
+  notifyPat(nowMs: number): void {
+    this.lastPatMs = nowMs;
+  }
+
+  notifyCombo(nowMs: number): void {
+    this.lastComboMs = nowMs;
+  }
+
+  isAnimatingContinuously(params: {
+    nowMs: number;
+    clipName: string;
+    motionState: string;
+    castingOrThinking: boolean;
+    farewell?: boolean;
+  }): boolean {
+    const wantHide = shouldHideOverheadStar({
+      clipName: params.clipName,
+      motionState: params.motionState,
+      farewell: params.farewell,
+    });
+    if (wantHide && (this.phase === 'visible' || this.phase === 'spawning')) {
+      return true;
+    }
+    if (!wantHide && this.phase === 'hidden') {
+      return true;
+    }
+    if (
+      this.phase === 'boot_wait' ||
+      this.phase === 'spawning' ||
+      this.phase === 'despawning'
+    ) {
+      return true;
+    }
+    if (this.phase === 'hidden') {
+      return false;
+    }
+    if (
+      params.castingOrThinking ||
+      params.clipName.startsWith('dancing') ||
+      params.clipName === 'pat_single' ||
+      params.clipName === 'combo_cheer_single' ||
+      params.nowMs - this.lastKeyStrikeMs < 180 ||
+      params.nowMs - this.lastPatMs < 430 ||
+      params.nowMs - this.lastComboMs < 560 ||
+      Math.abs(this.vx) > 0.35
+    ) {
+      return true;
+    }
+    return false;
+  }
+
+  step(params: {
+    nowMs: number;
+    dt: number;
+    head: HeadAnchorPose;
+    perched: boolean;
+    mirrorWalk?: boolean;
+    clipName: string;
+    motionState: string;
+    castingOrThinking: boolean;
+    accentHex: string;
+    farewell?: boolean;
+    reducedMotion?: boolean;
+  }): StarCursorSample {
+    const {
+      nowMs,
+      dt,
+      head,
+      perched,
+      mirrorWalk = false,
+      clipName,
+      motionState,
+      castingOrThinking,
+      accentHex,
+      farewell = false,
+      reducedMotion = false,
+    } = params;
+
+    const rawHeadX = mirrorWalk ? LOGICAL_W - head.x : head.x;
+    const targetX = Math.max(34, Math.min(146, rawHeadX));
+    const targetBaseY = perched
+      ? Math.max(44, head.y - 83)
+      : Math.max(15, head.y - 72);
+
+    if (!this.initializedAnchor || reducedMotion) {
+      this.x = targetX;
+      this.vx = 0;
+      this.baseY = targetBaseY;
+      this.initializedAnchor = true;
+    } else {
+      // 二阶欠阻尼/近临界阻尼弹簧（ω=22, ζ=0.88，约 90ms 惯性跟随滞后）
+      const omega = 22;
+      const zeta = 0.88;
+      const safeDt = Math.min(0.05, Math.max(0.001, dt));
+      const ax = (targetX - this.x) * (omega * omega) - 2 * zeta * omega * this.vx;
+      this.vx += ax * safeDt;
+      this.x += this.vx * safeDt;
+      if (Math.abs(targetX - this.x) < 0.04 && Math.abs(this.vx) < 0.12) {
+        this.x = targetX;
+        this.vx = 0;
+      }
+      const yAlpha = 1 - Math.exp(-safeDt * 18);
+      this.baseY += (targetBaseY - this.baseY) * yAlpha;
+    }
+
+    const wantHide = shouldHideOverheadStar({ clipName, motionState, farewell });
+    if (wantHide) {
+      if (this.phase === 'boot_wait') {
+        this.phase = 'hidden';
+        this.phaseStartMs = nowMs;
+      } else if (this.phase === 'visible' || this.phase === 'spawning') {
+        this.phase = reducedMotion ? 'hidden' : 'despawning';
+        this.phaseStartMs = nowMs;
+      }
+    } else {
+      if (this.phase === 'boot_wait') {
+        if (reducedMotion) {
+          this.phase = 'visible';
+          this.phaseStartMs = nowMs;
+        } else if (nowMs - this.bootAtMs >= STAR_BOOT_DELAY_MS) {
+          this.phase = 'spawning';
+          this.phaseStartMs = nowMs;
+        }
+      } else if (this.phase === 'hidden' || this.phase === 'despawning') {
+        this.phase = reducedMotion ? 'visible' : 'spawning';
+        this.phaseStartMs = nowMs;
+      }
+    }
+
+    // 推进阶段计时器
+    const phaseElapsed = Math.max(0, nowMs - this.phaseStartMs);
+    if (this.phase === 'spawning' && phaseElapsed >= STAR_SPAWN_MS) {
+      this.phase = 'visible';
+      this.phaseStartMs = nowMs;
+    } else if (this.phase === 'despawning' && phaseElapsed >= STAR_DESPAWN_MS) {
+      this.phase = 'hidden';
+      this.phaseStartMs = nowMs;
+    }
+
+    if (this.phase === 'boot_wait' || this.phase === 'hidden') {
+      return {
+        phase: this.phase,
+        visible: false,
+        x: this.x,
+        y: this.baseY,
+        scaleX: 0,
+        scaleY: 0,
+        rotDeg: 0,
+        alpha: 0,
+        strokeHex: '#6EE0FC',
+        glowRgba: 'rgba(110, 224, 252, 0.55)',
+        flashRingProgress: -1,
+        emberProgress: -1,
+      };
+    }
+
+    // 场景基础姿态（呼吸、打字脉冲、跳舞摆动、摸头礼让、三连击旋转、施法公转）
+    let sceneScaleX = 0.84;
+    let sceneScaleY = 0.84;
+    let sceneDy = 0;
+    let sceneRot = 0;
+    let strokeHex = '#6EE0FC';
+    let glowRgba = 'rgba(110, 224, 252, 0.56)';
+
+    if (!reducedMotion) {
+      // 0.42 Hz 柔和悬浮呼吸 (±1.8pt)
+      const breathPhase = nowMs * 0.00264;
+      sceneDy += Math.sin(breathPhase) * 1.8;
+      const shimmer = 1 + 0.045 * Math.cos(breathPhase);
+      sceneScaleX *= shimmer;
+      sceneScaleY *= shimmer;
+
+      if (castingOrThinking) {
+        this.spinAngleDeg = (this.spinAngleDeg + dt * 90) % 360;
+        sceneRot += this.spinAngleDeg;
+        sceneScaleX *= 1.12;
+        sceneScaleY *= 1.12;
+        strokeHex = accentHex;
+        const [r, g, b] = hexToRgbTuple(accentHex);
+        glowRgba = `rgba(${r}, ${g}, ${b}, 0.64)`;
+      } else {
+        // 非施法时平滑归零自转角
+        this.spinAngleDeg *= Math.pow(0.02, Math.min(0.05, dt));
+        if (Math.abs(this.spinAngleDeg) < 0.2) this.spinAngleDeg = 0;
+        sceneRot += this.spinAngleDeg;
+      }
+
+      if (clipName.startsWith('dancing')) {
+        const beat = nowMs * 0.0086;
+        sceneRot += Math.sin(beat) * 14;
+        sceneDy -= Math.abs(Math.cos(beat)) * 2.4;
+        strokeHex = '#FACC15';
+        glowRgba = 'rgba(250, 204, 21, 0.58)';
+      }
+
+      const sinceStrike = nowMs - this.lastKeyStrikeMs;
+      if (sinceStrike >= 0 && sinceStrike < 165) {
+        const kEnv = Math.sin((sinceStrike / 165) * Math.PI);
+        sceneScaleX *= 1 + 0.16 * kEnv;
+        sceneScaleY *= 1 + 0.16 * kEnv;
+        sceneRot += 8.5 * kEnv;
+        sceneDy -= 1.1 * kEnv;
+      }
+
+      const patWindow =
+        clipName === 'pat_single'
+          ? 1.0
+          : nowMs - this.lastPatMs >= 0 && nowMs - this.lastPatMs < 420
+            ? Math.sin(((nowMs - this.lastPatMs) / 420) * Math.PI)
+            : 0;
+      if (patWindow > 0.01) {
+        // 摸头温顺礼让下蹲 (+5pt Y) 与微扁弹性
+        sceneDy += 5.0 * patWindow;
+        sceneScaleX *= 1 + 0.12 * patWindow;
+        sceneScaleY *= 1 - 0.16 * patWindow;
+        strokeHex = '#FDA4AF';
+        glowRgba = 'rgba(251, 113, 133, 0.54)';
+      }
+
+      const sinceCombo = nowMs - this.lastComboMs;
+      if (clipName === 'combo_cheer_single' || (sinceCombo >= 0 && sinceCombo < 540)) {
+        const cProgress =
+          sinceCombo >= 0 && sinceCombo < 540
+            ? easeOutCubicLocal(sinceCombo / 540)
+            : (nowMs * 0.002) % 1;
+        sceneRot += cProgress * 360;
+        sceneScaleX *= 1.18;
+        sceneScaleY *= 1.18;
+        strokeHex = '#FACC15';
+        glowRgba = 'rgba(250, 204, 21, 0.65)';
+      }
+
+      if (clipName === 'sip_cocoa_single') {
+        strokeHex = '#FCD34D';
+        glowRgba = 'rgba(251, 191, 36, 0.52)';
+      }
+    }
+
+    // 叠加三段式入场 / 出场包络
+    let envScaleX = 1;
+    let envScaleY = 1;
+    let envDy = 0;
+    let envRot = 0;
+    let alpha = 1;
+    let flashRingProgress = -1;
+    let emberProgress = -1;
+
+    if (this.phase === 'spawning') {
+      const e = clamp01(phaseElapsed / STAR_SPAWN_MS) * STAR_SPAWN_MS;
+      if (e < 110) {
+        const u = e / 110;
+        const k = easeOutCubicLocal(u);
+        alpha = 0.36 + 0.64 * k;
+        envScaleX = 0.22 + 0.52 * k;
+        envScaleY = 0.22 + 0.70 * k;
+        envDy = 5.4 * (1 - k) + 1.2 * k;
+        envRot = -18 * (1 - k) - 4 * k;
+        flashRingProgress = 0.04 + u * 0.41;
+      } else if (e < 280) {
+        const u = (e - 110) / 170;
+        const pop = easeOutBackLocal(u, 1.85);
+        alpha = 1;
+        envScaleX = 0.74 + (1.22 - 0.74) * pop;
+        envScaleY = u < 0.45
+          ? 0.92 + (0.86 - 0.92) * (u / 0.45)
+          : 0.86 + (1.18 - 0.86) * easeOutCubicLocal((u - 0.45) / 0.55);
+        envDy = 1.2 - 3.4 * easeOutCubicLocal(u);
+        envRot = -4 + 10 * easeOutCubicLocal(u);
+        flashRingProgress = 0.45 + u * 0.55;
+      } else {
+        const tSec = (e - 280) / 1000;
+        const zeta = 0.76;
+        const omega = 24;
+        const wd = omega * Math.sqrt(1 - zeta * zeta);
+        const osc = Math.exp(-zeta * omega * tSec) * Math.cos(wd * tSec);
+        alpha = 1;
+        envScaleX = 1 + 0.22 * osc;
+        envScaleY = 1 + 0.18 * osc;
+        envDy = -2.2 * osc;
+        envRot = 6 * osc;
+      }
+    } else if (this.phase === 'despawning') {
+      const e = clamp01(phaseElapsed / STAR_DESPAWN_MS) * STAR_DESPAWN_MS;
+      if (e < 90) {
+        const u = e / 90;
+        const k = easeOutCubicLocal(u);
+        alpha = 1;
+        envScaleX = 1 + 0.14 * k;
+        envScaleY = 1 + 0.14 * k;
+        envDy = -1.4 * k;
+        envRot = -12 * k;
+      } else if (e < 220) {
+        const u = (e - 90) / 130;
+        const k = easeInCubicLocal(u);
+        alpha = 1 - 0.68 * k;
+        envScaleX = 1.14 * (1 - 0.92 * k);
+        envScaleY = 1.14 * (1 - 0.88 * u);
+        envDy = -1.4 - 10.1 * easeOutCubicLocal(u);
+        envRot = -12 + 44 * k;
+        emberProgress = u * 0.25;
+      } else {
+        const u = (e - 220) / 100;
+        alpha = 0.32 * (1 - u);
+        envScaleX = 0;
+        envScaleY = 0;
+        envDy = -11.5 - 4.5 * u;
+        emberProgress = 0.25 + u * 0.75;
+      }
+    }
+
+    return {
+      phase: this.phase,
+      visible: alpha > 0.01 && (envScaleX > 0.02 || emberProgress >= 0),
+      x: this.x,
+      y: this.baseY + sceneDy + envDy,
+      scaleX: sceneScaleX * envScaleX,
+      scaleY: sceneScaleY * envScaleY,
+      rotDeg: sceneRot + envRot + this.vx * 0.08,
+      alpha,
+      strokeHex,
+      glowRgba,
+      flashRingProgress,
+      emberProgress,
+    };
+  }
+}
+
+export function drawStarCursorLayer(
+  ctx: CanvasRenderingContext2D,
+  sample: StarCursorSample,
+  perched: boolean
+): void {
+  if (!sample.visible) return;
+
+  ctx.save();
+  if (perched) {
+    ctx.beginPath();
+    ctx.rect(0, 0, LOGICAL_W, PEEK_CLIP_Y);
+    ctx.clip();
+  }
+
+  // 入场星核闪环
+  if (sample.flashRingProgress >= 0 && sample.flashRingProgress <= 1) {
+    const p = sample.flashRingProgress;
+    const ringAlpha = Math.sin(p * Math.PI) * 0.72;
+    const ringR = 3.5 + p * 12.5;
+    ctx.save();
+    ctx.strokeStyle = `rgba(186, 230, 253, ${ringAlpha.toFixed(3)})`;
+    ctx.lineWidth = 1.25 * (1 - p * 0.55);
+    ctx.beginPath();
+    ctx.arc(sample.x, sample.y, ringR, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // 出场双星屑消散微粒
+  if (sample.emberProgress >= 0 && sample.emberProgress <= 1) {
+    const ep = sample.emberProgress;
+    const eAlpha = (1 - ep) * 0.88;
+    if (eAlpha > 0.03) {
+      ctx.save();
+      ctx.globalAlpha *= eAlpha;
+      const spreadX = 2.0 + ep * 6.8;
+      const liftY = ep * 3.8;
+      drawTinyStar(ctx, sample.x - spreadX, sample.y - liftY, 1.9 * (1 - ep * 0.5), '#FDE047');
+      drawTinyStar(ctx, sample.x + spreadX, sample.y - liftY - 1.2, 1.7 * (1 - ep * 0.5), '#7DD3FC');
+      ctx.restore();
+    }
+  }
+
+  if (sample.scaleX <= 0.02 || sample.scaleY <= 0.02 || sample.alpha <= 0.02) {
+    ctx.restore();
+    return;
+  }
+
+  ctx.save();
+  ctx.globalAlpha *= sample.alpha;
+  ctx.translate(sample.x, sample.y);
+  ctx.rotate((sample.rotDeg * Math.PI) / 180);
+  ctx.scale(sample.scaleX, sample.scaleY);
+
+  // 柔和星辉径向光晕
+  const glow = ctx.createRadialGradient(0, 0, 1.2, 0, 0, 14.8);
+  glow.addColorStop(0, sample.glowRgba);
+  glow.addColorStop(0.58, 'rgba(186, 230, 253, 0.16)');
+  glow.addColorStop(1, 'rgba(186, 230, 253, 0)');
+  ctx.fillStyle = glow;
+  ctx.beginPath();
+  ctx.arc(0, 0, 14.8, 0, Math.PI * 2);
+  ctx.fill();
+
+  // 四芒星宝石本体（与烘焙器 drawFourStarGem 比例严格一致）
+  const r = 8.2;
+  const k = 0.195;
+  ctx.fillStyle = '#FFFEF2';
+  ctx.strokeStyle = sample.strokeHex;
+  ctx.lineWidth = 1.38;
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  ctx.moveTo(0, -r);
+  ctx.quadraticCurveTo(r * k, -r * k, r, 0);
+  ctx.quadraticCurveTo(r * k, r * k, 0, r);
+  ctx.quadraticCurveTo(-r * k, r * k, -r, 0);
+  ctx.quadraticCurveTo(-r * k, -r * k, 0, -r);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // 星核暖金微光点
+  ctx.fillStyle = '#FEF08A';
+  ctx.beginPath();
+  ctx.arc(0, 0, 1.35, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
+  ctx.restore();
+}
+
 /**
  * Layer `10_FoxEars_StarCursor` delivery completion morph (`summon_done`):
  * Transforms the overhead cursor star into a glowing emerald `✓` badge upon prompt delivery/copy.
@@ -547,15 +1057,17 @@ export function drawDeliveryCheckmarkBadge(
   ctx: CanvasRenderingContext2D,
   remainRatio: number,
   isPerched: boolean,
-  headY?: number
+  headY?: number,
+  starX?: number,
+  overrideStarY?: number
 ): void {
   const remain = Math.max(0, Math.min(1, remainRatio));
   if (remain <= 0.02) return;
 
-  const starCy = isPerched
-    ? Math.max(46, (headY ?? 140) - 83)
-    : 19;
-  const cx = 94;
+  const starCy =
+    overrideStarY ??
+    (isPerched ? Math.max(46, (headY ?? 140) - 83) : 19);
+  const cx = starX ?? 94;
   const pop = remain > 0.86 ? 0.72 + ((1 - remain) / 0.14) * 0.36 : 1.0;
   const fade = Math.min(1, remain * 2.2);
   const pulseR = 10 + (1 - remain) * 15;

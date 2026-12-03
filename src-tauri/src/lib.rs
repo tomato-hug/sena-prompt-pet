@@ -2698,7 +2698,15 @@ pub fn run() {
                         dock_pet_bottom_right(app, true);
                     }
                     "quit" => {
-                        app.exit(0);
+                        static QUITTING: AtomicBool = AtomicBool::new(false);
+                        if !QUITTING.swap(true, Ordering::SeqCst) {
+                            let _ = app.emit("sena://pet-farewell", ());
+                            let exit_handle = app.clone();
+                            std::thread::spawn(move || {
+                                std::thread::sleep(Duration::from_millis(340));
+                                exit_handle.exit(0);
+                            });
+                        }
                     }
                     _ => {}
                 });

@@ -353,6 +353,204 @@ test('async decode frame hold, ambient groom_ear rotation, transition bridges, a
     assert.ok(drawOps > before + 10, `persona ${persona.id} must emit canvas draw primitives`);
   }
   const beforeBadge = drawOps;
-  drawDeliveryCheckmarkBadge(mockCtx, 0.5, false, deskAnchor.y);
+  drawDeliveryCheckmarkBadge(mockCtx, 0.5, false, deskAnchor.y, 96, 20);
   assert.ok(drawOps > beforeBadge + 3);
+});
+
+test('StarCursorController orchestrates 460ms 3-stage spawn, 320ms despawn on sleep/dizzy/farewell, 90ms lag spring, and 36-frame sip_cocoa anchors', async () => {
+  const {
+    drawStarCursorLayer,
+    resolveClipHeadAnchor,
+    STAR_BOOT_DELAY_MS,
+    STAR_DESPAWN_MS,
+    STAR_SPAWN_MS,
+    StarCursorController,
+  } = await import('../src/components/expertOverlay.ts');
+  const { AMBIENT_IDLE_ROTATION } = await import(
+    '../src/shared/motionStateMachine.ts'
+  );
+
+  // 1. 36-frame sip_cocoa_single baked into senaFaceRig.json and 2650ms holdMs
+  const sipHold = AMBIENT_IDLE_ROTATION.find((s) => s.state === 'sip_cocoa');
+  assert.equal(sipHold?.holdMs, 2650);
+  const sipFrame0 = resolveClipHeadAnchor('sip_cocoa_single', 0, false);
+  const sipFrame18 = resolveClipHeadAnchor('sip_cocoa_single', 18, false);
+  const sipFrame35 = resolveClipHeadAnchor('sip_cocoa_single', 35, false);
+  assert.equal(sipFrame0.x, 94);
+  assert.equal(sipFrame35.x, 94);
+  assert.ok(sipFrame18.y > sipFrame0.y + 1.0, 'sip frame 18 nods forward to meet the tilted cup');
+
+  // 2. Boot wait -> 460ms 3-stage spawn (core flash -> easeOutBack overshoot -> damped settle)
+  const ctrl = new StarCursorController({ immediate: false, bootNowMs: 1000 });
+  const baseHead = { x: 94, y: 91, angleDeg: 2.6, clipY: 220 };
+  const sBoot = ctrl.step({
+    nowMs: 1050,
+    dt: 0.016,
+    head: baseHead,
+    perched: false,
+    clipName: 'idle_loop',
+    motionState: 'idle',
+    castingOrThinking: false,
+    accentHex: '#38BDF8',
+  });
+  assert.equal(sBoot.phase, 'boot_wait');
+  assert.equal(sBoot.visible, false);
+
+  const tSpawnStart = 1000 + STAR_BOOT_DELAY_MS + 5;
+  const sFlash = ctrl.step({
+    nowMs: tSpawnStart,
+    dt: 0.016,
+    head: baseHead,
+    perched: false,
+    clipName: 'idle_loop',
+    motionState: 'idle',
+    castingOrThinking: false,
+    accentHex: '#38BDF8',
+  });
+  assert.equal(sFlash.phase, 'spawning');
+  assert.equal(sFlash.visible, true);
+  assert.ok(sFlash.flashRingProgress >= 0);
+
+  // Stage 2 (110..280ms): easeOutBack overshoot exceeds settled 0.84 scale
+  const sPop = ctrl.step({
+    nowMs: tSpawnStart + 250,
+    dt: 0.016,
+    head: baseHead,
+    perched: false,
+    clipName: 'idle_loop',
+    motionState: 'idle',
+    castingOrThinking: false,
+    accentHex: '#38BDF8',
+  });
+  assert.equal(sPop.phase, 'spawning');
+  assert.ok(sPop.scaleX > 0.92, `expected overshoot > 0.92, got ${sPop.scaleX}`);
+
+  // After 460ms: settled into 'visible' and quiet idle allows 15fps power-saving throttle
+  const tVisible = tSpawnStart + STAR_SPAWN_MS + 10;
+  const sSettled = ctrl.step({
+    nowMs: tVisible,
+    dt: 0.016,
+    head: baseHead,
+    perched: false,
+    clipName: 'idle_loop',
+    motionState: 'idle',
+    castingOrThinking: false,
+    accentHex: '#38BDF8',
+  });
+  assert.equal(sSettled.phase, 'visible');
+  assert.equal(
+    ctrl.isAnimatingContinuously({
+      nowMs: tVisible,
+      clipName: 'idle_loop',
+      motionState: 'idle',
+      castingOrThinking: false,
+    }),
+    false
+  );
+
+  // 3. Pat polite duck (+5pt Y) & 2nd-order horizontal lag spring
+  ctrl.notifyPat(tVisible + 20);
+  const sPat = ctrl.step({
+    nowMs: tVisible + 230,
+    dt: 0.016,
+    head: { x: 112, y: 91, angleDeg: 2.6, clipY: 220 },
+    perched: false,
+    clipName: 'pat_single',
+    motionState: 'pat',
+    castingOrThinking: false,
+    accentHex: '#38BDF8',
+  });
+  assert.ok(sPat.y > sSettled.y + 3.0, 'pat_single ducks star politely downward');
+  assert.ok(sPat.x > 94 && sPat.x < 112, '2nd-order spring lags smoothly behind sudden head X shift');
+
+  // 4. Entering sleepy triggers 320ms 3-stage despawn -> hidden, waking respawns
+  const tSleep = tVisible + 600;
+  const sDespawnMid = ctrl.step({
+    nowMs: tSleep,
+    dt: 0.016,
+    head: baseHead,
+    perched: false,
+    clipName: 'sleepy_loop',
+    motionState: 'sleepy',
+    castingOrThinking: false,
+    accentHex: '#38BDF8',
+  });
+  assert.equal(sDespawnMid.phase, 'despawning');
+  const sEmbers = ctrl.step({
+    nowMs: tSleep + 250,
+    dt: 0.016,
+    head: baseHead,
+    perched: false,
+    clipName: 'sleepy_loop',
+    motionState: 'sleepy',
+    castingOrThinking: false,
+    accentHex: '#38BDF8',
+  });
+  assert.ok(sEmbers.emberProgress > 0.2, 'final stage emits dual fading embers');
+  const sHidden = ctrl.step({
+    nowMs: tSleep + STAR_DESPAWN_MS + 15,
+    dt: 0.016,
+    head: baseHead,
+    perched: false,
+    clipName: 'sleepy_loop',
+    motionState: 'sleepy',
+    castingOrThinking: false,
+    accentHex: '#38BDF8',
+  });
+  assert.equal(sHidden.phase, 'hidden');
+  assert.equal(sHidden.visible, false);
+
+  const sWake = ctrl.step({
+    nowMs: tSleep + STAR_DESPAWN_MS + 40,
+    dt: 0.016,
+    head: baseHead,
+    perched: false,
+    clipName: 'sleepy_pop_wake_single',
+    motionState: 'wake_blink',
+    castingOrThinking: false,
+    accentHex: '#38BDF8',
+  });
+  assert.equal(sWake.phase, 'spawning');
+
+  // 5. Farewell despawn on quit & Canvas draw verification
+  const sQuit = ctrl.step({
+    nowMs: tSleep + 900,
+    dt: 0.016,
+    head: baseHead,
+    perched: false,
+    clipName: 'idle_loop',
+    motionState: 'idle',
+    castingOrThinking: false,
+    accentHex: '#38BDF8',
+    farewell: true,
+  });
+  assert.equal(sQuit.phase, 'despawning');
+
+  let starOps = 0;
+  const noop = () => {
+    starOps += 1;
+  };
+  const mockCtx = new Proxy(
+    {
+      fillStyle: '',
+      strokeStyle: '',
+      lineWidth: 1,
+      lineJoin: 'round',
+      globalAlpha: 1,
+      createRadialGradient: () => ({ addColorStop: noop }),
+    },
+    {
+      get(target, prop) {
+        if (prop in target) return (target as Record<string | symbol, unknown>)[prop];
+        return noop;
+      },
+      set(target, prop, value) {
+        (target as Record<string | symbol, unknown>)[prop] = value;
+        return true;
+      },
+    }
+  ) as unknown as CanvasRenderingContext2D;
+  drawStarCursorLayer(mockCtx, sPop, false);
+  drawStarCursorLayer(mockCtx, sEmbers, false);
+  assert.ok(starOps > 12);
 });

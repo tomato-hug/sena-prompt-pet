@@ -62,8 +62,8 @@ Classic desktop pets bring charm without utility, while web-based prompt tools t
 ### 1. Emotional Value: Chromatic Keyboard Music & Living Companion
 
 - **Turn Every Keystroke into Music**: Choose from four tactile/musical modes—**Crisp Pebble Switch**, **Classical Grand Piano**, **Celesta Music Box**, and **Floating Chord Flow**—performing **17 world-famous classical pieces** note-by-note in true chromatic pitch (adapts smoothly to 8–12 keys/sec bursts and resets cleanly after a 2s pause).
-- **4 Handcrafted Skins (58 Motion Strips Each)**: Switch instantly between **Starlight Academy**, **Celadon Crane**, **Koi Lantern**, and **Mythic Star Chart** in Settings, paired with 6 domain-specific expert prop overlays.
-- **Warm, Non-Intrusive Presence**: Perches gently along your active input rim, strolls safely within desktop bounds, responds to head-pats / cheek-pokes / tail-taps plus 3-hit combo cheers, and offers morning/afternoon/late-night greetings via **108 bilingual (`zh-CN` / `en`) lines**—with one-click mute or activity pause whenever you want deep focus.
+- **4 Handcrafted Skins (58 Motion Strips Each)**: Switch instantly between **Starlight Academy**, **Celadon Crane**, **Koi Lantern**, and **Mythic Star Chart** in Settings—each featuring tailored seamless outfits, grounded 2-tier credence desks & daises, a live 60fps spawn/despawn star cursor, and 6 domain-specific expert prop overlays.
+- **Warm, Non-Intrusive Presence**: Perches gently along your active input rim, strolls safely within desktop bounds, sips steaming tea with gentle steam-blow physics, responds to head-pats / cheek-pokes / tail-taps plus 3-hit combo cheers, and offers morning/afternoon/late-night greetings via **108 bilingual (`zh-CN` / `en`) lines**—with one-click mute or activity pause whenever you want deep focus.
 
 ### 2. Zero-Friction AI Prompt Optimization: 1-Key Hotkey & Custom Styles
 

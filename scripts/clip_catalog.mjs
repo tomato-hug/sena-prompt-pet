@@ -16,7 +16,7 @@ export const CLIP_CATALOG = [
   { clip: 'inspire_nod_single', frames: 16, fps: 18, loop: false, posterFrame: 7, zh: '靈光點頭', en: 'Eureka Nod', group: '新增動作' },
   { clip: 'wave_hello_single', frames: 24, fps: 16, loop: false, posterFrame: 8, zh: '揮爪招呼', en: 'Paw Wave', group: '新增動作' },
   { clip: 'stretch_break_single', frames: 28, fps: 14, loop: false, posterFrame: 12, zh: '桌邊伸展', en: 'Desk Stretch', group: '新增動作' },
-  { clip: 'sip_cocoa_single', frames: 30, fps: 14, loop: false, posterFrame: 13, zh: '可可小啜', en: 'Cocoa Sip', group: '新增動作' },
+  { clip: 'sip_cocoa_single', frames: 36, fps: 14, loop: false, posterFrame: 18, zh: '可可小啜', en: 'Cocoa Sip', group: '新增動作' },
   { clip: 'groom_ear_single', frames: 22, fps: 14, loop: false, posterFrame: 10, zh: '理理耳毛', en: 'Ear Grooming', group: '新增動作' },
   { clip: 'waiting_perk_loop', frames: 24, fps: 10, loop: true, posterFrame: 8, zh: '等你確認', en: 'Waiting for You', group: '新增動作' },
   { clip: 'console_concern_single', frames: 24, fps: 14, loop: false, posterFrame: 12, zh: '擔心你一下', en: 'A Little Worried', group: '新增動作' },
