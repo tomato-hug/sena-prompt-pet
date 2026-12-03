@@ -15,7 +15,7 @@
 
 **Sena Prompt Pet** is an open-source desktop companion and cross-session AI prompt optimizer built with **Tauri v2, Rust, React, and TypeScript**. Designed around three core pillars—**emotional value through keyboard music & companion animations**, **effortless one-hotkey prompt optimization (with both official and custom styles)**, and **cross-platform, cross-session continuity**—Sena perches along your active input rim to play classical melodies while you type, and transforms rough thoughts into structured expert prompts on the spot without copy-pasting or switching chat sessions.
 
-> **Try It Instantly**: Grab prebuilt installers for **macOS (`.dmg`)** and **Windows 10/11 (`*-setup.exe`)** directly from [GitHub Latest Release](https://github.com/tomato-hug/sena-prompt-pet/releases/latest), or run the zero-Rust browser workbench (`npm run dev`) on any OS.
+> **⬇️ Download**: Head to the **[Sena download page](https://tomato-hug.github.io/sena-prompt-pet/)** for one-click macOS (`.dmg`) and Windows 10/11 (`*-setup.exe`) installers (always the latest release), or grab them from [GitHub Releases](https://github.com/tomato-hug/sena-prompt-pet/releases/latest). If Sena helps you, a ⭐ Star is the best support for an open-source project. New skins, music packs and beta builds land first in our QQ community **512365124**. You can also run the zero-Rust browser workbench (`npm run dev`) on any OS.
 
 ---
 
