@@ -49,7 +49,7 @@ Classic desktop pets bring charm without utility, while web-based prompt tools t
 
 | Daily Pain Point | Classic Desktop Pets | Web Prompt Tools / Single-Thread Prompts | **Sena (Open Source)** |
 | :--- | :--- | :--- | :--- |
-| **Emotional Value & Joy** | Repetitive basic tap loops | Sterile forms with zero companionship | **Keyboard Music × Living Companion**: play 17 chromatic classical pieces as you type, paired with 4 skins & 108 bilingual lines |
+| **Emotional Value & Joy** | Repetitive basic tap loops | Sterile forms with zero companionship | **Keyboard Music × Living Companion**: play 17 chromatic classical pieces as you type, paired with 4 skins, 6 personas & 364 bilingual lines |
 | **Prompting Friction** | No AI productivity features | Write draft → copy → switch tab/chat → optimize → paste back | **1-Key Hotkey Optimization**: press `⌥E` to optimize & replace **in place** (with 8s 1-click undo) or `⌥Space` for the floating panel—**zero copy-paste or session switching** |
 | **Style Control & Fidelity** | — | Rigid templates; rewrites often drop URLs, code, or exact specs | **6 Official Expert Personas + Unlimited Custom Styles**, backed by a **Gated Zero-Drift Fidelity Pipeline** |
 | **Cross-App & Cross-Session** | Static overlay unaware of active inputs | Custom instructions locked inside one app or chat session | **Every App, Every Session**: one hotkey & shared custom style library across IDEs, desktop AI clients, and web chats |
@@ -63,7 +63,7 @@ Classic desktop pets bring charm without utility, while web-based prompt tools t
 
 - **Turn Every Keystroke into Music**: Choose from four tactile/musical modes—**Crisp Pebble Switch**, **Classical Grand Piano**, **Celesta Music Box**, and **Floating Chord Flow**—performing **17 world-famous classical pieces** note-by-note in true chromatic pitch (adapts smoothly to 8–12 keys/sec bursts and resets cleanly after a 2s pause).
 - **4 Handcrafted Skins (58 Motion Strips Each)**: Switch instantly between **Starlight Academy**, **Celadon Crane**, **Koi Lantern**, and **Mythic Star Chart** in Settings—each featuring tailored seamless outfits, grounded 2-tier credence desks & daises, a live 60fps spawn/despawn star cursor, and 6 domain-specific expert prop overlays.
-- **Warm, Non-Intrusive Presence**: Perches gently along your active input rim, strolls safely within desktop bounds, sips steaming tea with gentle steam-blow physics, responds to head-pats / cheek-pokes / tail-taps plus 3-hit combo cheers, and offers morning/afternoon/late-night greetings via **108 bilingual (`zh-CN` / `en`) lines**—with one-click mute or activity pause whenever you want deep focus.
+- **Warm, Non-Intrusive Presence & Orthogonal Persona Engine**: Perches gently along your active input rim, strolls safely within desktop bounds, sips steaming tea with gentle steam-blow physics, and responds to zoned head-pats / cheek-pokes / tail-taps plus 3-hit combo cheers; ships with **6 temperament presets + 4 mountable micro-packs (Pomodoro Eye-Care, Late-Night Coder Shield, 24 Solar Terms Almanac, Guochao Elegance) totaling 364 bilingual (`zh-CN` / `en`) lines**, right-click-hold / tray quick switching, 1-hour speech mute, and `.senapack.json` pack sharing.
 
 ### 2. Zero-Friction AI Prompt Optimization: 1-Key Hotkey & Custom Styles
 

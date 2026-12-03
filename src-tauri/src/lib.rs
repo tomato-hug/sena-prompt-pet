@@ -31,7 +31,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::{
-    menu::{Menu, MenuItem},
+    menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Emitter, Manager, State, WindowEvent, Wry,
 };
@@ -126,9 +126,24 @@ impl OptimizerWindowBounds {
 pub struct TrayMenuItems {
     pub toggle: MenuItem<Wry>,
     pub pause_companion: MenuItem<Wry>,
+    pub persona_submenu: Submenu<Wry>,
+    pub persona_checks: Vec<(String, CheckMenuItem<Wry>)>,
+    pub tempo_submenu: Submenu<Wry>,
+    pub tempo_checks: Vec<(String, CheckMenuItem<Wry>)>,
+    pub mute_1h_check: CheckMenuItem<Wry>,
+    pub open_persona_settings: MenuItem<Wry>,
     pub autostart: MenuItem<Wry>,
     pub reset: MenuItem<Wry>,
     pub quit: MenuItem<Wry>,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CompanionQuickSwitchNotice {
+    preset_id: Option<String>,
+    tempo_mode: Option<String>,
+    muted_1h: Option<bool>,
+    bubble_text: String,
 }
 
 fn format_tray_autostart_label(enabled: bool, is_en: bool) -> &'static str {
@@ -149,6 +164,15 @@ fn format_tray_companion_label(enabled: bool, is_en: bool) -> &'static str {
     }
 }
 
+fn format_mute_1h_label(active: bool, is_en: bool) -> &'static str {
+    match (active, is_en) {
+        (true, true) => "🔕 Speech Muted for 1h (Click to Resume)",
+        (false, true) => "🔕 Mute Speech Bubbles for 1h",
+        (true, false) => "🔕 已暂停气泡说话 1 小时（点击恢复）",
+        (false, false) => "🔕 暂停气泡说话 1 小时",
+    }
+}
+
 fn sync_tray_companion_label(state: &SharedAppState, enabled: bool) {
     let is_en = state.ui_locale_en.load(Ordering::Relaxed);
     if let Ok(guard) = state.tray_items.lock() {
@@ -158,6 +182,245 @@ fn sync_tray_companion_label(state: &SharedAppState, enabled: bool) {
                 .set_text(format_tray_companion_label(enabled, is_en));
         }
     }
+}
+
+pub(crate) fn sync_tray_persona_and_tempo(app: &AppHandle) {
+    let Ok(dir) = app.path().app_config_dir() else {
+        return;
+    };
+    let summary = companion_config::read_overlay_summary(&dir);
+    let now_ms = user_settings::now_unix_ms() as i64;
+    let muted_now = summary.mute_until_ms.is_some_and(|until| until > now_ms);
+    let state = app.state::<SharedAppState>();
+    let is_en = state.ui_locale_en.load(Ordering::Relaxed);
+
+    if let Ok(guard) = state.tray_items.lock() {
+        if let Some(items) = guard.as_ref() {
+            let _ = items.persona_submenu.set_text(if is_en {
+                "Companion Persona"
+            } else {
+                "陪伴性格预设"
+            });
+            for (pid, item) in &items.persona_checks {
+                let _ = item.set_checked(pid == &summary.active_preset_id);
+                if let Some(spec) = companion_config::BUILTIN_PRESET_SPECS
+                    .iter()
+                    .find(|s| s.0 == pid)
+                {
+                    let _ = item.set_text(if is_en { spec.2 } else { spec.1 });
+                }
+            }
+            let _ = items.tempo_submenu.set_text(if is_en {
+                "Presence Tempo"
+            } else {
+                "陪伴打扰度"
+            });
+            for (tm, item) in &items.tempo_checks {
+                let _ = item.set_checked(tm == &summary.tempo_mode);
+                if let Some(spec) = companion_config::TEMPO_SPECS.iter().find(|s| s.0 == tm) {
+                    let _ = item.set_text(if is_en { spec.2 } else { spec.1 });
+                }
+            }
+            let _ = items.mute_1h_check.set_checked(muted_now);
+            let _ = items
+                .mute_1h_check
+                .set_text(format_mute_1h_label(muted_now, is_en));
+            let _ = items.open_persona_settings.set_text(if is_en {
+                "Customize Persona & Tone Packs…"
+            } else {
+                "自定义性格微调与词包…"
+            });
+        }
+    };
+}
+
+pub(crate) fn handle_companion_quick_menu_action(app: &AppHandle, menu_id: &str) -> bool {
+    let state = app.state::<SharedAppState>();
+    let is_en = state.ui_locale_en.load(Ordering::Relaxed);
+
+    if menu_id == "open_companion_settings" {
+        let _ = toggle_optimizer_window_internal(app, Some(true));
+        let _ = app.emit("sena://open-companion-settings", ());
+        return true;
+    }
+
+    let Ok(dir) = app.path().app_config_dir() else {
+        return false;
+    };
+
+    if let Some(pid) = menu_id.strip_prefix("persona:") {
+        if companion_config::mutate_overlay_quick(&dir, Some(pid), None, None).is_ok() {
+            sync_tray_persona_and_tempo(app);
+            state.audio.trigger(SfxCue::BubblePop);
+            let catchphrase = companion_config::preset_catchphrase_for_locale(pid, is_en)
+                .unwrap_or(if is_en { "Ready!" } else { "就绪！" });
+            let _ = app.emit("sena://companion-overlay-updated", ());
+            let _ = app.emit(
+                "sena://companion-persona-switched",
+                CompanionQuickSwitchNotice {
+                    preset_id: Some(pid.to_string()),
+                    tempo_mode: None,
+                    muted_1h: None,
+                    bubble_text: format!("✦ {catchphrase}"),
+                },
+            );
+        }
+        return true;
+    }
+
+    if menu_id == "tempo:mute1h" {
+        let now_ms = user_settings::now_unix_ms() as i64;
+        if let Ok(summary) = companion_config::mutate_overlay_quick(&dir, None, None, Some(now_ms))
+        {
+            sync_tray_persona_and_tempo(app);
+            state.audio.trigger(SfxCue::BubblePop);
+            let muted = summary.mute_until_ms.is_some_and(|u| u > now_ms);
+            let bubble_text = match (muted, is_en) {
+                (true, true) => "✦ Speech muted for 1 hour (animations stay active)".to_string(),
+                (false, true) => "✦ Speech bubbles resumed!".to_string(),
+                (true, false) => "✦ 已开启 1 小时专注静音（仅做微动作不弹气泡）".to_string(),
+                (false, false) => "✦ 已恢复陪伴气泡说话～".to_string(),
+            };
+            let _ = app.emit("sena://companion-overlay-updated", ());
+            let _ = app.emit(
+                "sena://companion-persona-switched",
+                CompanionQuickSwitchNotice {
+                    preset_id: None,
+                    tempo_mode: None,
+                    muted_1h: Some(muted),
+                    bubble_text,
+                },
+            );
+        }
+        return true;
+    }
+
+    if let Some(tm) = menu_id.strip_prefix("tempo:") {
+        if companion_config::mutate_overlay_quick(&dir, None, Some(tm), None).is_ok() {
+            sync_tray_persona_and_tempo(app);
+            state.audio.trigger(SfxCue::BubblePop);
+            let label = companion_config::TEMPO_SPECS
+                .iter()
+                .find(|s| s.0 == tm)
+                .map(|s| if is_en { s.2 } else { s.1 })
+                .unwrap_or(tm);
+            let _ = app.emit("sena://companion-overlay-updated", ());
+            let _ = app.emit(
+                "sena://companion-persona-switched",
+                CompanionQuickSwitchNotice {
+                    preset_id: None,
+                    tempo_mode: Some(tm.to_string()),
+                    muted_1h: None,
+                    bubble_text: format!("✦ {label}"),
+                },
+            );
+        }
+        return true;
+    }
+
+    false
+}
+
+pub(crate) fn popup_pet_quick_menu_internal(app: &AppHandle) -> Result<(), String> {
+    let pet_win = app
+        .get_webview_window("pet")
+        .ok_or_else(|| "未找到桌宠窗口".to_string())?;
+    let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
+    let summary = companion_config::read_overlay_summary(&dir);
+    let now_ms = user_settings::now_unix_ms() as i64;
+    let muted_now = summary.mute_until_ms.is_some_and(|u| u > now_ms);
+    let is_en = app
+        .state::<SharedAppState>()
+        .ui_locale_en
+        .load(Ordering::Relaxed);
+
+    let persona_sub = Submenu::new(
+        app,
+        if is_en {
+            "Companion Persona"
+        } else {
+            "陪伴性格预设"
+        },
+        true,
+    )
+    .map_err(|e| e.to_string())?;
+    for (pid, zh, en, _, _) in companion_config::BUILTIN_PRESET_SPECS {
+        let item = CheckMenuItem::with_id(
+            app,
+            format!("persona:{pid}"),
+            if is_en { en } else { zh },
+            true,
+            pid == summary.active_preset_id,
+            None::<&str>,
+        )
+        .map_err(|e| e.to_string())?;
+        persona_sub.append(&item).map_err(|e| e.to_string())?;
+    }
+
+    let tempo_sub = Submenu::new(
+        app,
+        if is_en {
+            "Presence Tempo"
+        } else {
+            "陪伴打扰度"
+        },
+        true,
+    )
+    .map_err(|e| e.to_string())?;
+    for (tm, zh, en) in companion_config::TEMPO_SPECS {
+        let item = CheckMenuItem::with_id(
+            app,
+            format!("tempo:{tm}"),
+            if is_en { en } else { zh },
+            true,
+            tm == summary.tempo_mode,
+            None::<&str>,
+        )
+        .map_err(|e| e.to_string())?;
+        tempo_sub.append(&item).map_err(|e| e.to_string())?;
+    }
+    let sep = PredefinedMenuItem::separator(app).map_err(|e| e.to_string())?;
+    tempo_sub.append(&sep).map_err(|e| e.to_string())?;
+    let mute_item = CheckMenuItem::with_id(
+        app,
+        "tempo:mute1h",
+        format_mute_1h_label(muted_now, is_en),
+        true,
+        muted_now,
+        None::<&str>,
+    )
+    .map_err(|e| e.to_string())?;
+    tempo_sub.append(&mute_item).map_err(|e| e.to_string())?;
+
+    let open_settings = MenuItem::with_id(
+        app,
+        "open_companion_settings",
+        if is_en {
+            "✦ Customize Persona & Tone Packs…"
+        } else {
+            "✦ 自定义性格微调与词包…"
+        },
+        true,
+        None::<&str>,
+    )
+    .map_err(|e| e.to_string())?;
+
+    let open_panel = MenuItem::with_id(
+        app,
+        "toggle_opt",
+        if is_en {
+            "Open Prompt Optimizer"
+        } else {
+            "打开提示词优化面板"
+        },
+        true,
+        None::<&str>,
+    )
+    .map_err(|e| e.to_string())?;
+
+    let menu = Menu::with_items(app, &[&persona_sub, &tempo_sub, &open_settings, &open_panel])
+        .map_err(|e| e.to_string())?;
+    pet_win.popup_menu(&menu).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -1742,7 +2005,66 @@ fn companion_config_path(app: AppHandle) -> Result<String, String> {
 #[tauri::command]
 fn companion_config_stamp(app: AppHandle) -> Result<String, String> {
     let dir = app.path().app_config_dir().map_err(|err| err.to_string())?;
-    companion_config::stamp(&dir).map_err(|err| err.to_string())
+    companion_config::composite_stamp(&dir).map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+fn read_companion_snapshot(
+    app: AppHandle,
+    state: State<'_, SharedAppState>,
+) -> Result<companion_config::CompanionDiskSnapshot, String> {
+    let dir = app.path().app_config_dir().map_err(|err| err.to_string())?;
+    state
+        .companion_config
+        .lock()
+        .map_err(|err| err.to_string())?
+        .read_snapshot(&dir)
+        .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+fn save_companion_overlay(app: AppHandle, json: String) -> Result<String, String> {
+    let dir = app.path().app_config_dir().map_err(|err| err.to_string())?;
+    let stamp = companion_config::save_custom_overlay(&dir, &json).map_err(|err| err.to_string())?;
+    sync_tray_persona_and_tempo(&app);
+    let _ = app.emit("sena://companion-overlay-updated", ());
+    Ok(stamp)
+}
+
+#[tauri::command]
+fn reset_companion_overlay(app: AppHandle) -> Result<String, String> {
+    let dir = app.path().app_config_dir().map_err(|err| err.to_string())?;
+    let stamp =
+        companion_config::reset_custom_overlay_with_backup(&dir).map_err(|err| err.to_string())?;
+    sync_tray_persona_and_tempo(&app);
+    let _ = app.emit("sena://companion-overlay-updated", ());
+    Ok(stamp)
+}
+
+#[tauri::command]
+fn import_companion_pack(
+    app: AppHandle,
+    filename: String,
+    content: String,
+) -> Result<String, String> {
+    let dir = app.path().app_config_dir().map_err(|err| err.to_string())?;
+    let stamp = companion_config::import_pack_file(&dir, &filename, &content)
+        .map_err(|err| err.to_string())?;
+    let _ = app.emit("sena://companion-overlay-updated", ());
+    Ok(stamp)
+}
+
+#[tauri::command]
+fn delete_companion_pack(app: AppHandle, filename: String) -> Result<String, String> {
+    let dir = app.path().app_config_dir().map_err(|err| err.to_string())?;
+    let stamp = companion_config::delete_pack_file(&dir, &filename).map_err(|err| err.to_string())?;
+    let _ = app.emit("sena://companion-overlay-updated", ());
+    Ok(stamp)
+}
+
+#[tauri::command]
+fn popup_pet_quick_menu(app: AppHandle) -> Result<(), String> {
+    popup_pet_quick_menu_internal(&app)
 }
 
 #[tauri::command]
@@ -2160,6 +2482,7 @@ fn set_app_locale(
             });
         }
     }
+    sync_tray_persona_and_tempo(&app);
     Ok(())
 }
 
@@ -2622,6 +2945,17 @@ pub fn run() {
 
             let sc_hint = default_panel_shortcut_hint();
             let initial_autostart = app.autolaunch().is_enabled().unwrap_or(false);
+            let initial_summary = app
+                .path()
+                .app_config_dir()
+                .ok()
+                .map(|dir| companion_config::read_overlay_summary(&dir))
+                .unwrap_or_default();
+            let boot_now_ms = user_settings::now_unix_ms() as i64;
+            let initial_muted_1h = initial_summary
+                .mute_until_ms
+                .is_some_and(|u| u > boot_now_ms);
+
             let item_toggle = MenuItem::with_id(
                 app,
                 "toggle_opt",
@@ -2636,6 +2970,56 @@ pub fn run() {
                 true,
                 None::<&str>,
             )?;
+
+            let persona_submenu = Submenu::new(app, "陪伴性格预设", true)?;
+            let mut persona_checks = Vec::new();
+            for (pid, zh, _, _, _) in companion_config::BUILTIN_PRESET_SPECS {
+                let chk = CheckMenuItem::with_id(
+                    app,
+                    format!("persona:{pid}"),
+                    zh,
+                    true,
+                    pid == initial_summary.active_preset_id,
+                    None::<&str>,
+                )?;
+                persona_submenu.append(&chk)?;
+                persona_checks.push((pid.to_string(), chk));
+            }
+
+            let tempo_submenu = Submenu::new(app, "陪伴打扰度", true)?;
+            let mut tempo_checks = Vec::new();
+            for (tm, zh, _) in companion_config::TEMPO_SPECS {
+                let chk = CheckMenuItem::with_id(
+                    app,
+                    format!("tempo:{tm}"),
+                    zh,
+                    true,
+                    tm == initial_summary.tempo_mode,
+                    None::<&str>,
+                )?;
+                tempo_submenu.append(&chk)?;
+                tempo_checks.push((tm.to_string(), chk));
+            }
+            let tempo_sep = PredefinedMenuItem::separator(app)?;
+            tempo_submenu.append(&tempo_sep)?;
+            let mute_1h_check = CheckMenuItem::with_id(
+                app,
+                "tempo:mute1h",
+                format_mute_1h_label(initial_muted_1h, false),
+                true,
+                initial_muted_1h,
+                None::<&str>,
+            )?;
+            tempo_submenu.append(&mute_1h_check)?;
+
+            let open_persona_settings = MenuItem::with_id(
+                app,
+                "open_companion_settings",
+                "自定义性格微调与词包…",
+                true,
+                None::<&str>,
+            )?;
+
             let item_autostart = MenuItem::with_id(
                 app,
                 "toggle_autostart",
@@ -2651,6 +3035,9 @@ pub fn run() {
                 &[
                     &item_toggle,
                     &item_pause,
+                    &persona_submenu,
+                    &tempo_submenu,
+                    &open_persona_settings,
                     &item_autostart,
                     &item_reset,
                     &item_quit,
@@ -2661,29 +3048,23 @@ pub fn run() {
                 *tray_guard = Some(TrayMenuItems {
                     toggle: item_toggle,
                     pause_companion: item_pause,
+                    persona_submenu,
+                    persona_checks,
+                    tempo_submenu,
+                    tempo_checks,
+                    mute_1h_check,
+                    open_persona_settings,
                     autostart: item_autostart,
                     reset: item_reset,
                     quit: item_quit,
                 });
             }
 
-            let mut tray_builder = TrayIconBuilder::new()
-                .menu(&tray_menu)
-                .show_menu_on_left_click(cfg!(target_os = "macos"))
-                .tooltip(format!("星奈 · 提示词优化助手 ({sc_hint})"))
-                .on_tray_icon_event(|tray, ev| {
-                    if !cfg!(target_os = "macos") {
-                        if let TrayIconEvent::Click {
-                            button: MouseButton::Left,
-                            button_state: MouseButtonState::Up,
-                            ..
-                        } = ev
-                        {
-                            let _ = toggle_optimizer_window_internal(tray.app_handle(), None);
-                        }
-                    }
-                })
-                .on_menu_event(|app, ev| match ev.id.as_ref() {
+            let dispatch_menu = |app: &AppHandle, id: &str| {
+                if handle_companion_quick_menu_action(app, id) {
+                    return;
+                }
+                match id {
                     "toggle_opt" => {
                         let _ = toggle_optimizer_window_internal(app, None);
                     }
@@ -2728,6 +3109,28 @@ pub fn run() {
                         }
                     }
                     _ => {}
+                }
+            };
+
+            app.on_menu_event(move |app, ev| {
+                dispatch_menu(app, ev.id.as_ref());
+            });
+
+            let mut tray_builder = TrayIconBuilder::new()
+                .menu(&tray_menu)
+                .show_menu_on_left_click(cfg!(target_os = "macos"))
+                .tooltip(format!("星奈 · 提示词优化助手 ({sc_hint})"))
+                .on_tray_icon_event(|tray, ev| {
+                    if !cfg!(target_os = "macos") {
+                        if let TrayIconEvent::Click {
+                            button: MouseButton::Left,
+                            button_state: MouseButtonState::Up,
+                            ..
+                        } = ev
+                        {
+                            let _ = toggle_optimizer_window_internal(tray.app_handle(), None);
+                        }
+                    }
                 });
 
             if let Some(icon) = app.default_window_icon().cloned() {
@@ -2793,6 +3196,12 @@ pub fn run() {
             preview_typing_tone_mode,
             trigger_agent_status_demo,
             read_companion_config,
+            read_companion_snapshot,
+            save_companion_overlay,
+            reset_companion_overlay,
+            import_companion_pack,
+            delete_companion_pack,
+            popup_pet_quick_menu,
             companion_config_path,
             companion_config_stamp,
             record_activity_pulse,

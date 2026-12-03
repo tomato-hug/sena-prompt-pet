@@ -338,6 +338,7 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
     let unlistenOnboarding: (() => void) | undefined;
     let unlistenUpdateAvail: (() => void) | undefined;
     let unlistenUpdateProg: (() => void) | undefined;
+    let unlistenCompanionSettings: (() => void) | undefined;
     if (isTauriRuntime()) {
       void import('@tauri-apps/api/event')
         .then(async ({ listen }) => {
@@ -363,9 +364,17 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
               if (alive) setUpdateProgress(ev.payload);
             }
           );
+          const u4 = await listen('sena://open-companion-settings', () => {
+            if (alive) {
+              setShowOnboarding(false);
+              setSettingsTab('pet');
+              setShowSettings(true);
+            }
+          });
           unlistenOnboarding = u1;
           unlistenUpdateAvail = u2;
           unlistenUpdateProg = u3;
+          unlistenCompanionSettings = u4;
         })
         .catch(() => {});
     }
@@ -374,6 +383,7 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
       unlistenOnboarding?.();
       unlistenUpdateAvail?.();
       unlistenUpdateProg?.();
+      unlistenCompanionSettings?.();
     };
   }, []);
 
@@ -442,6 +452,10 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
         setLocale(msg.locale);
       } else if (msg.type === 'PERSONAS_UPDATED') {
         setCustomRoles(loadCustomPersonas());
+      } else if (msg.type === 'OPEN_COMPANION_SETTINGS') {
+        setShowOnboarding(false);
+        setSettingsTab('pet');
+        setShowSettings(true);
       }
     });
   }, []);

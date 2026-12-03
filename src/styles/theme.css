@@ -2028,3 +2028,531 @@ body,
   justify-content: flex-end;
   gap: 6px;
 }
+
+/* ============================================================================
+   v2.1 本地人格正交预设、三档打扰度、双极微调抽屉与词包管理子视图样式
+   ============================================================================ */
+.sena-skin-pair-toast {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: var(--role-soft-bg);
+  border: 1px solid var(--role-border);
+  font-size: 10px;
+  font-weight: 600;
+  color: #1e293b;
+  min-width: 0;
+}
+
+.sena-persona-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.sena-persona-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5.5px;
+  min-width: 0;
+}
+
+.sena-persona-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+  padding: 6px 7.5px;
+  border-radius: 10px;
+  border: 1px solid rgba(203, 213, 225, 0.9);
+  background: #f8fafc;
+  text-align: left;
+  cursor: pointer;
+  transition: all 140ms ease;
+}
+
+.sena-persona-card:hover {
+  border-color: var(--persona-accent, var(--role-accent));
+  background: #ffffff;
+}
+
+.sena-persona-card.is-active {
+  border-color: var(--persona-accent, var(--role-accent));
+  background: color-mix(in srgb, var(--persona-accent, var(--role-accent)) 9%, #ffffff);
+  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--persona-accent, var(--role-accent)) 22%, transparent);
+}
+
+.sena-persona-card.is-custom {
+  padding: 0;
+  flex-direction: row;
+  align-items: center;
+}
+
+.sena-persona-custom-hit {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 6px 4px 6px 7.5px;
+  border: none;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sena-persona-del-btn {
+  border: none;
+  background: transparent;
+  color: #94a3b8;
+  padding: 6px 6px 6px 2px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.sena-persona-del-btn:hover {
+  color: #ef4444;
+}
+
+.sena-persona-card-top {
+  display: flex;
+  align-items: center;
+  gap: 4.5px;
+  width: 100%;
+  min-width: 0;
+}
+
+.sena-persona-emoji {
+  font-size: 12.5px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.sena-persona-title {
+  font-size: 11px;
+  font-weight: 700;
+  color: #0f172a;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sena-persona-sub {
+  width: 100%;
+  font-size: 9.5px;
+  color: #64748b;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sena-tempo-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.sena-tempo-tabs {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.sena-tempo-tabs .sena-seg-tab {
+  padding: 4px 4px;
+  font-size: 10.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sena-live-audition-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 9px;
+  background: #f8fafc;
+  border: 1px solid rgba(203, 213, 225, 0.85);
+  min-width: 0;
+}
+
+.sena-live-audition-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1.5px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.sena-live-speaker-tag {
+  font-size: 9.5px;
+  font-weight: 700;
+  color: var(--role-accent);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sena-live-audition-text {
+  font-size: 11px;
+  line-height: 1.38;
+  color: #1e293b;
+  overflow-wrap: anywhere;
+}
+
+.sena-tune-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 9px;
+  border-radius: 10px;
+  background: #f8fafc;
+  border: 1px solid rgba(203, 213, 225, 0.9);
+  min-width: 0;
+}
+
+.sena-emo-inline-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  color: #475569;
+  cursor: pointer;
+}
+
+.sena-bipolar-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sena-bipolar-row {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr) 48px;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.sena-bipolar-pole {
+  font-size: 9.5px;
+  font-weight: 600;
+  color: #64748b;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sena-bipolar-pole.is-right {
+  text-align: right;
+}
+
+.sena-bipolar-track-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.sena-bipolar-anchor-dot {
+  position: absolute;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #94a3b8;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  z-index: 0;
+}
+
+.sena-bipolar-slider {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+}
+
+.sena-tune-save-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.sena-tune-preset-box {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.sena-pack-entry-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 6.5px 9px;
+  border-radius: 10px;
+  border: 1px solid rgba(203, 213, 225, 0.9);
+  background: #f8fafc;
+  text-align: left;
+  cursor: pointer;
+  transition: all 140ms ease;
+  min-width: 0;
+}
+
+.sena-pack-entry-bar:hover {
+  border-color: var(--role-accent);
+  background: #ffffff;
+}
+
+.sena-pack-entry-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.sena-pack-entry-title {
+  font-size: 11px;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.sena-pack-manager {
+  gap: 9px;
+}
+
+.sena-pack-feedback-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: var(--role-soft-bg);
+  border: 1px solid var(--role-border);
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.sena-pack-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.sena-pack-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.sena-pack-chip-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: 9px;
+  border: 1px solid rgba(203, 213, 225, 0.9);
+  background: #f8fafc;
+  text-align: left;
+  cursor: pointer;
+  transition: all 130ms ease;
+  min-width: 0;
+}
+
+.sena-pack-chip-card:hover {
+  border-color: var(--role-border);
+  background: #ffffff;
+}
+
+.sena-pack-chip-card.is-active {
+  background: var(--role-soft-bg);
+  border-color: var(--role-accent);
+}
+
+.sena-pack-chip-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.sena-pack-ext-toggle {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  border: none;
+  background: transparent;
+  padding: 0;
+  cursor: pointer;
+  min-width: 0;
+}
+
+.sena-pack-chip-title {
+  font-size: 11px;
+  font-weight: 700;
+  color: #0f172a;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sena-pack-count-pill {
+  font-size: 9.5px;
+  font-weight: 700;
+  color: var(--role-accent);
+  background: #ffffff;
+  border: 1px solid rgba(203, 213, 225, 0.8);
+  padding: 1px 5.5px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.sena-pack-chip-desc {
+  font-size: 9.8px;
+  line-height: 1.35;
+  color: #64748b;
+}
+
+.sena-icon-mini-danger {
+  border: none;
+  background: transparent;
+  color: #94a3b8;
+  cursor: pointer;
+  padding: 2px;
+  flex-shrink: 0;
+}
+
+.sena-icon-mini-danger:hover {
+  color: #ef4444;
+}
+
+.sena-custom-line-composer {
+  display: flex;
+  flex-direction: column;
+  gap: 5.5px;
+  padding: 7.5px 8.5px;
+  border-radius: 10px;
+  background: #f8fafc;
+  border: 1px solid rgba(203, 213, 225, 0.9);
+  min-width: 0;
+}
+
+.sena-composer-options-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 0.9fr) minmax(0, 0.95fr);
+  gap: 4.5px;
+  min-width: 0;
+}
+
+.sena-compact-select {
+  padding: 4px 4px;
+  font-size: 10px;
+  min-width: 0;
+}
+
+.sena-inline-field-err {
+  font-size: 10px;
+  font-weight: 600;
+  color: #dc2626;
+}
+
+.sena-dialogue-pool-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3.5px;
+  max-height: 156px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.sena-dialogue-pool-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 7px;
+  border-radius: 8px;
+  background: #f8fafc;
+  border: 1px solid rgba(226, 232, 240, 0.9);
+  min-width: 0;
+}
+
+.sena-dialogue-pool-copy {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.sena-pin-tag {
+  font-size: 9px;
+  font-weight: 700;
+  color: #ffffff;
+  background: var(--role-accent);
+  padding: 1px 4.5px;
+  border-radius: 4px;
+  flex-shrink: 0;
+}
+
+.sena-dialogue-pool-text {
+  font-size: 10.5px;
+  line-height: 1.35;
+  color: #1e293b;
+  overflow-wrap: anywhere;
+}
+
+.sena-dialogue-pool-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.sena-line-icon-btn {
+  border: none;
+  background: transparent;
+  color: #94a3b8;
+  padding: 3px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.sena-line-icon-btn:hover {
+  color: #0f172a;
+  background: rgba(226, 232, 240, 0.7);
+}
+
+.sena-line-icon-btn.is-starred {
+  color: #f59e0b;
+}
+
+.sena-line-icon-btn.is-danger:hover {
+  color: #ef4444;
+}
+
+.sena-pack-footer {
+  padding-top: 4px;
+  border-top: 1px dashed rgba(203, 213, 225, 0.9);
+}

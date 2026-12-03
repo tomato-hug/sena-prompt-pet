@@ -34,6 +34,7 @@ pub(crate) enum NativePointerAction {
     OpenOptimizer,
     MagicBubbleClick,
     TouchZone(PetTouchZone),
+    OpenQuickMenu,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -516,6 +517,14 @@ impl NativePetPointerArbiter {
                     press.alt_down = true;
                 }
                 let drag_threshold = if press.was_perched { 6.5 } else { 5.5 };
+                if press.right_button
+                    && !press.yielded_to_os_drag
+                    && press.max_travel <= drag_threshold
+                    && now.saturating_duration_since(press.started_at) >= Duration::from_millis(340)
+                {
+                    press.yielded_to_os_drag = true;
+                    return NativePointerAction::OpenQuickMenu;
+                }
                 if !press.right_button
                     && !press.started_on_magic_bubble
                     && press.max_travel > drag_threshold
@@ -683,6 +692,7 @@ struct PendingEvents {
     native_open_optimizer: bool,
     native_magic_bubble: bool,
     native_touch_zone: Option<PetTouchZone>,
+    native_open_quick_menu: bool,
     magic_state: Option<MagicStatePayload>,
 }
 
@@ -778,6 +788,7 @@ impl PetOutbox {
             let native_open_optimizer = pending.native_open_optimizer;
             let native_magic_bubble = pending.native_magic_bubble;
             let native_touch_zone = pending.native_touch_zone;
+            let native_open_quick_menu = pending.native_open_quick_menu;
             let magic_state = pending.magic_state.clone();
             *pending = PendingEvents {
                 interrupt: Some(reason),
@@ -795,6 +806,7 @@ impl PetOutbox {
                 native_open_optimizer,
                 native_magic_bubble,
                 native_touch_zone,
+                native_open_quick_menu,
                 magic_state,
                 ..Default::default()
             };
@@ -835,6 +847,9 @@ async fn forward_events(app: AppHandle, outbox: Arc<PetOutbox>) {
                 }
                 if let Some(zone) = events.native_touch_zone {
                     crate::dispatch_deduped_pet_touch(&handle, zone);
+                }
+                if events.native_open_quick_menu {
+                    let _ = crate::popup_pet_quick_menu_internal(&handle);
                 }
                 if let Some(dm) = events.drag_motion {
                     let _ = handle.emit("sena://pet-drag-motion", &dm);
@@ -1427,6 +1442,12 @@ pub(crate) async fn run_loop(app: AppHandle, events: Arc<PetOutbox>) {
                         activity.perch.arm_pet_hover_guard(now);
                     }
                     events.update(|pending| pending.native_touch_zone = Some(zone));
+                }
+                NativePointerAction::OpenQuickMenu => {
+                    if let Ok(mut activity) = state.activity.lock() {
+                        activity.perch.arm_pet_hover_guard(now);
+                    }
+                    events.update(|pending| pending.native_open_quick_menu = true);
                 }
             }
 

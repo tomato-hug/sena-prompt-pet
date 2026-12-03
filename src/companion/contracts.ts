@@ -97,3 +97,162 @@ export interface CompanionDecision {
   /** Earliest remaining display deadline on the monotonic clock used by step(). */
   nextChangeAtMs: number | null;
 }
+
+// ============================================================================
+// v2.1.0 Orthogonal Persona, Mountable Tone Packs & Incremental Patch Contracts
+// ============================================================================
+
+export const BUILTIN_TEMPERAMENT_IDS = [
+  'fox_gentle',
+  'sharp_reviewer',
+  'energetic_junior',
+  'guochao_keeper',
+  'minimal_hacker',
+  'lazy_nightowl',
+] as const;
+export type BuiltinTemperamentId = (typeof BUILTIN_TEMPERAMENT_IDS)[number];
+export type TemperamentId = BuiltinTemperamentId | string;
+
+export const PRESENCE_TEMPOS = ['silent', 'balanced', 'lively'] as const;
+export type PresenceTempo = (typeof PRESENCE_TEMPOS)[number];
+
+export const TIMING_GROUPS = [
+  'arrival_leave',
+  'typing_flow',
+  'pause_think',
+  'break_care',
+  'late_night',
+] as const;
+export type TimingGroupId = (typeof TIMING_GROUPS)[number];
+
+export const SOLAR_TERMS = [
+  'lichun', 'yushui', 'jingzhe', 'chunfen', 'qingming', 'guyu',
+  'lixia', 'xiaoman', 'mangzhong', 'xiazhi', 'xiaoshu', 'dashu',
+  'liqiu', 'chushu', 'bailu', 'qiufen', 'hanlu', 'shuangjiang',
+  'lidong', 'xiaoxue', 'daxue', 'dongzhi', 'xiaohan', 'dahan',
+] as const;
+export type SolarTermId = (typeof SOLAR_TERMS)[number];
+
+export interface DialogueTimeCondition {
+  solarTerms?: SolarTermId[];
+  /** Local day of week: 0 = Sunday, 1 = Monday, ..., 6 = Saturday */
+  weekdays?: number[];
+  /** Local [startHour, endHour) in 0..24; supports overnight spans such as [22, 6] */
+  hourRange?: readonly [number, number];
+}
+
+export interface PackDialogueEntry {
+  id: string;
+  scenes: Scene[];
+  emotions: Emotion[];
+  length?: 'short' | 'medium' | 'long';
+  text: Partial<Localized> | string;
+  weight?: number;
+  cooldownMs?: number;
+  minQuietMs?: number;
+  when?: DialogueTimeCondition;
+}
+
+export interface CompanionTonePack {
+  format: 'senapack-v1';
+  id: string;
+  name: Localized;
+  description?: Localized;
+  author?: string;
+  recommendedSkins?: string[];
+  builtin?: boolean;
+  skinAutoBound?: string;
+  dialogue: PackDialogueEntry[];
+}
+
+export interface BipolarSliders {
+  /** -1 (Gentle / Healing) .. +1 (Sharp / Direct) */
+  sharpness: number;
+  /** -1 (Quiet / Reserved) .. +1 (Playful / Expressive) */
+  liveliness: number;
+  /** -1 (Crisp Short) .. +1 (Warm Long) */
+  verbosity: number;
+}
+
+export interface TemperamentPresetDefinition {
+  id: BuiltinTemperamentId;
+  badgeEmoji: string;
+  accentHex: string;
+  title: Localized;
+  subtitle: Localized;
+  recommendedSkin: string;
+  recommendedTempo: PresenceTempo;
+  defaultSliders: BipolarSliders;
+  persona: PersonaProfile;
+  ruleEmotionMultipliers?: Partial<Record<Emotion, number>>;
+  ruleGestureMultipliers?: Partial<Record<Gesture, number>>;
+  dialogue: DialogueLine[];
+}
+
+export interface UserCustomPreset {
+  id: string;
+  basePresetId: BuiltinTemperamentId;
+  name: Localized;
+  catchphrase: Localized;
+  emoticons: boolean;
+  sliders: BipolarSliders;
+}
+
+export type PinnedLineFrequency = 'occasional' | 'normal' | 'signature';
+
+export interface UserPinnedLine {
+  id: string;
+  text: Partial<Localized> | string;
+  timingGroup: TimingGroupId;
+  scenes?: Scene[];
+  emotion: Emotion;
+  frequency: PinnedLineFrequency;
+  enabled?: boolean;
+}
+
+export interface CompanionCustomOverlay {
+  version: 2;
+  activePresetId: TemperamentId;
+  tempoMode: PresenceTempo;
+  /** Optional epoch timestamp (ms) until which speech bubbles are muted ("Pause Speech 1h"). */
+  muteUntilMs?: number | null;
+  skinToneLinkEnabled: boolean;
+  activePackIds: string[];
+  overrides?: {
+    name?: Partial<Localized>;
+    catchphrase?: Partial<Localized>;
+    emoticons?: boolean;
+    sliders?: BipolarSliders;
+  };
+  customPresets: UserCustomPreset[];
+  pinnedLines: UserPinnedLine[];
+  mutedLineIds: string[];
+  starredLineIds: string[];
+}
+
+export interface QuarantineNotice {
+  source: string;
+  entryId?: string;
+  reason: string;
+}
+
+export interface ExternalPackFile {
+  filename: string;
+  content: string;
+}
+
+export interface CompanionDiskSnapshot {
+  stamp: string;
+  customOverlay: string | null;
+  legacyOverride: string | null;
+  externalPacks: ExternalPackFile[];
+  configDir: string;
+}
+
+export interface SynthesizedCompanionBundle {
+  config: CompanionConfig;
+  overlay: CompanionCustomOverlay;
+  externalPacks: CompanionTonePack[];
+  quarantined: QuarantineNotice[];
+  legacyRawOverride: boolean;
+}

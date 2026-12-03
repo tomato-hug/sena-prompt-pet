@@ -370,6 +370,16 @@ export const PetWindowApp: React.FC = () => {
           flashPerchedEmotion('caring', 2000);
         }
         showTemporaryBubble(dict.bubbleCopiedPrompt, 2400);
+      } else if (msg.type === 'COMPANION_GREET_FLASH' && msg.bubbleText) {
+        emitParticles('tail_star');
+        triggerImpulse(0.02);
+        triggerReactionCue('spark', 840);
+        if (!rustPerchedRef.current) {
+          enterAmbientState('inspire_nod', 1200);
+        } else {
+          flashPerchedEmotion('playful', 1800);
+        }
+        showTemporaryBubble(msg.bubbleText, 2800);
       }
     });
 
@@ -606,6 +616,20 @@ export const PetWindowApp: React.FC = () => {
             listen('sena://pet-pat-feedback', () => {
               if (alive) {
                 playTouchZoneVisualOnly('head');
+              }
+            }).then(keep),
+            listen<{ bubbleText?: string }>('sena://companion-persona-switched', (ev) => {
+              if (!alive) return;
+              emitParticles('tail_star');
+              triggerImpulse(0.02);
+              triggerReactionCue('spark', 860);
+              if (!rustPerchedRef.current) {
+                enterAmbientState('inspire_nod', 1200);
+              } else {
+                flashPerchedEmotion('playful', 1800);
+              }
+              if (ev.payload?.bubbleText) {
+                showTemporaryBubble(ev.payload.bubbleText, 2900);
               }
             }).then(keep),
             listen<KeyStrikePayload & { observedAtMs: number }>(
@@ -1019,6 +1043,17 @@ export const PetWindowApp: React.FC = () => {
       onMouseDown={handleMouseDown}
       onContextMenu={(e) => {
         e.preventDefault();
+        if (e.shiftKey || e.metaKey) {
+          if (isTauriRuntime()) {
+            void import('@tauri-apps/api/core')
+              .then(({ invoke }) => invoke('popup_pet_quick_menu'))
+              .catch(() => {});
+          } else {
+            petBridge.emit({ type: 'OPEN_COMPANION_SETTINGS' });
+            petBridge.emit({ type: 'OPTIMIZER_TOGGLE' });
+          }
+          return;
+        }
         const rect = e.currentTarget.getBoundingClientRect();
         const spatialMode = resolvePetSpatialMode(
           effectiveMotionState,
@@ -1032,6 +1067,7 @@ export const PetWindowApp: React.FC = () => {
         invokeTouchZone(zone);
       }}
       style={{
+        position: 'relative',
         width: 180,
         height: 220,
         display: 'flex',

@@ -334,6 +334,9 @@ export interface SharedPetBusMessage {
     | 'PERSONAS_UPDATED'
     | 'CUSTOM_ART_UPDATED'
     | 'PET_SKIN_CHANGED'
+    | 'COMPANION_OVERLAY_UPDATED'
+    | 'COMPANION_GREET_FLASH'
+    | 'OPEN_COMPANION_SETTINGS'
     | 'LOCALE_CHANGED';
   motionState?: PetMotionState;
   activeExpert?: ExpertId;
