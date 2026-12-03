@@ -157,13 +157,13 @@ struct SensorInner {
     ignore_synthetic_keys_until: Option<Instant>,
     rng_state: u64,
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     last_hw_keys: Option<(u32, bool)>,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     last_hw_browse: Option<u32>,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     last_hw_moves: Option<u32>,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     last_pb_count: Option<isize>,
 }
 
@@ -214,7 +214,15 @@ impl CounterReadings {
                 clipboard: (legacy && permitted()).then(|| crate::macos_native::with_autorelease_pool(read_macos_clipboard_change_count)),
             }
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(target_os = "windows")]
+        {
+            Self {
+                keys: (input && permitted()).then(crate::windows_native::read_keydown_counter),
+                pointer: (batch && permitted()).then(crate::windows_native::read_pointer_counters),
+                clipboard: (legacy && permitted()).then(crate::windows_native::read_clipboard_sequence),
+            }
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         { Self::default() }
     }
 }
@@ -246,13 +254,13 @@ impl KeystrokeSensor {
                 ignore_self_copy_until: None,
                 ignore_synthetic_keys_until: None,
                 rng_state: if seed == 0 { 0xCAFE_BABE_1234_5678 } else { seed },
-                #[cfg(target_os = "macos")]
+                #[cfg(any(target_os = "macos", target_os = "windows"))]
                 last_hw_keys: None,
-                #[cfg(target_os = "macos")]
+                #[cfg(any(target_os = "macos", target_os = "windows"))]
                 last_hw_browse: None,
-                #[cfg(target_os = "macos")]
+                #[cfg(any(target_os = "macos", target_os = "windows"))]
                 last_hw_moves: None,
-                #[cfg(target_os = "macos")]
+                #[cfg(any(target_os = "macos", target_os = "windows"))]
                 last_pb_count: None,
             }),
         }
@@ -295,7 +303,7 @@ impl KeystrokeSensor {
     /// Read only the cumulative count. The fast result stays in native memory.
     #[allow(dead_code)]
     pub(crate) fn has_new_key_activity(&self, raw: &CounterReadings) -> bool {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
         {
             let now = Instant::now();
             raw.keys.is_some_and(|keys| {
@@ -303,19 +311,19 @@ impl KeystrokeSensor {
                 g.accept_hw_keys(g.last_hw_keys, keys, now) > 0
             })
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         { false }
     }
 
     pub(crate) fn tick_fast_45ms(&self, raw: &CounterReadings, now: Instant) -> u32 {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
         let delta = {
             let mut guard = self.inner.lock().unwrap();
             let Some(hw_keys) = raw.keys else { return 0; };
             let prev = guard.last_hw_keys.replace(hw_keys);
             guard.accept_hw_keys(prev, hw_keys, now)
         };
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         let delta = 0;
         self.record_pulses(delta, now);
         delta
@@ -360,7 +368,7 @@ impl KeystrokeSensor {
     }
 
     pub(crate) fn apply_pointer(&self, raw: &CounterReadings, now: Instant) {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
         {
             let mut guard = self.inner.lock().unwrap();
             let Some((hw_browse, hw_moves)) = raw.pointer else { return; };
@@ -384,6 +392,10 @@ impl KeystrokeSensor {
             }
             guard.last_hw_moves = Some(hw_moves);
         }
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        {
+            let _ = (raw, now);
+        }
     }
 
     pub fn idle_ms(&self, now: Instant) -> u64 {
@@ -395,7 +407,7 @@ impl KeystrokeSensor {
     pub(crate) fn tick_state_450ms(&self, raw: &CounterReadings, now: Instant, dt_secs: f32) -> ActivitySnapshot {
         let mut clipboard_just_copied = false;
         let mut guard = self.inner.lock().unwrap();
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
         {
             let pb_count = raw.clipboard.unwrap_or(-1);
             if pb_count >= 0 {
@@ -413,6 +425,10 @@ impl KeystrokeSensor {
                 }
                 guard.last_pb_count = Some(pb_count);
             }
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        {
+            let _ = raw;
         }
 
         guard.recent_browse_ops = (guard.recent_browse_ops - dt_secs * 1.4).max(0.0);

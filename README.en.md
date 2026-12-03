@@ -101,19 +101,21 @@ We state clearly what works natively today versus what is planned next so expect
 
 | Platform / Runtime | Status | Exact Capabilities & Scope |
 | :--- | :---: | :--- |
-| **macOS 13+** (Apple Silicon / Intel) | ✅ Ready | **Full Native Experience**: dual transparent always-on-top windows (`32×32` Alpha click-through mask), `AXObserver` external input-rim tracking & rail sliding, `⌥E` in-place magic optimization, `⌥Space` global floating panel, 17-piece keyboard music, 4 skins, macOS Keychain storage, and Ed25519-verified auto-updates. |
-| **Cross-Platform Web Workbench** (macOS / Windows / Linux Browsers) | ✅ Ready | Run `npm run dev` and open `http://localhost:1420` with zero Rust build: includes the **full Prompt Optimizer panel (official + custom styles, streaming rewrite, hard-constraint check)**, **all 4 skins & 27 motion previews**, and **Web Audio feedback** (browser sandbox excludes OS-level cross-app rim perching and global hotkeys). |
-| **Windows 10 / 11 & Linux Native Desktop** | 🚧 Planned | Frontend & Rust prompt/verification crates are portable; OS-native window-rim tracking (`window_perch`), anonymous global KPM sensing (`input_sensor`), and signed native installers are currently implemented for macOS, with Windows UI Automation / Raw Input adapters planned next. |
+| **macOS 13+** (Apple Silicon / Intel) | ✅ Ready | **Full Native Experience**: dual transparent always-on-top windows (`32×32` Alpha click-through mask), `AXObserver` external input-rim tracking & rail sliding, `⌥E` in-place magic optimization, `⌥Space` global floating panel, 17-piece keyboard music, 4 skins, macOS Keychain storage, Launch at Login, and Ed25519-verified auto-updates. |
+| **Windows 10 (1809+) / 11** (`x86_64`) | ✅ Ready | **Full Native Experience**: per-user NSIS installer (`*-setup.exe`), border-free DWM transparent windows (`WS_EX_NOACTIVATE` focus protection), Per-Monitor DPI v2 multi-screen work-area positioning, left-click tray toggle + Login autostart, fullscreen game/presentation auto-hide & mute, 17-piece `rodio` polyphonic audio, Windows Credential Manager, UI Automation input-rim perching, and `Alt+E` one-key optimization (gracefully falls back to clipboard copy for custom non-`ValuePattern` or elevated windows; default panel hotkey is `Alt+S`). |
+| **Cross-Platform Web Workbench** (macOS / Windows / Linux Browsers) | ✅ Ready | Run `npm run dev` and open `http://localhost:1420` with zero Rust build: includes the **full Prompt Optimizer panel (official + custom styles, streaming rewrite, hard-constraint check)**, **all 4 skins & 27 motion previews**, and **Web Audio feedback**. |
+| **Linux Native Desktop** | 🚧 Planned | Frontend, `rodio` audio bank, and keyring store build cross-platform; Linux compositor click-through and window-rim tracking adapters are planned. |
 
 ---
 
 ## 3-Minute Quick Start
 
-### Option 1: Prebuilt macOS Desktop App (Zero Compile)
+### Option 1: Prebuilt Desktop Installers (Zero Compile)
 
-1. Download the latest macOS bundle from **[GitHub Latest Release](https://github.com/tomato-hug/sena-prompt-pet/releases/latest)** and drag it into `/Applications`.
-2. Follow the first-run Onboarding Wizard to paste your LLM API key (stored locally in macOS Keychain) and press `⌥Space` anytime to open the optimizer.
-3. To enable **Follow External Input Box** and **`⌥E` In-Place Magic Optimization**, grant **Accessibility** permission under `System Settings → Privacy & Security → Accessibility` when guided.
+| Platform | Install & First-Run Guide |
+| :--- | :--- |
+| **macOS 13+** | Download the `.dmg` from **[GitHub Latest Release](https://github.com/tomato-hug/sena-prompt-pet/releases/latest)** and drag into `/Applications`. Press **`⌥Space`** for the floating panel or **`⌥E`** for in-place optimization (grant **Accessibility** permission if you enable external input-box perching). |
+| **Windows 10 / 11 (x64)** | Download `SenaPromptPet_*_x64-setup.exe` from **[GitHub Latest Release](https://github.com/tomato-hug/sena-prompt-pet/releases/latest)** and run (per-user install, no UAC admin required). Press **`Alt+S`** (or left-click the tray icon) to toggle the panel, and **`Alt+E`** for one-key optimization.<br>*Note: If Windows SmartScreen warns about an unsigned open-source installer on first launch, click **More info → Run anyway**.* |
 
 ### Option 2: Cross-Platform Browser Workbench (Requires Only Node.js 22+)
 

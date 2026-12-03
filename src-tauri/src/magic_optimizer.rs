@@ -110,23 +110,41 @@ pub fn format_shortcut_display(raw: &str) -> String {
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .collect();
-    if parts.is_empty() {
-        return "⌥E".to_string();
-    }
-    let mut out = String::new();
-    for p in parts {
-        match p.to_ascii_lowercase().as_str() {
-            "alt" | "option" => out.push('⌥'),
-            "cmd" | "command" | "super" | "meta" | "cmdorctrl" | "commandorcontrol" => {
-                out.push('⌘')
-            }
-            "ctrl" | "control" => out.push('⌃'),
-            "shift" => out.push('⇧'),
-            "space" => out.push_str("Space"),
-            other => out.push_str(&other.to_ascii_uppercase()),
+    if cfg!(target_os = "macos") {
+        if parts.is_empty() {
+            return "⌥E".to_string();
         }
+        let mut out = String::new();
+        for p in parts {
+            match p.to_ascii_lowercase().as_str() {
+                "alt" | "option" => out.push('⌥'),
+                "cmd" | "command" | "super" | "meta" | "cmdorctrl" | "commandorcontrol" => {
+                    out.push('⌘')
+                }
+                "ctrl" | "control" => out.push('⌃'),
+                "shift" => out.push('⇧'),
+                "space" => out.push_str("Space"),
+                other => out.push_str(&other.to_ascii_uppercase()),
+            }
+        }
+        out
+    } else {
+        if parts.is_empty() {
+            return "Alt+E".to_string();
+        }
+        let formatted: Vec<String> = parts
+            .into_iter()
+            .map(|p| match p.to_ascii_lowercase().as_str() {
+                "alt" | "option" => "Alt".to_string(),
+                "cmd" | "command" | "super" | "meta" => "Win".to_string(),
+                "cmdorctrl" | "commandorcontrol" | "ctrl" | "control" => "Ctrl".to_string(),
+                "shift" => "Shift".to_string(),
+                "space" => "Space".to_string(),
+                other => other.to_ascii_uppercase(),
+            })
+            .collect();
+        formatted.join("+")
     }
-    out
 }
 
 /// FNV-1a 64-bit 轻量内存摘要（绝不落盘任何用户原始提示词明文）
@@ -321,9 +339,15 @@ impl MagicOptimizerController {
                 target_app: Some(anchor.app_name.clone()),
                 matched_role_title: Some(role_title.clone()),
                 bubble_text: Some(if is_en {
-                    "✨ Magic applied! Press ⌘Z or tap here to undo".to_string()
-                } else {
+                    if cfg!(target_os = "macos") {
+                        "✨ Magic applied! Press ⌘Z or tap here to undo".to_string()
+                    } else {
+                        "✨ Magic applied! Press Ctrl+Z or tap here to undo".to_string()
+                    }
+                } else if cfg!(target_os = "macos") {
                     "✨ 施法完成！按 ⌘Z 或点此撤回原文".to_string()
+                } else {
+                    "✨ 施法完成！按 Ctrl+Z 或点此撤回原文".to_string()
                 }),
                 can_confirm_consent: false,
                 can_trigger_cast: false,
@@ -337,14 +361,20 @@ impl MagicOptimizerController {
                 target_app: Some(app_name.clone()),
                 matched_role_title: None,
                 bubble_text: Some(if is_en {
-                    "✨ Copied! Focus changed—paste back into your input box".to_string()
+                    if cfg!(target_os = "macos") {
+                        "✨ Optimized & copied! Press ⌘V in your input box to paste".to_string()
+                    } else {
+                        "✨ Optimized & copied! Press Ctrl+V in your input box to paste".to_string()
+                    }
+                } else if cfg!(target_os = "macos") {
+                    "✨ 已优化并复制！回输入框按 ⌘V 粘贴即可".to_string()
                 } else {
-                    "✨ 已优化并复制！检测到已切窗，回原框 ⌘V 粘贴即可".to_string()
+                    "✨ 已优化并复制！回输入框按 Ctrl+V 粘贴即可".to_string()
                 }),
                 can_confirm_consent: false,
                 can_trigger_cast: false,
                 can_cancel: false,
-                can_undo: false,
+                can_undo: self.vault.is_some(),
                 can_mute_app: false,
             },
             MagicPhase::FailedRecover { reason, .. } => MagicStatePayload {
@@ -1488,6 +1518,39 @@ pub fn undo_last_magic_optimization_internal(app: &AppHandle) -> Result<bool, St
         }
     }
 
+    #[cfg(target_os = "windows")]
+    {
+        use tauri_plugin_clipboard_manager::ClipboardExt;
+        let fg = ForegroundTarget::read();
+        let (cur_pid, cur_win) = fg.identity();
+        let same_focus = cur_pid == Some(vault.anchor.pid)
+            && (vault.anchor.window_id.is_none() || cur_win == vault.anchor.window_id);
+        {
+            let act = state.activity.lock().unwrap();
+            act.mark_self_copy();
+        }
+        if same_focus
+            && !fg.secure_field
+            && crate::windows_native::try_write_uia_focused_value(
+                vault.anchor.pid,
+                &vault.original_text,
+                120,
+            )
+        {
+            emit_magic_state(app);
+        } else {
+            let _ = app.clipboard().write_text(vault.original_text.clone());
+            show_transient_failure(
+                app,
+                if is_en {
+                    "✦ Original text copied back to clipboard—press Ctrl+V to restore".to_string()
+                } else {
+                    "✦ 原文已复制回剪贴板，切回原输入框按 Ctrl+V 即可恢复".to_string()
+                },
+            );
+        }
+    }
+
     state.audio.trigger(SfxCue::PromptCopied);
     update_stats_and_persist(app, |s| s.undone = s.undone.saturating_add(1));
     Ok(true)
@@ -1508,6 +1571,19 @@ async fn run_magic_cast_pipeline(app: AppHandle) {
             .or_else(|| state.activity.lock().ok().and_then(|a| a.last_external_pid));
         if let Some(pid) = prev_pid {
             crate::macos_native::restore_focus_to_pid(pid);
+            tokio::time::sleep(Duration::from_millis(65)).await;
+        }
+    }
+    #[cfg(target_os = "windows")]
+    if crate::is_sena_frontmost_app() {
+        let prev_pid = state
+            .previous_frontmost_pid
+            .lock()
+            .ok()
+            .and_then(|g| *g)
+            .or_else(|| state.activity.lock().ok().and_then(|a| a.last_external_pid));
+        if let Some(pid) = prev_pid {
+            crate::windows_native::restore_focus_to_pid(pid);
             tokio::time::sleep(Duration::from_millis(65)).await;
         }
     }
@@ -1541,6 +1617,15 @@ async fn run_magic_cast_pipeline(app: AppHandle) {
                 text = macos_tx::capture_input_via_clipboard_fallback();
             } else {
                 return Err("accessibility_untrusted");
+            }
+        }
+        #[cfg(target_os = "windows")]
+        if text.is_none() {
+            use tauri_plugin_clipboard_manager::ClipboardExt;
+            if let Ok(clip_txt) = app_for_capture.clipboard().read_text() {
+                if clip_txt.trim().chars().count() >= MIN_MANUAL_CAST_CHARS {
+                    text = Some(clip_txt);
+                }
             }
         }
 
@@ -1761,7 +1846,36 @@ async fn run_magic_cast_pipeline(app: AppHandle) {
             let _ = macos_tx::write_clipboard_utf8_and_count(&optimized_for_paste);
             false
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(target_os = "windows")]
+        {
+            use tauri_plugin_clipboard_manager::ClipboardExt;
+            let fg = ForegroundTarget::read();
+            let probe = window_perch::probe_focused_editable_input(&fg);
+            let same_anchor = probe.pid == Some(anchor_for_paste.pid)
+                && (anchor_for_paste.window_id.is_none()
+                    || probe.window_id == anchor_for_paste.window_id)
+                && !probe.is_secure
+                && !probe.is_terminal;
+
+            {
+                let st = app_for_paste.state::<SharedAppState>();
+                let act = st.activity.lock().unwrap();
+                act.mark_self_copy();
+            }
+
+            if same_anchor
+                && crate::windows_native::try_write_uia_focused_value(
+                    anchor_for_paste.pid,
+                    &optimized_for_paste,
+                    120,
+                )
+            {
+                return true;
+            }
+            let _ = app_for_paste.clipboard().write_text(optimized_for_paste);
+            false
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         {
             let _ = (anchor_for_paste, optimized_for_paste, app_for_paste);
             false
@@ -1994,8 +2108,19 @@ mod tests {
 
     #[test]
     fn shortcut_formatter_and_smart_role_router_produce_accurate_labels() {
-        assert_eq!(format_shortcut_display("Alt+E"), "⌥E");
-        assert_eq!(format_shortcut_display("CommandOrControl+Shift+O"), "⌘⇧O");
+        #[cfg(target_os = "macos")]
+        {
+            assert_eq!(format_shortcut_display("Alt+E"), "⌥E");
+            assert_eq!(format_shortcut_display("CommandOrControl+Shift+O"), "⌘⇧O");
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            assert_eq!(format_shortcut_display("Alt+E"), "Alt+E");
+            assert_eq!(
+                format_shortcut_display("CommandOrControl+Shift+O"),
+                "Ctrl+Shift+O"
+            );
+        }
         assert_eq!(
             infer_smart_role_preview("帮我排查 Rust tokio 死锁 bug", false).0,
             "software_architect"

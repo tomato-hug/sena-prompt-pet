@@ -683,7 +683,12 @@ where
 
     fs::create_dir_all(staging_root)
         .map_err(|e| ("STAGING_IO_ERROR".to_string(), e.to_string()))?;
-    let staged_file = staging_root.join(format!("verified_release_{}.pkg.bin", now_unix_ms()));
+    let ext = if cfg!(target_os = "windows") {
+        "setup.exe"
+    } else {
+        "pkg.bin"
+    };
+    let staged_file = staging_root.join(format!("verified_release_{}.{}", now_unix_ms(), ext));
     {
         let mut f = OpenOptions::new()
             .create(true)
@@ -769,6 +774,26 @@ pub async fn execute_update_install(
         },
     );
 
+    #[cfg(target_os = "windows")]
+    {
+        if let Err(err) = std::process::Command::new(&staged_path).arg("/S").spawn() {
+            return AppUpdateInstallResult {
+                ok: false,
+                installed_version: None,
+                staged_path: Some(staged_path.to_string_lossy().into_owned()),
+                requires_manual_download: true,
+                fallback_browser_url: Some(update.fallback_browser_url.clone()),
+                error_code: Some("INSTALLER_LAUNCH_FAILED".to_string()),
+                message: format!("启动 Windows 升级安装器失败: {err}"),
+            };
+        }
+        let app_exit = app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(650)).await;
+            app_exit.exit(0);
+        });
+    }
+
     AppUpdateInstallResult {
         ok: true,
         installed_version: Some(update.version.clone()),
@@ -776,7 +801,7 @@ pub async fn execute_update_install(
         requires_manual_download: false,
         fallback_browser_url: None,
         error_code: None,
-        message: format!("v{} 数字签名校验通过并已就绪，重启应用即可完成升级。", update.version),
+        message: format!("v{} 数字签名校验通过并已就绪，正在完成升级替换。", update.version),
     }
 }
 

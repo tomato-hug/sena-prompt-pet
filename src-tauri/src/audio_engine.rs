@@ -1834,6 +1834,317 @@ mod macos_av {
     }
 }
 
+#[cfg(not(target_os = "macos"))]
+mod portable_audio {
+    use rodio::{buffer::SamplesBuffer, Decoder, OutputStream, OutputStreamHandle, Source};
+    use std::io::Cursor;
+    use std::sync::Arc;
+
+    #[derive(Clone)]
+    struct DecodedClip {
+        channels: u16,
+        sample_rate: u32,
+        samples: Arc<Vec<f32>>,
+    }
+
+    impl DecodedClip {
+        fn from_wav_bytes(wav: &[u8]) -> Option<Self> {
+            let decoder = Decoder::new_wav(Cursor::new(wav.to_vec())).ok()?;
+            let channels = decoder.channels();
+            let sample_rate = decoder.sample_rate();
+            let samples: Vec<f32> = decoder.convert_samples::<f32>().collect();
+            if samples.is_empty() || channels == 0 || sample_rate == 0 {
+                return None;
+            }
+            Some(Self {
+                channels,
+                sample_rate,
+                samples: Arc::new(samples),
+            })
+        }
+    }
+
+    struct VariantSampleBank {
+        variants: Vec<DecodedClip>,
+        allow_rate: bool,
+    }
+
+    impl VariantSampleBank {
+        fn new(wavs: &[&[u8]], allow_rate: bool) -> Self {
+            let variants = wavs
+                .iter()
+                .filter_map(|w| DecodedClip::from_wav_bytes(w))
+                .collect();
+            Self {
+                variants,
+                allow_rate,
+            }
+        }
+
+        fn from_owned_wavs(wavs: &[Vec<u8>], allow_rate: bool) -> Self {
+            let variants = wavs
+                .iter()
+                .filter_map(|w| DecodedClip::from_wav_bytes(w))
+                .collect();
+            Self {
+                variants,
+                allow_rate,
+            }
+        }
+
+        fn is_ready(&self) -> bool {
+            !self.variants.is_empty()
+        }
+
+        fn play_variant(
+            &self,
+            handle: &OutputStreamHandle,
+            variant_idx: usize,
+            vol: f32,
+            rate: f32,
+        ) -> bool {
+            if self.variants.is_empty() || vol <= 0.001 {
+                return true;
+            }
+            let clip = &self.variants[variant_idx % self.variants.len()];
+            let buf = SamplesBuffer::new(
+                clip.channels,
+                clip.sample_rate,
+                clip.samples.as_slice().to_vec(),
+            );
+            let effective_rate = if self.allow_rate {
+                rate.clamp(0.50, 2.0)
+            } else {
+                1.0
+            };
+            let source = buf.speed(effective_rate).amplify(vol.clamp(0.0, 1.0));
+            handle.play_raw(source).is_ok()
+        }
+    }
+
+    pub struct NativeBank {
+        stream_pair: Option<(OutputStream, OutputStreamHandle)>,
+        key_tap: VariantSampleBank,
+        key_space: VariantSampleBank,
+        stream_chime: VariantSampleBank,
+        music_chromatic: VariantSampleBank,
+        piano_chromatic: VariantSampleBank,
+        pen_scribble: VariantSampleBank,
+        pet_pat: VariantSampleBank,
+        pet_lift: VariantSampleBank,
+        pet_land: VariantSampleBank,
+        pet_poke: VariantSampleBank,
+        pet_tail: VariantSampleBank,
+        pet_dizzy: VariantSampleBank,
+        pet_combo: VariantSampleBank,
+        bubble_pop: VariantSampleBank,
+        panel_open: VariantSampleBank,
+        ui_done: VariantSampleBank,
+        ui_copy: VariantSampleBank,
+    }
+
+    impl NativeBank {
+        pub fn new() -> Self {
+            let piano_wavs: Vec<Vec<u8>> = (super::PIANO_MIN_MIDI..=super::PIANO_MAX_MIDI)
+                .map(super::build_piano_chromatic_wav)
+                .collect();
+            let music_wavs: Vec<Vec<u8>> = (super::MUSIC_BOX_MIN_MIDI..=super::MUSIC_BOX_MAX_MIDI)
+                .map(super::build_music_box_chromatic_wav)
+                .collect();
+
+            Self {
+                stream_pair: OutputStream::try_default().ok(),
+                key_tap: VariantSampleBank::new(
+                    &[
+                        super::KEY_TAP_1,
+                        super::KEY_TAP_2,
+                        super::KEY_TAP_3,
+                        super::KEY_TAP_4,
+                        super::KEY_TAP_5,
+                        super::KEY_TAP_6,
+                    ],
+                    true,
+                ),
+                key_space: VariantSampleBank::new(
+                    &[super::KEY_SPACE_1, super::KEY_SPACE_2],
+                    true,
+                ),
+                stream_chime: VariantSampleBank::new(
+                    &[
+                        super::STREAM_CHIME_1,
+                        super::STREAM_CHIME_2,
+                        super::STREAM_CHIME_3,
+                        super::STREAM_CHIME_4,
+                        super::STREAM_CHIME_5,
+                    ],
+                    true,
+                ),
+                music_chromatic: VariantSampleBank::from_owned_wavs(&music_wavs, false),
+                piano_chromatic: VariantSampleBank::from_owned_wavs(&piano_wavs, false),
+                pen_scribble: VariantSampleBank::new(
+                    &[
+                        super::PEN_SCRIBBLE_1,
+                        super::PEN_SCRIBBLE_2,
+                        super::PEN_SCRIBBLE_3,
+                    ],
+                    true,
+                ),
+                pet_pat: VariantSampleBank::new(&[super::PET_PAT_WAV], false),
+                pet_lift: VariantSampleBank::new(&[super::PET_LIFT_WAV], false),
+                pet_land: VariantSampleBank::new(&[super::PET_LAND_WAV], false),
+                pet_poke: VariantSampleBank::new(&[super::PET_POKE_WAV], false),
+                pet_tail: VariantSampleBank::new(&[super::PET_TAIL_WAV], false),
+                pet_dizzy: VariantSampleBank::new(&[super::PET_DIZZY_WAV], false),
+                pet_combo: VariantSampleBank::new(&[super::PET_COMBO_WAV], false),
+                bubble_pop: VariantSampleBank::new(&[super::BUBBLE_POP_WAV], false),
+                panel_open: VariantSampleBank::new(&[super::PANEL_OPEN_WAV], false),
+                ui_done: VariantSampleBank::new(&[super::UI_DONE_WAV], false),
+                ui_copy: VariantSampleBank::new(&[super::UI_COPY_WAV], false),
+            }
+        }
+
+        fn ensure_handle(&mut self) -> Option<OutputStreamHandle> {
+            if self.stream_pair.is_none() {
+                self.stream_pair = OutputStream::try_default().ok();
+            }
+            self.stream_pair.as_ref().map(|(_, h)| h.clone())
+        }
+
+        fn dispatch_layer(
+            &mut self,
+            bank: super::TypingBankKind,
+            variant_idx: usize,
+            vol: f32,
+            rate: f32,
+        ) {
+            let Some(handle) = self.ensure_handle() else {
+                return;
+            };
+            let clamped = vol.clamp(0.0, 0.90);
+            let ok = match bank {
+                super::TypingBankKind::AlphaSwitch => {
+                    self.key_tap.play_variant(&handle, variant_idx, clamped, rate)
+                }
+                super::TypingBankKind::StabilizedSpace => {
+                    self.key_space.play_variant(&handle, variant_idx, clamped, rate)
+                }
+                super::TypingBankKind::StreamPentatonicChime => {
+                    self.stream_chime
+                        .play_variant(&handle, variant_idx, clamped, rate)
+                }
+                super::TypingBankKind::MusicBoxChromatic => {
+                    self.music_chromatic
+                        .play_variant(&handle, variant_idx, clamped, 1.0)
+                }
+                super::TypingBankKind::ConcertPianoChromatic => {
+                    if self.piano_chromatic.is_ready() {
+                        self.piano_chromatic
+                            .play_variant(&handle, variant_idx, clamped, 1.0)
+                    } else if self.music_chromatic.is_ready() {
+                        self.music_chromatic
+                            .play_variant(&handle, variant_idx, clamped, 1.0)
+                    } else {
+                        self.key_tap.play_variant(&handle, variant_idx, clamped, 1.0)
+                    }
+                }
+                super::TypingBankKind::PenScribble => {
+                    self.pen_scribble
+                        .play_variant(&handle, variant_idx, clamped * 0.90, rate)
+                }
+            };
+            if !ok {
+                // Default audio endpoint switched (e.g. headphones plugged/unplugged); reconnect next note
+                self.stream_pair = OutputStream::try_default().ok();
+            }
+        }
+
+        pub fn play_articulation(&mut self, art: super::TypingArticulation, base_volume: f32) {
+            if let Some(ter) = art.tertiary {
+                self.dispatch_layer(
+                    ter.bank,
+                    ter.variant_idx,
+                    base_volume * ter.gain_scale,
+                    ter.rate,
+                );
+            }
+            if let Some(sec) = art.secondary {
+                self.dispatch_layer(
+                    sec.bank,
+                    sec.variant_idx,
+                    base_volume * sec.gain_scale,
+                    sec.rate,
+                );
+            }
+            self.dispatch_layer(
+                art.bank,
+                art.variant_idx,
+                base_volume * art.gain_scale,
+                art.rate,
+            );
+        }
+
+        pub fn play_ui(&mut self, cue: super::SfxCue, cfg: &super::AudioSettings) {
+            let Some(handle) = self.ensure_handle() else {
+                return;
+            };
+            let ok = match cue {
+                super::SfxCue::TypingKey { .. }
+                | super::SfxCue::PreviewToneStep { .. }
+                | super::SfxCue::MagicSuggest
+                | super::SfxCue::MagicCastStep { .. }
+                | super::SfxCue::StreamReset
+                | super::SfxCue::StreamChunk { .. } => true,
+                super::SfxCue::PetPat => {
+                    self.pet_pat.play_variant(&handle, 0, cfg.interaction_volume, 1.0)
+                }
+                super::SfxCue::PetLift => {
+                    self.pet_lift
+                        .play_variant(&handle, 0, cfg.interaction_volume * 0.76, 1.0)
+                }
+                super::SfxCue::PetLand => {
+                    self.pet_land
+                        .play_variant(&handle, 0, cfg.interaction_volume * 0.82, 1.0)
+                }
+                super::SfxCue::PetPokeCheek => {
+                    self.pet_poke
+                        .play_variant(&handle, 0, cfg.interaction_volume * 0.88, 1.0)
+                }
+                super::SfxCue::PetTailFlick => {
+                    self.pet_tail
+                        .play_variant(&handle, 0, cfg.interaction_volume * 0.88, 1.0)
+                }
+                super::SfxCue::PetDizzy => {
+                    self.pet_dizzy
+                        .play_variant(&handle, 0, cfg.interaction_volume * 0.84, 1.0)
+                }
+                super::SfxCue::PetCombo => {
+                    self.pet_combo
+                        .play_variant(&handle, 0, cfg.interaction_volume * 0.92, 1.0)
+                }
+                super::SfxCue::BubblePop => {
+                    self.bubble_pop
+                        .play_variant(&handle, 0, cfg.interaction_volume * 0.86, 1.0)
+                }
+                super::SfxCue::PanelOpen => {
+                    self.panel_open
+                        .play_variant(&handle, 0, cfg.interaction_volume, 1.0)
+                }
+                super::SfxCue::OptimizeDone => {
+                    self.ui_done
+                        .play_variant(&handle, 0, cfg.interaction_volume, 1.0)
+                }
+                super::SfxCue::PromptCopied => {
+                    self.ui_copy
+                        .play_variant(&handle, 0, cfg.interaction_volume, 1.0)
+                }
+            };
+            if !ok {
+                self.stream_pair = OutputStream::try_default().ok();
+            }
+        }
+    }
+}
+
 struct DeferredStrike {
     due_at: Instant,
     perched: bool,
@@ -1848,6 +2159,8 @@ fn run_audio_worker(
 ) {
     #[cfg(target_os = "macos")]
     let mut bank = macos_av::NativeBank::new();
+    #[cfg(not(target_os = "macos"))]
+    let mut bank = portable_audio::NativeBank::new();
 
     let mut cadence = TypingCadenceTracker::default();
     cadence.sync_piano_piece(cfg.piano_piece);
@@ -1862,7 +2175,7 @@ fn run_audio_worker(
                 break;
             }
             let item = deferred_strikes.pop_front().unwrap();
-            if let Some(_art) = cadence.evaluate_strike_ext(
+            if let Some(art) = cadence.evaluate_strike_ext(
                 item.perched,
                 item.seq,
                 item.local_panel,
@@ -1870,8 +2183,7 @@ fn run_audio_worker(
                 companion_enabled,
                 now_drain,
             ) {
-                #[cfg(target_os = "macos")]
-                bank.play_articulation(_art, cfg.typing_volume);
+                bank.play_articulation(art, cfg.typing_volume);
             }
         }
 
@@ -1913,7 +2225,7 @@ fn run_audio_worker(
                         local_panel,
                     } => {
                         let total = count.clamp(1, 4);
-                        if let Some(_art) = cadence.evaluate_strike_ext(
+                        if let Some(art) = cadence.evaluate_strike_ext(
                             perched,
                             seq,
                             local_panel,
@@ -1921,8 +2233,7 @@ fn run_audio_worker(
                             companion_enabled,
                             now,
                         ) {
-                            #[cfg(target_os = "macos")]
-                            bank.play_articulation(_art, cfg.typing_volume);
+                            bank.play_articulation(art, cfg.typing_volume);
                         }
                         if total > 1 && deferred_strikes.len() < 6 {
                             let base_due = deferred_strikes
@@ -1945,17 +2256,16 @@ fn run_audio_worker(
                         step,
                     } => {
                         if should_emit_cue(cue, &cfg, companion_enabled, None, now) {
-                            let _art = build_mode_preview_articulation(mode, piano_piece, step);
-                            let _vol = cfg.typing_volume.max(cfg.interaction_volume * 0.72);
-                            #[cfg(target_os = "macos")]
-                            bank.play_articulation(_art, _vol);
+                            let art = build_mode_preview_articulation(mode, piano_piece, step);
+                            let vol = cfg.typing_volume.max(cfg.interaction_volume * 0.72);
+                            bank.play_articulation(art, vol);
                         }
                     }
                     SfxCue::MagicSuggest => {
                         if should_emit_cue(cue, &cfg, companion_enabled, None, now) {
                             let g5_slot = clamp_music_box_slot(79);
                             let c5_slot = clamp_music_box_slot(72);
-                            let _art = TypingArticulation {
+                            let art = TypingArticulation {
                                 bank: TypingBankKind::MusicBoxChromatic,
                                 variant_idx: g5_slot,
                                 midi_note: 79,
@@ -1974,8 +2284,7 @@ fn run_audio_worker(
                                 is_repeat_burst: false,
                                 estimated_kpm: 120,
                             };
-                            #[cfg(target_os = "macos")]
-                            bank.play_articulation(_art, cfg.interaction_volume);
+                            bank.play_articulation(art, cfg.interaction_volume);
                         }
                     }
                     SfxCue::MagicCastStep { step } => {
@@ -1995,7 +2304,7 @@ fn run_audio_worker(
                             } else {
                                 None
                             };
-                            let _art = TypingArticulation {
+                            let art = TypingArticulation {
                                 bank: TypingBankKind::MusicBoxChromatic,
                                 variant_idx: slot,
                                 midi_note: midi as u8,
@@ -2008,8 +2317,7 @@ fn run_audio_worker(
                                 is_repeat_burst: false,
                                 estimated_kpm: 120,
                             };
-                            #[cfg(target_os = "macos")]
-                            bank.play_articulation(_art, cfg.interaction_volume);
+                            bank.play_articulation(art, cfg.interaction_volume);
                         }
                     }
                     SfxCue::StreamReset => {
@@ -2020,20 +2328,18 @@ fn run_audio_worker(
                         has_clause_break,
                         seq,
                     } => {
-                        if let Some(_art) = stream_tracker.evaluate_chunk(
+                        if let Some(art) = stream_tracker.evaluate_chunk(
                             char_count,
                             has_clause_break,
                             seq,
                             &cfg,
                             now,
                         ) {
-                            #[cfg(target_os = "macos")]
-                            bank.play_articulation(_art, cfg.interaction_volume * 0.56);
+                            bank.play_articulation(art, cfg.interaction_volume * 0.56);
                         }
                     }
                     other => {
                         if should_emit_cue(other, &cfg, companion_enabled, None, now) {
-                            #[cfg(target_os = "macos")]
                             bank.play_ui(other, &cfg);
                         }
                     }

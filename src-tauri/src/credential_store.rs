@@ -390,14 +390,25 @@ mod keychain_backend {
 
 #[cfg(not(target_os = "macos"))]
 mod keychain_backend {
-    pub fn get_secret(_service: &str, _account: &str) -> Option<String> {
-        None
+    pub fn get_secret(service: &str, account: &str) -> Option<String> {
+        let entry = keyring::Entry::new(service, account).ok()?;
+        entry.get_password().ok().filter(|s| !s.trim().is_empty())
     }
-    pub fn set_secret(_service: &str, _account: &str, _secret: &str) -> Result<(), String> {
-        Ok(())
+
+    pub fn set_secret(service: &str, account: &str, secret: &str) -> Result<(), String> {
+        if secret.trim().is_empty() {
+            return delete_secret(service, account);
+        }
+        let entry = keyring::Entry::new(service, account).map_err(|e| e.to_string())?;
+        entry.set_password(secret).map_err(|e| e.to_string())
     }
-    pub fn delete_secret(_service: &str, _account: &str) -> Result<(), String> {
-        Ok(())
+
+    pub fn delete_secret(service: &str, account: &str) -> Result<(), String> {
+        let entry = keyring::Entry::new(service, account).map_err(|e| e.to_string())?;
+        match entry.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(e) => Err(e.to_string()),
+        }
     }
 }
 

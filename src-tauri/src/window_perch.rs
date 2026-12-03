@@ -3527,7 +3527,11 @@ pub(crate) fn current_cursor_logical_position() -> Option<(f64, f64)> {
     {
         macos_ax::current_cursor_position()
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        crate::windows_native::current_cursor_logical_position()
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         None
     }
@@ -3539,7 +3543,11 @@ pub(crate) fn current_pointer_snapshot() -> Option<(f64, f64, bool, bool, bool)>
     {
         macos_ax::current_pointer_snapshot()
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        crate::windows_native::current_pointer_snapshot()
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         None
     }
@@ -3551,7 +3559,11 @@ pub(crate) fn is_pet_unoccluded_at_point(x: f64, y: f64) -> bool {
     {
         macos_ax::is_pet_unoccluded_at_point(x, y, std::process::id() as i32)
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        crate::windows_native::is_pet_unoccluded_at_point(x, y, std::process::id())
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         let _ = (x, y);
         true
@@ -3566,6 +3578,8 @@ pub(crate) struct ForegroundTarget {
     pub secure_field: bool,
     #[cfg(target_os = "macos")]
     window: Option<(u32, String, macos_ax::CGRect)>,
+    #[cfg(target_os = "windows")]
+    window: Option<crate::windows_native::WinForegroundWindow>,
 }
 
 impl ForegroundTarget {
@@ -3594,7 +3608,20 @@ impl ForegroundTarget {
                 secure_field,
             }
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(target_os = "windows")]
+        {
+            let our_pid = std::process::id() as i32;
+            let (win_opt, our_app_frontmost, secure_field) =
+                crate::windows_native::inspect_foreground_window(our_pid);
+            let pid = win_opt.as_ref().map(|w| w.pid);
+            Self {
+                pid,
+                our_app_frontmost,
+                secure_field,
+                window: win_opt,
+            }
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         {
             Self {
                 pid: None,
@@ -3611,7 +3638,9 @@ impl ForegroundTarget {
     pub fn identity(&self) -> (Option<i32>, Option<u32>) {
         #[cfg(target_os = "macos")]
         let window = self.window.as_ref().map(|w| w.0);
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(target_os = "windows")]
+        let window = self.window.as_ref().map(|w| w.window_id);
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         let window = None;
         (self.pid, window)
     }
@@ -3636,6 +3665,17 @@ pub fn is_terminal_host_app_name(name: &str) -> bool {
     }
     const TERMINAL_HOSTS: &[&str] = &[
         "terminal",
+        "windowsterminal",
+        "powershell",
+        "pwsh",
+        "cmd",
+        "conhost",
+        "mintty",
+        "wsl",
+        "cmder",
+        "xshell",
+        "mobaxterm",
+        "putty",
         "iterm",
         "warp",
         "alacritty",
@@ -3656,7 +3696,36 @@ pub(crate) fn probe_focused_editable_input(target: &ForegroundTarget) -> Focused
     {
         macos_ax::probe_focused_editable(target)
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        let Some(win) = target.window.as_ref() else {
+            return FocusedEditableProbe::default();
+        };
+        if is_terminal_host_app_name(&win.app_name) {
+            return FocusedEditableProbe {
+                pid: Some(win.pid),
+                window_id: Some(win.window_id),
+                app_name: win.app_name.clone(),
+                is_editable: false,
+                is_terminal: true,
+                is_secure: false,
+                is_ime_composing: false,
+                text_value: None,
+            };
+        }
+        let uia = crate::windows_native::query_uia_focused_input(win.pid, true, 85);
+        FocusedEditableProbe {
+            pid: Some(win.pid),
+            window_id: Some(win.window_id),
+            app_name: win.app_name.clone(),
+            is_editable: uia.is_editable,
+            is_terminal: false,
+            is_secure: uia.is_password,
+            is_ime_composing: false,
+            text_value: uia.text_value,
+        }
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         let _ = target;
         FocusedEditableProbe::default()
@@ -3683,7 +3752,11 @@ pub(crate) fn accessibility_trusted() -> bool {
     {
         macos_ax::is_accessibility_trusted()
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        true
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         false
     }
@@ -3699,7 +3772,11 @@ pub(crate) fn drag_button_released() -> bool {
         }
         unsafe { !CGEventSourceButtonState(0, 0) }
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        crate::windows_native::drag_button_released()
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         true
     }
@@ -4750,7 +4827,25 @@ impl PerchController {
                 self.observe_probe_outcome(outcome, now, key_pressed, None);
             }
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(target_os = "windows")]
+        {
+            let _ = ax_dirty;
+            if let Some(win) = foreground.window.as_ref() {
+                let same_win = self
+                    .active_target
+                    .as_ref()
+                    .and_then(|t| t.composer)
+                    .is_some_and(|c| c.window_id == win.window_id);
+                let outcome = detect_windows_uia_perch_target(
+                    win,
+                    same_win,
+                    self.observed_composer,
+                    28,
+                );
+                self.observe_probe_outcome(outcome, now, key_pressed, None);
+            }
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         {
             let _ = (foreground, key_pressed, ax_dirty);
         }
@@ -4775,6 +4870,46 @@ impl PerchController {
                 self.last_click_count = None;
             }
             return;
+        }
+        #[cfg(target_os = "windows")]
+        {
+            let cur_wid = foreground.identity().1;
+            let click = self.active_pending_click_point(now, cur_wid);
+            let key_acquisition = key_pressed && !self.is_perched();
+            let click_acquisition = click.is_some() && !self.is_perched();
+            let regular_probe =
+                legacy_due || (batch_due && (self.is_perched() || click.is_some() || target_changed));
+            if !key_acquisition && !click_acquisition && !regular_probe {
+                return;
+            }
+            let min_probe_gap = if click_acquisition {
+                Duration::from_millis(40)
+            } else {
+                Duration::from_millis(200)
+            };
+            if !target_changed
+                && !key_acquisition
+                && self
+                    .last_probe_at
+                    .is_some_and(|last| now.saturating_duration_since(last) < min_probe_gap)
+            {
+                return;
+            }
+            self.last_probe_at = Some(now);
+            if let Some(win) = foreground.window.as_ref() {
+                let same_win = self
+                    .active_target
+                    .as_ref()
+                    .and_then(|t| t.composer)
+                    .is_some_and(|c| c.window_id == win.window_id);
+                let outcome = detect_windows_uia_perch_target(
+                    win,
+                    same_win,
+                    self.observed_composer,
+                    75,
+                );
+                self.observe_probe_outcome(outcome, now, key_pressed, click);
+            }
         }
         #[cfg(target_os = "macos")]
         {
@@ -4919,12 +5054,86 @@ impl PerchController {
     }
 }
 
+#[cfg(target_os = "windows")]
+fn detect_windows_uia_perch_target(
+    win: &crate::windows_native::WinForegroundWindow,
+    already_perched_same_win: bool,
+    prev_composer: Option<ComposerBounds>,
+    timeout_ms: u64,
+) -> PerchProbeOutcome {
+    if !may_probe() || is_terminal_host_app_name(&win.app_name) {
+        return PerchProbeOutcome {
+            target: None,
+            focused_in_overlay: false,
+            window_id: Some(win.window_id),
+        };
+    }
+    let uia = crate::windows_native::query_uia_focused_input(win.pid, false, timeout_ms);
+    if !uia.is_editable || uia.is_password {
+        return PerchProbeOutcome {
+            target: None,
+            focused_in_overlay: false,
+            window_id: Some(win.window_id),
+        };
+    }
+    let Some((left, top, right, bottom)) = uia.bounds_logical else {
+        return PerchProbeOutcome {
+            target: None,
+            focused_in_overlay: false,
+            window_id: Some(win.window_id),
+        };
+    };
+    let raw_bounds = ComposerBounds {
+        window_id: win.window_id,
+        left,
+        right,
+        top,
+        bottom,
+    };
+    let bounds = filter_ime_candidate_top_jitter(prev_composer, raw_bounds, false);
+    let (min_gx, max_gx) = compute_composer_rail_interval(bounds.left, bounds.right);
+    let default_gx = (min_gx + (max_gx - min_gx) * 0.78).clamp(min_gx, max_gx);
+    let Some((win_x, win_y, source)) = resolve_perch_rim_or_side_fallback(
+        bounds.left,
+        bounds.right,
+        bounds.bottom,
+        default_gx,
+        bounds.top,
+        win.win_left,
+        win.win_right,
+        win.display_top_y,
+        already_perched_same_win,
+    ) else {
+        return PerchProbeOutcome {
+            target: None,
+            focused_in_overlay: false,
+            window_id: Some(win.window_id),
+        };
+    };
+
+    PerchProbeOutcome {
+        target: Some(DetectedRimTarget {
+            win_logical_x: win_x,
+            win_logical_y: win_y,
+            app_name: win.app_name.clone(),
+            source,
+            composer: Some(bounds),
+        }),
+        focused_in_overlay: false,
+        window_id: Some(win.window_id),
+    }
+}
+
 pub fn request_macos_accessibility_prompt() -> bool {
     #[cfg(target_os = "macos")]
     {
         macos_ax::prompt_accessibility_permission()
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        true
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         false
     }

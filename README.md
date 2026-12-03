@@ -101,19 +101,21 @@
 
 | 运行平台 / 形态 | 当前状态 | 覆盖能力与准确边界说明 |
 | :--- | :---: | :--- |
-| **macOS 13+** (Apple Silicon / Intel) | ✅ 已就绪 | **全功能原生支持**：双独立透明置顶窗口（`32×32` Alpha 点击穿透遮罩）、`AXObserver` 外部输入框丝滑贴附与水平滑轨拖动、`⌥E` 原位一键读写优化、`⌥Space` 全局浮窗、17 首键盘音乐、四套皮肤、macOS Keychain 密钥存储与 Ed25519 签名更新。 |
-| **跨平台 Web 交互工作台**（macOS / Windows / Linux 浏览器） | ✅ 已就绪 | 运行 `npm run dev` 打开 `http://localhost:1420` 即可零 Rust 编译使用：完整包含**提示词专业优化浮窗（官定 + 自定义风格、流式优化、保真对账）**、**四套皮肤 27 种状态试演**与**网页端流式音效**（受浏览器沙箱限制，不含跨应用桌面贴框与系统全局快捷键）。 |
-| **Windows 10 / 11 & Linux 原生桌面端** | 🚧 规划适配中 | 核心前端与 Rust 提示词/校验模块具备跨平台可移植性；当前原生外部窗口几何追踪（`window_perch`）、全局匿名输入计数（`input_sensor`）与自动更新安装包签名针对 macOS 原生实现，Windows UI Automation / Raw Input 原生适配正在规划中。 |
+| **macOS 13+** (Apple Silicon / Intel) | ✅ 已就绪 | **全功能原生支持**：双独立透明置顶窗口（`32×32` Alpha 点击穿透遮罩）、`AXObserver` 外部输入框丝滑贴附与水平滑轨拖动、`⌥E` 原位一键读写优化、`⌥Space` 全局浮窗、17 首键盘音乐、四套皮肤、macOS Keychain 密钥存储、开机自启与 Ed25519 签名更新。 |
+| **Windows 10 (1809+) / 11** (`x86_64`) | ✅ 已就绪 | **全功能原生支持**：NSIS 免管理员安装包（`*-setup.exe`）、DWM 无描边双透明置顶窗口与无激活防抢焦点、Per-Monitor DPI v2 多屏工作区自适应、托盘左键唤出/右键菜单与开机自启、全屏游戏/演示自动隐身静音、`rodio` 17 首半音阶名曲混音、Windows 凭据管理器、UI Automation 外部输入框贴附及 `Alt+E` 原位优化（对不支持 `ValuePattern` 或管理员提权窗口自动优雅降级为剪贴板复制提示；唤出面板默认快捷键为 `Alt+S`）。 |
+| **跨平台 Web 交互工作台**（macOS / Windows / Linux 浏览器） | ✅ 已就绪 | 运行 `npm run dev` 打开 `http://localhost:1420` 即可零 Rust 编译使用：完整包含**提示词专业优化浮窗（官定 + 自定义风格、流式优化、保真对账）**、**四套皮肤 27 种状态试演**与**网页端流式音效**。 |
+| **Linux 原生桌面端** | 🚧 规划中 | 核心前端、`rodio` 音频池与凭据模块已支持跨平台编译，Linux 桌面合成器透明穿透与窗口贴框适配规划中。 |
 
 ---
 
 ## 3 分钟快速开始
 
-### 方式一：macOS 下载预编译安装包（零编译开箱即用）
+### 方式一：下载预编译桌面安装包（推荐 · 零编译开箱即用）
 
-1. 前往 **[GitHub Latest Release](https://github.com/tomato-hug/sena-prompt-pet/releases/latest)** 下载最新 macOS 应用包，解压并拖入 `/Applications` 启动。
-2. 首次启动跟随引导填入你的模型 API Key（保存在本机 Keychain），即可使用 `⌥Space` 唤出优化浮窗。
-3. 如需开启 **「跟随外部输入框」** 与 **`⌥E` 原位一键优化**，按界面提示在「系统设置 → 隐私与安全性 → 辅助功能」中勾选授权即可。
+| 系统平台 | 安装与首次启动说明 |
+| :--- | :--- |
+| **macOS 13+** | 前往 **[GitHub Latest Release](https://github.com/tomato-hug/sena-prompt-pet/releases/latest)** 下载 `.dmg` 安装包拖入 `/Applications` 启动。默认按 **`⌥Space`** 唤出面板、**`⌥E`** 原位一键优化；如需贴附外部输入框，按提示授予「辅助功能」权限即可。 |
+| **Windows 10 / 11 (x64)** | 前往 **[GitHub Latest Release](https://github.com/tomato-hug/sena-prompt-pet/releases/latest)** 下载 `SenaPromptPet_*_x64-setup.exe` 双击安装（单用户免管理员提权）。默认按 **`Alt+S`** 唤出面板（或左键单击右下角托盘图标）、按 **`Alt+E`** 原位一键优化。<br>*注：首次运行开源未商业签名安装包若遇 Windows SmartScreen 提示，点击「更多信息 → 仍要运行」即可。* |
 
 ### 方式二：任意系统运行 Web 双窗口预览工作台（无需安装 Rust）
 

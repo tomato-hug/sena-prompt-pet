@@ -13,6 +13,8 @@ pub mod score_sequencer;
 pub mod user_settings;
 pub mod window_manager;
 pub mod window_perch;
+#[cfg(target_os = "windows")]
+pub(crate) mod windows_native;
 
 use audio_engine::{AudioEngineHandle, AudioSettings, SfxCue};
 use companion_activity::CompanionActivity;
@@ -30,15 +32,31 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::{
     menu::{Menu, MenuItem},
-    tray::TrayIconBuilder,
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Emitter, Manager, State, WindowEvent, Wry,
 };
+use tauri_plugin_autostart::ManagerExt as AutostartManagerExt;
+#[cfg(not(target_os = "macos"))]
+use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
+#[cfg(not(target_os = "macos"))]
+use tauri_plugin_opener::OpenerExt;
 use user_settings::{LoadedUserPreferences, StoredUserPreferences};
 use window_manager::{compute_popup_anchor, AlphaMask32, PopupPlacement};
 use window_perch::PerchSettingsStatus;
 
+#[cfg(target_os = "macos")]
 pub const DEFAULT_GLOBAL_SHORTCUT: &str = "Alt+Space";
+#[cfg(not(target_os = "macos"))]
+pub const DEFAULT_GLOBAL_SHORTCUT: &str = "Alt+S";
+
+fn default_panel_shortcut_hint() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "Option+Space"
+    } else {
+        "Alt+S"
+    }
+}
 const OPTIMIZER_MIN_HEIGHT: f64 = 280.0;
 const OPTIMIZER_AUTO_MAX_HEIGHT: f64 = 480.0;
 const PET_INTERACTION_DEDUP_WINDOW: Duration = Duration::from_millis(260);
@@ -108,8 +126,18 @@ impl OptimizerWindowBounds {
 pub struct TrayMenuItems {
     pub toggle: MenuItem<Wry>,
     pub pause_companion: MenuItem<Wry>,
+    pub autostart: MenuItem<Wry>,
     pub reset: MenuItem<Wry>,
     pub quit: MenuItem<Wry>,
+}
+
+fn format_tray_autostart_label(enabled: bool, is_en: bool) -> &'static str {
+    match (enabled, is_en) {
+        (true, true) => "✓ Launch at Login: On",
+        (false, true) => "○ Launch at Login: Off",
+        (true, false) => "✓ 开机自动启动：已开启",
+        (false, false) => "○ 开机自动启动：未开启",
+    }
 }
 
 fn format_tray_companion_label(enabled: bool, is_en: bool) -> &'static str {
@@ -210,6 +238,7 @@ pub struct SharedAppState {
     pub bounds_file_path: Mutex<Option<PathBuf>>,
     pub suppress_opt_event_record: AtomicBool,
     pub suppress_pet_move_sync: AtomicBool,
+    pub fullscreen_auto_hidden: AtomicBool,
     pub cached_monitor_work_area: Mutex<(i32, i32, i32, i32, f64)>,
     pub bounds_save_seq: std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
@@ -248,7 +277,23 @@ pub(crate) fn record_external_pid_before_pet_interaction(state: &SharedAppState)
             }
         }
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        let our_pid = std::process::id() as i32;
+        let ext_pid = windows_native::get_frontmost_external_pid(our_pid).or_else(|| {
+            state
+                .activity
+                .lock()
+                .ok()
+                .and_then(|act| act.last_external_pid)
+        });
+        if let Some(pid) = ext_pid {
+            if let Ok(mut guard) = state.previous_frontmost_pid.lock() {
+                *guard = Some(pid);
+            }
+        }
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         let _ = state;
     }
@@ -434,6 +479,24 @@ pub(crate) fn dispatch_deduped_pet_touch(
                 });
             if let Some(pid) = prev_pid {
                 macos_native::restore_focus_to_pid(pid);
+            }
+            #[cfg(target_os = "windows")]
+            {
+                let prev_pid = state
+                    .previous_frontmost_pid
+                    .lock()
+                    .ok()
+                    .and_then(|g| *g)
+                    .or_else(|| {
+                        state
+                            .activity
+                            .lock()
+                            .ok()
+                            .and_then(|act| act.last_external_pid)
+                    });
+                if let Some(pid) = prev_pid {
+                    windows_native::restore_focus_to_pid(pid);
+                }
             }
         }
     }
@@ -1048,7 +1111,12 @@ fn is_sena_frontmost_app() -> bool {
         let our_pid = std::process::id() as i32;
         macos_native::with_autorelease_pool(|| macos_native::get_frontmost_pid() == Some(our_pid))
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        let our_pid = std::process::id() as i32;
+        windows_native::get_frontmost_pid() == Some(our_pid)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         false
     }
@@ -1082,6 +1150,13 @@ fn hide_optimizer_and_restore_previous_app(app: &AppHandle) -> Result<(), String
         let prev_pid = state.previous_frontmost_pid.lock().ok().and_then(|g| *g);
         if let Some(pid) = prev_pid {
             macos_native::restore_focus_to_pid(pid);
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let prev_pid = state.previous_frontmost_pid.lock().ok().and_then(|g| *g);
+        if let Some(pid) = prev_pid {
+            windows_native::restore_focus_to_pid(pid);
         }
     }
     Ok(())
@@ -1497,12 +1572,13 @@ async fn download_and_install_update(
 }
 
 #[tauri::command]
-fn open_external_update_url(url: String) -> Result<(), String> {
+fn open_external_update_url(app: AppHandle, url: String) -> Result<(), String> {
     if !url.trim().to_ascii_lowercase().starts_with("https://") {
         return Err("仅支持打开 HTTPS 发布页链接".to_string());
     }
     #[cfg(target_os = "macos")]
     {
+        let _ = &app;
         macos_native::with_autorelease_pool(|| unsafe {
             use std::ffi::{c_char, c_void, CString};
             extern "C" {
@@ -1540,7 +1616,9 @@ fn open_external_update_url(url: String) -> Result<(), String> {
     }
     #[cfg(not(target_os = "macos"))]
     {
-        Err("当前平台请手动复制链接打开".to_string())
+        app.opener()
+            .open_url(url.trim(), None::<&str>)
+            .map_err(|e| format!("唤起默认浏览器失败: {e}"))
     }
 }
 
@@ -1661,6 +1739,7 @@ fn companion_config_stamp(app: AppHandle) -> Result<String, String> {
 
 #[tauri::command]
 fn copy_prompt_to_clipboard(
+    app: AppHandle,
     state: State<'_, SharedAppState>,
     text: String,
 ) -> Result<(), String> {
@@ -1670,6 +1749,7 @@ fn copy_prompt_to_clipboard(
     state.activity.lock().unwrap().mark_self_copy();
     #[cfg(target_os = "macos")]
     {
+        let _ = &app;
         let res = macos_native::write_clipboard_utf8(&text);
         if res.is_ok() {
             state.audio.trigger(SfxCue::PromptCopied);
@@ -1678,7 +1758,11 @@ fn copy_prompt_to_clipboard(
     }
     #[cfg(not(target_os = "macos"))]
     {
-        Err("当前平台请使用浏览器复制兜底".to_string())
+        app.clipboard()
+            .write_text(text)
+            .map_err(|e| format!("写入剪贴板失败: {e}"))?;
+        state.audio.trigger(SfxCue::PromptCopied);
+        Ok(())
     }
 }
 
@@ -1855,6 +1939,24 @@ fn restore_focus_after_pet_pat(app: AppHandle, state: State<'_, SharedAppState>)
             macos_native::restore_focus_to_pid(pid);
         }
     }
+    #[cfg(target_os = "windows")]
+    {
+        let prev_pid = state
+            .previous_frontmost_pid
+            .lock()
+            .ok()
+            .and_then(|g| *g)
+            .or_else(|| {
+                state
+                    .activity
+                    .lock()
+                    .ok()
+                    .and_then(|act| act.last_external_pid)
+            });
+        if let Some(pid) = prev_pid {
+            windows_native::restore_focus_to_pid(pid);
+        }
+    }
 }
 
 #[tauri::command]
@@ -2011,7 +2113,11 @@ fn request_accessibility_permission(state: State<'_, SharedAppState>) -> PerchSe
 }
 
 #[tauri::command]
-fn set_app_locale(state: State<'_, SharedAppState>, locale: String) -> Result<(), String> {
+fn set_app_locale(
+    app: AppHandle,
+    state: State<'_, SharedAppState>,
+    locale: String,
+) -> Result<(), String> {
     let is_en = locale == "en";
     state.ui_locale_en.store(is_en, Ordering::Relaxed);
     let comp_enabled = state
@@ -2019,16 +2125,21 @@ fn set_app_locale(state: State<'_, SharedAppState>, locale: String) -> Result<()
         .lock()
         .map(|g| g.preference)
         .unwrap_or(true);
+    let auto_enabled = app.autolaunch().is_enabled().unwrap_or(false);
+    let hint = default_panel_shortcut_hint();
     if let Ok(guard) = state.tray_items.lock() {
         if let Some(items) = guard.as_ref() {
             let _ = items.toggle.set_text(if is_en {
-                "✦ Toggle Prompt Optimizer (Option+Space)"
+                format!("✦ Toggle Prompt Optimizer ({hint})")
             } else {
-                "✦ 打开 / 收起提示词面板 (Option+Space)"
+                format!("✦ 打开 / 收起提示词面板 ({hint})")
             });
             let _ = items
                 .pause_companion
                 .set_text(format_tray_companion_label(comp_enabled, is_en));
+            let _ = items
+                .autostart
+                .set_text(format_tray_autostart_label(auto_enabled, is_en));
             let _ = items.reset.set_text(if is_en {
                 "Reset Window Positions"
             } else {
@@ -2232,22 +2343,29 @@ fn dock_pet_bottom_right(app: &AppHandle, reset_opt_custom: bool) {
         if let Ok(ns_win) = pet_win.ns_window() {
             macos_native::configure_fullscreen_auxiliary_window(ns_win, true);
         }
+        #[cfg(target_os = "windows")]
+        if let Ok(hwnd) = pet_win.hwnd() {
+            windows_native::configure_frameless_transparent_window(hwnd.0 as isize, true);
+        }
 
         if let Ok(Some(monitor)) = pet_win.primary_monitor() {
-            let m_pos = monitor.position();
-            let m_size = monitor.size();
+            let work = monitor.work_area();
             let scale = monitor.scale_factor().max(1.0);
             let pet_phys_w = (180.0 * scale) as i32;
             let pet_phys_h = (220.0 * scale) as i32;
             let margin_x = (36.0 * scale) as i32;
-            let margin_bottom = (92.0 * scale) as i32;
+            let margin_bottom = if cfg!(target_os = "macos") {
+                (52.0 * scale) as i32
+            } else {
+                (24.0 * scale) as i32
+            };
 
-            let target_x =
-                (m_pos.x + (m_size.width as i32) - pet_phys_w - margin_x).max(m_pos.x + 20);
-            let target_y =
-                (m_pos.y + (m_size.height as i32) - pet_phys_h - margin_bottom).max(m_pos.y + 40);
+            let target_x = (work.position.x + (work.size.width as i32) - pet_phys_w - margin_x)
+                .max(work.position.x + 20);
+            let target_y = (work.position.y + (work.size.height as i32) - pet_phys_h - margin_bottom)
+                .max(work.position.y + 24);
 
-            let (lx, ly) = (f64::from(target_x) / scale, f64::from(target_y) / scale);
+            let (lx, ly) = physical_to_logical_on_monitors(&pet_win, target_x, target_y);
             apply_pet_logical_position(app, lx, ly);
             if let Ok(mut activity) = state.activity.lock() {
                 activity.invalidate_observations();
@@ -2264,6 +2382,10 @@ fn dock_pet_bottom_right(app: &AppHandle, reset_opt_custom: bool) {
         if let Ok(ns_win) = opt_win.ns_window() {
             macos_native::configure_fullscreen_auxiliary_window(ns_win, false);
         }
+        #[cfg(target_os = "windows")]
+        if let Ok(hwnd) = opt_win.hwnd() {
+            windows_native::configure_frameless_transparent_window(hwnd.0 as isize, false);
+        }
         if reset_opt_custom && opt_win.is_visible().unwrap_or(false) {
             let _ = sync_optimizer_position_to_pet(app);
         }
@@ -2271,9 +2393,16 @@ fn dock_pet_bottom_right(app: &AppHandle, reset_opt_custom: bool) {
 }
 
 pub fn run() {
+    let launched_via_autostart = std::env::args().any(|a| a == "--autostart");
     let (activity, events) = CompanionActivity::new();
     let audio = AudioEngineHandle::spawn(AudioSettings::default(), true);
     tauri::Builder::default()
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            Some(vec!["--autostart"]),
+        ))
+        .plugin(tauri_plugin_clipboard_manager::init())
+        .plugin(tauri_plugin_opener::init())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, shortcut, event| {
@@ -2343,6 +2472,7 @@ pub fn run() {
             bounds_file_path: Mutex::new(None),
             suppress_opt_event_record: AtomicBool::new(false),
             suppress_pet_move_sync: AtomicBool::new(false),
+            fullscreen_auto_hidden: AtomicBool::new(false),
             cached_monitor_work_area: Mutex::new((0, 25, 1920, 1055, 2.0)),
             bounds_save_seq: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
         })
@@ -2471,10 +2601,12 @@ pub fn run() {
                 let _ = sync_global_shortcuts(&handle, "Alt+S", &init_magic_sc, init_magic_on);
             }
 
+            let sc_hint = default_panel_shortcut_hint();
+            let initial_autostart = app.autolaunch().is_enabled().unwrap_or(false);
             let item_toggle = MenuItem::with_id(
                 app,
                 "toggle_opt",
-                "✦ 打开 / 收起提示词面板 (Option+Space)",
+                format!("✦ 打开 / 收起提示词面板 ({sc_hint})"),
                 true,
                 None::<&str>,
             )?;
@@ -2485,16 +2617,32 @@ pub fn run() {
                 true,
                 None::<&str>,
             )?;
+            let item_autostart = MenuItem::with_id(
+                app,
+                "toggle_autostart",
+                format_tray_autostart_label(initial_autostart, false),
+                true,
+                None::<&str>,
+            )?;
             let item_reset =
                 MenuItem::with_id(app, "reset_pos", "重置星奈与面板位置", true, None::<&str>)?;
             let item_quit = MenuItem::with_id(app, "quit", "退出星奈", true, None::<&str>)?;
-            let tray_menu =
-                Menu::with_items(app, &[&item_toggle, &item_pause, &item_reset, &item_quit])?;
+            let tray_menu = Menu::with_items(
+                app,
+                &[
+                    &item_toggle,
+                    &item_pause,
+                    &item_autostart,
+                    &item_reset,
+                    &item_quit,
+                ],
+            )?;
 
             if let Ok(mut tray_guard) = app.state::<SharedAppState>().tray_items.lock() {
                 *tray_guard = Some(TrayMenuItems {
                     toggle: item_toggle,
                     pause_companion: item_pause,
+                    autostart: item_autostart,
                     reset: item_reset,
                     quit: item_quit,
                 });
@@ -2502,7 +2650,20 @@ pub fn run() {
 
             let mut tray_builder = TrayIconBuilder::new()
                 .menu(&tray_menu)
-                .tooltip("星奈 · 提示词优化助手 (Option + Space)")
+                .show_menu_on_left_click(cfg!(target_os = "macos"))
+                .tooltip(format!("星奈 · 提示词优化助手 ({sc_hint})"))
+                .on_tray_icon_event(|tray, ev| {
+                    if !cfg!(target_os = "macos") {
+                        if let TrayIconEvent::Click {
+                            button: MouseButton::Left,
+                            button_state: MouseButtonState::Up,
+                            ..
+                        } = ev
+                        {
+                            let _ = toggle_optimizer_window_internal(tray.app_handle(), None);
+                        }
+                    }
+                })
                 .on_menu_event(|app, ev| match ev.id.as_ref() {
                     "toggle_opt" => {
                         let _ = toggle_optimizer_window_internal(app, None);
@@ -2515,6 +2676,23 @@ pub fn run() {
                             .map(|g| g.preference)
                             .unwrap_or(true);
                         let _ = apply_companion_enabled_internal(app, !cur);
+                    }
+                    "toggle_autostart" => {
+                        let mgr = app.autolaunch();
+                        let cur = mgr.is_enabled().unwrap_or(false);
+                        let next_res = if cur { mgr.disable() } else { mgr.enable() };
+                        if next_res.is_ok() {
+                            let now_on = !cur;
+                            let state = app.state::<SharedAppState>();
+                            let is_en = state.ui_locale_en.load(Ordering::Relaxed);
+                            if let Ok(guard) = state.tray_items.lock() {
+                                if let Some(items) = guard.as_ref() {
+                                    let _ = items
+                                        .autostart
+                                        .set_text(format_tray_autostart_label(now_on, is_en));
+                                }
+                            };
+                        }
                     }
                     "reset_pos" => {
                         dock_pet_bottom_right(app, true);
@@ -2530,12 +2708,13 @@ pub fn run() {
             }
             let _ = tray_builder.build(app)?;
 
-            let onboarding_pending = app
-                .state::<SharedAppState>()
-                .user_prefs
-                .lock()
-                .map(|p| p.onboarding.status == user_settings::OnboardingStatus::Pending)
-                .unwrap_or(false);
+            let onboarding_pending = !launched_via_autostart
+                && app
+                    .state::<SharedAppState>()
+                    .user_prefs
+                    .lock()
+                    .map(|p| p.onboarding.status == user_settings::OnboardingStatus::Pending)
+                    .unwrap_or(false);
 
             if onboarding_pending {
                 let onboard_handle = handle.clone();

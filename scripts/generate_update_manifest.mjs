@@ -127,10 +127,12 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     const urlIdx = args.indexOf('--url');
     const notesIdx = args.indexOf('--notes');
     const outIdx = args.indexOf('--out');
+    const platIdx = args.indexOf('--platform');
+    const mergeIdx = args.indexOf('--merge');
 
     if (fileIdx < 0 || keyIdx < 0 || verIdx < 0 || urlIdx < 0) {
       console.error(
-        'Usage: generate_update_manifest.mjs --sign --file <archive.tar.gz> --key <key.json> --version <1.8.0> --url <https://...> [--notes "..."] [--out latest.json]'
+        'Usage: generate_update_manifest.mjs --sign --file <bundle> --key <key.json> --version <1.9.0> --url <https://...> [--platform darwin-aarch64|windows-x86_64] [--merge prev.json] [--notes "..."] [--out latest.json]'
       );
       process.exit(1);
     }
@@ -139,6 +141,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     const keyJson = fs.readFileSync(args[keyIdx + 1], 'utf8');
     const version = args[verIdx + 1];
     const downloadUrl = args[urlIdx + 1];
+    const platformKey = platIdx >= 0 ? args[platIdx + 1] : 'darwin-aarch64';
     const notes = notesIdx >= 0 ? args[notesIdx + 1] : `SenaPromptPet v${version}`;
     const outPath = outIdx >= 0 ? args[outIdx + 1] : 'latest.json';
 
@@ -151,10 +154,15 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     const manifest = buildLatestManifest({
       version,
       notes,
+      platformKey,
       downloadUrl,
       signature: tauriManifestSignature,
     });
+    if (mergeIdx >= 0 && fs.existsSync(args[mergeIdx + 1])) {
+      const prev = JSON.parse(fs.readFileSync(args[mergeIdx + 1], 'utf8'));
+      manifest.platforms = { ...(prev.platforms || {}), ...manifest.platforms };
+    }
     fs.writeFileSync(outPath, JSON.stringify(manifest, null, 2) + '\n', 'utf8');
-    console.log(`Generated ${archivePath}.sig and ${outPath}`);
+    console.log(`Generated ${archivePath}.sig and ${outPath} (${platformKey})`);
   }
 }

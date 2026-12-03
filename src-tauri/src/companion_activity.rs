@@ -1131,6 +1131,20 @@ async fn availability(app: &AppHandle, check_window: bool) -> Availability {
     if app
         .run_on_main_thread(move || {
             let st = handle.state::<SharedAppState>();
+            #[cfg(target_os = "windows")]
+            {
+                let fs_busy = crate::windows_native::is_fullscreen_busy_active();
+                if let Some(pet_win) = handle.get_webview_window("pet") {
+                    if fs_busy {
+                        if pet_win.is_visible().unwrap_or(false) {
+                            let _ = pet_win.hide();
+                            st.fullscreen_auto_hidden.store(true, Ordering::Release);
+                        }
+                    } else if st.fullscreen_auto_hidden.swap(false, Ordering::AcqRel) {
+                        let _ = pet_win.show();
+                    }
+                }
+            }
             let opt_visible = crate::optimizer_is_visible(&handle);
             let opt_focused = crate::optimizer_has_keyboard_focus(&handle);
             let our_frontmost = crate::is_sena_frontmost_app();
