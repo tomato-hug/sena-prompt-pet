@@ -480,23 +480,23 @@ pub(crate) fn dispatch_deduped_pet_touch(
             if let Some(pid) = prev_pid {
                 macos_native::restore_focus_to_pid(pid);
             }
-            #[cfg(target_os = "windows")]
-            {
-                let prev_pid = state
-                    .previous_frontmost_pid
-                    .lock()
-                    .ok()
-                    .and_then(|g| *g)
-                    .or_else(|| {
-                        state
-                            .activity
-                            .lock()
-                            .ok()
-                            .and_then(|act| act.last_external_pid)
-                    });
-                if let Some(pid) = prev_pid {
-                    windows_native::restore_focus_to_pid(pid);
-                }
+        }
+        #[cfg(target_os = "windows")]
+        {
+            let prev_pid = state
+                .previous_frontmost_pid
+                .lock()
+                .ok()
+                .and_then(|g| *g)
+                .or_else(|| {
+                    state
+                        .activity
+                        .lock()
+                        .ok()
+                        .and_then(|act| act.last_external_pid)
+                });
+            if let Some(pid) = prev_pid {
+                windows_native::restore_focus_to_pid(pid);
             }
         }
     }
@@ -1197,6 +1197,10 @@ pub fn toggle_optimizer_window_internal(
     if is_visible && force_open == Some(true) {
         let _ = opt_win.unminimize();
         let placement = restore_or_sync_optimizer_bounds(app)?;
+        #[cfg(target_os = "windows")]
+        if let Ok(hwnd) = opt_win.hwnd() {
+            windows_native::configure_frameless_transparent_window(hwnd.0 as isize, false);
+        }
         opt_win.show().map_err(|e| e.to_string())?;
         opt_win.set_focus().map_err(|e| e.to_string())?;
         state
@@ -1218,6 +1222,10 @@ pub fn toggle_optimizer_window_internal(
     }
     let placement = restore_or_sync_optimizer_bounds(app)?;
     let _ = opt_win.unminimize();
+    #[cfg(target_os = "windows")]
+    if let Ok(hwnd) = opt_win.hwnd() {
+        windows_native::configure_frameless_transparent_window(hwnd.0 as isize, false);
+    }
     opt_win.show().map_err(|e| e.to_string())?;
     opt_win.set_focus().map_err(|e| e.to_string())?;
     state
@@ -2162,12 +2170,23 @@ fn update_alpha_mask(state: State<'_, SharedAppState>, rows: Vec<u32>) -> Result
     Ok(())
 }
 
+pub(crate) fn apply_pet_cursor_ignore(pet_win: &tauri::WebviewWindow, ignore: bool) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(hwnd) = pet_win.hwnd() {
+            windows_native::set_window_click_through(hwnd.0 as isize, ignore);
+            return Ok(());
+        }
+    }
+    pet_win
+        .set_ignore_cursor_events(ignore)
+        .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn set_pet_click_through(app: AppHandle, ignore: bool) -> Result<(), String> {
     if let Some(pet_win) = app.get_webview_window("pet") {
-        pet_win
-            .set_ignore_cursor_events(ignore)
-            .map_err(|e| e.to_string())?;
+        apply_pet_cursor_ignore(&pet_win, ignore)?;
     }
     Ok(())
 }

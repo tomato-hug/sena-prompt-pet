@@ -3713,7 +3713,13 @@ pub(crate) fn probe_focused_editable_input(target: &ForegroundTarget) -> Focused
                 text_value: None,
             };
         }
-        let uia = crate::windows_native::query_uia_focused_input(win.pid, true, 85);
+        let uia = crate::windows_native::query_uia_hybrid_input(
+            win.pid,
+            win.raw_hwnd,
+            None,
+            true,
+            120,
+        );
         FocusedEditableProbe {
             pid: Some(win.pid),
             window_id: Some(win.window_id),
@@ -3881,13 +3887,17 @@ pub fn step_asymmetric_rim_spring(
     false
 }
 
-/// 跨模块暴露：更新 AXObserver 监听的活跃贴框宿主 PID（`None` 时后台线程 Condvar 零功耗休眠）
+/// 跨模块暴露：更新 AXObserver / WinEventHook 监听的活跃贴框宿主 PID（`None` 时后台线程休眠或忽略位置事件）
 pub(crate) fn watch_perched_target_pid(pid: Option<i32>) {
     #[cfg(target_os = "macos")]
     {
         macos_ax::set_watched_perch_pid(pid);
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        crate::windows_native::set_watched_perch_pid(pid);
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         let _ = pid;
     }
@@ -3899,19 +3909,27 @@ pub(crate) fn prewarm_foreground_ax(pid: i32) {
     {
         macos_ax::prewarm_foreground_pid(pid);
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        crate::windows_native::prewarm_foreground_pid(pid);
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         let _ = pid;
     }
 }
 
-/// 跨模块暴露：无锁读取 AXObserver 是否捕获到宿主输入框移动/缩放/文本高度变更信号
+/// 跨模块暴露：无锁读取 AXObserver / WinEventHook 是否捕获到宿主输入框移动/缩放/焦点变更信号
 pub(crate) fn take_ax_observer_dirty(last_seen: &mut u64) -> bool {
     #[cfg(target_os = "macos")]
     {
         macos_ax::take_ax_observer_dirty(last_seen)
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        crate::windows_native::take_uia_observer_dirty(last_seen)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         let _ = last_seen;
         false
@@ -4840,7 +4858,8 @@ impl PerchController {
                     win,
                     same_win,
                     self.observed_composer,
-                    28,
+                    None,
+                    42,
                 );
                 self.observe_probe_outcome(outcome, now, key_pressed, None);
             }
@@ -4906,7 +4925,8 @@ impl PerchController {
                     win,
                     same_win,
                     self.observed_composer,
-                    75,
+                    click,
+                    120,
                 );
                 self.observe_probe_outcome(outcome, now, key_pressed, click);
             }
@@ -5059,6 +5079,7 @@ fn detect_windows_uia_perch_target(
     win: &crate::windows_native::WinForegroundWindow,
     already_perched_same_win: bool,
     prev_composer: Option<ComposerBounds>,
+    recent_click_logical: Option<(f64, f64)>,
     timeout_ms: u64,
 ) -> PerchProbeOutcome {
     if !may_probe() || is_terminal_host_app_name(&win.app_name) {
@@ -5068,7 +5089,20 @@ fn detect_windows_uia_perch_target(
             window_id: Some(win.window_id),
         };
     }
-    let uia = crate::windows_native::query_uia_focused_input(win.pid, false, timeout_ms);
+    let uia = crate::windows_native::query_uia_hybrid_input(
+        win.pid,
+        win.raw_hwnd,
+        recent_click_logical,
+        false,
+        timeout_ms,
+    );
+    if uia.focused_in_overlay {
+        return PerchProbeOutcome {
+            target: None,
+            focused_in_overlay: true,
+            window_id: Some(win.window_id),
+        };
+    }
     if !uia.is_editable || uia.is_password {
         return PerchProbeOutcome {
             target: None,

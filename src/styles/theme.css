@@ -20,10 +20,20 @@ html,
 body,
 #root {
   background: transparent;
+  outline: none;
+  border: none;
+  box-shadow: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
   font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC',
     'Hiragino Sans GB', 'Microsoft YaHei', 'Inter', sans-serif;
   color: var(--sena-ink);
   -webkit-font-smoothing: antialiased;
+}
+
+*:focus,
+*:focus-visible {
+  outline: none;
 }
 
 @keyframes senaBubbleFadeIn {

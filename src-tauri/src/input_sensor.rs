@@ -611,7 +611,7 @@ mod activity_tests {
     fn synthetic_key_suppression_advances_baseline_without_emitting_false_pulses() {
         let t0 = Instant::now();
         let sensor = KeystrokeSensor::at(t0);
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
         {
             let init = CounterReadings {
                 keys: Some((100, false)),

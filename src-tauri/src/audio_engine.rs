@@ -1924,6 +1924,13 @@ mod portable_audio {
 
     pub struct NativeBank {
         stream_pair: Option<(OutputStream, OutputStreamHandle)>,
+        last_open_attempt_at: Option<std::time::Instant>,
+        #[cfg(target_os = "windows")]
+        win_enumerator: Option<windows::Win32::Media::Audio::IMMDeviceEnumerator>,
+        #[cfg(target_os = "windows")]
+        last_endpoint_id: Option<String>,
+        #[cfg(target_os = "windows")]
+        last_endpoint_probe_at: Option<std::time::Instant>,
         key_tap: VariantSampleBank,
         key_space: VariantSampleBank,
         stream_chime: VariantSampleBank,
@@ -1944,16 +1951,65 @@ mod portable_audio {
     }
 
     impl NativeBank {
+        fn open_default_stream() -> Option<(OutputStream, OutputStreamHandle)> {
+            match OutputStream::try_default() {
+                Ok(pair) => Some(pair),
+                Err(err) => {
+                    eprintln!("[Audio] OutputStream::try_default failed: {err}");
+                    None
+                }
+            }
+        }
+
+        #[cfg(target_os = "windows")]
+        fn init_win_enumerator() -> Option<windows::Win32::Media::Audio::IMMDeviceEnumerator> {
+            use windows::Win32::Media::Audio::MMDeviceEnumerator;
+            use windows::Win32::System::Com::{
+                CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED,
+            };
+            unsafe {
+                let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+                CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()
+            }
+        }
+
+        #[cfg(target_os = "windows")]
+        fn query_endpoint_id(
+            enumerator: &windows::Win32::Media::Audio::IMMDeviceEnumerator,
+        ) -> Option<String> {
+            use windows::Win32::Media::Audio::{eConsole, eRender};
+            use windows::Win32::System::Com::CoTaskMemFree;
+            unsafe {
+                let device = enumerator.GetDefaultAudioEndpoint(eRender, eConsole).ok()?;
+                let raw_id = device.GetId().ok()?;
+                let id_str = raw_id.to_string().ok();
+                CoTaskMemFree(Some(raw_id.0 as *const _));
+                id_str
+            }
+        }
+
         pub fn new() -> Self {
             let piano_wavs: Vec<Vec<u8>> = (super::PIANO_MIN_MIDI..=super::PIANO_MAX_MIDI)
                 .map(super::build_piano_chromatic_wav)
                 .collect();
-            let music_wavs: Vec<Vec<u8>> = (super::MUSIC_BOX_MIN_MIDI..=super::MUSIC_BOX_MAX_MIDI)
+            let music_wavs: Vec<Vec<u8>> = (super::MUSIC_BOX_MIN_MIDI..=super::MUSIC_BOX_MIN_MIDI.max(super::MUSIC_BOX_MAX_MIDI))
                 .map(super::build_music_box_chromatic_wav)
                 .collect();
+            let now = std::time::Instant::now();
+            #[cfg(target_os = "windows")]
+            let win_enumerator = Self::init_win_enumerator();
+            #[cfg(target_os = "windows")]
+            let initial_endpoint_id = win_enumerator.as_ref().and_then(Self::query_endpoint_id);
 
             Self {
-                stream_pair: OutputStream::try_default().ok(),
+                stream_pair: Self::open_default_stream(),
+                last_open_attempt_at: Some(now),
+                #[cfg(target_os = "windows")]
+                win_enumerator,
+                #[cfg(target_os = "windows")]
+                last_endpoint_id: initial_endpoint_id,
+                #[cfg(target_os = "windows")]
+                last_endpoint_probe_at: Some(now),
                 key_tap: VariantSampleBank::new(
                     &[
                         super::KEY_TAP_1,
@@ -2004,8 +2060,44 @@ mod portable_audio {
         }
 
         fn ensure_handle(&mut self) -> Option<OutputStreamHandle> {
+            let now = std::time::Instant::now();
+
+            // On Windows WASAPI, rodio::OutputStreamHandle::play_raw continues returning Ok(())
+            // even after the default render endpoint changes (e.g. Bluetooth/USB headset hot-swap).
+            // Probe IMMDeviceEnumerator at most once per 600ms on active playback to hot-reconnect.
+            #[cfg(target_os = "windows")]
+            {
+                let probe_due = self.last_endpoint_probe_at.is_none_or(|prev| {
+                    now.saturating_duration_since(prev) >= std::time::Duration::from_millis(600)
+                });
+                if probe_due {
+                    self.last_endpoint_probe_at = Some(now);
+                    if self.win_enumerator.is_none() {
+                        self.win_enumerator = Self::init_win_enumerator();
+                    }
+                    let cur_id = self
+                        .win_enumerator
+                        .as_ref()
+                        .and_then(Self::query_endpoint_id);
+                    if cur_id != self.last_endpoint_id {
+                        self.last_endpoint_id = cur_id.clone();
+                        self.stream_pair = None;
+                        if cur_id.is_some() {
+                            self.stream_pair = Self::open_default_stream();
+                            self.last_open_attempt_at = Some(now);
+                        }
+                    }
+                }
+            }
+
             if self.stream_pair.is_none() {
-                self.stream_pair = OutputStream::try_default().ok();
+                let retry_ready = self.last_open_attempt_at.is_none_or(|prev| {
+                    now.saturating_duration_since(prev) >= std::time::Duration::from_millis(1500)
+                });
+                if retry_ready {
+                    self.last_open_attempt_at = Some(now);
+                    self.stream_pair = Self::open_default_stream();
+                }
             }
             self.stream_pair.as_ref().map(|(_, h)| h.clone())
         }

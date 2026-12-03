@@ -824,7 +824,7 @@ async fn forward_events(app: AppHandle, outbox: Arc<PetOutbox>) {
                 }
                 if let Some(ignore) = events.cursor_ignore {
                     if let Some(pet_win) = handle.get_webview_window("pet") {
-                        let _ = pet_win.set_ignore_cursor_events(ignore);
+                        let _ = crate::apply_pet_cursor_ignore(&pet_win, ignore);
                     }
                 }
                 if events.native_magic_bubble {
