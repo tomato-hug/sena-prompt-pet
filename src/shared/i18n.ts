@@ -187,6 +187,9 @@ export interface UiDictionary {
   updaterInstallingBtn: string;
   updaterManualDownloadBtn: string;
   updaterLaterBtn: string;
+  updaterMirrorLabel: string;
+  updaterMirrorPlaceholder: string;
+  updaterMirrorSavedTip: string;
 
   inputPlaceholder: string;
   pasteBtn: string;
@@ -416,6 +419,9 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
     updaterInstallingBtn: '正在校验并安装…',
     updaterManualDownloadBtn: '前往浏览器下载安装包',
     updaterLaterBtn: '稍后提醒',
+    updaterMirrorLabel: '国内/自定义 HTTPS 镜像源（可选，双源自动回退）',
+    updaterMirrorPlaceholder: '留空使用内置双源，或填入自有 OSS/COS/CDN HTTPS 前缀…',
+    updaterMirrorSavedTip: '镜像源已保存 ✓',
 
     inputPlaceholder: '输入或粘贴原始需求（⌘ + Enter 生成）…',
     pasteBtn: '粘贴',
@@ -673,6 +679,9 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
     updaterInstallingBtn: 'Verifying & Installing…',
     updaterManualDownloadBtn: 'Download Installer in Browser',
     updaterLaterBtn: 'Remind Later',
+    updaterMirrorLabel: 'Custom HTTPS Update Mirror (Optional, Dual-Source Fallback)',
+    updaterMirrorPlaceholder: 'Leave empty for built-in dual endpoints, or enter HTTPS CDN prefix…',
+    updaterMirrorSavedTip: 'Mirror saved ✓',
 
     inputPlaceholder: 'Type or paste your request (⌘ + Enter to generate)…',
     pasteBtn: 'Paste',

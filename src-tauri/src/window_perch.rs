@@ -52,7 +52,7 @@ pub struct PerchedDragReleaseResult {
 const PERCH_IDLE_TIMEOUT: Duration = Duration::from_secs(12);
 const FOCUS_HANDOFF_GRACE: Duration = Duration::from_millis(320);
 const OVERLAY_POPUP_HOLD_GRACE: Duration = Duration::from_millis(4500);
-const PENDING_CLICK_TTL: Duration = Duration::from_millis(1150);
+const PENDING_CLICK_TTL: Duration = Duration::from_millis(1480);
 const CLICK_BOUNDS_PAD_X: f64 = 22.0;
 const CLICK_BOUNDS_PAD_Y: f64 = 20.0;
 const MANUAL_DRAG_PAUSE_SECS: f32 = 1.2;
@@ -5074,10 +5074,54 @@ impl PerchController {
     }
 }
 
+/// Windows 贴框锚点求解器（兼容无顶部菜单栏/无刘海屏幕与 1080p@150% = 720pt 紧凑逻辑高度）：
+/// 1. 当输入框上沿距屏幕工作区顶部 `>= 142pt`（角色精灵完整可见净空 `136pt`）时，直接沿输入框上沿停靠 (`input_box`)；
+/// 2. 当输入框位于屏幕极顶部（如浏览器地址栏/搜索框、微信顶部搜索栏、最大化记事本编辑区）时，
+///    优先尝试左右侧缘悬停 (`side_rim`)，若全宽无侧向留白则平滑软夹紧至工作区顶部安全线，绝不断崖式放弃识别！
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn resolve_windows_perch_placement(
+    input_left: f64,
+    input_right: f64,
+    input_bottom: f64,
+    grip_cx: f64,
+    raw_rim_y: f64,
+    win_left: f64,
+    win_right: f64,
+    display_top_y: f64,
+) -> Option<(f64, f64, &'static str)> {
+    let target_rim_y = raw_rim_y - 2.0;
+    // Windows has no macOS top menu bar/notch; 142pt above grip keeps 100% of Sena's sprite on-screen.
+    if target_rim_y - display_top_y >= VISIBLE_PERCH_HEADROOM + 6.0 {
+        return Some((
+            grip_cx - PET_RIM_ANCHOR_X,
+            target_rim_y - PET_RIM_ANCHOR_Y,
+            "input_box",
+        ));
+    }
+
+    let side_win_y = (raw_rim_y - 36.0).max(display_top_y + 8.0);
+    if win_right - input_right >= 108.0 {
+        return Some((input_right - 22.0, side_win_y, "side_rim"));
+    }
+    if input_left - win_left >= 108.0 {
+        return Some((input_left - 158.0, side_win_y, "side_rim"));
+    }
+
+    // Full-width top-docked editor (e.g. maximized Notepad) or top browser/IM search bar:
+    // soft-clamp window top near work-area top so Sena perches cleanly without clipping her head.
+    if input_bottom > display_top_y + 18.0 {
+        let soft_win_y = (target_rim_y - PET_RIM_ANCHOR_Y).max(display_top_y - 30.0);
+        return Some((grip_cx - PET_RIM_ANCHOR_X, soft_win_y, "input_box"));
+    }
+
+    None
+}
+
 #[cfg(target_os = "windows")]
 fn detect_windows_uia_perch_target(
     win: &crate::windows_native::WinForegroundWindow,
-    already_perched_same_win: bool,
+    _already_perched_same_win: bool,
     prev_composer: Option<ComposerBounds>,
     recent_click_logical: Option<(f64, f64)>,
     timeout_ms: u64,
@@ -5127,7 +5171,7 @@ fn detect_windows_uia_perch_target(
     let bounds = filter_ime_candidate_top_jitter(prev_composer, raw_bounds, false);
     let (min_gx, max_gx) = compute_composer_rail_interval(bounds.left, bounds.right);
     let default_gx = (min_gx + (max_gx - min_gx) * 0.78).clamp(min_gx, max_gx);
-    let Some((win_x, win_y, source)) = resolve_perch_rim_or_side_fallback(
+    let Some((win_x, win_y, source)) = resolve_windows_perch_placement(
         bounds.left,
         bounds.right,
         bounds.bottom,
@@ -5136,7 +5180,6 @@ fn detect_windows_uia_perch_target(
         win.win_left,
         win.win_right,
         win.display_top_y,
-        already_perched_same_win,
     ) else {
         return PerchProbeOutcome {
             target: None,
@@ -5793,5 +5836,31 @@ mod follow_tests {
         assert!(!free_drop.snapped_to_rim);
         assert!(!perch.is_perched());
         assert_eq!(perch.current_or_home_logical_pos(), Some((-450.0, -220.0)));
+    }
+
+    #[test]
+    fn windows_perch_placement_handles_150pct_dpi_search_bars_and_maximized_notepad() {
+        // 1) 1080p @ 150% DPI (1280x720pt): Google/Bing search box at top = 165pt (< 206pt macOS notch limit)
+        let mid_top = resolve_windows_perch_placement(
+            320.0, 960.0, 212.0, 820.0, 165.0, 0.0, 1280.0, 0.0,
+        )
+        .expect("165pt search box should perch on input_box");
+        assert_eq!(mid_top.2, "input_box");
+        assert!((mid_top.1 - (163.0 - PET_RIM_ANCHOR_Y)).abs() < 1e-6);
+
+        // 2) Maximized Notepad full-width editor (left=0, right=1280, top=72, bottom=680): soft-clamps without returning None
+        let notepad = resolve_windows_perch_placement(
+            0.0, 1280.0, 680.0, 960.0, 72.0, 0.0, 1280.0, 0.0,
+        )
+        .expect("maximized Notepad should soft-clamp instead of failing");
+        assert_eq!(notepad.2, "input_box");
+        assert_eq!(notepad.1, -30.0);
+
+        // 3) Browser address bar / WeChat top search bar with side margin (right=980 in 1280pt window): uses side_rim
+        let top_bar_side = resolve_windows_perch_placement(
+            120.0, 980.0, 88.0, 760.0, 52.0, 0.0, 1280.0, 0.0,
+        )
+        .expect("top bar with right margin uses side_rim");
+        assert_eq!(top_bar_side.2, "side_rim");
     }
 }

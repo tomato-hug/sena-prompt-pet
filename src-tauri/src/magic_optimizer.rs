@@ -673,6 +673,14 @@ const BUILTIN_ROLES: &[BuiltinRoleDef] = &[
         system_spec: "赋予目标 AI 严谨的第一性原理拆解与多维交叉验证思维。在重构提示词时，要求目标 AI 区分事实与假设、建立结构化对比框架、指出潜在风险与反例，并给出有理有据的结论建议。",
     },
     BuiltinRoleDef {
+        id: "official_document",
+        zh_name: "公文撰写",
+        en_name: "Official Doc",
+        zh_title: "资深政务与企事业公文主笔及规范审校专家",
+        en_title: "Senior Official & Executive Document Drafting Specialist",
+        system_spec: "赋予目标 AI 资深政务与企事业公文主笔标准（严格对齐 GB/T 9704 与政企行文体式）。在重构提示词时，明确界定公文文种与行文方向（上行请示/报告、平行函、下行通知/通报/批复、会议纪要、述职总结、领导讲话稿等）、主送抄送对象与业务口径，要求一文一事、序数层级严谨、用语庄重凝练，对未提供的文号、日期或指标使用规范方括号占位标记而非凭空捏造。",
+    },
+    BuiltinRoleDef {
         id: "copywriting_strategist",
         zh_name: "爆款文案",
         en_name: "Copywriting Director",
@@ -681,12 +689,28 @@ const BUILTIN_ROLES: &[BuiltinRoleDef] = &[
         system_spec: "赋予目标 AI 极强的受众共情力、叙事节奏感与传播转化洞察。在重构提示词时，明确目标受众画像、情绪钩子、行文语感基调、核心卖点递进结构，并严禁空洞机械的 AI 腔套话。",
     },
     BuiltinRoleDef {
+        id: "image_generator",
+        zh_name: "AI 生图",
+        en_name: "AI Image",
+        zh_title: "资深 AI 绘图提示词架构师与商业摄影指导",
+        en_title: "Principal AI Image Prompt Architect & Photography Director",
+        system_spec: "赋予目标 AI 顶尖文生图/图生图提示词工程与摄影布光能力（适配 Midjourney、Flux、SDXL、即梦、可灵图像、Imagen、GPT Image 等）。在重构提示词时，按主体神态动作、服饰道具微观材质、环境空间景深、景别机位与焦段光圈、布光色温、艺术渲染风格、画幅比例及负向排除项（Negative Prompt）分层精准定义。",
+    },
+    BuiltinRoleDef {
+        id: "video_generator",
+        zh_name: "AI 生视频",
+        en_name: "AI Video",
+        zh_title: "首席 AI 视频生成导演与动态运镜提示词专家",
+        en_title: "Chief AI Video Generation Director & Cinematography Prompt Specialist",
+        system_spec: "赋予目标 AI 电影级动态运镜与时间轴物理一致性掌控力（适配 Sora、Runway、Kling 可灵、即梦 Seedance、Wan 万相、Veo、海螺等）。在重构提示词时，明确首帧定场锚点、按秒推进的主体物理动作节拍、专业摄影机运镜调度（推拉摇移跟环绕手持）、环境光影动态及防肢体畸变/闪烁约束，自动区分文生视频（T2V）、图生视频首尾帧（I2V）与多镜头分镜脚本。",
+    },
+    BuiltinRoleDef {
         id: "visual_director",
-        zh_name: "视觉分镜",
+        zh_name: "视觉设计",
         en_name: "Visual Art Director",
-        zh_title: "首席视觉艺术指导与影视分镜导演",
-        en_title: " Art Director & Cinematography Lead",
-        system_spec: "赋予目标 AI 电影级构图、光影色彩美学与视觉叙事掌控力。在重构提示词时，明确主体细节、景别机位、材质纹理、光影氛围、色彩风格及正负向画面约束（适配绘画或视频生成模型）。",
+        zh_title: "资深艺术指导与品牌视觉设计专家",
+        en_title: "Senior Art Director & Brand Visual Design Specialist",
+        system_spec: "赋予目标 AI 品牌视觉规范、版式网格、字体排印与色彩系统掌控力。在重构提示词时，明确品牌调性、视觉层级、版面结构、色彩搭配规范与 UI/平面设计交付标准。",
     },
     BuiltinRoleDef {
         id: "general_structurer",
@@ -701,31 +725,65 @@ const BUILTIN_ROLES: &[BuiltinRoleDef] = &[
 pub fn infer_smart_role_preview(raw_input: &str, is_en: bool) -> (&'static str, String) {
     let lower = raw_input.to_lowercase();
     let id = if [
-        "rust", "react", "typescript", "python", "golang", "bug", "代码", "报错", "编译", "函数",
-        "接口", "数据库", "架构", "重构", "算法", "性能", "内存", "线程", "api", "sql", "css",
+        "rust", "react", "typescript", "python", "golang", "bug", "代码", "代碼", "报错", "報錯",
+        "编译", "編譯", "函数", "函數", "接口", "数据库", "數據庫", "架构", "架構", "重构", "重構",
+        "算法", "性能", "内存", "线程", "api", "sql", "css",
     ]
     .iter()
     .any(|kw| lower.contains(kw))
     {
         "software_architect"
-    } else if ["prd", "需求", "交互", "产品", "用户路径", "原型", "功能设计", "痛点", "埋点"]
-        .iter()
-        .any(|kw| lower.contains(kw))
+    } else if [
+        "公文", "红头文件", "紅頭文件", "请示", "請示", "批复", "批覆", "函复", "公函",
+        "通知", "通报", "通報", "会议纪要", "會議紀要", "述职", "述職", "工作报告", "工作報告",
+        "工作总结", "工作總結", "整改方案", "实施方案", "實施方案", "领导讲话", "領導講話",
+        "发言稿", "發言稿", "情况说明", "情況說明", "memorandum", "official document",
+    ]
+    .iter()
+    .any(|kw| lower.contains(kw))
+    {
+        "official_document"
+    } else if [
+        "sora", "runway", "kling", "veo", "seedance", "hailuo", "vidu", "t2v", "i2v",
+        "生视频", "生視頻", "文生视频", "文生視頻", "图生视频", "圖生視頻", "视频生成", "視頻生成",
+        "ai视频", "ai視頻", "可灵", "可靈", "海螺", "万相", "萬相", "运镜", "運鏡", "分镜", "分鏡",
+        "推拉摇移", "一镜到底", "一鏡到底", "首尾帧", "首尾幀", "storyboard",
+    ]
+    .iter()
+    .any(|kw| lower.contains(kw))
+    {
+        "video_generator"
+    } else if [
+        "midjourney", "flux", "sdxl", "stable diffusion", "comfyui", "lora", "controlnet",
+        "生图", "生圖", "文生图", "文生圖", "图生图", "圖生圖", "ai绘画", "ai繪畫", "ai画图", "ai畫圖",
+        "绘图", "繪圖", "出图", "出圖", "立绘", "立繪", "插画", "插畫", "概念图", "概念圖", "写真", "寫真",
+    ]
+    .iter()
+    .any(|kw| lower.contains(kw))
+    {
+        "image_generator"
+    } else if [
+        "prd", "需求", "交互", "产品", "產品", "用户路径", "原型", "功能设计", "痛点", "埋点",
+    ]
+    .iter()
+    .any(|kw| lower.contains(kw))
     {
         "product_manager"
-    } else if ["小红书", "公众号", "标题", "文案", "脚本", "口播", "推文", "营销", "卖点"]
-        .iter()
-        .any(|kw| lower.contains(kw))
+    } else if [
+        "小红书", "小紅書", "公众号", "公眾號", "标题", "標題", "文案", "口播", "推文", "营销", "營銷", "卖点", "賣點",
+    ]
+    .iter()
+    .any(|kw| lower.contains(kw))
     {
         "copywriting_strategist"
     } else if [
-        "midjourney", "flux", "sora", "分镜", "海报", "插画", "构图", "光影", "镜头", "渲染",
+        "figma", "logo", "海报", "海報", "视觉设计", "視覺設計", "平面设计", "平面設計", "排版", "配色", "图标", "圖標",
     ]
     .iter()
     .any(|kw| lower.contains(kw))
     {
         "visual_director"
-    } else if ["调研", "对比", "分析", "报告", "可行性", "竞品", "趋势", "评估"]
+    } else if ["调研", "調研", "对比", "對比", "分析", "报告", "可行性", "竞品", "競品", "趋势", "趨勢", "评估", "評估"]
         .iter()
         .any(|kw| lower.contains(kw))
     {
@@ -737,7 +795,8 @@ pub fn infer_smart_role_preview(raw_input: &str, is_en: bool) -> (&'static str, 
     let def = BUILTIN_ROLES
         .iter()
         .find(|r| r.id == id)
-        .unwrap_or(&BUILTIN_ROLES[5]);
+        .or_else(|| BUILTIN_ROLES.iter().find(|r| r.id == "general_structurer"))
+        .unwrap_or(&BUILTIN_ROLES[0]);
     let name = if is_en { def.en_name } else { def.zh_name };
     (def.id, name.to_string())
 }
@@ -798,6 +857,7 @@ fn build_optimize_request_from_prefs(
         .map(|r| CandidateRoleItem {
             id: r.id.to_string(),
             title: (if is_en { r.en_title } else { r.zh_title }).to_string(),
+            spec: r.system_spec.to_string(),
         })
         .collect();
 
@@ -816,6 +876,7 @@ fn build_optimize_request_from_prefs(
                 candidates.push(CandidateRoleItem {
                     id: id.to_string(),
                     title: role_title.to_string(),
+                    spec: spec.to_string(),
                 });
                 custom_lookup.insert(
                     id.to_string(),
@@ -2128,6 +2189,22 @@ mod tests {
         assert_eq!(
             infer_smart_role_preview("写一篇小红书春季露营爆款文案", false).0,
             "copywriting_strategist"
+        );
+        assert_eq!(
+            infer_smart_role_preview("起草一份关于季度安全生产检查情况通报的红头公文", false).0,
+            "official_document"
+        );
+        assert_eq!(
+            infer_smart_role_preview("請幫我寫一份部門年度述職報告與會議紀要", false).0,
+            "official_document"
+        );
+        assert_eq!(
+            infer_smart_role_preview("用 Midjourney 和 Flux 文生圖畫一張國風少女插畫", false).0,
+            "image_generator"
+        );
+        assert_eq!(
+            infer_smart_role_preview("写一段 Sora / 可灵 AI 文生视频的一镜到底运镜分镜", false).0,
+            "video_generator"
         );
     }
 }

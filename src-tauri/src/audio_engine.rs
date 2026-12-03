@@ -1837,6 +1837,7 @@ mod macos_av {
 #[cfg(not(target_os = "macos"))]
 mod portable_audio {
     use rodio::{buffer::SamplesBuffer, Decoder, OutputStream, OutputStreamHandle, Source};
+    use std::collections::VecDeque;
     use std::io::Cursor;
     use std::sync::Arc;
 
@@ -1845,11 +1846,14 @@ mod portable_audio {
         channels: u16,
         sample_rate: u32,
         samples: Arc<Vec<f32>>,
+        #[cfg(target_os = "windows")]
+        raw_wav: Arc<Vec<u8>>,
     }
 
     impl DecodedClip {
         fn from_wav_bytes(wav: &[u8]) -> Option<Self> {
-            let decoder = Decoder::new_wav(Cursor::new(wav.to_vec())).ok()?;
+            let owned = wav.to_vec();
+            let decoder = Decoder::new_wav(Cursor::new(owned.clone())).ok()?;
             let channels = decoder.channels();
             let sample_rate = decoder.sample_rate();
             let samples: Vec<f32> = decoder.convert_samples::<f32>().collect();
@@ -1860,6 +1864,8 @@ mod portable_audio {
                 channels,
                 sample_rate,
                 samples: Arc::new(samples),
+                #[cfg(target_os = "windows")]
+                raw_wav: Arc::new(owned),
             })
         }
     }
@@ -1894,6 +1900,14 @@ mod portable_audio {
 
         fn is_ready(&self) -> bool {
             !self.variants.is_empty()
+        }
+
+        #[cfg(target_os = "windows")]
+        fn raw_wav_arc(&self, variant_idx: usize) -> Option<Arc<Vec<u8>>> {
+            if self.variants.is_empty() {
+                return None;
+            }
+            Some(self.variants[variant_idx % self.variants.len()].raw_wav.clone())
         }
 
         fn play_variant(
@@ -1931,6 +1945,8 @@ mod portable_audio {
         last_endpoint_id: Option<String>,
         #[cfg(target_os = "windows")]
         last_endpoint_probe_at: Option<std::time::Instant>,
+        #[cfg(target_os = "windows")]
+        winmm_inflight_wavs: VecDeque<Arc<Vec<u8>>>,
         key_tap: VariantSampleBank,
         key_space: VariantSampleBank,
         stream_chime: VariantSampleBank,
@@ -1965,11 +1981,39 @@ mod portable_audio {
         fn init_win_enumerator() -> Option<windows::Win32::Media::Audio::IMMDeviceEnumerator> {
             use windows::Win32::Media::Audio::MMDeviceEnumerator;
             use windows::Win32::System::Com::{
-                CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED,
+                CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED,
             };
             unsafe {
-                let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-                CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()
+                // Match cpal's WASAPI STA thread model (COINIT_APARTMENTTHREADED)
+                let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+                CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_INPROC_SERVER).ok()
+            }
+        }
+
+        #[cfg(target_os = "windows")]
+        fn play_winmm_fallback(&mut self, wav_opt: Option<Arc<Vec<u8>>>) {
+            use windows::core::PCWSTR;
+            use windows::Win32::Media::Audio::{
+                PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT,
+            };
+            let Some(wav) = wav_opt else {
+                return;
+            };
+            if wav.len() < 44 {
+                return;
+            }
+            // Retain the Arc buffer across async WinMM playback so SND_MEMORY never dangles
+            if self.winmm_inflight_wavs.len() >= 8 {
+                self.winmm_inflight_wavs.pop_front();
+            }
+            let ptr = wav.as_ptr() as *const u16;
+            self.winmm_inflight_wavs.push_back(wav);
+            unsafe {
+                let _ = PlaySoundW(
+                    PCWSTR(ptr),
+                    None,
+                    SND_MEMORY | SND_ASYNC | SND_NODEFAULT,
+                );
             }
         }
 
@@ -1996,13 +2040,15 @@ mod portable_audio {
                 .map(super::build_music_box_chromatic_wav)
                 .collect();
             let now = std::time::Instant::now();
+            // Open cpal/rodio WASAPI stream FIRST so cpal initializes STA COM cleanly before IMMDeviceEnumerator
+            let initial_stream = Self::open_default_stream();
             #[cfg(target_os = "windows")]
             let win_enumerator = Self::init_win_enumerator();
             #[cfg(target_os = "windows")]
             let initial_endpoint_id = win_enumerator.as_ref().and_then(Self::query_endpoint_id);
 
             Self {
-                stream_pair: Self::open_default_stream(),
+                stream_pair: initial_stream,
                 last_open_attempt_at: Some(now),
                 #[cfg(target_os = "windows")]
                 win_enumerator,
@@ -2010,6 +2056,8 @@ mod portable_audio {
                 last_endpoint_id: initial_endpoint_id,
                 #[cfg(target_os = "windows")]
                 last_endpoint_probe_at: Some(now),
+                #[cfg(target_os = "windows")]
+                winmm_inflight_wavs: VecDeque::with_capacity(8),
                 key_tap: VariantSampleBank::new(
                     &[
                         super::KEY_TAP_1,
@@ -2102,6 +2150,30 @@ mod portable_audio {
             self.stream_pair.as_ref().map(|(_, h)| h.clone())
         }
 
+        #[cfg(target_os = "windows")]
+        fn bank_raw_wav(&self, bank: super::TypingBankKind, variant_idx: usize) -> Option<Arc<Vec<u8>>> {
+            match bank {
+                super::TypingBankKind::AlphaSwitch => self.key_tap.raw_wav_arc(variant_idx),
+                super::TypingBankKind::StabilizedSpace => self.key_space.raw_wav_arc(variant_idx),
+                super::TypingBankKind::StreamPentatonicChime => {
+                    self.stream_chime.raw_wav_arc(variant_idx)
+                }
+                super::TypingBankKind::MusicBoxChromatic => {
+                    self.music_chromatic.raw_wav_arc(variant_idx)
+                }
+                super::TypingBankKind::ConcertPianoChromatic => {
+                    if self.piano_chromatic.is_ready() {
+                        self.piano_chromatic.raw_wav_arc(variant_idx)
+                    } else if self.music_chromatic.is_ready() {
+                        self.music_chromatic.raw_wav_arc(variant_idx)
+                    } else {
+                        self.key_tap.raw_wav_arc(variant_idx)
+                    }
+                }
+                super::TypingBankKind::PenScribble => self.pen_scribble.raw_wav_arc(variant_idx),
+            }
+        }
+
         fn dispatch_layer(
             &mut self,
             bank: super::TypingBankKind,
@@ -2109,10 +2181,18 @@ mod portable_audio {
             vol: f32,
             rate: f32,
         ) {
+            let clamped = vol.clamp(0.0, 0.90);
+            if clamped <= 0.001 {
+                return;
+            }
             let Some(handle) = self.ensure_handle() else {
+                #[cfg(target_os = "windows")]
+                {
+                    let wav = self.bank_raw_wav(bank, variant_idx);
+                    self.play_winmm_fallback(wav);
+                }
                 return;
             };
-            let clamped = vol.clamp(0.0, 0.90);
             let ok = match bank {
                 super::TypingBankKind::AlphaSwitch => {
                     self.key_tap.play_variant(&handle, variant_idx, clamped, rate)
@@ -2145,8 +2225,13 @@ mod portable_audio {
                 }
             };
             if !ok {
-                // Default audio endpoint switched (e.g. headphones plugged/unplugged); reconnect next note
+                // Default audio endpoint switched (e.g. headphones plugged/unplugged); reconnect
                 self.stream_pair = OutputStream::try_default().ok();
+                #[cfg(target_os = "windows")]
+                if self.stream_pair.is_none() {
+                    let wav = self.bank_raw_wav(bank, variant_idx);
+                    self.play_winmm_fallback(wav);
+                }
             }
         }
 
@@ -2176,7 +2261,26 @@ mod portable_audio {
         }
 
         pub fn play_ui(&mut self, cue: super::SfxCue, cfg: &super::AudioSettings) {
+            #[cfg(target_os = "windows")]
+            let ui_fallback_wav = match cue {
+                super::SfxCue::PetPat => self.pet_pat.raw_wav_arc(0),
+                super::SfxCue::PetLift => self.pet_lift.raw_wav_arc(0),
+                super::SfxCue::PetLand => self.pet_land.raw_wav_arc(0),
+                super::SfxCue::PetPokeCheek => self.pet_poke.raw_wav_arc(0),
+                super::SfxCue::PetTailFlick => self.pet_tail.raw_wav_arc(0),
+                super::SfxCue::PetDizzy => self.pet_dizzy.raw_wav_arc(0),
+                super::SfxCue::PetCombo => self.pet_combo.raw_wav_arc(0),
+                super::SfxCue::BubblePop => self.bubble_pop.raw_wav_arc(0),
+                super::SfxCue::PanelOpen => self.panel_open.raw_wav_arc(0),
+                super::SfxCue::OptimizeDone => self.ui_done.raw_wav_arc(0),
+                super::SfxCue::PromptCopied => self.ui_copy.raw_wav_arc(0),
+                _ => None,
+            };
             let Some(handle) = self.ensure_handle() else {
+                #[cfg(target_os = "windows")]
+                if cfg.interaction_volume > 0.001 {
+                    self.play_winmm_fallback(ui_fallback_wav);
+                }
                 return;
             };
             let ok = match cue {

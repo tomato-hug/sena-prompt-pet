@@ -1,11 +1,14 @@
 #!/usr/bin/env node
 /**
- * SenaPromptPet v1.8+ Update Manifest & Minisign Generator
+ * SenaPromptPet v2.1+ Update Manifest, Dual-CDN Composer & Minisign Generator
  *
  * Supports:
  * 1) Generating an Ed25519 Tauri Minisign keypair (`--keygen`)
- * 2) Signing an update archive (`.app.tar.gz`) using BLAKE2b-512 + Ed25519 ("ED")
- *    and producing Tauri v2 `latest.json` (`--sign`)
+ * 2) Signing an update archive (`.app.tar.gz` / `*-setup.exe`) using BLAKE2b-512 + Ed25519 ("ED")
+ *    and producing per-platform partial manifest (`--sign`)
+ * 3) Composing multi-platform (`darwin-aarch64`, `windows-x86_64`) dual-source (`GitHub` + `Mainland CDN`)
+ *    channel manifests (`latest-stable.json`, `latest-beta.json`, `latest.json`) with bidirectional
+ *    `fallbackUrls` (`--compose-dual`)
  *
  * Zero external npm dependencies (uses Node.js built-in `node:crypto` & `node:fs`).
  */
@@ -50,7 +53,11 @@ export function generateTauriMinisignKeypair() {
   };
 }
 
-export function signArchiveWithMinisign(archiveBytes, secretJson, fileName = 'SenaPromptPet.app.tar.gz') {
+export function signArchiveWithMinisign(
+  archiveBytes,
+  secretJson,
+  fileName = 'SenaPromptPet.app.tar.gz'
+) {
   const parsed = typeof secretJson === 'string' ? JSON.parse(secretJson) : secretJson;
   const keyId = Buffer.from(parsed.keyIdBase64, 'base64');
   const rawSeed = Buffer.from(parsed.seedBase64, 'base64');
@@ -81,37 +88,184 @@ export function signArchiveWithMinisign(archiveBytes, secretJson, fileName = 'Se
   };
 }
 
+export function inferReleaseChannel(versionOrTag) {
+  const clean = String(versionOrTag || '')
+    .trim()
+    .replace(/^[vV]/, '');
+  return clean.includes('-') ? 'beta' : 'stable';
+}
+
 export function buildLatestManifest({
   version,
   notes,
   pubDate = new Date().toISOString(),
   platformKey = 'darwin-aarch64',
   downloadUrl,
+  fallbackUrls = [],
   signature,
   rolloutPercentage = 100,
   minSupportedVersion = null,
+  fallbackBrowserUrl = null,
 }) {
+  const cleanVersion = String(version).trim().replace(/^[vV]/, '');
   const formattedNotes = minSupportedVersion
-    ? `[min_supported:${minSupportedVersion}]\n${notes}`
+    ? `[min_supported:${String(minSupportedVersion).trim().replace(/^[vV]/, '')}]\n${notes}`
     : notes;
+  const cleanFallbacks = Array.isArray(fallbackUrls)
+    ? fallbackUrls
+        .map((u) => String(u).trim())
+        .filter((u) => u.startsWith('https://') && u !== downloadUrl)
+    : [];
+
+  const asset = {
+    signature,
+    url: downloadUrl,
+    ...(cleanFallbacks.length > 0 ? { fallbackUrls: cleanFallbacks } : {}),
+  };
+
   return {
-    version,
+    version: cleanVersion,
     notes: formattedNotes,
     pub_date: pubDate,
-    rolloutPercentage,
+    rolloutPercentage: Math.max(1, Math.min(100, Number(rolloutPercentage) || 100)),
+    ...(fallbackBrowserUrl ? { fallbackBrowserUrl } : {}),
     platforms: {
-      [platformKey]: {
-        signature,
-        url: downloadUrl,
-      },
+      [platformKey]: asset,
     },
   };
+}
+
+/**
+ * Merges one or more per-platform manifests (e.g. `latest-macos.json`, `latest-windows.json`)
+ * and synthesizes bidirectional dual-source manifests:
+ * - `githubManifest`: Primary = GitHub Releases URL, `fallbackUrls` = Mainland CDN URL (if configured)
+ * - `cnManifest`: Primary = Mainland CDN URL (`<cnBaseUrl>/releases/<tag>/<fileName>`), `fallbackUrls` = GitHub Releases URL
+ */
+export function composeDualSourceManifests({
+  partialManifests,
+  version,
+  tagName,
+  githubRepo,
+  notes = '',
+  pubDate = new Date().toISOString(),
+  rolloutPercentage = 100,
+  minSupportedVersion = null,
+  cnBaseUrl = '',
+  cnBrowserFallbackUrl = '',
+}) {
+  if (!Array.isArray(partialManifests) || partialManifests.length === 0) {
+    throw new Error('composeDualSourceManifests requires at least one partial manifest');
+  }
+  const cleanVersion = String(version || partialManifests[0].version || '')
+    .trim()
+    .replace(/^[vV]/, '');
+  if (!cleanVersion) {
+    throw new Error('composeDualSourceManifests could not determine version');
+  }
+  const resolvedTag = tagName ? String(tagName).trim() : `v${cleanVersion}`;
+  const channel = inferReleaseChannel(cleanVersion);
+  const cleanCnBase = String(cnBaseUrl || '')
+    .trim()
+    .replace(/\/+$/, '');
+  const hasCnCdn = cleanCnBase.startsWith('https://');
+
+  const rawNotes = notes || partialManifests[0].notes || `SenaPromptPet ${resolvedTag}`;
+  const strippedNotes = String(rawNotes).replace(/^\[min_supported:[^\]]+\]\s*/i, '');
+  const formattedNotes = minSupportedVersion
+    ? `[min_supported:${String(minSupportedVersion).trim().replace(/^[vV]/, '')}]\n${strippedNotes}`
+    : strippedNotes;
+
+  const pct = Math.max(1, Math.min(100, Number(rolloutPercentage) || 100));
+  const ghPlatforms = {};
+  const cnPlatforms = {};
+
+  for (const partial of partialManifests) {
+    const platforms = partial?.platforms || {};
+    for (const [platKey, asset] of Object.entries(platforms)) {
+      if (!asset?.url || !asset?.signature) continue;
+      const fileName = decodeURIComponent(new URL(asset.url).pathname.split('/').pop() || '');
+      const ghUrl = githubRepo
+        ? `https://github.com/${githubRepo}/releases/download/${resolvedTag}/${fileName}`
+        : asset.url;
+      const cnUrl = hasCnCdn ? `${cleanCnBase}/releases/${resolvedTag}/${fileName}` : '';
+
+      ghPlatforms[platKey] = {
+        url: ghUrl,
+        signature: asset.signature,
+        ...(cnUrl ? { fallbackUrls: [cnUrl] } : {}),
+      };
+
+      if (hasCnCdn) {
+        cnPlatforms[platKey] = {
+          url: cnUrl,
+          signature: asset.signature,
+          fallbackUrls: [ghUrl],
+        };
+      }
+    }
+  }
+
+  if (Object.keys(ghPlatforms).length === 0) {
+    throw new Error('No valid signed platform assets found in partial manifests');
+  }
+
+  const ghReleasePage = githubRepo
+    ? `https://github.com/${githubRepo}/releases/tag/${resolvedTag}`
+    : undefined;
+
+  const githubManifest = {
+    version: cleanVersion,
+    notes: formattedNotes,
+    pub_date: pubDate,
+    rolloutPercentage: pct,
+    ...(ghReleasePage ? { fallbackBrowserUrl: ghReleasePage } : {}),
+    platforms: ghPlatforms,
+  };
+
+  const cnManifest = hasCnCdn
+    ? {
+        version: cleanVersion,
+        notes: formattedNotes,
+        pub_date: pubDate,
+        rolloutPercentage: pct,
+        fallbackBrowserUrl:
+          (cnBrowserFallbackUrl && cnBrowserFallbackUrl.startsWith('https://')
+            ? cnBrowserFallbackUrl
+            : `${cleanCnBase}/releases/${resolvedTag}/`) || ghReleasePage,
+        platforms: cnPlatforms,
+      }
+    : null;
+
+  const channelFileName = `latest-${channel}.json`;
+  return {
+    channel,
+    channelFileName,
+    alsoEmitLegacyLatestJson: channel === 'stable',
+    githubManifest,
+    cnManifest,
+  };
+}
+
+function readArgValue(args, flag, fallback = '') {
+  const idx = args.indexOf(flag);
+  if (idx < 0 || idx + 1 >= args.length) return fallback;
+  return args[idx + 1];
+}
+
+function readMultiArgValues(args, flag) {
+  const values = [];
+  for (let i = 0; i < args.length; i += 1) {
+    if (args[i] === flag && i + 1 < args.length) {
+      values.push(args[i + 1]);
+    }
+  }
+  return values;
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const args = process.argv.slice(2);
   if (args.includes('--keygen')) {
-    const outDir = args[args.indexOf('--keygen') + 1] || '.';
+    const outDir = readArgValue(args, '--keygen', '.');
     fs.mkdirSync(outDir, { recursive: true });
     const kp = generateTauriMinisignKeypair();
     fs.writeFileSync(path.join(outDir, 'sena-updater.pub'), kp.minisignPubText, 'utf8');
@@ -121,29 +275,28 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     });
     console.log('TAURI_CONFIG_PUBKEY=' + kp.tauriConfigPubkey);
   } else if (args.includes('--sign')) {
-    const fileIdx = args.indexOf('--file');
-    const keyIdx = args.indexOf('--key');
-    const verIdx = args.indexOf('--version');
-    const urlIdx = args.indexOf('--url');
-    const notesIdx = args.indexOf('--notes');
-    const outIdx = args.indexOf('--out');
-    const platIdx = args.indexOf('--platform');
-    const mergeIdx = args.indexOf('--merge');
+    const archivePath = readArgValue(args, '--file');
+    const keyPath = readArgValue(args, '--key');
+    const version = readArgValue(args, '--version');
+    const downloadUrl = readArgValue(args, '--url');
+    const platformKey = readArgValue(args, '--platform', 'darwin-aarch64');
+    const notes = readArgValue(args, '--notes', `SenaPromptPet v${version}`);
+    const outPath = readArgValue(args, '--out', 'latest.json');
+    const mergePath = readArgValue(args, '--merge');
+    const rollout = Number(readArgValue(args, '--rollout', '100')) || 100;
+    const minSupported = readArgValue(args, '--min-supported') || null;
+    const fallbackBrowserUrl = readArgValue(args, '--fallback-browser-url') || null;
+    const fallbackUrls = readMultiArgValues(args, '--fallback-url');
 
-    if (fileIdx < 0 || keyIdx < 0 || verIdx < 0 || urlIdx < 0) {
+    if (!archivePath || !keyPath || !version || !downloadUrl) {
       console.error(
-        'Usage: generate_update_manifest.mjs --sign --file <bundle> --key <key.json> --version <1.9.0> --url <https://...> [--platform darwin-aarch64|windows-x86_64] [--merge prev.json] [--notes "..."] [--out latest.json]'
+        'Usage: generate_update_manifest.mjs --sign --file <bundle> --key <key.json> --version <2.1.0> --url <https://...> [--fallback-url <https://...>] [--platform darwin-aarch64|windows-x86_64] [--rollout 100] [--min-supported 1.8.0] [--merge prev.json] [--notes "..."] [--out latest.json]'
       );
       process.exit(1);
     }
-    const archivePath = args[fileIdx + 1];
+
     const archiveBytes = fs.readFileSync(archivePath);
-    const keyJson = fs.readFileSync(args[keyIdx + 1], 'utf8');
-    const version = args[verIdx + 1];
-    const downloadUrl = args[urlIdx + 1];
-    const platformKey = platIdx >= 0 ? args[platIdx + 1] : 'darwin-aarch64';
-    const notes = notesIdx >= 0 ? args[notesIdx + 1] : `SenaPromptPet v${version}`;
-    const outPath = outIdx >= 0 ? args[outIdx + 1] : 'latest.json';
+    const keyJson = fs.readFileSync(keyPath, 'utf8');
 
     const { sigFileText, tauriManifestSignature } = signArchiveWithMinisign(
       archiveBytes,
@@ -156,13 +309,74 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       notes,
       platformKey,
       downloadUrl,
+      fallbackUrls,
       signature: tauriManifestSignature,
+      rolloutPercentage: rollout,
+      minSupportedVersion: minSupported,
+      fallbackBrowserUrl,
     });
-    if (mergeIdx >= 0 && fs.existsSync(args[mergeIdx + 1])) {
-      const prev = JSON.parse(fs.readFileSync(args[mergeIdx + 1], 'utf8'));
+    if (mergePath && fs.existsSync(mergePath)) {
+      const prev = JSON.parse(fs.readFileSync(mergePath, 'utf8'));
       manifest.platforms = { ...(prev.platforms || {}), ...manifest.platforms };
     }
+    fs.mkdirSync(path.dirname(path.resolve(outPath)), { recursive: true });
     fs.writeFileSync(outPath, JSON.stringify(manifest, null, 2) + '\n', 'utf8');
     console.log(`Generated ${archivePath}.sig and ${outPath} (${platformKey})`);
+  } else if (args.includes('--compose-dual')) {
+    const inputPaths = readMultiArgValues(args, '--input');
+    const version = readArgValue(args, '--version');
+    const tagName = readArgValue(args, '--tag');
+    const githubRepo = readArgValue(args, '--repo', 'tomato-hug/sena-prompt-pet');
+    const notes = readArgValue(args, '--notes');
+    const rollout = Number(readArgValue(args, '--rollout', '100')) || 100;
+    const minSupported = readArgValue(args, '--min-supported') || null;
+    const cnBaseUrl = readArgValue(args, '--cn-base-url');
+    const cnBrowserUrl = readArgValue(args, '--cn-browser-url');
+    const outDir = readArgValue(args, '--out-dir', 'dist-manifests');
+
+    const loadedPartials = inputPaths
+      .filter((p) => p && fs.existsSync(p))
+      .map((p) => JSON.parse(fs.readFileSync(p, 'utf8')));
+
+    if (loadedPartials.length === 0) {
+      console.error(
+        'Usage: generate_update_manifest.mjs --compose-dual --input latest-macos.json [--input latest-windows.json] --version <2.1.0> [--tag v2.1.0] [--repo owner/name] [--cn-base-url <https-mirror-prefix>] [--out-dir dist-manifests]'
+      );
+      process.exit(1);
+    }
+
+    const composed = composeDualSourceManifests({
+      partialManifests: loadedPartials,
+      version,
+      tagName,
+      githubRepo,
+      notes,
+      rolloutPercentage: rollout,
+      minSupportedVersion: minSupported,
+      cnBaseUrl,
+      cnBrowserFallbackUrl: cnBrowserUrl,
+    });
+
+    const ghDir = path.join(outDir, 'github');
+    fs.mkdirSync(ghDir, { recursive: true });
+    const ghJson = JSON.stringify(composed.githubManifest, null, 2) + '\n';
+    fs.writeFileSync(path.join(ghDir, composed.channelFileName), ghJson, 'utf8');
+    if (composed.alsoEmitLegacyLatestJson) {
+      fs.writeFileSync(path.join(ghDir, 'latest.json'), ghJson, 'utf8');
+    }
+
+    if (composed.cnManifest) {
+      const cnDir = path.join(outDir, 'cn');
+      fs.mkdirSync(cnDir, { recursive: true });
+      const cnJson = JSON.stringify(composed.cnManifest, null, 2) + '\n';
+      fs.writeFileSync(path.join(cnDir, composed.channelFileName), cnJson, 'utf8');
+      if (composed.alsoEmitLegacyLatestJson) {
+        fs.writeFileSync(path.join(cnDir, 'latest.json'), cnJson, 'utf8');
+      }
+    }
+
+    console.log(
+      `Composed ${composed.channelFileName} (platforms: ${Object.keys(composed.githubManifest.platforms).join(', ')}; CN mirror: ${composed.cnManifest ? 'enabled' : 'disabled'})`
+    );
   }
 }

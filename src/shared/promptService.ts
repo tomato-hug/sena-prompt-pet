@@ -314,6 +314,7 @@ export async function runRolePromptOptimization(params: {
   const candidateRoles: CandidateRoleItem[] = allRoles.map((r) => ({
     id: r.id,
     title: getPersonaRoleTitle(r, locale),
+    spec: getPersonaSystemSpec(r, locale),
   }));
 
   if (isTauriRuntime()) {
@@ -390,7 +391,7 @@ export async function runRolePromptOptimization(params: {
   const endpoint = normalizeEndpoint(ep.apiBaseUrl);
   const isDeep = thinkingMode === 'deep';
   const candidateLines = candidateRoles
-    .map((c) => `- ${c.id}: ${c.title}`)
+    .map((c) => (c.spec ? `- ${c.id} | ${c.title}：${c.spec}` : `- ${c.id}: ${c.title}`))
     .join('\n');
   const userPayload = isAutoRole
     ? `【候选专业角色列表】：\n${candidateLines}${mustKeepGuard}\n\n【用户原始输入（${

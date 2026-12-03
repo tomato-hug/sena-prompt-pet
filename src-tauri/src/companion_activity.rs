@@ -1157,6 +1157,12 @@ async fn availability(app: &AppHandle, check_window: bool) -> Availability {
                         }
                     } else if st.fullscreen_auto_hidden.swap(false, Ordering::AcqRel) {
                         let _ = pet_win.show();
+                        if let Ok(hwnd) = pet_win.hwnd() {
+                            crate::windows_native::configure_frameless_transparent_window(
+                                hwnd.0 as isize,
+                                true,
+                            );
+                        }
                     }
                 }
             }
@@ -1493,7 +1499,7 @@ pub(crate) async fn run_loop(app: AppHandle, events: Arc<PetOutbox>) {
             }
         }
 
-        const EXT_CLICK_PROBE_OFFSETS_MS: [u64; 4] = [45, 175, 390, 760];
+        const EXT_CLICK_PROBE_OFFSETS_MS: [u64; 5] = [45, 165, 380, 760, 1280];
         let mut ext_click_probe_due = false;
         if perched_snapshot {
             ext_click_origin_at = None;

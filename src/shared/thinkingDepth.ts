@@ -2,13 +2,22 @@ import type { ExpertId, ThinkingDepthMode } from './types.ts';
 
 export const THINKING_DEPTH_STORAGE_KEY_V1 = 'sena_thinking_depth_map_v1';
 
+const DIRECT_DEFAULT_ROLE_BUCKETS = new Set<string>([
+  'official_document',
+  'copywriting_strategist',
+  'image_generator',
+  'video_generator',
+  'visual_director',
+]);
+
 export function isLightweightPersonaId(roleId: ExpertId): boolean {
-  return roleId === 'visual_director' || roleId === 'copywriting_strategist';
+  return DIRECT_DEFAULT_ROLE_BUCKETS.has(roleId);
 }
 
 export function thinkingBucketKeyForRole(roleId: ExpertId): string {
-  if (roleId === 'visual_director') return 'visual_director';
-  if (roleId === 'copywriting_strategist') return 'copywriting_strategist';
+  if (DIRECT_DEFAULT_ROLE_BUCKETS.has(roleId)) {
+    return roleId;
+  }
   return 'rigor';
 }
 

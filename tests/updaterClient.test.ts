@@ -7,7 +7,9 @@ import {
 } from '../src/shared/updaterClient.ts';
 import {
   buildLatestManifest,
+  composeDualSourceManifests,
   generateTauriMinisignKeypair,
+  inferReleaseChannel,
   signArchiveWithMinisign,
 } from '../scripts/generate_update_manifest.mjs';
 
@@ -87,4 +89,80 @@ test('generate_update_manifest produces valid Tauri v2 latest.json and Minisign 
   assert.equal(manifest.rolloutPercentage, 20);
   assert.ok(manifest.notes.startsWith('[min_supported:1.6.0]\n'));
   assert.ok(manifest.platforms['darwin-aarch64'].signature.length > 80);
+});
+
+test('composeDualSourceManifests merges macOS + Windows assets and wires bidirectional CN <-> GitHub fallbackUrls', () => {
+  assert.equal(inferReleaseChannel('v2.1.0'), 'stable');
+  assert.equal(inferReleaseChannel('v2.2.0-beta.1'), 'beta');
+
+  const kp = generateTauriMinisignKeypair();
+  const macSig = signArchiveWithMinisign(
+    Buffer.from('mock-macos-tar-gz'),
+    kp.secretEnvelopeJson,
+    'SenaPromptPet.app.tar.gz'
+  );
+  const winSig = signArchiveWithMinisign(
+    Buffer.from('mock-win-setup-exe'),
+    kp.secretEnvelopeJson,
+    'SenaPromptPet_2.1.0_x64-setup.exe'
+  );
+
+  const macPartial = buildLatestManifest({
+    version: '2.1.0',
+    notes: 'Release v2.1.0',
+    platformKey: 'darwin-aarch64',
+    downloadUrl: 'https://localhost:8443/gh/SenaPromptPet.app.tar.gz',
+    signature: macSig.tauriManifestSignature,
+  });
+  const winPartial = buildLatestManifest({
+    version: '2.1.0',
+    notes: 'Release v2.1.0',
+    platformKey: 'windows-x86_64',
+    downloadUrl: 'https://localhost:8443/gh/SenaPromptPet_2.1.0_x64-setup.exe',
+    signature: winSig.tauriManifestSignature,
+  });
+
+  const composed = composeDualSourceManifests({
+    partialManifests: [macPartial, winPartial],
+    version: '2.1.0',
+    tagName: 'v2.1.0',
+    githubRepo: 'tomato-hug/sena-prompt-pet',
+    notes: '支持双源自动故障切换',
+    rolloutPercentage: 100,
+    minSupportedVersion: '1.9.0',
+    cnBaseUrl: 'https://localhost:9443/sena-cdn/',
+  });
+
+  assert.equal(composed.channel, 'stable');
+  assert.equal(composed.channelFileName, 'latest-stable.json');
+  assert.equal(composed.alsoEmitLegacyLatestJson, true);
+  assert.ok(composed.cnManifest);
+
+  const ghMac = composed.githubManifest.platforms['darwin-aarch64'];
+  const cnMac = composed.cnManifest.platforms['darwin-aarch64'];
+  const cnWin = composed.cnManifest.platforms['windows-x86_64'];
+  assert.ok(ghMac.url.endsWith('/v2.1.0/SenaPromptPet.app.tar.gz'));
+  assert.deepEqual(ghMac.fallbackUrls, [
+    'https://localhost:9443/sena-cdn/releases/v2.1.0/SenaPromptPet.app.tar.gz',
+  ]);
+  assert.equal(
+    cnMac.url,
+    'https://localhost:9443/sena-cdn/releases/v2.1.0/SenaPromptPet.app.tar.gz'
+  );
+  assert.deepEqual(cnMac.fallbackUrls, [ghMac.url]);
+  assert.equal(cnMac.signature, ghMac.signature);
+  assert.ok(cnWin.url.endsWith('/v2.1.0/SenaPromptPet_2.1.0_x64-setup.exe'));
+  assert.match(composed.cnManifest.notes, /^\[min_supported:1\.9\.0\]\n/);
+
+  const betaComposed = composeDualSourceManifests({
+    partialManifests: [macPartial],
+    version: '2.2.0-beta.1',
+    tagName: 'v2.2.0-beta.1',
+    githubRepo: 'tomato-hug/sena-prompt-pet',
+    cnBaseUrl: '',
+  });
+  assert.equal(betaComposed.channel, 'beta');
+  assert.equal(betaComposed.channelFileName, 'latest-beta.json');
+  assert.equal(betaComposed.alsoEmitLegacyLatestJson, false);
+  assert.equal(betaComposed.cnManifest, null);
 });

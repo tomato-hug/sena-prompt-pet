@@ -1,0 +1,126 @@
+name: Mirror Repository to Mainland Git (Gitee & GitCode)
+
+on:
+  push:
+    branches:
+      - main
+      - 'release/**'
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      sync_target:
+        description: 'Target mirror to sync (all | gitee | gitcode)'
+        required: false
+        default: 'all'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mirror-cn-git
+  cancel-in-progress: false
+
+jobs:
+  sync-cn-mirrors:
+    name: Sync Branches & Release Tags (Gitee / GitCode)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout full Git history and tags
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Sync to Gitee Mirror
+        if: ${{ (github.event.inputs.sync_target == '' || github.event.inputs.sync_target == 'all' || github.event.inputs.sync_target == 'gitee') }}
+        env:
+          GITEE_HTTPS_REPO_URL: ${{ vars.GITEE_HTTPS_REPO_URL }}
+          GITEE_USERNAME: ${{ secrets.GITEE_USERNAME }}
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+          GITEE_SSH_REPO_URL: ${{ vars.GITEE_SSH_REPO_URL }}
+          GITEE_SSH_PRIVATE_KEY: ${{ secrets.GITEE_SSH_PRIVATE_KEY }}
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          if [ -z "${GITEE_SSH_REPO_URL:-}" ] && [ -z "${GITEE_HTTPS_REPO_URL:-}" ]; then
+            echo "### ⏭️ Gitee Mirror Skipped" >> "$GITHUB_STEP_SUMMARY"
+            echo "Configure \`vars.GITEE_HTTPS_REPO_URL\` + \`secrets.GITEE_USERNAME\` + \`secrets.GITEE_TOKEN\` (or SSH equivalents) to enable automatic Gitee mirroring." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          # Explicitly push main, release/* branches, and v* tags (never push GitHub-internal refs/pull/*)
+          PUSH_SPECS=(
+            "+refs/heads/main:refs/heads/main"
+            "+refs/heads/release/*:refs/heads/release/*"
+            "+refs/tags/v*:refs/tags/v*"
+          )
+
+          if [ -n "${GITEE_SSH_REPO_URL:-}" ] && [ -n "${GITEE_SSH_PRIVATE_KEY:-}" ]; then
+            mkdir -p ~/.ssh
+            chmod 700 ~/.ssh
+            printf '%s\n' "$GITEE_SSH_PRIVATE_KEY" > ~/.ssh/gitee_ed25519
+            chmod 600 ~/.ssh/gitee_ed25519
+            GIT_SSH_COMMAND="ssh -i ~/.ssh/gitee_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" \
+              git push --atomic "$GITEE_SSH_REPO_URL" "${PUSH_SPECS[@]}" || \
+            GIT_SSH_COMMAND="ssh -i ~/.ssh/gitee_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" \
+              git push "$GITEE_SSH_REPO_URL" "${PUSH_SPECS[@]}"
+            rm -f ~/.ssh/gitee_ed25519
+            echo "### ✅ Gitee Mirror Synced (SSH)" >> "$GITHUB_STEP_SUMMARY"
+          elif [ -n "${GITEE_HTTPS_REPO_URL:-}" ] && [ -n "${GITEE_USERNAME:-}" ] && [ -n "${GITEE_TOKEN:-}" ]; then
+            BASIC_AUTH=$(printf '%s:%s' "$GITEE_USERNAME" "$GITEE_TOKEN" | base64 -w 0)
+            git -c "http.extraHeader=Authorization: Basic ${BASIC_AUTH}" \
+              push --atomic "$GITEE_HTTPS_REPO_URL" "${PUSH_SPECS[@]}" || \
+            git -c "http.extraHeader=Authorization: Basic ${BASIC_AUTH}" \
+              push "$GITEE_HTTPS_REPO_URL" "${PUSH_SPECS[@]}"
+            echo "### ✅ Gitee Mirror Synced (HTTPS PAT)" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning::Gitee repository URL was set, but matching credentials (SSH key or username/token) are incomplete."
+            exit 0
+          fi
+
+      - name: Sync to GitCode / AtomGit Mirror
+        if: ${{ (github.event.inputs.sync_target == '' || github.event.inputs.sync_target == 'all' || github.event.inputs.sync_target == 'gitcode') }}
+        env:
+          GITCODE_HTTPS_REPO_URL: ${{ vars.GITCODE_HTTPS_REPO_URL }}
+          GITCODE_USERNAME: ${{ secrets.GITCODE_USERNAME }}
+          GITCODE_TOKEN: ${{ secrets.GITCODE_TOKEN }}
+          GITCODE_SSH_REPO_URL: ${{ vars.GITCODE_SSH_REPO_URL }}
+          GITCODE_SSH_PRIVATE_KEY: ${{ secrets.GITCODE_SSH_PRIVATE_KEY }}
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          if [ -z "${GITCODE_SSH_REPO_URL:-}" ] && [ -z "${GITCODE_HTTPS_REPO_URL:-}" ]; then
+            echo "### ⏭️ GitCode / AtomGit Mirror Skipped" >> "$GITHUB_STEP_SUMMARY"
+            echo "Configure \`vars.GITCODE_HTTPS_REPO_URL\` + \`secrets.GITCODE_USERNAME\` + \`secrets.GITCODE_TOKEN\` (or SSH equivalents) to enable automatic GitCode mirroring." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          PUSH_SPECS=(
+            "+refs/heads/main:refs/heads/main"
+            "+refs/heads/release/*:refs/heads/release/*"
+            "+refs/tags/v*:refs/tags/v*"
+          )
+
+          if [ -n "${GITCODE_SSH_REPO_URL:-}" ] && [ -n "${GITCODE_SSH_PRIVATE_KEY:-}" ]; then
+            mkdir -p ~/.ssh
+            chmod 700 ~/.ssh
+            printf '%s\n' "$GITCODE_SSH_PRIVATE_KEY" > ~/.ssh/gitcode_ed25519
+            chmod 600 ~/.ssh/gitcode_ed25519
+            GIT_SSH_COMMAND="ssh -i ~/.ssh/gitcode_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" \
+              git push --atomic "$GITCODE_SSH_REPO_URL" "${PUSH_SPECS[@]}" || \
+            GIT_SSH_COMMAND="ssh -i ~/.ssh/gitcode_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" \
+              git push "$GITCODE_SSH_REPO_URL" "${PUSH_SPECS[@]}"
+            rm -f ~/.ssh/gitcode_ed25519
+            echo "### ✅ GitCode / AtomGit Mirror Synced (SSH)" >> "$GITHUB_STEP_SUMMARY"
+          elif [ -n "${GITCODE_HTTPS_REPO_URL:-}" ] && [ -n "${GITCODE_USERNAME:-}" ] && [ -n "${GITCODE_TOKEN:-}" ]; then
+            BASIC_AUTH=$(printf '%s:%s' "$GITCODE_USERNAME" "$GITCODE_TOKEN" | base64 -w 0)
+            git -c "http.extraHeader=Authorization: Basic ${BASIC_AUTH}" \
+              push --atomic "$GITCODE_HTTPS_REPO_URL" "${PUSH_SPECS[@]}" || \
+            git -c "http.extraHeader=Authorization: Basic ${BASIC_AUTH}" \
+              push "$GITCODE_HTTPS_REPO_URL" "${PUSH_SPECS[@]}"
+            echo "### ✅ GitCode / AtomGit Mirror Synced (HTTPS PAT)" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning::GitCode repository URL was set, but matching credentials (SSH key or username/token) are incomplete."
+            exit 0
+          fi

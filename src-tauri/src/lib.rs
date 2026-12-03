@@ -1465,6 +1465,10 @@ pub fn toggle_optimizer_window_internal(
             windows_native::configure_frameless_transparent_window(hwnd.0 as isize, false);
         }
         opt_win.show().map_err(|e| e.to_string())?;
+        #[cfg(target_os = "windows")]
+        if let Ok(hwnd) = opt_win.hwnd() {
+            windows_native::configure_frameless_transparent_window(hwnd.0 as isize, false);
+        }
         opt_win.set_focus().map_err(|e| e.to_string())?;
         state
             .optimizer_focused_atomic
@@ -1490,6 +1494,10 @@ pub fn toggle_optimizer_window_internal(
         windows_native::configure_frameless_transparent_window(hwnd.0 as isize, false);
     }
     opt_win.show().map_err(|e| e.to_string())?;
+    #[cfg(target_os = "windows")]
+    if let Ok(hwnd) = opt_win.hwnd() {
+        windows_native::configure_frameless_transparent_window(hwnd.0 as isize, false);
+    }
     opt_win.set_focus().map_err(|e| e.to_string())?;
     state
         .optimizer_focused_atomic
@@ -1760,19 +1768,26 @@ fn set_onboarding_status(
 
 #[tauri::command]
 fn get_app_update_config(state: State<'_, SharedAppState>) -> app_updater::AppUpdateConfigStatus {
-    let (channel, client_id) = state
+    let (channel, custom_update_endpoint, client_id) = state
         .user_prefs
         .lock()
-        .map(|p| (p.release_channel, p.install_client_id.clone()))
+        .map(|p| (
+            p.release_channel,
+            p.custom_update_endpoint.clone(),
+            p.install_client_id.clone(),
+        ))
         .unwrap_or_else(|_| (
             user_settings::ReleaseChannel::Stable,
+            String::new(),
             user_settings::generate_install_client_id(),
         ));
-    let (primary_endpoint, fallback_endpoint) = app_updater::configured_updater_endpoints();
+    let (primary_endpoint, fallback_endpoint) =
+        app_updater::configured_updater_endpoints_for_channel(channel, &custom_update_endpoint);
     let bundle = app_updater::resolve_current_macos_app_bundle();
     app_updater::AppUpdateConfigStatus {
         current_version: env!("CARGO_PKG_VERSION").to_string(),
         channel,
+        custom_update_endpoint,
         rollout_bucket: app_updater::compute_rollout_bucket(&client_id),
         install_client_id: client_id,
         primary_endpoint,
@@ -1806,19 +1821,23 @@ async fn check_app_update(
     app: AppHandle,
     silent: Option<bool>,
 ) -> Result<app_updater::AppUpdateCheckResult, String> {
-    let (channel, client_id) = {
+    let (channel, custom_mirror, client_id) = {
         let state = app.state::<SharedAppState>();
         state
             .user_prefs
             .lock()
-            .map(|p| (p.release_channel, p.install_client_id.clone()))
+            .map(|p| (
+                p.release_channel,
+                p.custom_update_endpoint.clone(),
+                p.install_client_id.clone(),
+            ))
             .unwrap_or_else(|_| (
                 user_settings::ReleaseChannel::Stable,
+                String::new(),
                 user_settings::generate_install_client_id(),
             ))
     };
-    let (primary, fallback) = app_updater::configured_updater_endpoints();
-    let endpoints = vec![primary, fallback];
+    let endpoints = app_updater::resolve_effective_updater_endpoints(channel, &custom_mirror);
     let res = app_updater::check_for_updates_from_endpoints(
         &endpoints,
         env!("CARGO_PKG_VERSION"),
@@ -2716,10 +2735,20 @@ fn dock_pet_bottom_right(app: &AppHandle, reset_opt_custom: bool) {
             }
         }
         let _ = pet_win.show();
+        #[cfg(target_os = "windows")]
+        if let Ok(hwnd) = pet_win.hwnd() {
+            windows_native::configure_frameless_transparent_window(hwnd.0 as isize, true);
+        }
     }
     if let Some(opt_win) = app.get_webview_window("optimizer") {
         let _ = opt_win.set_focusable(true);
         let _ = opt_win.set_visible_on_all_workspaces(true);
+        #[cfg(target_os = "windows")]
+        {
+            // Clear tao's RESIZABLE flag so WM_NCHITTEST never hijacks edges and WS_THICKFRAME stays off;
+            // optimizer edge resizing uses pointer-captured resize_optimizer_from_grip.
+            let _ = opt_win.set_resizable(false);
+        }
         #[cfg(target_os = "macos")]
         if let Ok(ns_win) = opt_win.ns_window() {
             macos_native::configure_fullscreen_auxiliary_window(ns_win, false);
@@ -2831,6 +2860,36 @@ pub fn run() {
                             if let Ok(mut act) = state.activity.lock() {
                                 act.pet_focused();
                             }
+                            #[cfg(target_os = "windows")]
+                            {
+                                // WebView2 child HWND clicks can momentarily claim Win32 focus;
+                                // immediately return foreground focus to the previous external app
+                                // unless the optimizer panel is open, and re-assert frameless popup bits.
+                                if let Ok(hwnd) = window.hwnd() {
+                                    windows_native::configure_frameless_transparent_window(
+                                        hwnd.0 as isize,
+                                        true,
+                                    );
+                                }
+                                if !state.optimizer_visible_atomic.load(Ordering::Acquire) {
+                                    let prev_pid = state
+                                        .previous_frontmost_pid
+                                        .lock()
+                                        .ok()
+                                        .and_then(|g| *g)
+                                        .or_else(|| {
+                                            state
+                                                .activity
+                                                .lock()
+                                                .ok()
+                                                .and_then(|act| act.last_external_pid)
+                                        });
+                                    if let Some(pid) = prev_pid {
+                                        windows_native::restore_focus_to_pid(pid);
+                                    }
+                                    state.pet_focused_atomic.store(false, Ordering::Release);
+                                }
+                            }
                         }
                     }
                     WindowEvent::Moved(_) => {
@@ -2876,6 +2935,12 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             {
                 app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            }
+            #[cfg(target_os = "windows")]
+            {
+                // Arm Raw Input AFTER tao::EventLoop::new() has run so tao's default
+                // RIDEV_DEVNOTIFY registration cannot overwrite our RIDEV_INPUTSINK listener.
+                windows_native::arm_raw_input_after_event_loop();
             }
 
             let mut initial_comp_enabled = true;

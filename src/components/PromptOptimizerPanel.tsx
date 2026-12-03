@@ -180,6 +180,8 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
   const [pendingUpdate, setPendingUpdate] = useState<AppUpdateInfo | null>(null);
   const [isCheckingUpdate, setIsCheckingUpdate] = useState(false);
   const [updateStatusTip, setUpdateStatusTip] = useState<string | null>(null);
+  const [mirrorInput, setMirrorInput] = useState(() => loadLocalUserPrefsMirror().customUpdateEndpoint ?? '');
+  const [mirrorSavedTip, setMirrorSavedTip] = useState(false);
   const [isInstallingUpdate, setIsInstallingUpdate] = useState(false);
   const [updateProgress, setUpdateProgress] =
     useState<AppUpdateProgressPayload | null>(null);
@@ -256,6 +258,7 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
       agentBridgeEnabled?: boolean;
       audio?: AudioSettings;
       magicOptimize?: MagicOptimizeSettings;
+      customUpdateEndpoint?: string;
     }) => {
       const cur = latestMirrorRef.current;
       const resolvedMagic =
@@ -271,6 +274,8 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
         magicOptimize: resolvedMagic,
         onboarding: cur.userPrefs.onboarding,
         releaseChannel: cur.userPrefs.releaseChannel ?? 'stable',
+        customUpdateEndpoint:
+          overrides?.customUpdateEndpoint ?? cur.userPrefs.customUpdateEndpoint ?? '',
         installClientId: cur.userPrefs.installClientId,
         preferredRimRatios: cur.userPrefs.preferredRimRatios,
         clientProfile: {
@@ -301,6 +306,7 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
       .then(({ existsOnDisk, preferences }) => {
         if (!alive) return;
         setUserPrefs(preferences);
+        setMirrorInput(preferences.customUpdateEndpoint ?? '');
         if (shouldAutoOpenOnboarding(preferences)) {
           setShowOnboarding(true);
         }
@@ -2110,6 +2116,35 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
                         </button>
                       ))}
                     </div>
+                    <div className="sena-shortcut-row">
+                      <label>{t.updaterMirrorLabel}</label>
+                      <div className="sena-shortcut-controls">
+                        <input
+                          type="text"
+                          value={mirrorInput}
+                          onChange={(e) => setMirrorInput(e.target.value)}
+                          placeholder={t.updaterMirrorPlaceholder}
+                          className="sena-text-input"
+                        />
+                        <button
+                          type="button"
+                          className="sena-mini-btn"
+                          onClick={() => {
+                            const trimmed = mirrorInput.trim();
+                            const sanitized =
+                              trimmed === '' || trimmed.toLowerCase().startsWith('https://')
+                                ? trimmed
+                                : '';
+                            setMirrorInput(sanitized);
+                            syncAllToDisk({ customUpdateEndpoint: sanitized });
+                            setMirrorSavedTip(true);
+                            window.setTimeout(() => setMirrorSavedTip(false), 1800);
+                          }}
+                        >
+                          {mirrorSavedTip ? t.updaterMirrorSavedTip : t.shortcutApplyBtn}
+                        </button>
+                      </div>
+                    </div>
                     {updateStatusTip && (
                       <span className="sena-helper-note">{updateStatusTip}</span>
                     )}
@@ -2368,6 +2403,8 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
                     userPrefs.audio.enabled &&
                     userPrefs.audio.typingSoundEnabled &&
                     (e.key.length === 1 ||
+                      e.key === 'Process' ||
+                      e.keyCode === 229 ||
                       e.key === 'Backspace' ||
                       e.key === 'Delete' ||
                       e.key === 'Enter')

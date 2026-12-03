@@ -257,6 +257,37 @@ export function drawExpertPropOverlay(
       ctx.arc(mx - 6.8 - i * 0.55, my + 4.8 + i * 2.5, 0.85, 0, Math.PI * 2);
       ctx.fill();
     }
+  } else if (builtIn === 'official_document') {
+    // 右鬓配戴朱砂描金云纹发簪与轻摆金丝流苏
+    const hx = 22.8;
+    const hy = -23.5;
+    ctx.save();
+    ctx.translate(hx, hy);
+    ctx.rotate(-0.26);
+    roundRectPath(ctx, -9.5, -2.6, 19, 5.2, 2.4);
+    ctx.fillStyle = '#DC2626';
+    ctx.fill();
+    ctx.strokeStyle = '#FDE047';
+    ctx.lineWidth = 1.05;
+    ctx.stroke();
+
+    ctx.fillStyle = '#FEF08A';
+    ctx.beginPath();
+    ctx.arc(0, 0, 1.9, 0, Math.PI * 2);
+    ctx.fill();
+
+    const sway = Math.sin(nowMs * 0.0042) * 1.4;
+    ctx.strokeStyle = '#F59E0B';
+    ctx.lineWidth = 1.05;
+    ctx.beginPath();
+    ctx.moveTo(7.8, 1.8);
+    ctx.quadraticCurveTo(8.2 + sway * 0.5, 7.5, 7.6 + sway, 12.2);
+    ctx.stroke();
+    ctx.fillStyle = '#FDE047';
+    ctx.beginPath();
+    ctx.arc(7.6 + sway, 12.8, 1.45, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
   } else if (builtIn === 'copywriting_strategist') {
     // 右耳根配戴双层琥珀金蝴蝶结缎带
     const rx = 22.5;
@@ -278,6 +309,64 @@ export function drawExpertPropOverlay(
     ctx.arc(rx, ry + 0.5, 2.2, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
+  } else if (builtIn === 'image_generator') {
+    // 左鬓配戴玫瑰粉虹彩光学取景器发夹
+    const vx = -21.5;
+    const vy = -23.0;
+    ctx.save();
+    ctx.translate(vx, vy);
+    ctx.rotate(-0.22);
+    roundRectPath(ctx, -8.2, -5.8, 16.4, 11.6, 3.0);
+    ctx.fillStyle = '#3B1D36';
+    ctx.fill();
+    ctx.strokeStyle = '#F472B6';
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
+
+    ctx.fillStyle = '#EC4899';
+    roundRectPath(ctx, 2.4, -7.8, 4.2, 2.2, 1.0);
+    ctx.fill();
+
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.42)';
+    ctx.strokeStyle = '#FBCFE8';
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.arc(-0.4, 0.2, 3.8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#FFFFFF';
+    ctx.beginPath();
+    ctx.arc(-1.6, -1.0, 1.1, 0, Math.PI * 2);
+    ctx.fill();
+    drawTinyStar(ctx, 6.2, -3.2, 1.6 * pulse, '#FDE047');
+    ctx.restore();
+  } else if (builtIn === 'video_generator') {
+    // 额前配戴青光导演胶片取景护目发箍与呼吸闪烁 REC 指示灯
+    ctx.save();
+    ctx.translate(0, -29.5);
+    roundRectPath(ctx, -19.5, -4.4, 39.0, 8.8, 4.2);
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+    ctx.fill();
+    ctx.strokeStyle = '#06B6D4';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    ctx.fillStyle = 'rgba(165, 243, 252, 0.78)';
+    for (const sx of [-13.5, -8.5, 8.5, 13.5]) {
+      ctx.fillRect(sx - 1.1, -1.5, 2.2, 3.0);
+    }
+
+    ctx.strokeStyle = '#67E8F9';
+    ctx.lineWidth = 1.0;
+    roundRectPath(ctx, -4.5, -2.5, 9.0, 5.0, 1.6);
+    ctx.stroke();
+
+    ctx.fillStyle = `rgba(244, 63, 94, ${(0.55 + 0.45 * pulse).toFixed(3)})`;
+    ctx.beginPath();
+    ctx.arc(16.2, 0, 1.75, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
   } else if (builtIn === 'research_analyst') {
     // 鼻梁配戴知性半框细边眼镜
     ctx.strokeStyle = '#047857';
@@ -385,6 +474,42 @@ export function drawExpertPropOverlay(
     ctx.fillStyle = '#7DD3FC';
     ctx.font = '700 9.5px ui-monospace, SFMono-Regular, Menlo, monospace';
     ctx.fillText('{ }', cx + 8, cy + 17.5);
+  } else if (builtIn === 'official_document') {
+    // 右侧悬浮红头公文笺与朱砂方印
+    const dx = 144;
+    const dy = basePropY - 6;
+    roundRectPath(ctx, dx, dy, 25, 29, 3.2);
+    ctx.fillStyle = 'rgba(255, 253, 248, 0.96)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(220, 38, 38, 0.78)';
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
+
+    drawTinyStar(ctx, dx + 12.5, dy + 4.8, 1.65, '#DC2626');
+    ctx.strokeStyle = '#DC2626';
+    ctx.lineWidth = 1.35;
+    ctx.beginPath();
+    ctx.moveTo(dx + 3.5, dy + 8.4);
+    ctx.lineTo(dx + 21.5, dy + 8.4);
+    ctx.stroke();
+
+    ctx.strokeStyle = '#64748B';
+    ctx.lineWidth = 0.95;
+    for (let r = 0; r < 3; r++) {
+      ctx.beginPath();
+      ctx.moveTo(dx + 4.0, dy + 12.6 + r * 4.2);
+      ctx.lineTo(dx + (r === 2 ? 13.5 : 20.5), dy + 12.6 + r * 4.2);
+      ctx.stroke();
+    }
+
+    roundRectPath(ctx, dx + 15.2, dy + 18.8, 6.8, 6.8, 1.2);
+    ctx.fillStyle = 'rgba(220, 38, 38, 0.18)';
+    ctx.fill();
+    ctx.strokeStyle = '#DC2626';
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
+    ctx.fillStyle = '#DC2626';
+    ctx.fillRect(dx + 17.4, dy + 21.0, 2.4, 2.4);
   } else if (builtIn === 'copywriting_strategist') {
     // 左侧悬浮发光黄金羽毛笔与金色书写星轨
     const qx = 26;
@@ -417,6 +542,93 @@ export function drawExpertPropOverlay(
     ctx.stroke();
     ctx.setLineDash([]);
     drawTinyStar(ctx, qx + 17, qy + 12.5, 2.0 * pulse, '#FBBF24');
+  } else if (builtIn === 'image_generator') {
+    // 左侧悬浮 AI 拍立得画框（含日落山峦构图与星光高光）
+    const ix = 26;
+    const iy = basePropY + 4;
+    ctx.save();
+    ctx.translate(ix, iy);
+    ctx.rotate(-0.12 + Math.sin(nowMs * 0.0038) * 0.05);
+    roundRectPath(ctx, -13.5, -14.5, 27.0, 29.0, 3.4);
+    ctx.fillStyle = 'rgba(255, 253, 250, 0.96)';
+    ctx.fill();
+    ctx.strokeStyle = '#EC4899';
+    ctx.lineWidth = 1.15;
+    ctx.stroke();
+
+    roundRectPath(ctx, -10.5, -11.5, 21.0, 17.5, 2.0);
+    ctx.fillStyle = 'rgba(251, 207, 232, 0.72)';
+    ctx.fill();
+
+    ctx.fillStyle = '#F59E0B';
+    ctx.beginPath();
+    ctx.arc(4.8, -6.2, 2.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#BE185D';
+    ctx.beginPath();
+    ctx.moveTo(-10.5, 6.0);
+    ctx.lineTo(-3.8, -2.5);
+    ctx.lineTo(2.4, 6.0);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = '#9D174D';
+    ctx.beginPath();
+    ctx.moveTo(-1.5, 6.0);
+    ctx.lineTo(4.6, -0.5);
+    ctx.lineTo(10.5, 6.0);
+    ctx.closePath();
+    ctx.fill();
+
+    drawTinyStar(ctx, 11.5, -12.8, 2.0 * pulse, '#FDE047');
+    ctx.restore();
+  } else if (builtIn === 'video_generator') {
+    // 右侧悬浮动态开合导演场记板（Clapperboard）与青光播放徽标
+    const vx = 143;
+    const vy = basePropY + 4;
+    const clapAngle = -0.14 - Math.abs(Math.sin(nowMs * 0.0042)) * 0.22;
+
+    ctx.save();
+    ctx.translate(vx, vy);
+    roundRectPath(ctx, 0, -2, 29, 19, 3.2);
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
+    ctx.fill();
+    ctx.strokeStyle = '#06B6D4';
+    ctx.lineWidth = 1.15;
+    ctx.stroke();
+
+    ctx.fillStyle = '#22D3EE';
+    ctx.beginPath();
+    ctx.moveTo(11.5, 3.6);
+    ctx.lineTo(19.2, 7.6);
+    ctx.lineTo(11.5, 11.6);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.save();
+    ctx.translate(1.2, -2.0);
+    ctx.rotate(clapAngle);
+    roundRectPath(ctx, -1.2, -5.4, 29.0, 5.2, 1.8);
+    ctx.fillStyle = '#0F172A';
+    ctx.fill();
+    ctx.strokeStyle = '#67E8F9';
+    ctx.lineWidth = 1.0;
+    ctx.stroke();
+
+    ctx.fillStyle = '#67E8F9';
+    for (let s = 0; s < 3; s++) {
+      const sx = 4.5 + s * 8.2;
+      ctx.beginPath();
+      ctx.moveTo(sx, -5.0);
+      ctx.lineTo(sx + 3.6, -5.0);
+      ctx.lineTo(sx + 1.6, -0.5);
+      ctx.lineTo(sx - 2.0, -0.5);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+    ctx.restore();
   } else if (builtIn === 'research_analyst') {
     // 右侧迷你夹纸纪录板 + 高光黄铜放大镜
     const bx = 144;

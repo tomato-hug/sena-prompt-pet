@@ -259,6 +259,8 @@ pub struct StoredUserPreferences {
     pub onboarding: OnboardingState,
     #[serde(default)]
     pub release_channel: ReleaseChannel,
+    #[serde(default)]
+    pub custom_update_endpoint: String,
     #[serde(default = "generate_install_client_id")]
     pub install_client_id: String,
     #[serde(default)]
@@ -280,6 +282,7 @@ impl Default for StoredUserPreferences {
             magic_optimize: MagicOptimizeSettings::default(),
             onboarding: OnboardingState::default(),
             release_channel: ReleaseChannel::Stable,
+            custom_update_endpoint: String::new(),
             install_client_id: generate_install_client_id(),
             preferred_rim_ratios: BTreeMap::new(),
             client_profile: serde_json::Value::Null,
@@ -292,6 +295,12 @@ impl StoredUserPreferences {
         self.schema_version = CURRENT_PREFS_SCHEMA_VERSION;
         self.audio = self.audio.sanitized();
         self.magic_optimize = self.magic_optimize.sanitized();
+        let trimmed_ep = self.custom_update_endpoint.trim();
+        if trimmed_ep.len() <= 512 && trimmed_ep.to_ascii_lowercase().starts_with("https://") {
+            self.custom_update_endpoint = trimmed_ep.to_string();
+        } else {
+            self.custom_update_endpoint.clear();
+        }
         let trimmed_cid = self.install_client_id.trim();
         if trimmed_cid.len() < 8 || trimmed_cid.len() > 80 {
             self.install_client_id = generate_install_client_id();
@@ -677,6 +686,7 @@ mod tests {
                 updated_at_ms: 12345,
             },
             release_channel: ReleaseChannel::Beta,
+            custom_update_endpoint: "https://localhost:9443/sena".to_string(),
             install_client_id: initial.preferences.install_client_id.clone(),
             preferred_rim_ratios: ratios,
             client_profile: serde_json::json!({

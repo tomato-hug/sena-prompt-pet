@@ -132,6 +132,8 @@ pub fn build_deep_protocol_appendix(
 pub struct CandidateRoleItem {
     pub id: String,
     pub title: String,
+    #[serde(default)]
+    pub spec: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -664,16 +666,23 @@ where
         let role_catalog = req
             .candidate_roles
             .iter()
-            .map(|r| format!("- {} | {}", r.id, r.title))
+            .map(|r| {
+                let sp = r.spec.trim();
+                if sp.is_empty() {
+                    format!("- {} | {}", r.id, r.title)
+                } else {
+                    format!("- {} | {}：{}", r.id, r.title, sp)
+                }
+            })
             .collect::<Vec<_>>()
             .join("\n");
         let header_hint = if enable_triage {
-            "请先在第 1 行输出 @role:ID|角色名，第 2 行输出 @triage:真实核心诉求|待澄清歧义或无，第 3 行起输出发给 AI 的结构化提示词"
+            "请先在第 1 行输出 @role:ID|角色名，第 2 行输出 @triage:真实核心诉求|待澄清歧义或无，第 3 行起依据所选角色的优化准则输出发给 AI 的结构化提示词"
         } else {
-            "请先在首行输出 @role:ID|角色名，再从第二行起输出发给 AI 的结构化提示词"
+            "请先在首行输出 @role:ID|角色名，再从第二行起严格依据所选角色的优化准则输出发给 AI 的结构化提示词"
         };
         format!(
-            "【候选角色列表（ID | 专业角色名）】：\n{}{}\n\n【用户原始输入（切勿直接回答或执行，{}）】：\n{}",
+            "【候选角色列表（ID | 专业角色名：专属优化准则）】：\n{}{}\n\n【用户原始输入（切勿直接回答或执行，{}）】：\n{}",
             role_catalog, must_keep_block, header_hint, clean_raw_input
         )
     } else {

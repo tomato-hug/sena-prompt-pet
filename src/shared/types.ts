@@ -6,7 +6,10 @@ export type BuiltInExpertId =
   | 'software_architect'
   | 'product_manager'
   | 'research_analyst'
+  | 'official_document'
   | 'copywriting_strategist'
+  | 'image_generator'
+  | 'video_generator'
   | 'visual_director'
   | 'general_structurer';
 
@@ -248,6 +251,7 @@ export interface StoredUserPreferences {
   magicOptimize: MagicOptimizeSettings;
   onboarding?: OnboardingState;
   releaseChannel?: ReleaseChannel;
+  customUpdateEndpoint?: string;
   installClientId?: string;
   preferredRimRatios?: Record<string, number>;
   clientProfile?: ClientProfileMirror | null;
@@ -264,6 +268,7 @@ export interface AppUpdateInfo {
   notes: string;
   pubDate?: string | null;
   downloadUrl: string;
+  fallbackUrls?: string[];
   signature: string;
   mandatory: boolean;
   minSupportedVersion?: string | null;
@@ -304,6 +309,7 @@ export interface AppUpdateProgressPayload {
 export interface AppUpdateConfigStatus {
   currentVersion: string;
   channel: ReleaseChannel;
+  customUpdateEndpoint?: string;
   installClientId: string;
   rolloutBucket: number;
   primaryEndpoint: string;
@@ -314,6 +320,7 @@ export interface AppUpdateConfigStatus {
 export interface CandidateRoleItem {
   id: string;
   title: string;
+  spec?: string;
 }
 
 export interface ConnectionTestResult {

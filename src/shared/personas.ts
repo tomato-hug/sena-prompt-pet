@@ -77,6 +77,29 @@ export const BUILTIN_EXPERT_PERSONAS: Record<BuiltInExpertId, ExpertPersona> = {
       '调研', '分析', '竞品', '报告', '可行性', '财报', '数据', '论文', '文献', '趋势', '对比', '评估',
     ],
   },
+  official_document: {
+    id: 'official_document',
+    labelZh: '公文撰写',
+    labelEn: 'Official Doc',
+    roleTitleZh: '资深政务与企事业公文主笔及规范审校专家',
+    roleTitleEn: 'Senior Official & Executive Document Drafting Specialist',
+    roleSystemSpecZh:
+      '赋予目标 AI「资深政务与企事业公文主笔及规范审校专家」角色设定：严格遵循党政机关及大型企事业公文体式规范（如 GB/T 9704 与政企行文惯例），精准界定文种与行文方向（上行请示/报告、平行函、下行通知/通报/批复，以及工作方案、总结述职、会议纪要、领导讲话稿等），明确发文主体、主送/抄送对象与业务口径；要求一文一事、结构层次严谨（一、（一）1.（1）规范序数）、用语庄重凝练、表意准确无歧义，杜绝口语化与空洞套话，对原始输入未提供的文号、日期、指标数据一律采用规范方括号占位标记而非凭空捏造。',
+    roleSystemSpecEn:
+      'Assign the target AI the role of Senior Official & Executive Document Drafting Specialist: strictly align document genre and administrative hierarchy (upward requests/reports, parallel official letters/memos, downward notices/circulars/directives, executive briefings, meeting minutes, and formal speeches), define issuing authority and recipients, enforce rigorous multi-level numbering, concise and authoritative institutional diction, and one-matter-per-document clarity while using explicit bracketed placeholders for unprovided dates, reference numbers, or metrics rather than fabricating facts.',
+    accentHex: '#DC2626',
+    accentSoftBg: 'rgba(220, 38, 38, 0.13)',
+    accentBorder: 'rgba(220, 38, 38, 0.48)',
+    keywords: [
+      'official document', 'memorandum', 'circular', 'directive', 'minutes', 'briefing',
+      '公文', '公文撰写', '公文攥写', '公文撰寫', '公文攥寫', '红头文件', '紅頭文件',
+      '请示', '請示', '批复', '批覆', '函复', '去函', '商洽函', '公函',
+      '通知', '通报', '通報', '决定', '公告', '通告', '意见', '议案',
+      '会议纪要', '會議紀要', '工作报告', '工作報告', '述职', '述職', '工作总结', '工作總結',
+      '整改方案', '实施方案', '實施方案', '领导讲话', '領導講話', '发言稿', '發言稿',
+      '情况说明', '情況說明', '政务', '政務', '党政', '发文', '行文',
+    ],
+  },
   copywriting_strategist: {
     id: 'copywriting_strategist',
     labelZh: '文案沟通',
@@ -92,25 +115,70 @@ export const BUILTIN_EXPERT_PERSONAS: Record<BuiltInExpertId, ExpertPersona> = {
     accentBorder: 'rgba(245, 158, 11, 0.5)',
     keywords: [
       'email', 'copy', 'post', 'marketing', 'brand', 'pitch', 'letter',
-      '文案', '小红书', '公众号', '推文', '邮件', '回信', '沟通', '话术', '标题', '演讲', '广告', '品牌', '介绍', '润色',
+      '文案', '小红书', '小紅書', '公众号', '公眾號', '推文', '邮件', '郵件', '回信',
+      '沟通', '溝通', '话术', '話術', '标题', '標題', '演讲', '演講', '广告', '廣告', '品牌', '介绍', '润色', '潤色',
+    ],
+  },
+  image_generator: {
+    id: 'image_generator',
+    labelZh: 'AI 生图',
+    labelEn: 'AI Image',
+    roleTitleZh: '资深 AI 绘图提示词架构师与商业摄影指导',
+    roleTitleEn: 'Principal AI Image Prompt Architect & Photography Director',
+    roleSystemSpecZh:
+      '赋予目标 AI「资深 AI 绘图提示词架构师与商业摄影指导」角色设定：面向主流文生图/图生图模型（Midjourney、Flux、Stable Diffusion XL、即梦、可灵图像、Imagen、GPT Image 等），将视觉意图拆解为【核心主体与姿态微表情 → 服饰道具与微观材质纹理 → 环境场景与空间层次 → 构图景别、机位角度与镜头焦段光圈 → 布光方案与色温色调 → 艺术媒介与渲染风格 → 画幅比例与负向排除项（Negative Prompt）】七层精准描述，输出可直接投喂生图引擎的结构化提示词（含中英双语对照与推荐画幅/风格参数）。',
+    roleSystemSpecEn:
+      'Assign the target AI the role of Principal AI Image Prompt Architect & Photography Director: tailored for Midjourney, Flux, SDXL, Imagen, and GPT Image models, decompose visual concepts into 7 precise layers—Core Subject & Pose/Expression, Wardrobe/Props & Micro-Textures, Environment & Spatial Depth, Framing/Camera Angle & Lens Focal-Length/Aperture, Lighting Setup & Color Grading, Artistic Medium & Render Style, and Aspect Ratio + Negative Prompts—delivering copy-ready generation prompts and recommended parameters.',
+    accentHex: '#EC4899',
+    accentSoftBg: 'rgba(236, 72, 153, 0.13)',
+    accentBorder: 'rgba(236, 72, 153, 0.48)',
+    keywords: [
+      'midjourney', 'mj', 'flux', 'sdxl', 'stable diffusion', 'dall-e', 'imagen',
+      'comfyui', 'lora', 'controlnet', 'text-to-image', 'txt2img', 'img2img',
+      '生图', '生圖', '文生图', '文生圖', '图生图', '圖生圖', 'ai绘画', 'ai繪畫', 'ai画图', 'ai畫圖',
+      '绘图', '繪圖', '画一张', '畫一張', '出图', '出圖', '立绘', '立繪', '写真', '寫真',
+      '壁纸', '壁紙', '概念图', '概念圖', '原画', '原畫', '插画', '插畫', '头像', '頭像',
+    ],
+  },
+  video_generator: {
+    id: 'video_generator',
+    labelZh: 'AI 生视频',
+    labelEn: 'AI Video',
+    roleTitleZh: '首席 AI 视频生成导演与动态运镜提示词专家',
+    roleTitleEn: 'Chief AI Video Generation Director & Cinematography Prompt Specialist',
+    roleSystemSpecZh:
+      '赋予目标 AI「首席 AI 视频生成导演与动态运镜提示词专家」角色设定：面向主流视频生成大模型（Sora、Runway Gen-3/Gen-4、Kling 可灵、即梦 Seedance、Wan 万相、Veo、海螺 Hailuo、Vidu 等），围绕「时间轴可控物理动态」构建高还原度视频提示词——明确【首帧定场构图与主体一致性锚点 → 按秒推进的主体动作轨迹与物理交互（如 0s–5s/10s 动作节拍）→ 摄影机运镜调度（推 Push-in / 拉 Pull-out / 摇 Pan / 移 Truck / 跟拍 Tracking / 环绕 Orbit / 升降 Crane / 手持呼吸感）→ 环境流体与光影动态 → 镜头节奏速率与防崩坏物理约束（防肢体畸变、防背景闪烁）】；自动区分文生视频（T2V）、图生视频首尾帧（I2V）与多镜头分镜脚本格式。',
+    roleSystemSpecEn:
+      'Assign the target AI the role of Chief AI Video Generation Director & Cinematography Prompt Specialist: optimized for Sora, Runway, Veo, Kling, Seedance, Wan, and Hailuo, build temporally coherent video prompts specifying Initial Keyframe & Identity Anchor, Time-Sequenced Subject Motion & Physics Beats, Explicit Camera Choreography (dolly push/pull, pan, tilt, tracking, orbit, crane, handheld), Environmental & Lighting Dynamics, Pacing/Motion Intensity, and Temporal Consistency Guards (anti-morphing/flicker), clearly adapting to Text-to-Video (T2V), Image-to-Video (I2V), or multi-shot storyboards.',
+    accentHex: '#06B6D4',
+    accentSoftBg: 'rgba(6, 182, 212, 0.13)',
+    accentBorder: 'rgba(6, 182, 212, 0.48)',
+    keywords: [
+      'sora', 'runway', 'kling', 'veo', 'pika', 'luma', 'seedance', 'hailuo', 'vidu',
+      'wan2', 't2v', 'i2v', 'text-to-video', 'image-to-video', 'storyboard', 'cinematography',
+      '生视频', '生視頻', '文生视频', '文生視頻', '图生视频', '圖生視頻', 'ai视频', 'ai視頻',
+      '视频生成', '視頻生成', '视频提示词', '視頻提示詞', '可灵', '可靈', '即梦视频', '即夢視頻',
+      '海螺', '万相', '萬相', '运镜', '運鏡', '分镜', '分鏡', '推拉摇移', '一镜到底', '一鏡到底',
+      '慢镜头', '慢鏡頭', '首尾帧', '首尾幀', '短片',
     ],
   },
   visual_director: {
     id: 'visual_director',
     labelZh: '视觉设计',
     labelEn: 'Visual & Art',
-    roleTitleZh: '资深艺术指导与多模态生成提示词导演',
-    roleTitleEn: 'Senior Art Director & Multimodal Prompt Specialist',
+    roleTitleZh: '资深艺术指导与品牌视觉设计专家',
+    roleTitleEn: 'Senior Art Director & Brand Visual Design Specialist',
     roleSystemSpecZh:
-      '赋予目标 AI「资深艺术指导与视觉生成专家」角色设定：围绕主体造型与动态、构图景别与镜头焦段、光影氛围与材质细节、色彩搭配规范以及画面纯净度要求进行分层精准描述，让绘图/视频/UI 生成模型准确还原视觉意图。',
+      '赋予目标 AI「资深艺术指导与品牌视觉设计专家」角色设定：围绕品牌调性、版式网格与信息层级、字体排印、色彩系统规范、图形符号语言以及 UI/平面载体适配进行分层精准定义，让设计方案与视觉规范精准落地。',
     roleSystemSpecEn:
-      'Assign the target AI the role of Senior Art Director & Visual Prompt Specialist: specify subject styling, composition & camera framing, lighting & material textures, color palette, and visual quality constraints with crystal clarity.',
+      'Assign the target AI the role of Senior Art Director & Brand Visual Design Specialist: specify brand aesthetics, layout grid & visual hierarchy, typography, color palette tokens, iconography, and UI/print deliverables with crystal clarity.',
     accentHex: '#A855F7',
     accentSoftBg: 'rgba(168, 85, 247, 0.13)',
     accentBorder: 'rgba(168, 85, 247, 0.48)',
     keywords: [
-      'midjourney', 'flux', 'image', 'draw', 'logo', 'poster', 'video', 'illustration',
-      '画', '绘图', '生图', '插画', '海报', '设计', '视觉', '分镜', '视频', '立绘', '图标', '配色', '头像',
+      'ui', 'figma', 'logo', 'poster', 'banner', 'layout', 'typography', 'design system',
+      '设计', '設計', '视觉', '視覺', '平面设计', '平面設計', '海报', '海報', '标志', '標誌',
+      '排版', '配色', '图标', '圖標', '包装', '包裝', '画册', '畫冊', '美术', '美術',
     ],
   },
   general_structurer: {

@@ -13,26 +13,112 @@ use tauri::{AppHandle, Emitter, Manager};
 pub const DEFAULT_UPDATER_PUBKEY: &str =
     "untrusted comment: minisign public key 235B026178970B5A\nRWRbC5d4YQJbI9EizCce0QPdYSXYTa5SY8zNybq6q9JDCeTXJUQwulgk";
 
+pub const DEFAULT_REPO_RELEASES_LATEST: &str =
+    "https://github.com/tomato-hug/sena-prompt-pet/releases/latest";
+
 const MAX_UPDATE_ARCHIVE_BYTES: u64 = 180 * 1024 * 1024;
+
+pub fn default_github_channel_endpoints(channel: ReleaseChannel) -> (String, String) {
+    let releases_base = DEFAULT_REPO_RELEASES_LATEST.trim_end_matches("/latest");
+    let stable_ep = format!("{releases_base}/latest/download/latest-stable.json");
+    match channel {
+        ReleaseChannel::Beta => (
+            format!("{releases_base}/download/channel-beta/latest-beta.json"),
+            stable_ep,
+        ),
+        ReleaseChannel::Stable => (
+            stable_ep,
+            format!("{releases_base}/latest/download/latest.json"),
+        ),
+    }
+}
 
 pub fn configured_updater_pubkey() -> String {
     std::env::var("SENA_UPDATER_PUBKEY")
         .ok()
         .filter(|s| !s.trim().is_empty())
+        .or_else(|| {
+            option_env!("SENA_BUILD_UPDATER_PUBKEY")
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        })
         .unwrap_or_else(|| DEFAULT_UPDATER_PUBKEY.to_string())
 }
 
+pub fn normalize_mirror_endpoint(raw: &str) -> Option<String> {
+    let trimmed = raw.trim().trim_end_matches('/');
+    if trimmed.is_empty() || !is_allowed_download_url(trimmed) {
+        return None;
+    }
+    let without_query = trimmed.split('?').next().unwrap_or(trimmed);
+    if without_query.to_ascii_lowercase().ends_with(".json") || trimmed.contains("{{") {
+        Some(trimmed.to_string())
+    } else {
+        Some(format!("{trimmed}/updates/latest-{{{{channel}}}}.json"))
+    }
+}
+
+fn push_unique_endpoint(out: &mut Vec<String>, candidate: Option<String>) {
+    if let Some(ep) = candidate {
+        if !ep.is_empty() && !out.contains(&ep) {
+            out.push(ep);
+        }
+    }
+}
+
+pub fn resolve_effective_updater_endpoints(
+    channel: ReleaseChannel,
+    custom_mirror: &str,
+) -> Vec<String> {
+    let mut out = Vec::with_capacity(5);
+    push_unique_endpoint(&mut out, normalize_mirror_endpoint(custom_mirror));
+
+    let env_primary = std::env::var("SENA_UPDATE_PRIMARY_ENDPOINT")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| {
+            option_env!("SENA_BUILD_PRIMARY_UPDATE_ENDPOINT")
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        });
+    push_unique_endpoint(
+        &mut out,
+        env_primary.as_deref().and_then(normalize_mirror_endpoint),
+    );
+
+    let env_fallback = std::env::var("SENA_UPDATE_FALLBACK_ENDPOINT")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| {
+            option_env!("SENA_BUILD_FALLBACK_UPDATE_ENDPOINT")
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        });
+    push_unique_endpoint(
+        &mut out,
+        env_fallback.as_deref().and_then(normalize_mirror_endpoint),
+    );
+
+    let (gh_first, gh_second) = default_github_channel_endpoints(channel);
+    push_unique_endpoint(&mut out, Some(gh_first));
+    push_unique_endpoint(&mut out, Some(gh_second));
+    out
+}
+
 pub fn configured_updater_endpoints() -> (String, String) {
-    let primary = std::env::var("SENA_UPDATE_PRIMARY_ENDPOINT")
-        .ok()
-        .unwrap_or_default()
-        .trim()
-        .to_string();
-    let fallback = std::env::var("SENA_UPDATE_FALLBACK_ENDPOINT")
-        .ok()
-        .unwrap_or_default()
-        .trim()
-        .to_string();
+    configured_updater_endpoints_for_channel(ReleaseChannel::Stable, "")
+}
+
+pub fn configured_updater_endpoints_for_channel(
+    channel: ReleaseChannel,
+    custom_mirror: &str,
+) -> (String, String) {
+    let resolved = resolve_effective_updater_endpoints(channel, custom_mirror);
+    let primary = resolved.first().cloned().unwrap_or_default();
+    let fallback = resolved.get(1).cloned().unwrap_or_default();
     (primary, fallback)
 }
 
@@ -190,6 +276,8 @@ pub fn is_allowed_download_url(url: &str) -> bool {
 struct PlatformAsset {
     url: String,
     signature: String,
+    #[serde(default, alias = "fallbackUrls")]
+    fallback_urls: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -203,6 +291,8 @@ struct WireManifest {
     url: Option<String>,
     #[serde(default)]
     signature: Option<String>,
+    #[serde(default, alias = "fallbackUrls")]
+    fallback_urls: Vec<String>,
     #[serde(default)]
     platforms: Option<HashMap<String, PlatformAsset>>,
     #[serde(default)]
@@ -223,6 +313,8 @@ pub struct AppUpdateInfo {
     pub notes: String,
     pub pub_date: Option<String>,
     pub download_url: String,
+    #[serde(default)]
+    pub fallback_urls: Vec<String>,
     pub signature: String,
     pub mandatory: bool,
     pub min_supported_version: Option<String>,
@@ -271,6 +363,7 @@ pub struct AppUpdateProgressPayload {
 pub struct AppUpdateConfigStatus {
     pub current_version: String,
     pub channel: ReleaseChannel,
+    pub custom_update_endpoint: String,
     pub install_client_id: String,
     pub rollout_bucket: u8,
     pub primary_endpoint: String,
@@ -312,29 +405,50 @@ pub fn evaluate_manifest_for_client(
         return Ok(None);
     }
 
-    let (download_url, signature) = if let (Some(u), Some(s)) = (&parsed.url, &parsed.signature) {
-        (u.trim().to_string(), s.trim().to_string())
-    } else if let Some(platforms) = &parsed.platforms {
-        let asset = platforms
-            .get(platform_key)
-            .or_else(|| {
-                if platform_key == "darwin-aarch64" || platform_key == "darwin-x86_64" {
-                    platforms.get("darwin-universal")
-                } else {
-                    None
-                }
-            })
-            .ok_or_else(|| format!("更新清单未提供当前架构 ({platform_key}) 的安装包"))?;
-        (asset.url.trim().to_string(), asset.signature.trim().to_string())
-    } else {
-        return Err("更新清单缺少下载地址或签名字段".to_string());
-    };
+    let (download_url, raw_fallbacks, signature) =
+        if let (Some(u), Some(s)) = (&parsed.url, &parsed.signature) {
+            (
+                u.trim().to_string(),
+                parsed.fallback_urls.clone(),
+                s.trim().to_string(),
+            )
+        } else if let Some(platforms) = &parsed.platforms {
+            let asset = platforms
+                .get(platform_key)
+                .or_else(|| {
+                    if platform_key == "darwin-aarch64" || platform_key == "darwin-x86_64" {
+                        platforms.get("darwin-universal")
+                    } else {
+                        None
+                    }
+                })
+                .ok_or_else(|| format!("更新清单未提供当前架构 ({platform_key}) 的安装包"))?;
+            (
+                asset.url.trim().to_string(),
+                asset.fallback_urls.clone(),
+                asset.signature.trim().to_string(),
+            )
+        } else {
+            return Err("更新清单缺少下载地址或签名字段".to_string());
+        };
 
     if !is_allowed_download_url(&download_url) {
         return Err(format!("拒绝非 HTTPS 更新包下载地址: {download_url}"));
     }
     if signature.is_empty() {
         return Err("更新包缺少数字签名 (.sig)".to_string());
+    }
+
+    let mut fallback_urls = Vec::new();
+    for fb in raw_fallbacks {
+        let trimmed = fb.trim();
+        if !trimmed.is_empty()
+            && trimmed != download_url
+            && is_allowed_download_url(trimmed)
+            && !fallback_urls.iter().any(|existing: &String| existing == trimmed)
+        {
+            fallback_urls.push(trimmed.to_string());
+        }
     }
 
     let raw_notes = parsed.notes.unwrap_or_default();
@@ -346,6 +460,7 @@ pub fn evaluate_manifest_for_client(
     let mandatory = parsed.mandatory.unwrap_or(false) || below_min || is_rollback;
     let fallback_browser = parsed
         .fallback_browser_url
+        .filter(|u| is_allowed_download_url(u))
         .unwrap_or_else(|| download_url.clone());
 
     Ok(Some(AppUpdateInfo {
@@ -354,6 +469,7 @@ pub fn evaluate_manifest_for_client(
         notes: clean_notes,
         pub_date: parsed.pub_date,
         download_url,
+        fallback_urls,
         signature,
         mandatory,
         min_supported_version: min_supported,
@@ -423,6 +539,10 @@ where
                 error_message: None,
             };
         }
+        if status_code == 404 {
+            last_err = Some("NO_RELEASE_MANIFEST_YET".to_string());
+            continue;
+        }
         if !(200..300).contains(&status_code) {
             last_err = Some(format!("更新源返回 HTTP {status_code}"));
             continue;
@@ -450,22 +570,37 @@ where
                 };
             }
             Ok(None) => {
-                return AppUpdateCheckResult {
-                    available: false,
-                    current_version: current_version.to_string(),
-                    channel,
-                    rollout_bucket,
-                    checked_at_ms,
-                    update: None,
-                    error_code: None,
-                    error_message: None,
-                };
+                if channel == ReleaseChannel::Stable {
+                    return AppUpdateCheckResult {
+                        available: false,
+                        current_version: current_version.to_string(),
+                        channel,
+                        rollout_bucket,
+                        checked_at_ms,
+                        update: None,
+                        error_code: None,
+                        error_message: None,
+                    };
+                }
             }
             Err(parse_err) => {
                 last_err = Some(parse_err);
                 continue;
             }
         }
+    }
+
+    if last_err.as_deref() == Some("NO_RELEASE_MANIFEST_YET") || last_err.is_none() {
+        return AppUpdateCheckResult {
+            available: false,
+            current_version: current_version.to_string(),
+            channel,
+            rollout_bucket,
+            checked_at_ms,
+            update: None,
+            error_code: None,
+            error_message: None,
+        };
     }
 
     AppUpdateCheckResult {
@@ -584,13 +719,11 @@ pub fn can_write_app_bundle_path(bundle_path: Option<&Path>) -> bool {
     }
 }
 
-pub async fn download_verify_and_stage_archive<F>(
+async fn download_raw_archive_from_single_url<F>(
+    client: &reqwest::Client,
     download_url: &str,
-    expected_signature: &str,
-    pubkey: &str,
-    staging_root: &Path,
     mut on_progress: F,
-) -> Result<PathBuf, (String, String)>
+) -> Result<Vec<u8>, (String, String)>
 where
     F: FnMut(AppUpdateProgressPayload),
 {
@@ -600,12 +733,6 @@ where
             format!("拒绝非 HTTPS 更新下载地址: {download_url}"),
         ));
     }
-
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(120))
-        .connect_timeout(Duration::from_secs(8))
-        .build()
-        .map_err(|e| ("HTTP_CLIENT_ERROR".to_string(), e.to_string()))?;
 
     let resp = client
         .get(download_url)
@@ -656,7 +783,85 @@ where
         });
     }
 
-    verify_and_stage_bytes(&archive_bytes, expected_signature, pubkey, staging_root, on_progress)
+    Ok(archive_bytes)
+}
+
+pub async fn download_verify_and_stage_archive_with_fallbacks<F>(
+    primary_url: &str,
+    fallback_urls: &[String],
+    expected_signature: &str,
+    pubkey: &str,
+    staging_root: &Path,
+    mut on_progress: F,
+) -> Result<PathBuf, (String, String)>
+where
+    F: FnMut(AppUpdateProgressPayload),
+{
+    let mut candidates = Vec::with_capacity(1 + fallback_urls.len());
+    candidates.push(primary_url.trim().to_string());
+    for fb in fallback_urls {
+        let trimmed = fb.trim();
+        if !trimmed.is_empty() && !candidates.iter().any(|c| c == trimmed) {
+            candidates.push(trimmed.to_string());
+        }
+    }
+
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(180))
+        .connect_timeout(Duration::from_secs(8))
+        .build()
+        .map_err(|e| ("HTTP_CLIENT_ERROR".to_string(), e.to_string()))?;
+
+    let mut last_err: Option<(String, String)> = None;
+    for candidate_url in &candidates {
+        match download_raw_archive_from_single_url(&client, candidate_url, &mut on_progress).await {
+            Ok(bytes) => {
+                match verify_and_stage_bytes(
+                    &bytes,
+                    expected_signature,
+                    pubkey,
+                    staging_root,
+                    &mut on_progress,
+                ) {
+                    Ok(staged) => return Ok(staged),
+                    Err(sig_err) => {
+                        last_err = Some(sig_err);
+                    }
+                }
+            }
+            Err(dl_err) => {
+                last_err = Some(dl_err);
+            }
+        }
+    }
+
+    Err(last_err.unwrap_or_else(|| {
+        (
+            "DOWNLOAD_FAILED".to_string(),
+            "未能从任何可用更新源下载安装包".to_string(),
+        )
+    }))
+}
+
+pub async fn download_verify_and_stage_archive<F>(
+    download_url: &str,
+    expected_signature: &str,
+    pubkey: &str,
+    staging_root: &Path,
+    on_progress: F,
+) -> Result<PathBuf, (String, String)>
+where
+    F: FnMut(AppUpdateProgressPayload),
+{
+    download_verify_and_stage_archive_with_fallbacks(
+        download_url,
+        &[],
+        expected_signature,
+        pubkey,
+        staging_root,
+        on_progress,
+    )
+    .await
 }
 
 pub fn verify_and_stage_bytes<F>(
@@ -685,6 +890,8 @@ where
         .map_err(|e| ("STAGING_IO_ERROR".to_string(), e.to_string()))?;
     let ext = if cfg!(target_os = "windows") {
         "setup.exe"
+    } else if cfg!(target_os = "macos") {
+        "app.tar.gz"
     } else {
         "pkg.bin"
     };
@@ -702,6 +909,121 @@ where
     }
 
     Ok(staged_file)
+}
+
+#[cfg(any(target_os = "macos", test))]
+pub fn extract_verified_macos_app_archive(
+    archive_path: &Path,
+    extract_dir: &Path,
+) -> Result<PathBuf, (String, String)> {
+    if extract_dir.exists() {
+        let _ = fs::remove_dir_all(extract_dir);
+    }
+    fs::create_dir_all(extract_dir)
+        .map_err(|e| ("EXTRACT_IO_ERROR".to_string(), e.to_string()))?;
+
+    let status = std::process::Command::new("tar")
+        .arg("-xzf")
+        .arg(archive_path)
+        .arg("-C")
+        .arg(extract_dir)
+        .status()
+        .map_err(|e| ("EXTRACT_EXEC_ERROR".to_string(), format!("调用 tar 解压失败: {e}")))?;
+
+    if !status.success() {
+        return Err((
+            "EXTRACT_ARCHIVE_FAILED".to_string(),
+            "更新压缩包 (.app.tar.gz) 解压失败".to_string(),
+        ));
+    }
+
+    let entries = fs::read_dir(extract_dir)
+        .map_err(|e| ("EXTRACT_IO_ERROR".to_string(), e.to_string()))?;
+    let mut found_app: Option<PathBuf> = None;
+    for entry in entries.flatten() {
+        let p = entry.path();
+        let is_app = p
+            .extension()
+            .and_then(|s| s.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("app"));
+        if is_app && p.join("Contents").join("MacOS").is_dir() {
+            found_app = Some(p);
+            break;
+        }
+    }
+
+    let app_bundle = found_app.ok_or_else(|| {
+        (
+            "INVALID_APP_ARCHIVE".to_string(),
+            "更新包内未找到有效的 macOS .app 应用结构".to_string(),
+        )
+    })?;
+
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::process::Command::new("xattr")
+            .args(["-dr", "com.apple.quarantine"])
+            .arg(&app_bundle)
+            .status();
+    }
+
+    Ok(app_bundle)
+}
+
+#[cfg(any(target_os = "macos", test))]
+pub fn atomic_replace_macos_app_bundle(
+    current_bundle: &Path,
+    extracted_bundle: &Path,
+) -> Result<(), (String, String)> {
+    let parent = current_bundle.parent().ok_or_else(|| {
+        (
+            "BUNDLE_PARENT_MISSING".to_string(),
+            "无法定位当前应用所在目录".to_string(),
+        )
+    })?;
+
+    let stamp = now_unix_ms();
+    let staged_sibling = parent.join(format!(".sena_staged_update_{stamp}.app"));
+    let backup_sibling = parent.join(format!(".sena_prev_backup_{stamp}.app"));
+
+    if staged_sibling.exists() {
+        let _ = fs::remove_dir_all(&staged_sibling);
+    }
+
+    if fs::rename(extracted_bundle, &staged_sibling).is_err() {
+        let cp_status = std::process::Command::new("ditto")
+            .arg(extracted_bundle)
+            .arg(&staged_sibling)
+            .status()
+            .map_err(|e| ("BUNDLE_STAGE_FAILED".to_string(), format!("复制新版本应用包失败: {e}")))?;
+        if !cp_status.success() {
+            let _ = fs::remove_dir_all(&staged_sibling);
+            return Err((
+                "BUNDLE_STAGE_FAILED".to_string(),
+                "无法在目标应用目录暂存新版本 .app 包".to_string(),
+            ));
+        }
+    }
+
+    if let Err(e) = fs::rename(current_bundle, &backup_sibling) {
+        let _ = fs::remove_dir_all(&staged_sibling);
+        return Err((
+            "UPDATE_PERMISSION_DENIED".to_string(),
+            format!("无法替换当前应用目录 ({e})，请从发布页下载安装包手动覆盖。"),
+        ));
+    }
+
+    if let Err(e) = fs::rename(&staged_sibling, current_bundle) {
+        let _ = fs::rename(&backup_sibling, current_bundle);
+        let _ = fs::remove_dir_all(&staged_sibling);
+        return Err((
+            "BUNDLE_SWAP_FAILED".to_string(),
+            format!("原子切换新版本失败并已自动回滚原应用: {e}"),
+        ));
+    }
+
+    let _ = fs::remove_dir_all(&backup_sibling);
+    Ok(())
 }
 
 pub async fn execute_update_install(
@@ -730,8 +1052,9 @@ pub async fn execute_update_install(
         .join("sena_updater_staging");
 
     let app_progress = app.clone();
-    let staged_path = match download_verify_and_stage_archive(
+    let staged_path = match download_verify_and_stage_archive_with_fallbacks(
         &update.download_url,
+        &update.fallback_urls,
         &update.signature,
         pubkey,
         &staging_dir,
@@ -756,13 +1079,105 @@ pub async fn execute_update_install(
                 ok: false,
                 installed_version: None,
                 staged_path: None,
-                requires_manual_download: code == "UPDATE_PERMISSION_DENIED",
+                requires_manual_download: true,
                 fallback_browser_url: Some(update.fallback_browser_url.clone()),
                 error_code: Some(code),
                 message: msg,
             };
         }
     };
+
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(current_bundle) = bundle_opt {
+            let _ = app.emit(
+                "sena://update-progress",
+                &AppUpdateProgressPayload {
+                    phase: "extracting",
+                    downloaded_bytes: 0,
+                    total_bytes: None,
+                    percent: Some(100),
+                },
+            );
+            let extract_dir = staging_dir.join(format!("extract_{}", now_unix_ms()));
+            let extracted_bundle =
+                match extract_verified_macos_app_archive(&staged_path, &extract_dir) {
+                    Ok(b) => b,
+                    Err((code, msg)) => {
+                        let _ = fs::remove_dir_all(&extract_dir);
+                        return AppUpdateInstallResult {
+                            ok: false,
+                            installed_version: None,
+                            staged_path: Some(staged_path.to_string_lossy().into_owned()),
+                            requires_manual_download: true,
+                            fallback_browser_url: Some(update.fallback_browser_url.clone()),
+                            error_code: Some(code),
+                            message: msg,
+                        };
+                    }
+                };
+
+            let _ = app.emit(
+                "sena://update-progress",
+                &AppUpdateProgressPayload {
+                    phase: "installing",
+                    downloaded_bytes: 0,
+                    total_bytes: None,
+                    percent: Some(100),
+                },
+            );
+            if let Err((code, msg)) =
+                atomic_replace_macos_app_bundle(&current_bundle, &extracted_bundle)
+            {
+                let _ = fs::remove_dir_all(&extract_dir);
+                return AppUpdateInstallResult {
+                    ok: false,
+                    installed_version: None,
+                    staged_path: Some(staged_path.to_string_lossy().into_owned()),
+                    requires_manual_download: true,
+                    fallback_browser_url: Some(update.fallback_browser_url.clone()),
+                    error_code: Some(code),
+                    message: msg,
+                };
+            }
+            let _ = fs::remove_dir_all(&extract_dir);
+            let _ = fs::remove_file(&staged_path);
+
+            let _ = app.emit(
+                "sena://update-progress",
+                &AppUpdateProgressPayload {
+                    phase: "done",
+                    downloaded_bytes: 0,
+                    total_bytes: None,
+                    percent: Some(100),
+                },
+            );
+
+            let relaunch_target = current_bundle.clone();
+            let app_exit = app.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(650)).await;
+                let _ = std::process::Command::new("open")
+                    .arg("-n")
+                    .arg(&relaunch_target)
+                    .spawn();
+                app_exit.exit(0);
+            });
+
+            return AppUpdateInstallResult {
+                ok: true,
+                installed_version: Some(update.version.clone()),
+                staged_path: Some(current_bundle.to_string_lossy().into_owned()),
+                requires_manual_download: false,
+                fallback_browser_url: None,
+                error_code: None,
+                message: format!(
+                    "v{} 数字签名校验与原子替换已完成，正在自动重启星奈…",
+                    update.version
+                ),
+            };
+        }
+    }
 
     let _ = app.emit(
         "sena://update-progress",
@@ -833,6 +1248,67 @@ mod tests {
     }
 
     #[test]
+    fn default_and_custom_mirror_endpoints_resolve_cleanly_for_stable_and_beta() {
+        let stable_eps = resolve_effective_updater_endpoints(ReleaseChannel::Stable, "");
+        assert!(
+            stable_eps.iter().any(|u| u.ends_with("/latest-stable.json")),
+            "Stable channel must never have empty endpoints out-of-the-box"
+        );
+        assert!(stable_eps.iter().any(|u| u.ends_with("/latest.json")));
+
+        let beta_eps =
+            resolve_effective_updater_endpoints(ReleaseChannel::Beta, "https://localhost:9443/pet");
+        assert_eq!(
+            beta_eps[0],
+            "https://localhost:9443/pet/updates/latest-{{channel}}.json"
+        );
+        assert!(beta_eps.iter().any(|u| u.contains("channel-beta/latest-beta.json")));
+        assert!(beta_eps.iter().any(|u| u.ends_with("/latest-stable.json")));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_archive_extraction_and_atomic_bundle_swap_round_trip() {
+        let work = std::env::temp_dir().join(format!("sena_mac_swap_{}", now_unix_ms()));
+        let src_dir = work.join("src_pkg");
+        let new_app = src_dir.join("SenaPromptPet.app");
+        fs::create_dir_all(new_app.join("Contents/MacOS")).unwrap();
+        fs::write(new_app.join("Contents/MacOS/sena-prompt-pet"), b"v2.2.0-bin").unwrap();
+
+        let tar_path = work.join("SenaPromptPet.app.tar.gz");
+        let tar_ok = std::process::Command::new("tar")
+            .args(["-czf"])
+            .arg(&tar_path)
+            .arg("-C")
+            .arg(&src_dir)
+            .arg("SenaPromptPet.app")
+            .status()
+            .unwrap();
+        assert!(tar_ok.success());
+
+        let extract_dir = work.join("extracted");
+        let unpacked_app = extract_verified_macos_app_archive(&tar_path, &extract_dir)
+            .expect("should unpack valid .app.tar.gz");
+
+        let apps_dir = work.join("mock_apps");
+        let installed_app = apps_dir.join("星奈桌面版.app");
+        fs::create_dir_all(installed_app.join("Contents/MacOS")).unwrap();
+        fs::write(
+            installed_app.join("Contents/MacOS/sena-prompt-pet"),
+            b"v2.1.0-old",
+        )
+        .unwrap();
+
+        atomic_replace_macos_app_bundle(&installed_app, &unpacked_app)
+            .expect("atomic swap must succeed");
+        let updated_bytes =
+            fs::read(installed_app.join("Contents/MacOS/sena-prompt-pet")).unwrap();
+        assert_eq!(updated_bytes, b"v2.2.0-bin");
+
+        let _ = fs::remove_dir_all(&work);
+    }
+
+    #[test]
     fn semver_prerelease_mandatory_min_supported_and_rollout_evaluation_are_exact() {
         let v170 = SemVer::parse("1.7.0").unwrap();
         let v180_beta1 = SemVer::parse("1.8.0-beta.1").unwrap();
@@ -850,6 +1326,9 @@ mod tests {
             "platforms": {
                 "darwin-aarch64": {
                     "url": "https://localhost:9443/releases/v1.9.0/bundle",
+                    "fallbackUrls": [
+                        "https://localhost:9444/releases/v1.9.0/bundle"
+                    ],
                     "signature": TEST_SIG_TEXT
                 }
             }

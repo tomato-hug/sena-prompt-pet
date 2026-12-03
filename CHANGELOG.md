@@ -4,12 +4,19 @@
 
 ---
 
-## [2.1.0] — 本地人格与微包三轴正交合成引擎、6 大性格矩阵与三级窄窗交互升级
+## [2.1.1] — Windows 10/11 无边框透明渲染、硬件按键音自愈与四层混合 UIA 贴框专项修复
 
+- **双窗口纯 `WS_POPUP` 无边框与 DWM 合成修复**：根除 `tao` 内部 32 位 `SetWindowLongW` 绕过子类化重置窗口边框及 `DWMNCRP_ENABLED` 强制绘制非客户区框线的问题；`pet` 与 `optimizer` 统一采用纯 `WS_POPUP` + `DWMNCRP_USEWINDOWSTYLE` + 空区域 `DwmEnableBlurBehindWindow`，面板缩放切换至跨平台指针捕获通道，彻底消除 Windows 10/11 点击后的系统边框残影与抢焦点现象。
+- **Post-`EventLoop` 硬件按键计数自愈守护与 WASAPI/WinMM 音频双保险**：移至 Tauri `.setup()` 后挂载 `RIDEV_INPUTSINK | RIDEV_DEVNOTIFY` 并启用 `GetRegisteredRawInputDevices` 1.5s 自愈巡检，防止 `tao::EventLoop::new()` 静默覆盖键盘监听；新增 256B 对齐动态 `RAWINPUT` 缓冲、管理员窗口 UIPI `GetLastInputInfo` 防抖兜底、移除 `QUNS_BUSY` 专注助手误判、对齐 WASAPI STA 线程模型并加入 `PlaySoundW` 内存音频回退与面板中文输入法（`Process` / `229`）按键音支持。
+- **Windows 四层混合 UIA 输入框识别与高缩放比屏幕停靠几何**：补全 `UIA_ValueIsReadOnlyPropertyId` 缓存只读判定，通过 `AccessibleObjectFromWindow(OBJID_CLIENT)` + `accChildCount()` 真实唤醒 Chromium / Edge / Firefox / Electron 惰性无障碍树；打通 `GetFocusedElementBuildCache` + `GetGUIThreadInfo::hwndFocus` + 点击/光标 `ElementFromPointBuildCache` + `rcCaret` 四层定位，并新增 `resolve_windows_perch_placement` 适配 `1080p@150%` 顶部搜索栏与最大化记事本编辑区停靠。
+
+## [2.1.0] — 九大提示词专家矩阵、本地人格三轴正交合成引擎与国内双源自动更新体系
+
+- **新增公文撰写、AI 生图、AI 生视频三大专业提示词优化角色（内置扩充至 9 类专家）**：新增「公文撰写（`official_document`，对齐 GB/T 9704 与政企上/平/下行体式规范）」、「AI 生图（`image_generator`，Midjourney / Flux / SDXL 七层摄影构图与负向排除拆解）」、「AI 生视频（`video_generator`，Sora / Runway / 可灵 / Seedance 时间轴物理节拍、推拉摇移运镜与 T2V/I2V 分镜规范）」，同步打通「智能匹配」准则透传、繁简双语关键词路由与星奈专属头饰悬浮道具（朱砂云纹发簪与红头公文印笺、虹彩取景器与拍立得画框、青光胶片发箍与动态开合场记板）。
 - **三轴正交人格合成与非破坏性增量补丁层（`synthesizer.ts` / `companion_config.rs`）**：实现「性格底色预设 × 可多选挂载微包 × 三档陪伴节奏」与 `companion.custom.json` 增量叠加编译，支持离线二十四节气天文窗口（`[-1, +2]` 天）与跨零点时段 `when` 过滤、单语输入自动双语镜像、逐条坏行隔离防回退、置顶金句 `1.5x` 加权、恢复出厂自动备份 `companion.custom.backup.json` 及 `v1` 手改 `companion.json` 无损兼容。
 - **6 大性格底色预设与 4 套主题微包入库（共 364 句中英双语台词）**：内置温柔小狐狸、毒舌代码评审官、元气实习后辈、国风书斋掌灯人、极简黑客伴侣、慵懒夜猫搭子 6 套全场景性格矩阵（288 句），以及国风清雅（含青瓷/锦鲤/山海皮肤联动）、码农深夜防破防、番茄钟护眼叮嘱、节气与时令彩蛋 4 套扩展微包（76 句），支持社区 `.senapack.json` 一键导入导出。
-- **桌宠右键长按与系统托盘级联秒切**：区分短按右键（`<340ms` 分部位抚摸互动）与长按右键（`>=340ms` 或 `Shift+右键` 原生快捷菜单），同步升级系统托盘级联菜单（6 大性格单选、3 档陪伴打扰度单选、「暂停气泡说话 1 小时」一键免打扰）与国风皮肤换装语调联动提醒。
-- **340px 窄浮窗三级渐进式人格配置界面**：重构设置页「桌宠」标签为 L1 直觉切换层（3×2 性格卡片、三段打扰度、零 Canvas 开销单行即时试听条）、L2 折叠微调抽屉（口头禅后缀、颜文字开关、带锚点吸附的双极滑杆与另存自定义卡片）及 L3 滑入式词包与金句管理子页。
+- **桌宠右键长按、系统托盘级联秒切与 340px 三级设置页**：区分短按右键（`<340ms` 分部位抚摸互动）与长按右键（`>=340ms` 或 `Shift+右键` 原生快捷菜单），升级系统托盘级联菜单（6 大性格单选、3 档打扰度单选、「暂停气泡说话 1 小时」一键免打扰）与 L1/L2/L3 三级渐进式人格配置界面。
+- **国内 Git 镜像同步、双源对象存储自动更新与 Windows 双端稳定性增强**：新增 Gitee / GitCode 自动镜像流水线（`mirror-cn-git.yml`）、国内对象存储（阿里云 OSS / 腾讯云 COS / S3-R2）与 GitHub Releases 双向互备更新清单合成器（`--compose-dual`）、macOS `.app.tar.gz` 原地验签解压替换以及设置页自定义 HTTPS 更新镜像源；完善 Windows WASAPI/WinMM 音频回退与混合 UIA 输入框定位。
 
 ## [2.0.0] — 动效与细节画面专项重构：活体星芒、无缝溜肩服饰、四皮肤落地案几与 36 帧品茗
 

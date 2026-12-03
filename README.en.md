@@ -51,7 +51,7 @@ Classic desktop pets bring charm without utility, while web-based prompt tools t
 | :--- | :--- | :--- | :--- |
 | **Emotional Value & Joy** | Repetitive basic tap loops | Sterile forms with zero companionship | **Keyboard Music × Living Companion**: play 17 chromatic classical pieces as you type, paired with 4 skins, 6 personas & 364 bilingual lines |
 | **Prompting Friction** | No AI productivity features | Write draft → copy → switch tab/chat → optimize → paste back | **1-Key Hotkey Optimization**: press `⌥E` to optimize & replace **in place** (with 8s 1-click undo) or `⌥Space` for the floating panel—**zero copy-paste or session switching** |
-| **Style Control & Fidelity** | — | Rigid templates; rewrites often drop URLs, code, or exact specs | **6 Official Expert Personas + Unlimited Custom Styles**, backed by a **Gated Zero-Drift Fidelity Pipeline** |
+| **Style Control & Fidelity** | — | Rigid templates; rewrites often drop URLs, code, or exact specs | **9 Official Expert Personas + Unlimited Custom Styles**, backed by a **Gated Zero-Drift Fidelity Pipeline** |
 | **Cross-App & Cross-Session** | Static overlay unaware of active inputs | Custom instructions locked inside one app or chat session | **Every App, Every Session**: one hotkey & shared custom style library across IDEs, desktop AI clients, and web chats |
 | **Privacy & Key Security** | Intrusive hooks may log raw keycodes | Prompts & API keys hosted on third-party clouds | **De-identified by Design**: counts anonymous KPM via `AtomicU32` (zero keycode logging); stores API keys in OS Keychain |
 
@@ -62,7 +62,7 @@ Classic desktop pets bring charm without utility, while web-based prompt tools t
 ### 1. Emotional Value: Chromatic Keyboard Music & Living Companion
 
 - **Turn Every Keystroke into Music**: Choose from four tactile/musical modes—**Crisp Pebble Switch**, **Classical Grand Piano**, **Celesta Music Box**, and **Floating Chord Flow**—performing **17 world-famous classical pieces** note-by-note in true chromatic pitch (adapts smoothly to 8–12 keys/sec bursts and resets cleanly after a 2s pause).
-- **4 Handcrafted Skins (58 Motion Strips Each)**: Switch instantly between **Starlight Academy**, **Celadon Crane**, **Koi Lantern**, and **Mythic Star Chart** in Settings—each featuring tailored seamless outfits, grounded 2-tier credence desks & daises, a live 60fps spawn/despawn star cursor, and 6 domain-specific expert prop overlays.
+- **4 Handcrafted Skins (58 Motion Strips Each)**: Switch instantly between **Starlight Academy**, **Celadon Crane**, **Koi Lantern**, and **Mythic Star Chart** in Settings—each featuring tailored seamless outfits, grounded 2-tier credence desks & daises, a live 60fps spawn/despawn star cursor, and 9 domain-specific expert prop overlays.
 - **Warm, Non-Intrusive Presence & Orthogonal Persona Engine**: Perches gently along your active input rim, strolls safely within desktop bounds, sips steaming tea with gentle steam-blow physics, and responds to zoned head-pats / cheek-pokes / tail-taps plus 3-hit combo cheers; ships with **6 temperament presets + 4 mountable micro-packs (Pomodoro Eye-Care, Late-Night Coder Shield, 24 Solar Terms Almanac, Guochao Elegance) totaling 364 bilingual (`zh-CN` / `en`) lines**, right-click-hold / tray quick switching, 1-hour speech mute, and `.senapack.json` pack sharing.
 
 ### 2. Zero-Friction AI Prompt Optimization: 1-Key Hotkey & Custom Styles
@@ -83,7 +83,7 @@ Refine prompts right where you work—no copy-pasting, no switching windows, and
 ```
 
 - **Official Expert Personas + Custom Optimization Styles**:
-  - **6 Official Domain Personas**: `Code & Arch`, `Product & PRD`, `Research`, `Copy & Comm`, `Visual & Art`, and `General Pro`, with **`✦ Auto Match`** routing your draft automatically;
+  - **9 Official Domain Personas**: `Code & Arch`, `Product & PRD`, `Research`, `Official Doc`, `Copy & Comm`, `AI Image`, `AI Video`, `Visual & Art`, and `General Pro`, with **`✦ Auto Match`** routing your draft automatically;
   - **Custom Styles & Guidelines**: Click `+ Custom` to define your own role name, domain optimization rules, and trigger keywords—tailored once and available everywhere.
 - **Gated Zero-Drift Fidelity Pipeline**: Combines `<1ms` deterministic local normalization, 5 automatic raw-fidelity bypasses (short phrases, proofreading/translation, pure code/SQL/regex, style mimicry, ultra-long inputs), inline `@triage:` self-correction denoising, and post-stream verification for up to **16 read-only hard constraints** (URLs, paths, exact identifiers).
 - **Bring Your Own Model**: Supports **DeepSeek** out of the box plus any **OpenAI-compatible Base URL & Model ID** (OpenAI, Claude-compatible gateways, Qwen, local Ollama, etc.).
@@ -154,7 +154,7 @@ src/
   ├─ windows/          Three entry views: pet window, floating optimizer, and browser workbench
   ├─ components/       PromptOptimizerPanel, Settings Hub, SenaCharacter renderer & Onboarding Wizard
   ├─ companion/        Companion rule engine, 24 activity rules & live persona hot-reload
-  └─ shared/           6 official + custom personas, zero-drift preprocessing & i18n (zh-CN / en)
+  └─ shared/           9 official + custom personas, zero-drift preprocessing & i18n (zh-CN / en)
 src-tauri/src/
   ├─ magic_optimizer.rs  ⌥E in-place magic optimization state machine & 8s OriginalTextVault undo
   ├─ prompt_engine.rs    CORS-free multi-provider SSE streaming engine & connection tester

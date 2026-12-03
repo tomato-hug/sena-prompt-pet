@@ -101,17 +101,9 @@ export const OptimizerWindowApp: React.FC = () => {
       if (e.button !== 0 || !isTauriRuntime()) return;
       e.preventDefault();
       e.stopPropagation();
-      if (navigator.platform.startsWith('Mac')) {
-        trackMacResizeGrip(e.currentTarget, e.nativeEvent, dir);
-        return;
-      }
-      setPointerSide('none');
-      try {
-        const { getCurrentWindow } = await import('@tauri-apps/api/window');
-        await getCurrentWindow().startResizeDragging(dir);
-      } catch {
-        // ignore resize cancel
-      }
+      // Route both macOS and Windows through custom pointer-captured logical resize grips
+      // so the Windows optimizer HWND can remain a pure frameless WS_POPUP without WS_THICKFRAME.
+      trackMacResizeGrip(e.currentTarget, e.nativeEvent, dir);
     };
 
   return (
