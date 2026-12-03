@@ -65,6 +65,10 @@ jobs:
             export APPLE_TEAM_ID="$CFG_APPLE_TEAM_ID"
           fi
           npm run tauri -- build --target aarch64-apple-darwin
+          MACOS_BUNDLE_DIR="src-tauri/target/aarch64-apple-darwin/release/bundle/macos"
+          if [ -d "${MACOS_BUNDLE_DIR}/SenaPromptPet.app" ]; then
+            COPYFILE_DISABLE=1 tar -czf "${MACOS_BUNDLE_DIR}/SenaPromptPet.app.tar.gz" -C "${MACOS_BUNDLE_DIR}" SenaPromptPet.app
+          fi
 
       - name: Sign macOS updater archive with Ed25519 Minisign
         env:
