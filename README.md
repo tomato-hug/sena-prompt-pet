@@ -3,7 +3,7 @@
 简体中文 | [English](README.en.md)
 
 [![CI](https://github.com/tomato-hug/sena-prompt-pet/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/tomato-hug/sena-prompt-pet/actions/workflows/ci.yml)
-[![Release Updates](https://github.com/tomato-hug/sena-prompt-pet/actions/workflows/release-updater.yml/badge.svg?branch=main)](https://github.com/tomato-hug/sena-prompt-pet/actions/workflows/release-updater.yml)
+[![Release Updates](https://github.com/tomato-hug/sena-prompt-pet/actions/workflows/release-updater.yml/badge.svg)](https://github.com/tomato-hug/sena-prompt-pet/actions/workflows/release-updater.yml)
 [![Release](https://img.shields.io/github/v/release/tomato-hug/sena-prompt-pet?include_prereleases&label=Release&color=0D9488)](https://github.com/tomato-hug/sena-prompt-pet/releases/latest)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-0D9488.svg)](LICENSE)
 [![Tauri v2](https://img.shields.io/badge/Tauri_v2-Rust_%2B_React-F59E0B.svg)](src-tauri/)

@@ -20,6 +20,7 @@ permissions:
 
 jobs:
   release-macos-updater:
+    name: Build & Publish macOS Bundle
     runs-on: macos-latest
     steps:
       - name: Checkout repository
@@ -36,42 +37,45 @@ jobs:
         with:
           targets: aarch64-apple-darwin
 
-      - name: Cache Cargo registry & target
+      - name: Cache Cargo registry and target
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
 
-      - name: Install frontend dependencies & run verification gates
+      - name: Install frontend dependencies and run verification gates
         run: |
           npm ci
           npm run test:companion
           npm run build
           cargo test --manifest-path src-tauri/Cargo.toml
 
-      - name: Build Tauri macOS release bundle & updater archive
+      - name: Build Tauri macOS release bundle and updater archive
         env:
           CFG_SIGN_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
           CFG_APPLE_ID: ${{ secrets.APPLE_ID }}
           CFG_APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           CFG_APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
-          if [ -n "$CFG_SIGN_IDENTITY" ]; then
+          if [ -n "${CFG_SIGN_IDENTITY:-}" ]; then
             export APPLE_SIGNING_IDENTITY="$CFG_SIGN_IDENTITY"
           fi
-          if [ -n "$CFG_APPLE_ID" ] && [ -n "$CFG_APPLE_PASSWORD" ] && [ -n "$CFG_APPLE_TEAM_ID" ]; then
+          if [ -n "${CFG_APPLE_ID:-}" ] && [ -n "${CFG_APPLE_PASSWORD:-}" ] && [ -n "${CFG_APPLE_TEAM_ID:-}" ]; then
             export APPLE_ID="$CFG_APPLE_ID"
             export APPLE_PASSWORD="$CFG_APPLE_PASSWORD"
             export APPLE_TEAM_ID="$CFG_APPLE_TEAM_ID"
           fi
           npm run tauri -- build --target aarch64-apple-darwin
 
-      - name: Sign `.app.tar.gz` with Ed25519 Minisign & generate `latest.json`
-        if: ${{ secrets.SENA_UPDATER_PRIVATE_KEY_JSON != '' }}
+      - name: Sign updater archive with Ed25519 Minisign and generate latest.json
         env:
           SENA_UPDATER_KEY: ${{ secrets.SENA_UPDATER_PRIVATE_KEY_JSON }}
           TAG_NAME: ${{ github.ref_name }}
           REPO: ${{ github.repository }}
         run: |
+          if [ -z "${SENA_UPDATER_KEY:-}" ]; then
+            echo "Skipping Minisign latest.json generation (SENA_UPDATER_PRIVATE_KEY_JSON secret not configured)."
+            exit 0
+          fi
           VERSION="${TAG_NAME#v}"
           ARCHIVE_PATH=$(find src-tauri/target/aarch64-apple-darwin/release/bundle/macos -name "*.app.tar.gz" | head -n 1)
           printf '%s' "$SENA_UPDATER_KEY" > /tmp/sena_updater_key.json
