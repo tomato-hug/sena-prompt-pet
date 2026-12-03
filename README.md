@@ -3,6 +3,7 @@
 简体中文 | [English](README.en.md)
 
 [![CI](https://github.com/tomato-hug/sena-prompt-pet/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/tomato-hug/sena-prompt-pet/actions/workflows/ci.yml)
+[![Windows Native](https://github.com/tomato-hug/sena-prompt-pet/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/tomato-hug/sena-prompt-pet/actions/workflows/windows.yml)
 [![Release Updates](https://github.com/tomato-hug/sena-prompt-pet/actions/workflows/release-updater.yml/badge.svg)](https://github.com/tomato-hug/sena-prompt-pet/actions/workflows/release-updater.yml)
 [![Release](https://img.shields.io/github/v/release/tomato-hug/sena-prompt-pet?include_prereleases&label=Release&color=0D9488)](https://github.com/tomato-hug/sena-prompt-pet/releases/latest)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-0D9488.svg)](LICENSE)
@@ -14,7 +15,7 @@
 
 **星奈（Sena Prompt Pet）** 是一款基于 **Tauri v2 + Rust + React + TypeScript** 打造的开源陪伴型桌面宠物与跨会话 AI 提示词优化助手。她集 **「键盘音乐与桌宠陪伴的情绪价值」**、**「快捷键一键原位优化提示词（支持官定与自定义优化风格）」** 与 **「跨应用、跨会话无缝联动」** 于一体——平时安静趴在你的编辑器或聊天输入框沿上随敲击节奏弹奏名曲、伴读回应；需要打磨提示词时，一键即可完成专业重写，彻底告别在多个窗口和会话间来回复制粘贴。
 
-> **快速体验提示**：可直接前往 [GitHub Latest Release](https://github.com/tomato-hug/sena-prompt-pet/releases/latest) 下载 macOS 预编译桌面安装包；任意操作系统（macOS / Windows / Linux）亦可通过内置 Web 双窗口工作台（`npm run dev`）零 Rust 编译即刻体验完整提示词优化、键盘音乐与四套皮肤切换。
+> **快速体验提示**：已提供 **[macOS 预编译安装包（`.dmg`）与 Windows 10/11 单用户安装包（`*-setup.exe`）](https://github.com/tomato-hug/sena-prompt-pet/releases/latest)** 直接下载开箱即用；任意桌面系统亦可通过内置 Web 双窗口工作台（`npm run dev`）零 Rust 编译即刻体验。
 
 ---
 
@@ -61,7 +62,7 @@
 ### 1. 拉满日常情绪价值：指尖键盘音乐 × 鲜活桌宠陪伴
 
 - **打字即演奏的键盘音乐厅**：内置 **清脆石子音（专注轴体）**、**古典三角钢琴**、**晶莹八音盒（钢片琴）**、**浮游和弦琴** 四大敲击音色模式，收录 **17 首世界名曲真半音阶逐键连奏**（兼容 8–12 键/秒快打与慢打，停手满 2 秒自动平滑归零重开，支持按拼音/作曲家检索与全曲轮换）。
-- **四套高精国潮与学院皮肤**：内置 **星月学院、青瓷云鹤、锦鲤灯会、山海星图** 四套可即时切换皮肤，每套均含 **40 组动作、544 帧** 高清序列帧。
+- **四套高精国潮与学院皮肤**：内置 **星月学院、青瓷云鹤、锦鲤灯会、山海星图** 四套可即时切换皮肤，每套均含 **58 组动作序列帧** 与 6 大专家专属动态挂件层。
 - **有分寸感的灵动互动**：支持贴附输入框沿伴读（打字伴写 → 停笔 2 秒侧耳聆听 → 6 秒枕袖小憩）、自由桌面安全边界轻漫步、拖拽拎起惯性摆角、摸头/戳脸颊/点狐尾三分区互动、三连抚摸星彩欢呼，以及晨间/午后/深夜三时段关怀问候（内置 24 条行为规则与 **108 条中英双语台词**，可随时静音或关闭活动感应）。
 
 ### 2. 极致便捷的 AI 提示词优化：快捷键一键触发 × 官定与自定义风格
@@ -101,7 +102,7 @@
 | 运行平台 / 形态 | 当前状态 | 覆盖能力与准确边界说明 |
 | :--- | :---: | :--- |
 | **macOS 13+** (Apple Silicon / Intel) | ✅ 已就绪 | **全功能原生支持**：双独立透明置顶窗口（`32×32` Alpha 点击穿透遮罩）、`AXObserver` 外部输入框丝滑贴附与水平滑轨拖动、`⌥E` 原位一键读写优化、`⌥Space` 全局浮窗、17 首键盘音乐、四套皮肤、macOS Keychain 密钥存储与 Ed25519 签名更新。 |
-| **跨平台 Web 交互工作台**（macOS / Windows / Linux 浏览器） | ✅ 已就绪 | 运行 `npm run dev` 打开 `http://localhost:1420` 即可零 Rust 编译使用：完整包含**提示词专业优化浮窗（官定 + 自定义风格、流式优化、保真对账）**、**四套皮肤 26 种状态试演**与**网页端流式音效**（受浏览器沙箱限制，不含跨应用桌面贴框与系统全局快捷键）。 |
+| **跨平台 Web 交互工作台**（macOS / Windows / Linux 浏览器） | ✅ 已就绪 | 运行 `npm run dev` 打开 `http://localhost:1420` 即可零 Rust 编译使用：完整包含**提示词专业优化浮窗（官定 + 自定义风格、流式优化、保真对账）**、**四套皮肤 27 种状态试演**与**网页端流式音效**（受浏览器沙箱限制，不含跨应用桌面贴框与系统全局快捷键）。 |
 | **Windows 10 / 11 & Linux 原生桌面端** | 🚧 规划适配中 | 核心前端与 Rust 提示词/校验模块具备跨平台可移植性；当前原生外部窗口几何追踪（`window_perch`）、全局匿名输入计数（`input_sensor`）与自动更新安装包签名针对 macOS 原生实现，Windows UI Automation / Raw Input 原生适配正在规划中。 |
 
 ---
@@ -172,7 +173,7 @@ scripts/               精灵图/音效烘焙、Minisign 更新清单生成与�
 tests/                 伴随状态机、预规整保真度、滑轨交互与偏好设置自动化测试
 ```
 
-- **[星奈贴墙行为、数据契约与 108 条双语台词矩阵](docs/companion-persona.md)** · **[角色视觉与 UI 设计规范](docs/design/character-and-ui-spec.md)**
+- **[星奈贴墙行为、数据契约与 108 条双语台词矩阵](docs/companion-persona.md)** · **[角色视觉与 UI 设计规范](docs/design/character-and-ui-spec.md)** · **[动效与细节画面专项规范](docs/design/motion-and-visual-polish-spec.md)**
 - **[贡献指南](CONTRIBUTING.md)** · **[社区行为准则](CODE_OF_CONDUCT.md)** · **[安全与隐私边界说明](SECURITY.md)** · **[更新日志](CHANGELOG.md)**
 
 ---

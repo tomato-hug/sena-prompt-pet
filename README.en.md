@@ -3,6 +3,7 @@
 [简体中文](README.md) | English
 
 [![CI](https://github.com/tomato-hug/sena-prompt-pet/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/tomato-hug/sena-prompt-pet/actions/workflows/ci.yml)
+[![Windows Native](https://github.com/tomato-hug/sena-prompt-pet/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/tomato-hug/sena-prompt-pet/actions/workflows/windows.yml)
 [![Release Updates](https://github.com/tomato-hug/sena-prompt-pet/actions/workflows/release-updater.yml/badge.svg)](https://github.com/tomato-hug/sena-prompt-pet/actions/workflows/release-updater.yml)
 [![Release](https://img.shields.io/github/v/release/tomato-hug/sena-prompt-pet?include_prereleases&label=Release&color=0D9488)](https://github.com/tomato-hug/sena-prompt-pet/releases/latest)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-0D9488.svg)](LICENSE)
@@ -14,7 +15,7 @@
 
 **Sena Prompt Pet** is an open-source desktop companion and cross-session AI prompt optimizer built with **Tauri v2, Rust, React, and TypeScript**. Designed around three core pillars—**emotional value through keyboard music & companion animations**, **effortless one-hotkey prompt optimization (with both official and custom styles)**, and **cross-platform, cross-session continuity**—Sena perches along your active input rim to play classical melodies while you type, and transforms rough thoughts into structured expert prompts on the spot without copy-pasting or switching chat sessions.
 
-> **Try It Instantly**: Download the prebuilt macOS desktop bundle on [GitHub Latest Release](https://github.com/tomato-hug/sena-prompt-pet/releases/latest), or run the zero-Rust browser workbench (`npm run dev`) on **macOS, Windows, or Linux** to test prompt optimization, keyboard soundscapes, and all four skins right away.
+> **Try It Instantly**: Grab prebuilt installers for **macOS (`.dmg`)** and **Windows 10/11 (`*-setup.exe`)** directly from [GitHub Latest Release](https://github.com/tomato-hug/sena-prompt-pet/releases/latest), or run the zero-Rust browser workbench (`npm run dev`) on any OS.
 
 ---
 
@@ -61,7 +62,7 @@ Classic desktop pets bring charm without utility, while web-based prompt tools t
 ### 1. Emotional Value: Chromatic Keyboard Music & Living Companion
 
 - **Turn Every Keystroke into Music**: Choose from four tactile/musical modes—**Crisp Pebble Switch**, **Classical Grand Piano**, **Celesta Music Box**, and **Floating Chord Flow**—performing **17 world-famous classical pieces** note-by-note in true chromatic pitch (adapts smoothly to 8–12 keys/sec bursts and resets cleanly after a 2s pause).
-- **4 Handcrafted Skins (40 Clips / 544 Frames Each)**: Switch instantly between **Starlight Academy**, **Celadon Crane**, **Koi Lantern**, and **Mythic Star Chart** in Settings, persisted locally across launches.
+- **4 Handcrafted Skins (58 Motion Strips Each)**: Switch instantly between **Starlight Academy**, **Celadon Crane**, **Koi Lantern**, and **Mythic Star Chart** in Settings, paired with 6 domain-specific expert prop overlays.
 - **Warm, Non-Intrusive Presence**: Perches gently along your active input rim, strolls safely within desktop bounds, responds to head-pats / cheek-pokes / tail-taps plus 3-hit combo cheers, and offers morning/afternoon/late-night greetings via **108 bilingual (`zh-CN` / `en`) lines**—with one-click mute or activity pause whenever you want deep focus.
 
 ### 2. Zero-Friction AI Prompt Optimization: 1-Key Hotkey & Custom Styles
@@ -101,7 +102,7 @@ We state clearly what works natively today versus what is planned next so expect
 | Platform / Runtime | Status | Exact Capabilities & Scope |
 | :--- | :---: | :--- |
 | **macOS 13+** (Apple Silicon / Intel) | ✅ Ready | **Full Native Experience**: dual transparent always-on-top windows (`32×32` Alpha click-through mask), `AXObserver` external input-rim tracking & rail sliding, `⌥E` in-place magic optimization, `⌥Space` global floating panel, 17-piece keyboard music, 4 skins, macOS Keychain storage, and Ed25519-verified auto-updates. |
-| **Cross-Platform Web Workbench** (macOS / Windows / Linux Browsers) | ✅ Ready | Run `npm run dev` and open `http://localhost:1420` with zero Rust build: includes the **full Prompt Optimizer panel (official + custom styles, streaming rewrite, hard-constraint check)**, **all 4 skins & 26 motion previews**, and **Web Audio feedback** (browser sandbox excludes OS-level cross-app rim perching and global hotkeys). |
+| **Cross-Platform Web Workbench** (macOS / Windows / Linux Browsers) | ✅ Ready | Run `npm run dev` and open `http://localhost:1420` with zero Rust build: includes the **full Prompt Optimizer panel (official + custom styles, streaming rewrite, hard-constraint check)**, **all 4 skins & 27 motion previews**, and **Web Audio feedback** (browser sandbox excludes OS-level cross-app rim perching and global hotkeys). |
 | **Windows 10 / 11 & Linux Native Desktop** | 🚧 Planned | Frontend & Rust prompt/verification crates are portable; OS-native window-rim tracking (`window_perch`), anonymous global KPM sensing (`input_sensor`), and signed native installers are currently implemented for macOS, with Windows UI Automation / Raw Input adapters planned next. |
 
 ---
@@ -167,7 +168,7 @@ scripts/               Sprite/SFX bakers, Minisign manifest generator & release 
 tests/                 Automated tests for companion engine, preprocessing fidelity & interactions
 ```
 
-- **[Companion Behavior, Data Contracts & 108 Bilingual Lines](docs/companion-persona.md)** · **[Character & UI Design Spec](docs/design/character-and-ui-spec.md)**
+- **[Companion Behavior, Data Contracts & 108 Bilingual Lines](docs/companion-persona.md)** · **[Character & UI Design Spec](docs/design/character-and-ui-spec.md)** · **[Motion & Visual Polish Spec](docs/design/motion-and-visual-polish-spec.md)**
 - **[Contributing](CONTRIBUTING.md)** · **[Code of Conduct](CODE_OF_CONDUCT.md)** · **[Security & Privacy Policy](SECURITY.md)** · **[Changelog](CHANGELOG.md)**
 
 ---
