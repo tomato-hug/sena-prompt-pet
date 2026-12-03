@@ -1,0 +1,17 @@
+Sena Prompt Pet (星奈 · 提示词优化助手)
+Copyright 2026 tomato-hug and SenaPromptPet contributors
+
+Licensed under the Apache License, Version 2.0 (the "License"). See LICENSE.
+
+Character Artwork & Audio Assets Notice:
+The "Sena (星奈)" character name, persona, sprite sheets under public/sprites/,
+and custom sound effects under src-tauri/assets/sfx/ are provided for personal use,
+research, and unmodified open-source redistribution with this project.
+Pursuant to Section 6 of the Apache License, Version 2.0, this License does not grant
+permission to use the trade names, trademarks, service marks, or character likeness of
+"SenaPromptPet" or "星奈" to endorse or distribute rebranded commercial derivatives
+without prior written permission from tomato-hug.
+
+Third-party software remains subject to its own open-source license. Dependency versions
+are recorded in package-lock.json and src-tauri/Cargo.lock. This notice does not
+relicense third-party code or assets.

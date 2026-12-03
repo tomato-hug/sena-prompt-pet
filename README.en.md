@@ -1,0 +1,210 @@
+# Sena · Prompt Optimizer (Sena Prompt Pet)
+
+[简体中文](README.md) | English
+
+[![CI](https://github.com/tomato-hug/sena-prompt-pet/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/tomato-hug/sena-prompt-pet/actions/workflows/ci.yml)
+[![Release Updates](https://github.com/tomato-hug/sena-prompt-pet/actions/workflows/release-updater.yml/badge.svg?branch=main)](https://github.com/tomato-hug/sena-prompt-pet/actions/workflows/release-updater.yml)
+[![Release](https://img.shields.io/github/v/release/tomato-hug/sena-prompt-pet?include_prereleases&label=Release&color=0D9488)](https://github.com/tomato-hug/sena-prompt-pet/releases/latest)
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-0D9488.svg)](LICENSE)
+[![Tauri v2](https://img.shields.io/badge/Tauri_v2-Rust_%2B_React-F59E0B.svg)](src-tauri/)
+[![Skins & Music](https://img.shields.io/badge/Companion-4_Skins_%2B_17_Piano_Pieces-6366F1.svg)](#1-emotional-value-chromatic-keyboard-music--living-companion)
+[![Discussions](https://img.shields.io/github/discussions/tomato-hug/sena-prompt-pet?color=6366F1)](https://github.com/tomato-hug/sena-prompt-pet/discussions)
+
+**Your musical desktop companion & one-hotkey AI prompt engineer — zero copy-paste, cross-session, zero keystroke logging.**
+
+**Sena Prompt Pet** is an open-source desktop companion and cross-session AI prompt optimizer built with **Tauri v2, Rust, React, and TypeScript**. Designed around three core pillars—**emotional value through keyboard music & companion animations**, **effortless one-hotkey prompt optimization (with both official and custom styles)**, and **cross-platform, cross-session continuity**—Sena perches along your active input rim to play classical melodies while you type, and transforms rough thoughts into structured expert prompts on the spot without copy-pasting or switching chat sessions.
+
+> **Try It Instantly**: Download the prebuilt macOS desktop bundle on [GitHub Latest Release](https://github.com/tomato-hug/sena-prompt-pet/releases/latest), or run the zero-Rust browser workbench (`npm run dev`) on **macOS, Windows, or Linux** to test prompt optimization, keyboard soundscapes, and all four skins right away.
+
+---
+
+## Product Showcase
+
+<table>
+  <tr>
+    <th align="center">✨ Floating Prompt Optimizer · Official & Custom Personas</th>
+    <th align="center">🎨 4 Switchable Skins · Guochao & Academy Outfits</th>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/assets/screenshots/optimizer-panel.png" width="420" alt="Sena floating prompt optimizer panel and auto-matched expert persona"></td>
+    <td align="center"><img src="docs/assets/screenshots/skins-switcher.png" width="420" alt="Sena 4 switchable skins and privacy-first activity settings"></td>
+  </tr>
+</table>
+
+<table>
+  <tr>
+    <th align="center">🦊 Rim-Perching Companion · Rhythm-Aware Transitions (Read Along → Listen → Nap)</th>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/assets/screenshots/perch-actions-demo.gif" width="520" alt="Sena three-phase rim-perching animations"></td>
+  </tr>
+</table>
+
+---
+
+## Why Sena Prompt Pet?
+
+Classic desktop pets bring charm without utility, while web-based prompt tools trap your workflow in repetitive tab-switching, copy-pasting, and isolated chat threads:
+
+| Daily Pain Point | Classic Desktop Pets | Web Prompt Tools / Single-Thread Prompts | **Sena (Open Source)** |
+| :--- | :--- | :--- | :--- |
+| **Emotional Value & Joy** | Repetitive basic tap loops | Sterile forms with zero companionship | **Keyboard Music × Living Companion**: play 17 chromatic classical pieces as you type, paired with 4 skins & 108 bilingual lines |
+| **Prompting Friction** | No AI productivity features | Write draft → copy → switch tab/chat → optimize → paste back | **1-Key Hotkey Optimization**: press `⌥E` to optimize & replace **in place** (with 8s 1-click undo) or `⌥Space` for the floating panel—**zero copy-paste or session switching** |
+| **Style Control & Fidelity** | — | Rigid templates; rewrites often drop URLs, code, or exact specs | **6 Official Expert Personas + Unlimited Custom Styles**, backed by a **Gated Zero-Drift Fidelity Pipeline** |
+| **Cross-App & Cross-Session** | Static overlay unaware of active inputs | Custom instructions locked inside one app or chat session | **Every App, Every Session**: one hotkey & shared custom style library across IDEs, desktop AI clients, and web chats |
+| **Privacy & Key Security** | Intrusive hooks may log raw keycodes | Prompts & API keys hosted on third-party clouds | **De-identified by Design**: counts anonymous KPM via `AtomicU32` (zero keycode logging); stores API keys in OS Keychain |
+
+---
+
+## Three Core Highlights
+
+### 1. Emotional Value: Chromatic Keyboard Music & Living Companion
+
+- **Turn Every Keystroke into Music**: Choose from four tactile/musical modes—**Crisp Pebble Switch**, **Classical Grand Piano**, **Celesta Music Box**, and **Floating Chord Flow**—performing **17 world-famous classical pieces** note-by-note in true chromatic pitch (adapts smoothly to 8–12 keys/sec bursts and resets cleanly after a 2s pause).
+- **4 Handcrafted Skins (40 Clips / 544 Frames Each)**: Switch instantly between **Starlight Academy**, **Celadon Crane**, **Koi Lantern**, and **Mythic Star Chart** in Settings, persisted locally across launches.
+- **Warm, Non-Intrusive Presence**: Perches gently along your active input rim, strolls safely within desktop bounds, responds to head-pats / cheek-pokes / tail-taps plus 3-hit combo cheers, and offers morning/afternoon/late-night greetings via **108 bilingual (`zh-CN` / `en`) lines**—with one-click mute or activity pause whenever you want deep focus.
+
+### 2. Zero-Friction AI Prompt Optimization: 1-Key Hotkey & Custom Styles
+
+Refine prompts right where you work—no copy-pasting, no switching windows, and no polluting your active coding or chat thread:
+
+```text
+  [Type a rough draft inside any IDE or chat input box]
+                           │
+            ┌──────────────┴──────────────┐
+            ▼                             ▼
+  Press ⌥E (Customizable Hotkey)   Press ⌥Space or Click Sena
+  [In-Place Magic Mode]            [Floating Workbench Mode]
+  ├─ Reads focused input draft     ├─ Pick Official/Custom Style & Direct/Deep mode
+  ├─ Stage 0 <1ms lossless clean   ├─ Live SSE streaming + hard-constraint check
+  ├─ Applies Official/Custom style └─ 1-click copy & auto-hide (or pin window)
+  └─ Streams & writes back in place (with 8-second 1-click OriginalTextVault undo)
+```
+
+- **Official Expert Personas + Custom Optimization Styles**:
+  - **6 Official Domain Personas**: `Code & Arch`, `Product & PRD`, `Research`, `Copy & Comm`, `Visual & Art`, and `General Pro`, with **`✦ Auto Match`** routing your draft automatically;
+  - **Custom Styles & Guidelines**: Click `+ Custom` to define your own role name, domain optimization rules, and trigger keywords—tailored once and available everywhere.
+- **Gated Zero-Drift Fidelity Pipeline**: Combines `<1ms` deterministic local normalization, 5 automatic raw-fidelity bypasses (short phrases, proofreading/translation, pure code/SQL/regex, style mimicry, ultra-long inputs), inline `@triage:` self-correction denoising, and post-stream verification for up to **16 read-only hard constraints** (URLs, paths, exact identifiers).
+- **Bring Your Own Model**: Supports **DeepSeek** out of the box plus any **OpenAI-compatible Base URL & Model ID** (OpenAI, Claude-compatible gateways, Qwen, local Ollama, etc.).
+
+### 3. Cross-Platform Foundation & Cross-Session Continuity
+
+- **Cross-App & Cross-Session Everywhere**: Sena lives outside any single vendor chat tab. Whether you switch between **Claude Code, Codex, Cursor, Windsurf, VS Code, Antigravity**, browser tabs (**ChatGPT, Claude, DeepSeek**), or team messengers (**Feishu/Lark, Slack, Notion AI**), your hotkeys and custom prompt styles work identically across every session.
+- **Terminal CLI Safety Isolation**: Actively excludes terminal emulators (Terminal, iTerm2, PTY CLIs) from automatic rim-attachment and keystroke write-back to prevent accidental shell command execution.
+
+---
+
+## Platform & Capability Matrix (Accurate Disclosure)
+
+We state clearly what works natively today versus what is planned next so expectations stay accurate:
+
+| Platform / Runtime | Status | Exact Capabilities & Scope |
+| :--- | :---: | :--- |
+| **macOS 13+** (Apple Silicon / Intel) | ✅ Ready | **Full Native Experience**: dual transparent always-on-top windows (`32×32` Alpha click-through mask), `AXObserver` external input-rim tracking & rail sliding, `⌥E` in-place magic optimization, `⌥Space` global floating panel, 17-piece keyboard music, 4 skins, macOS Keychain storage, and Ed25519-verified auto-updates. |
+| **Cross-Platform Web Workbench** (macOS / Windows / Linux Browsers) | ✅ Ready | Run `npm run dev` and open `http://localhost:1420` with zero Rust build: includes the **full Prompt Optimizer panel (official + custom styles, streaming rewrite, hard-constraint check)**, **all 4 skins & 26 motion previews**, and **Web Audio feedback** (browser sandbox excludes OS-level cross-app rim perching and global hotkeys). |
+| **Windows 10 / 11 & Linux Native Desktop** | 🚧 Planned | Frontend & Rust prompt/verification crates are portable; OS-native window-rim tracking (`window_perch`), anonymous global KPM sensing (`input_sensor`), and signed native installers are currently implemented for macOS, with Windows UI Automation / Raw Input adapters planned next. |
+
+---
+
+## 3-Minute Quick Start
+
+### Option 1: Prebuilt macOS Desktop App (Zero Compile)
+
+1. Download the latest macOS bundle from **[GitHub Latest Release](https://github.com/tomato-hug/sena-prompt-pet/releases/latest)** and drag it into `/Applications`.
+2. Follow the first-run Onboarding Wizard to paste your LLM API key (stored locally in macOS Keychain) and press `⌥Space` anytime to open the optimizer.
+3. To enable **Follow External Input Box** and **`⌥E` In-Place Magic Optimization**, grant **Accessibility** permission under `System Settings → Privacy & Security → Accessibility` when guided.
+
+### Option 2: Cross-Platform Browser Workbench (Requires Only Node.js 22+)
+
+```bash
+git clone https://github.com/tomato-hug/sena-prompt-pet.git
+cd sena-prompt-pet
+npm install
+npm run dev
+```
+
+Open **`http://localhost:1420`** in your browser to use the Prompt Optimizer and interactive Sena companion workbench immediately.
+
+<details>
+<summary>Build Native Tauri v2 Desktop App from Source (Requires Node.js 22+ & Rust stable)</summary>
+
+```bash
+# 1. Run frontend companion/preprocessing unit tests & Rust core tests
+npm run test:companion
+cargo test --manifest-path src-tauri/Cargo.toml
+
+# 2. Launch native dual-transparent-window dev mode
+npm run tauri dev
+
+# 3. Build production desktop bundle
+npm run tauri build
+```
+
+</details>
+
+---
+
+## Repository Structure & Documentation
+
+```text
+src/
+  ├─ windows/          Three entry views: pet window, floating optimizer, and browser workbench
+  ├─ components/       PromptOptimizerPanel, Settings Hub, SenaCharacter renderer & Onboarding Wizard
+  ├─ companion/        Companion rule engine, 24 activity rules & live persona hot-reload
+  └─ shared/           6 official + custom personas, zero-drift preprocessing & i18n (zh-CN / en)
+src-tauri/src/
+  ├─ magic_optimizer.rs  ⌥E in-place magic optimization state machine & 8s OriginalTextVault undo
+  ├─ prompt_engine.rs    CORS-free multi-provider SSE streaming engine & connection tester
+  ├─ prompt_preprocess.rs Stage 0 lossless normalizer, ChaosScore gate & hard-constraint fingerprinter
+  ├─ window_perch.rs     macOS AXObserver input-rim tracking, rail sliding & damped spring follower
+  ├─ input_sensor.rs     De-identified anonymous KPM activity sensor (zero keycode logging)
+  ├─ audio_engine.rs     49-key chromatic classical sequencer & low-latency audio synthesizer
+  ├─ credential_store.rs OS Keychain integration & local obfuscated vault fallback
+  └─ app_updater.rs      BLAKE2b-512 + Ed25519 (Minisign) verified dual-endpoint updater
+public/sprites/        WebP sprite sheets for all 4 built-in skins
+docs/                  Companion persona spec, UI design docs, screenshots & sponsor assets
+scripts/               Sprite/SFX bakers, Minisign manifest generator & release helpers
+tests/                 Automated tests for companion engine, preprocessing fidelity & interactions
+```
+
+- **[Companion Behavior, Data Contracts & 108 Bilingual Lines](docs/companion-persona.md)** · **[Character & UI Design Spec](docs/design/character-and-ui-spec.md)**
+- **[Contributing](CONTRIBUTING.md)** · **[Code of Conduct](CODE_OF_CONDUCT.md)** · **[Security & Privacy Policy](SECURITY.md)** · **[Changelog](CHANGELOG.md)**
+
+---
+
+## 💬 Community & Feedback
+
+- **GitHub Discussions**: [Share custom optimization styles, request skins/music & ask questions](https://github.com/tomato-hug/sena-prompt-pet/discussions)
+- **GitHub Issues**: [Submit reproducible bug reports & app-compatibility feedback](https://github.com/tomato-hug/sena-prompt-pet/issues)
+- **QQ Group**: **`512365124`** (setup Q&A, custom prompt persona sharing & feedback)
+
+---
+
+## ☕ Support & Sponsor
+
+Sena Prompt Pet is **Apache-2.0 open source, ad-free, and local-first** (your API keys never leave your own device).
+
+If Sena's keyboard melodies brighten your coding sessions or one-hotkey prompt optimization saves you daily copy-pasting, feel free to buy the author a cup of hot cocoa via WeChat Pay or Alipay. All tips help cover Apple Developer notarization renewals and new character skin & soundscape assets. Supporters can leave their **GitHub ID / handle** in the payment note to be credited in [SPONSORS.md](SPONSORS.md) (anonymous optional).
+
+<details>
+<summary><b>👉 Expand WeChat Pay / Alipay QR Codes</b></summary>
+<br>
+
+| WeChat Pay | Alipay |
+| :---: | :---: |
+| <img src="docs/assets/sponsor/wechat-reward.png" width="220" alt="WeChat Pay QR"> | <img src="docs/assets/sponsor/alipay-reward.png" width="220" alt="Alipay QR"> |
+
+</details>
+
+---
+
+## 🙏 Acknowledgments
+
+- **Open-Source Inspiration**: Thanks to [ayangweb/BongoCat](https://github.com/ayangweb/BongoCat) and [liwenka1/bongo-cat-next](https://github.com/liwenka1/bongo-cat-next) for pioneering lightweight desktop companion patterns, and [LangGPT](https://github.com/langgptai/LangGPT) for structured persona prompt design inspiration.
+- **Core Libraries**: Built with `Tauri v2`, `Rust`, `Tokio`, `Reqwest`, `React`, `TypeScript`, `Vite`, and `Lucide Icons`. See [SPONSORS.md](SPONSORS.md) for full acknowledgments.
+
+---
+
+## License
+
+Source code is licensed under the [Apache License 2.0](LICENSE). Original character artwork, audio assets, and third-party dependencies remain subject to the terms documented in [NOTICE](NOTICE).

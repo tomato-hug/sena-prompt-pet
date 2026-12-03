@@ -1,0 +1,49 @@
+# Dependencies & Build Outputs
+node_modules/
+dist/
+target/
+src-tauri/target/
+bin/
+
+# Local App Bundles & Staging Backups
+SenaPromptPet.app/
+星奈桌面版.app/
+*.dmg
+.old_sena_app_backup/
+.old_sena_*/
+.sena_old_bundle*/
+.sena_stage_bundle*/
+.sena_retired_*
+.sena_stage_*
+
+# Raw Art Production Workspace
+guochao_skins_v1/
+
+# OS & Filesystem Metadata
+.DS_Store
+._*
+*.log
+
+# Private Keys, Signing Certificates & Updater Secrets (NEVER COMMIT)
+*.key
+*.key.json
+sena-updater.key*
+*.pem
+*.p12
+*.cer
+*.pfx
+*.keychain*
+*.sig
+latest.json
+
+# Local API Credentials & Environment Files
+credentials.vault.json
+.env
+.env.*
+!.env.example
+
+# Maintainer Local Scripts & Internal Drafts
+一键推送至GitHub.command
+启动星奈桌面版.command
+啟動星奈桌面版.command
+可行性分析報告與執行方案.md

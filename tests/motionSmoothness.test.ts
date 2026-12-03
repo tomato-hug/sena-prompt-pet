@@ -1,0 +1,358 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { AtlasCache, CORE_RESIDENT_CLIPS } from '../src/companion/animation.ts';
+import {
+  getMotionPriority,
+  MotionPriority,
+  planPreemptiveTransition,
+  PreemptiveMotionArbitrator,
+  SAME_TIER_COMMITMENT_MS,
+  selectTargetFrameStepMs,
+} from '../src/shared/motionStateMachine.ts';
+import {
+  approachPerchExitGrip,
+  handoffPerchClipPhaseMatched,
+  PERCH_LOOP_FRAMES,
+} from '../src/shared/perchMotion.ts';
+
+test('four-tier priority preempts exit clips on upward transitions while keeping soft landing and natural exits', () => {
+  assert.equal(getMotionPriority('lifted'), MotionPriority.P3_DRAG);
+  assert.equal(getMotionPriority('combo_cheer'), MotionPriority.P2_EXPLICIT);
+  assert.equal(getMotionPriority('peeking'), MotionPriority.P1_ACTIVE);
+  assert.equal(getMotionPriority('sleepy'), MotionPriority.P0_AMBIENT);
+
+  // P0 sleepy -> P2 pat: zero-wait preemption skips sleepy_end
+  const wakePat = planPreemptiveTransition('sleepy', 'pat');
+  assert.equal(wakePat.preemptImmediate, true);
+  assert.ok(wakePat.impulseBounce >= 0.02);
+  assert.deepEqual(
+    wakePat.queue.map((q) => q.clip),
+    ['pat_single', 'idle_loop']
+  );
+
+  // P1 typing -> P3 lifted: zero-wait preemption skips typing_end
+  const dragLift = planPreemptiveTransition('typing', 'lifted');
+  assert.equal(dragLift.preemptImmediate, true);
+  assert.deepEqual(
+    dragLift.queue.map((q) => q.clip),
+    ['lifted_start', 'lifted_loop']
+  );
+
+  // P3 lifted -> P0 idle: retains land_bounce soft landing
+  const land = planPreemptiveTransition('lifted', 'idle');
+  assert.deepEqual(
+    land.queue.map((q) => q.clip),
+    ['land_bounce', 'idle_loop']
+  );
+
+  // Natural downward transition P1 typing -> P0 idle keeps typing_end
+  const naturalStop = planPreemptiveTransition('typing', 'idle');
+  assert.equal(naturalStop.preemptImmediate, false);
+  assert.deepEqual(
+    naturalStop.queue.map((q) => q.clip),
+    ['typing_end', 'idle_loop']
+  );
+});
+
+test('arbitrator prevents 2-frame stutter within 90ms commitment window, allows combo escalation, and eliminates stale timer flashback', () => {
+  const arb = new PreemptiveMotionArbitrator();
+  const t0 = 1_000;
+
+  // First touch starts clip cleanly
+  const first = arb.requestOverride('pat', 950, t0);
+  assert.equal(first.accepted, true);
+  assert.equal(first.restartClip, true);
+  assert.equal(first.effectiveState, 'pat');
+
+  // Rapid second pat 40ms later (< 90ms commitment window): extends lease + fires impulse WITHOUT resetting frame 0
+  const rapidSecond = arb.requestOverride('pat', 950, t0 + 40);
+  assert.equal(rapidSecond.accepted, true);
+  assert.equal(rapidSecond.restartClip, false);
+  assert.ok(rapidSecond.impulseBounce > 0);
+  assert.notEqual(rapidSecond.token, first.token);
+
+  // Escalating to higher P2 sub-rank `combo_cheer` inside 90ms window immediately restarts into cheer!
+  const combo = arb.requestOverride('combo_cheer', 1350, t0 + 70);
+  assert.equal(combo.accepted, true);
+  assert.equal(combo.restartClip, true);
+  assert.equal(combo.effectiveState, 'combo_cheer');
+
+  // Ambient P0 wave_hello cannot interrupt active P2 combo_cheer
+  const blockedAmbient = arb.requestOverride('wave_hello', 1600, t0 + 200);
+  assert.equal(blockedAmbient.accepted, false);
+  assert.equal(arb.current(t0 + 200), 'combo_cheer');
+
+  // While combo_cheer is playing, underlying Rust base state transitions to `typing`;
+  // old stale timer firing must be a no-op, and combo expiry lands on `typing` instead of flashing stale `idle`!
+  arb.setBaseState('typing', t0 + 500);
+  assert.equal(arb.completeToken(first.token, t0 + 990), 'combo_cheer');
+  assert.equal(arb.completeToken(combo.token, t0 + 1420), 'typing');
+  assert.ok(SAME_TIER_COMMITMENT_MS >= 80);
+});
+
+test('phase-matched perch handoff switches quiet wall clips in 0ms and exit grip finishes within 80ms', () => {
+  const switched = handoffPerchClipPhaseMatched(
+    'peeking_loop',
+    19.5,
+    'peeking_listen_loop',
+    1,
+    1 / 60
+  );
+  assert.equal(switched.clip, 'peeking_listen_loop');
+  assert.ok(switched.frame > 19.5 && switched.frame < 20.0);
+
+  for (let start = 0; start < PERCH_LOOP_FRAMES; start++) {
+    let f = start;
+    for (let step = 0; step < 5; step++) {
+      f = approachPerchExitGrip(f, 1 / 60);
+    }
+    assert.equal(f, 0, `frame ${start} must reach neutral grip within 5 frames (~83ms)`);
+  }
+});
+
+test('two-tier AtlasCache keeps pinned core strips resident, evicts only LRU items, and disposes evicted surfaces', async () => {
+  const disposed: string[] = [];
+  const cache = new AtlasCache<{ id: string }>(
+    2,
+    async (url) => ({ id: url }),
+    {
+      maxConcurrent: 4,
+      dispose: (item) => disposed.push(item.id),
+    }
+  );
+
+  cache.pin(['core_idle', 'core_peeking']);
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(cache.has('core_idle'), true);
+  assert.equal(cache.has('core_peeking'), true);
+  assert.equal(cache.size, 0);
+  assert.equal(cache.totalResidentSize, 2);
+
+  cache.prewarm(['extra_1', 'extra_2', 'extra_3']);
+  await new Promise((r) => setTimeout(r, 15));
+  // Pinned strips are untouched; LRU holds 2 newest extras and disposed extra_1
+  assert.equal(cache.get('core_idle')?.id, 'core_idle');
+  assert.equal(cache.get('core_peeking')?.id, 'core_peeking');
+  assert.equal(cache.size, 2);
+  assert.deepEqual(disposed, ['extra_1']);
+  assert.ok(CORE_RESIDENT_CLIPS.length >= 12);
+});
+
+test('dynamic frame-step selector escalates to 60fps during continuous transforms and drops to 15fps when quiet', () => {
+  assert.equal(
+    selectTargetFrameStepMs({
+      reducedMotion: true,
+      continuousTransformActive: true,
+      quietLowFpsLoop: false,
+    }),
+    125
+  );
+  assert.ok(
+    Math.abs(
+      selectTargetFrameStepMs({
+        reducedMotion: false,
+        continuousTransformActive: true,
+        quietLowFpsLoop: false,
+      }) -
+        1000 / 60
+    ) < 0.01
+  );
+  assert.ok(
+    Math.abs(
+      selectTargetFrameStepMs({
+        reducedMotion: false,
+        continuousTransformActive: false,
+        quietLowFpsLoop: true,
+      }) -
+        1000 / 15
+    ) < 0.01
+  );
+});
+
+test('all 58 sprite clips are partitioned across 3 prewarm tiers and urgent AtlasCache.get jumps to front of queue', async () => {
+  const {
+    AMBIENT_AND_FLOW_CLIPS,
+    TRANSITION_AND_INTERACTION_CLIPS,
+  } = await import('../src/companion/animation.ts');
+  const all = new Set([
+    ...CORE_RESIDENT_CLIPS,
+    ...TRANSITION_AND_INTERACTION_CLIPS,
+    ...AMBIENT_AND_FLOW_CLIPS,
+  ]);
+  assert.equal(all.size, 58, 'all 58 baked sprite strips must be covered across resident + prewarm tiers');
+
+  const loadOrder: string[] = [];
+  let releaseGate!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    releaseGate = resolve;
+  });
+
+  const cache = new AtlasCache<{ id: string }>(
+    48,
+    async (url) => {
+      loadOrder.push(url);
+      await gate;
+      return { id: url };
+    },
+    { maxConcurrent: 1 }
+  );
+
+  cache.prewarm(['bg_1', 'bg_2', 'bg_3']);
+  assert.equal(cache.get('urgent_pat_single'), undefined);
+  releaseGate();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(loadOrder[0], 'bg_1');
+  assert.equal(loadOrder[1], 'urgent_pat_single');
+  assert.equal(cache.has('urgent_pat_single'), true);
+});
+
+test('async decode frame hold, ambient groom_ear rotation, transition bridges, and all 6 expert overlays work end-to-end', async () => {
+  const {
+    AMBIENT_IDLE_ROTATION,
+    MAX_ASYNC_CLIP_DECODE_HOLD_MS,
+    shouldHoldClipFrameWhileLoading,
+  } = await import('../src/shared/motionStateMachine.ts');
+  const {
+    drawDeliveryCheckmarkBadge,
+    drawExpertPropOverlay,
+    drawThemedArcaneMagicCircle,
+    resolveClipHeadAnchor,
+    shouldShowExpertOverlay,
+  } = await import('../src/components/expertOverlay.ts');
+  const { BUILTIN_EXPERT_LIST, createCustomPersonaObject } = await import(
+    '../src/shared/personas.ts'
+  );
+
+  assert.deepEqual(
+    AMBIENT_IDLE_ROTATION.map((item) => item.state),
+    ['groom_ear', 'stretch_break', 'sip_cocoa']
+  );
+
+  assert.equal(
+    shouldHoldClipFrameWhileLoading({
+      sheetReady: false,
+      clipWaitMs: 120,
+    }),
+    true
+  );
+  assert.equal(
+    shouldHoldClipFrameWhileLoading({
+      sheetReady: false,
+      clipWaitMs: MAX_ASYNC_CLIP_DECODE_HOLD_MS + 10,
+    }),
+    false
+  );
+  assert.equal(
+    shouldHoldClipFrameWhileLoading({
+      sheetReady: true,
+      clipWaitMs: 50,
+    }),
+    false
+  );
+
+  assert.deepEqual(
+    planPreemptiveTransition('thinking', 'happy').queue.map((q) => q.clip),
+    ['thinking_to_happy', 'happy_loop']
+  );
+  assert.deepEqual(
+    planPreemptiveTransition('magic_cast', 'happy').queue.map((q) => q.clip),
+    ['magic_cast_to_happy', 'happy_loop']
+  );
+  assert.deepEqual(
+    planPreemptiveTransition('peeking', 'dancing').queue.map((q) => q.clip),
+    ['peeking_to_dancing', 'dancing_loop']
+  );
+
+  assert.equal(
+    shouldShowExpertOverlay({
+      expertShowcase: false,
+      castingNow: false,
+      activeClipName: 'thinking_loop',
+      hasCopyGlow: false,
+    }),
+    true
+  );
+  assert.equal(
+    shouldShowExpertOverlay({
+      expertShowcase: true,
+      castingNow: false,
+      activeClipName: 'idle_loop',
+      hasCopyGlow: false,
+    }),
+    true
+  );
+  assert.equal(
+    shouldShowExpertOverlay({
+      expertShowcase: false,
+      castingNow: false,
+      activeClipName: 'lifted_loop',
+      hasCopyGlow: false,
+    }),
+    false
+  );
+
+  const deskAnchor = resolveClipHeadAnchor('thinking_loop', 4, false);
+  const perchAnchor = resolveClipHeadAnchor('peeking_magic_loop', 6, true);
+  assert.ok(deskAnchor.x > 60 && deskAnchor.x < 130);
+  assert.ok(perchAnchor.y > deskAnchor.y);
+
+  let drawOps = 0;
+  const noop = () => {
+    drawOps += 1;
+  };
+  const mockCtx = new Proxy(
+    {
+      fillStyle: '',
+      strokeStyle: '',
+      lineWidth: 1,
+      lineCap: 'round',
+      lineJoin: 'round',
+      font: '',
+      textAlign: 'center',
+      textBaseline: 'middle',
+      globalAlpha: 1,
+      createRadialGradient: () => ({ addColorStop: noop }),
+    },
+    {
+      get(target, prop) {
+        if (prop in target) return (target as Record<string | symbol, unknown>)[prop];
+        return noop;
+      },
+      set(target, prop, value) {
+        (target as Record<string | symbol, unknown>)[prop] = value;
+        return true;
+      },
+    }
+  ) as unknown as CanvasRenderingContext2D;
+
+  const customPersona = createCustomPersonaObject({
+    name: '安全审计官',
+    accentHex: '#ec4899',
+    customRules: '审计安全漏洞',
+    keywordsRaw: 'security,audit',
+  });
+  for (const persona of [...BUILTIN_EXPERT_LIST, customPersona]) {
+    const before = drawOps;
+    drawThemedArcaneMagicCircle(mockCtx, 1200, false, persona.accentHex, 0.9);
+    drawExpertPropOverlay(mockCtx, {
+      expertId: persona.id,
+      accentHex: persona.accentHex,
+      head: deskAnchor,
+      perched: false,
+      nowMs: 1200,
+      alpha: 0.95,
+    });
+    drawExpertPropOverlay(mockCtx, {
+      expertId: persona.id,
+      accentHex: persona.accentHex,
+      head: perchAnchor,
+      perched: true,
+      nowMs: 1200,
+      alpha: 0.95,
+    });
+    assert.ok(drawOps > before + 10, `persona ${persona.id} must emit canvas draw primitives`);
+  }
+  const beforeBadge = drawOps;
+  drawDeliveryCheckmarkBadge(mockCtx, 0.5, false, deskAnchor.y);
+  assert.ok(drawOps > beforeBadge + 3);
+});

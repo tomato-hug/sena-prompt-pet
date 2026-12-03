@@ -1,0 +1,2634 @@
+pub mod agent_bridge;
+pub mod app_updater;
+pub mod audio_engine;
+mod companion_activity;
+mod companion_config;
+pub mod credential_store;
+pub mod input_sensor;
+pub mod magic_optimizer;
+pub mod minisign_verify;
+pub mod prompt_engine;
+pub mod prompt_preprocess;
+pub mod score_sequencer;
+pub mod user_settings;
+pub mod window_manager;
+pub mod window_perch;
+
+use audio_engine::{AudioEngineHandle, AudioSettings, SfxCue};
+use companion_activity::CompanionActivity;
+use companion_config::ConfigReader;
+use input_sensor::ActivitySnapshot;
+use prompt_engine::{
+    ConnectionTestRequest, ConnectionTestResult, OptimizeRequest, OptimizeStreamChunk,
+};
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::PathBuf;
+use std::str::FromStr;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+use tauri::{
+    menu::{Menu, MenuItem},
+    tray::TrayIconBuilder,
+    AppHandle, Emitter, Manager, State, WindowEvent, Wry,
+};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
+use user_settings::{LoadedUserPreferences, StoredUserPreferences};
+use window_manager::{compute_popup_anchor, AlphaMask32, PopupPlacement};
+use window_perch::PerchSettingsStatus;
+
+pub const DEFAULT_GLOBAL_SHORTCUT: &str = "Alt+Space";
+const OPTIMIZER_MIN_HEIGHT: f64 = 280.0;
+const OPTIMIZER_AUTO_MAX_HEIGHT: f64 = 480.0;
+const PET_INTERACTION_DEDUP_WINDOW: Duration = Duration::from_millis(260);
+const POST_PET_DRAG_CLICK_SUPPRESS_WINDOW: Duration = Duration::from_millis(550);
+
+fn initial_optimizer_height() -> f64 {
+    OPTIMIZER_MIN_HEIGHT
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShortcutStatus {
+    pub shortcut: String,
+    pub registered: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OptimizerWindowBounds {
+    pub logical_x: f64,
+    pub logical_y: f64,
+    pub logical_w: f64,
+    #[serde(skip, default = "initial_optimizer_height")]
+    pub logical_h: f64,
+    pub customized: bool,
+    #[serde(skip)]
+    manual_height: bool,
+    #[serde(skip)]
+    expected_size: Option<tauri::LogicalSize<u32>>,
+    #[serde(skip)]
+    expected_position: Option<tauri::PhysicalPosition<i32>>,
+}
+
+impl Default for OptimizerWindowBounds {
+    fn default() -> Self {
+        Self {
+            logical_x: 0.0,
+            logical_y: 0.0,
+            logical_w: 412.0,
+            logical_h: initial_optimizer_height(),
+            customized: false,
+            manual_height: false,
+            expected_size: None,
+            expected_position: None,
+        }
+    }
+}
+
+impl OptimizerWindowBounds {
+    fn fit_content_height(&mut self, measured: u32) -> bool {
+        let height = f64::from(measured).clamp(OPTIMIZER_MIN_HEIGHT, OPTIMIZER_AUTO_MAX_HEIGHT);
+        let changed = self.logical_h != height;
+        self.logical_h = height;
+        changed && !self.manual_height
+    }
+
+    fn record_external_resize(&mut self, size: tauri::LogicalSize<u32>) -> bool {
+        let Some(previous) = self.expected_size.replace(size) else {
+            return false;
+        };
+        self.manual_height |= previous.height != size.height;
+        previous != size
+    }
+}
+
+pub struct TrayMenuItems {
+    pub toggle: MenuItem<Wry>,
+    pub pause_companion: MenuItem<Wry>,
+    pub reset: MenuItem<Wry>,
+    pub quit: MenuItem<Wry>,
+}
+
+fn format_tray_companion_label(enabled: bool, is_en: bool) -> &'static str {
+    match (enabled, is_en) {
+        (true, true) => "✓ Companion & Typing SFX: On (Click to Pause)",
+        (false, true) => "▶ Companion & Typing SFX: Paused (Click to Resume)",
+        (true, false) => "✓ 伴写与打字音效：已开启（点击暂停）",
+        (false, false) => "▶ 伴写与打字音效：已暂停（点击恢复）",
+    }
+}
+
+fn sync_tray_companion_label(state: &SharedAppState, enabled: bool) {
+    let is_en = state.ui_locale_en.load(Ordering::Relaxed);
+    if let Ok(guard) = state.tray_items.lock() {
+        if let Some(items) = guard.as_ref() {
+            let _ = items
+                .pause_companion
+                .set_text(format_tray_companion_label(enabled, is_en));
+        }
+    }
+}
+
+#[cfg(test)]
+mod optimizer_bounds_tests {
+    use super::*;
+
+    #[test]
+    fn first_open_starts_compact_before_the_webview_has_measured_its_content() {
+        assert_eq!(OptimizerWindowBounds::default().logical_h, 280.0);
+    }
+
+    #[test]
+    fn legacy_geometry_restores_the_users_width_and_position_but_starts_compact() {
+        let saved: OptimizerWindowBounds = serde_json::from_str(
+            r#"{"logicalX":200,"logicalY":80,"logicalW":460,"logicalH":620,"customized":true}"#,
+        )
+        .unwrap();
+        assert_eq!((saved.logical_x, saved.logical_y, saved.logical_w), (200.0, 80.0, 460.0));
+        assert!(saved.customized);
+        assert_eq!(saved.logical_h, 280.0);
+    }
+
+    #[test]
+    fn fitting_stops_at_the_original_height_and_shrinks_on_deletion() {
+        let mut bounds = OptimizerWindowBounds::default();
+        assert!(bounds.fit_content_height(357));
+        assert_eq!(bounds.logical_h, 357.0);
+        assert!(bounds.fit_content_height(750));
+        assert_eq!(bounds.logical_h, 480.0);
+        assert!(!bounds.fit_content_height(900));
+        assert!(bounds.fit_content_height(200));
+        assert_eq!(bounds.logical_h, 280.0);
+    }
+
+    #[test]
+    fn automatic_resize_notifications_and_manual_width_changes_do_not_lock_height() {
+        let mut bounds = OptimizerWindowBounds::default();
+        bounds.expected_size = Some(tauri::LogicalSize::new(412, 357));
+        assert!(!bounds.record_external_resize(tauri::LogicalSize::new(412, 357)));
+        assert!(!bounds.manual_height);
+        assert!(bounds.record_external_resize(tauri::LogicalSize::new(512, 357)));
+        assert!(!bounds.manual_height);
+        assert!(bounds.record_external_resize(tauri::LogicalSize::new(512, 640)));
+        assert!(bounds.manual_height);
+        assert!(!bounds.fit_content_height(400));
+    }
+}
+
+pub struct SharedAppState {
+    activity: Mutex<CompanionActivity>,
+    pub magic: Mutex<magic_optimizer::MagicOptimizerController>,
+    preference_store: Mutex<()>,
+    companion_config: Mutex<ConfigReader>,
+    pub audio: AudioEngineHandle,
+    pub user_prefs: Mutex<StoredUserPreferences>,
+    pub prefs_exists_on_disk: AtomicBool,
+    pub ui_locale_en: AtomicBool,
+    pub optimizer_visible_atomic: AtomicBool,
+    pub optimizer_focused_atomic: AtomicBool,
+    pub pet_focused_atomic: AtomicBool,
+    pub pet_visible_atomic: AtomicBool,
+    pub pet_actual_logical_pos: Mutex<Option<(f64, f64)>>,
+    pub pet_monitor_x_bounds: Mutex<(f64, f64)>,
+    pub optimizer_logical_rect: Mutex<(f64, f64, f64, f64)>,
+    pub last_pet_click_open_at: Mutex<Option<Instant>>,
+    pub last_pet_pat_at: Mutex<Option<Instant>>,
+    pub last_pet_drag_at: Mutex<Option<Instant>>,
+    pub touch_combo: Mutex<TouchComboTracker>,
+    pub alpha_mask: Mutex<AlphaMask32>,
+    pub pinned: Mutex<bool>,
+    pub active_shortcut: Mutex<String>,
+    pub shortcut_error: Mutex<Option<String>>,
+    pub active_magic_shortcut: Mutex<String>,
+    pub magic_shortcut_error: Mutex<Option<String>>,
+    pub tray_items: Mutex<Option<TrayMenuItems>>,
+    pub previous_frontmost_pid: Mutex<Option<i32>>,
+    pub optimizer_bounds: Mutex<OptimizerWindowBounds>,
+    pub bounds_file_path: Mutex<Option<PathBuf>>,
+    pub suppress_opt_event_record: AtomicBool,
+    pub suppress_pet_move_sync: AtomicBool,
+    pub cached_monitor_work_area: Mutex<(i32, i32, i32, i32, f64)>,
+    pub bounds_save_seq: std::sync::Arc<std::sync::atomic::AtomicU64>,
+}
+
+fn try_claim_dedup_slot(slot: &Mutex<Option<Instant>>, window: Duration) -> bool {
+    let now = Instant::now();
+    if let Ok(mut guard) = slot.lock() {
+        if let Some(prev) = *guard {
+            if now.saturating_duration_since(prev) < window {
+                return false;
+            }
+        }
+        *guard = Some(now);
+        return true;
+    }
+    false
+}
+
+pub(crate) fn record_external_pid_before_pet_interaction(state: &SharedAppState) {
+    #[cfg(target_os = "macos")]
+    {
+        let our_pid = std::process::id() as i32;
+        let ext_pid = macos_native::with_autorelease_pool(|| {
+            macos_native::get_frontmost_external_pid(our_pid)
+        })
+        .or_else(|| {
+            state
+                .activity
+                .lock()
+                .ok()
+                .and_then(|act| act.last_external_pid)
+        });
+        if let Some(pid) = ext_pid {
+            if let Ok(mut guard) = state.previous_frontmost_pid.lock() {
+                *guard = Some(pid);
+            }
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = state;
+    }
+}
+
+pub(crate) fn is_optimizer_covering_logical_point(app: &AppHandle, lx: f64, ly: f64) -> bool {
+    let state = app.state::<SharedAppState>();
+    if !state.optimizer_visible_atomic.load(Ordering::Acquire) {
+        return false;
+    }
+    if let Ok(guard) = state.optimizer_logical_rect.lock() {
+        let (ox, oy, ow, oh) = *guard;
+        if ow > 1.0 && oh > 1.0 {
+            return lx >= ox - 2.0
+                && lx <= ox + ow + 2.0
+                && ly >= oy - 2.0
+                && ly <= oy + oh + 2.0;
+        }
+    }
+    false
+}
+
+pub(crate) fn mark_pet_drag_activity(state: &SharedAppState, now: Instant) {
+    if let Ok(mut guard) = state.last_pet_drag_at.lock() {
+        *guard = Some(now);
+    }
+}
+
+pub(crate) fn is_pet_click_suppressed_by_recent_drag(state: &SharedAppState, now: Instant) -> bool {
+    if state.activity.lock().is_ok_and(|act| act.perch.dragging) {
+        return true;
+    }
+    state
+        .last_pet_drag_at
+        .lock()
+        .ok()
+        .and_then(|g| *g)
+        .is_some_and(|t| now.saturating_duration_since(t) < POST_PET_DRAG_CLICK_SUPPRESS_WINDOW)
+}
+
+pub(crate) fn dispatch_deduped_pet_click_open_optimizer(app: &AppHandle) -> Option<PopupPlacement> {
+    let state = app.state::<SharedAppState>();
+    if is_pet_click_suppressed_by_recent_drag(&state, Instant::now()) {
+        return None;
+    }
+    if !try_claim_dedup_slot(&state.last_pet_click_open_at, PET_INTERACTION_DEDUP_WINDOW) {
+        return None;
+    }
+    toggle_optimizer_window_internal(app, Some(true)).ok()
+}
+
+const TOUCH_COMBO_WINDOW: Duration = Duration::from_millis(4500);
+const TOUCH_COMBO_COOLDOWN: Duration = Duration::from_millis(8000);
+const TOUCH_COMBO_THRESHOLD: u8 = 3;
+
+#[derive(Debug, Default)]
+pub struct TouchComboTracker {
+    hits: [Option<Instant>; 3],
+    len: usize,
+    cooldown_until: Option<Instant>,
+}
+
+impl TouchComboTracker {
+    pub fn record_hit(&mut self, now: Instant) -> (u8, bool) {
+        let mut kept = [None; 3];
+        let mut k = 0usize;
+        for i in 0..self.len {
+            if let Some(t) = self.hits[i] {
+                if now.saturating_duration_since(t) <= TOUCH_COMBO_WINDOW {
+                    if k < 2 {
+                        kept[k] = Some(t);
+                        k += 1;
+                    } else {
+                        kept[0] = kept[1];
+                        kept[1] = Some(t);
+                    }
+                }
+            }
+        }
+        kept[k] = Some(now);
+        k += 1;
+        self.hits = kept;
+        self.len = k;
+
+        let in_cooldown = self.cooldown_until.is_some_and(|until| now < until);
+        if !in_cooldown && (k as u8) >= TOUCH_COMBO_THRESHOLD {
+            self.hits = [None; 3];
+            self.len = 0;
+            self.cooldown_until = Some(now + TOUCH_COMBO_COOLDOWN);
+            return (TOUCH_COMBO_THRESHOLD, true);
+        }
+        (k as u8, false)
+    }
+}
+
+#[cfg(test)]
+mod touch_combo_tests {
+    use super::*;
+
+    #[test]
+    fn touch_combo_escalates_on_third_hit_and_respects_window_and_cooldown() {
+        let mut tracker = TouchComboTracker::default();
+        let t0 = Instant::now();
+        assert_eq!(tracker.record_hit(t0), (1, false));
+        assert_eq!(tracker.record_hit(t0 + Duration::from_millis(900)), (2, false));
+        assert_eq!(tracker.record_hit(t0 + Duration::from_millis(1800)), (3, true));
+
+        // Cooldown suppresses re-escalation for 8s
+        let cd = t0 + Duration::from_millis(2400);
+        assert_eq!(tracker.record_hit(cd), (1, false));
+        assert_eq!(tracker.record_hit(cd + Duration::from_millis(600)), (2, false));
+        assert_eq!(tracker.record_hit(cd + Duration::from_millis(1200)), (3, false));
+
+        // After window + cooldown expire, 3 fresh hits escalate cleanly again
+        let fresh = t0 + Duration::from_secs(12);
+        assert_eq!(tracker.record_hit(fresh), (1, false));
+        assert_eq!(tracker.record_hit(fresh + Duration::from_secs(2)), (2, false));
+        assert_eq!(tracker.record_hit(fresh + Duration::from_secs(4)), (3, true));
+    }
+}
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PetTouchFeedbackPayload {
+    zone: window_manager::PetTouchZone,
+    combo_count: u8,
+    combo_triggered: bool,
+}
+
+pub(crate) fn dispatch_deduped_pet_touch(
+    app: &AppHandle,
+    zone: window_manager::PetTouchZone,
+) -> bool {
+    let state = app.state::<SharedAppState>();
+    if is_pet_click_suppressed_by_recent_drag(&state, Instant::now()) {
+        return false;
+    }
+    if !try_claim_dedup_slot(&state.last_pet_pat_at, PET_INTERACTION_DEDUP_WINDOW) {
+        return false;
+    }
+    let (combo_count, combo_triggered) = state
+        .touch_combo
+        .lock()
+        .map(|mut g| g.record_hit(Instant::now()))
+        .unwrap_or((1, false));
+    let cue = if combo_triggered {
+        SfxCue::PetCombo
+    } else {
+        match zone {
+            window_manager::PetTouchZone::Head => SfxCue::PetPat,
+            window_manager::PetTouchZone::Cheek => SfxCue::PetPokeCheek,
+            window_manager::PetTouchZone::Tail => SfxCue::PetTailFlick,
+        }
+    };
+    state.audio.trigger(cue);
+    let _ = app.emit(
+        "sena://pet-touch-feedback",
+        PetTouchFeedbackPayload {
+            zone,
+            combo_count,
+            combo_triggered,
+        },
+    );
+    if zone == window_manager::PetTouchZone::Head && !combo_triggered {
+        let _ = app.emit("sena://pet-pat-feedback", ());
+    }
+    let opt_visible = state.optimizer_visible_atomic.load(Ordering::Acquire);
+    if !opt_visible {
+        state.pet_focused_atomic.store(false, Ordering::Release);
+        #[cfg(target_os = "macos")]
+        {
+            let prev_pid = state
+                .previous_frontmost_pid
+                .lock()
+                .ok()
+                .and_then(|g| *g)
+                .or_else(|| {
+                    state
+                        .activity
+                        .lock()
+                        .ok()
+                        .and_then(|act| act.last_external_pid)
+                });
+            if let Some(pid) = prev_pid {
+                macos_native::restore_focus_to_pid(pid);
+            }
+        }
+    }
+    true
+}
+
+#[allow(dead_code)]
+pub(crate) fn dispatch_deduped_pet_pat(app: &AppHandle) -> bool {
+    dispatch_deduped_pet_touch(app, window_manager::PetTouchZone::Head)
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) mod macos_native {
+    use std::ffi::{c_char, c_void, CString};
+
+    #[link(name = "AppKit", kind = "framework")]
+    extern "C" {}
+
+    #[link(name = "objc", kind = "dylib")]
+    extern "C" {
+        fn objc_getClass(name: *const c_char) -> *const c_void;
+        fn sel_registerName(name: *const c_char) -> *const c_void;
+        fn objc_msgSend();
+    }
+
+    /// Tokio worker threads do not run an AppKit event loop to drain temporary
+    /// Objective-C objects returned by NSWorkspace and NSPasteboard.
+    pub fn with_autorelease_pool<T>(read: impl FnOnce() -> T) -> T {
+        struct Pool(*const c_void);
+        impl Drop for Pool {
+            fn drop(&mut self) {
+                unsafe {
+                    let drain: unsafe extern "C" fn(*const c_void, *const c_void) =
+                        std::mem::transmute(objc_msgSend as *const ());
+                    drain(self.0, sel_registerName(b"drain\0".as_ptr().cast()));
+                }
+            }
+        }
+        let _pool = unsafe {
+            let create: unsafe extern "C" fn(*const c_void, *const c_void) -> *const c_void =
+                std::mem::transmute(objc_msgSend as *const ());
+            Pool(create(
+                objc_getClass(b"NSAutoreleasePool\0".as_ptr().cast()),
+                sel_registerName(b"new\0".as_ptr().cast()),
+            ))
+        };
+        read()
+    }
+
+    pub fn write_clipboard_utf8(text: &str) -> Result<(), String> {
+        let c_text = CString::new(text).map_err(|_| "剪贴板文本包含非法空字符".to_string())?;
+        unsafe {
+            let pb_cls = objc_getClass(b"NSPasteboard\0".as_ptr() as *const c_char);
+            let str_cls = objc_getClass(b"NSString\0".as_ptr() as *const c_char);
+            if pb_cls.is_null() || str_cls.is_null() {
+                return Err("无法访问系统 NSPasteboard".to_string());
+            }
+
+            let msg_obj_0: unsafe extern "C" fn(*const c_void, *const c_void) -> *const c_void =
+                std::mem::transmute(objc_msgSend as *const ());
+            let msg_int_0: unsafe extern "C" fn(*const c_void, *const c_void) -> isize =
+                std::mem::transmute(objc_msgSend as *const ());
+            let msg_str: unsafe extern "C" fn(
+                *const c_void,
+                *const c_void,
+                *const c_char,
+            ) -> *const c_void = std::mem::transmute(objc_msgSend as *const ());
+            let msg_set: unsafe extern "C" fn(
+                *const c_void,
+                *const c_void,
+                *const c_void,
+                *const c_void,
+            ) -> bool = std::mem::transmute(objc_msgSend as *const ());
+
+            let pb = msg_obj_0(
+                pb_cls,
+                sel_registerName(b"generalPasteboard\0".as_ptr() as *const c_char),
+            );
+            if pb.is_null() {
+                return Err("获取 generalPasteboard 失败".to_string());
+            }
+
+            let prev_count = msg_int_0(
+                pb,
+                sel_registerName(b"changeCount\0".as_ptr() as *const c_char),
+            );
+            let _ = msg_int_0(
+                pb,
+                sel_registerName(b"clearContents\0".as_ptr() as *const c_char),
+            );
+
+            let sel_utf8 = sel_registerName(b"stringWithUTF8String:\0".as_ptr() as *const c_char);
+            let ns_val = msg_str(str_cls, sel_utf8, c_text.as_ptr());
+            let ns_type = msg_str(
+                str_cls,
+                sel_utf8,
+                b"public.utf8-plain-text\0".as_ptr() as *const c_char,
+            );
+            if ns_val.is_null() || ns_type.is_null() {
+                return Err("构造 NSString 失败".to_string());
+            }
+
+            let ok = msg_set(
+                pb,
+                sel_registerName(b"setString:forType:\0".as_ptr() as *const c_char),
+                ns_val,
+                ns_type,
+            );
+            let after_count = msg_int_0(
+                pb,
+                sel_registerName(b"changeCount\0".as_ptr() as *const c_char),
+            );
+            if ok && after_count != prev_count {
+                Ok(())
+            } else {
+                Err("写入系统剪贴板失败".to_string())
+            }
+        }
+    }
+
+    pub fn get_frontmost_pid() -> Option<i32> {
+        unsafe {
+            let ws_cls = objc_getClass(b"NSWorkspace\0".as_ptr() as *const c_char);
+            if ws_cls.is_null() {
+                return None;
+            }
+            let msg_obj_0: unsafe extern "C" fn(*const c_void, *const c_void) -> *const c_void =
+                std::mem::transmute(objc_msgSend as *const ());
+            let msg_pid: unsafe extern "C" fn(*const c_void, *const c_void) -> i32 =
+                std::mem::transmute(objc_msgSend as *const ());
+
+            let ws = msg_obj_0(
+                ws_cls,
+                sel_registerName(b"sharedWorkspace\0".as_ptr() as *const c_char),
+            );
+            if ws.is_null() {
+                return None;
+            }
+            let front_app = msg_obj_0(
+                ws,
+                sel_registerName(b"frontmostApplication\0".as_ptr() as *const c_char),
+            );
+            if front_app.is_null() {
+                return None;
+            }
+            let pid = msg_pid(
+                front_app,
+                sel_registerName(b"processIdentifier\0".as_ptr() as *const c_char),
+            );
+            (pid > 0).then_some(pid)
+        }
+    }
+
+    pub fn get_frontmost_external_pid(our_pid: i32) -> Option<i32> {
+        get_frontmost_pid().filter(|&pid| pid != our_pid)
+    }
+
+    pub fn restore_focus_to_pid(pid: i32) {
+        if pid <= 0 {
+            return;
+        }
+        unsafe {
+            let run_cls = objc_getClass(b"NSRunningApplication\0".as_ptr() as *const c_char);
+            if run_cls.is_null() {
+                return;
+            }
+            let msg_with_pid: unsafe extern "C" fn(
+                *const c_void,
+                *const c_void,
+                i32,
+            ) -> *const c_void = std::mem::transmute(objc_msgSend as *const ());
+            let msg_activate: unsafe extern "C" fn(*const c_void, *const c_void, usize) -> bool =
+                std::mem::transmute(objc_msgSend as *const ());
+
+            let app_ref = msg_with_pid(
+                run_cls,
+                sel_registerName(
+                    b"runningApplicationWithProcessIdentifier:\0".as_ptr() as *const c_char,
+                ),
+                pid,
+            );
+            if !app_ref.is_null() {
+                let _ = msg_activate(
+                    app_ref,
+                    sel_registerName(b"activateWithOptions:\0".as_ptr() as *const c_char),
+                    1usize << 1,
+                );
+            }
+        }
+    }
+
+    pub fn configure_fullscreen_auxiliary_window(ns_win: *mut c_void, is_pet: bool) {
+        if ns_win.is_null() {
+            return;
+        }
+        unsafe {
+            let msg_set_usize: unsafe extern "C" fn(*mut c_void, *const c_void, usize) =
+                std::mem::transmute(objc_msgSend as *const ());
+            let msg_set_isize: unsafe extern "C" fn(*mut c_void, *const c_void, isize) =
+                std::mem::transmute(objc_msgSend as *const ());
+
+            let behavior: usize = (1 << 0) | (1 << 4) | (1 << 8);
+            msg_set_usize(
+                ns_win,
+                sel_registerName(b"setCollectionBehavior:\0".as_ptr() as *const c_char),
+                behavior,
+            );
+            let level: isize = if is_pet { 25 } else { 26 };
+            msg_set_isize(
+                ns_win,
+                sel_registerName(b"setLevel:\0".as_ptr() as *const c_char),
+                level,
+            );
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct MonitorLogicalBox {
+    phys_x: i32,
+    phys_y: i32,
+    scale: f64,
+    lx: f64,
+    ly: f64,
+    lw: f64,
+    lh: f64,
+}
+
+impl MonitorLogicalBox {
+    #[cfg(not(target_os = "macos"))]
+    fn contains_logical(&self, x: f64, y: f64) -> bool {
+        x >= self.lx && x < self.lx + self.lw && y >= self.ly && y < self.ly + self.lh
+    }
+}
+
+fn collect_monitors(win: &tauri::WebviewWindow) -> Vec<MonitorLogicalBox> {
+    let mut out = Vec::new();
+    if let Ok(list) = win.available_monitors() {
+        for m in list {
+            let scale = m.scale_factor().max(1.0);
+            let p = m.position();
+            let s = m.size();
+            out.push(MonitorLogicalBox {
+                phys_x: p.x,
+                phys_y: p.y,
+                scale,
+                lx: (p.x as f64) / scale,
+                ly: (p.y as f64) / scale,
+                lw: (s.width as f64) / scale,
+                lh: (s.height as f64) / scale,
+            });
+        }
+    }
+    if out.is_empty() {
+        let scale = win.scale_factor().unwrap_or(2.0).max(1.0);
+        out.push(MonitorLogicalBox {
+            phys_x: 0,
+            phys_y: 0,
+            scale,
+            lx: 0.0,
+            ly: 0.0,
+            lw: 1440.0,
+            lh: 900.0,
+        });
+    }
+    out
+}
+
+pub(crate) fn update_pet_monitor_horizontal_bounds(app: &AppHandle) {
+    let Some(pet_win) = app.get_webview_window("pet") else {
+        return;
+    };
+    let monitors = collect_monitors(&pet_win);
+    let state = app.state::<SharedAppState>();
+    let probe = state
+        .pet_actual_logical_pos
+        .lock()
+        .ok()
+        .and_then(|g| *g)
+        .unwrap_or((900.0, 620.0));
+    let cx = probe.0 + 90.0;
+    let cy = probe.1 + 110.0;
+    let mon = monitors
+        .iter()
+        .find(|m| cx >= m.lx && cx <= m.lx + m.lw && cy >= m.ly && cy <= m.ly + m.lh)
+        .unwrap_or(&monitors[0]);
+    let min_x = mon.lx + 16.0;
+    let max_x = (mon.lx + mon.lw - 196.0).max(min_x);
+    if let Ok(mut guard) = state.pet_monitor_x_bounds.lock() {
+        *guard = (min_x, max_x);
+    }
+    if let Ok(Some(cur_mon)) = pet_win.current_monitor() {
+        let work = cur_mon.work_area();
+        if let Ok(mut wg) = state.cached_monitor_work_area.lock() {
+            *wg = (
+                work.position.x,
+                work.position.y,
+                work.size.width as i32,
+                work.size.height as i32,
+                cur_mon.scale_factor().max(1.0),
+            );
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn pet_physical_position(monitors: &[MonitorLogicalBox], lx: f64, ly: f64) -> (i32, i32) {
+    let grip_x = lx + window_perch::PET_RIM_ANCHOR_X;
+    let grip_y = ly + window_perch::PET_RIM_ANCHOR_Y;
+    let target_m = monitors
+        .iter()
+        .find(|m| m.contains_logical(grip_x, grip_y))
+        .or_else(|| monitors.iter().find(|m| m.contains_logical(lx, ly)))
+        .unwrap_or(&monitors[0]);
+
+    let px = target_m.phys_x + ((lx - target_m.lx) * target_m.scale).round() as i32;
+    let py = target_m.phys_y + ((ly - target_m.ly) * target_m.scale).round() as i32;
+    (px, py)
+}
+
+#[cfg(target_os = "macos")]
+fn mac_pet_position(x: f64, y: f64) -> tauri::Position {
+    tauri::LogicalPosition::new(x, y).into()
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod pet_position_tests {
+    use super::*;
+
+    #[test]
+    fn ax_point_survives_a_crossing_in_both_dpi_directions() {
+        for scale in [1.0, 2.0] {
+            for (x, y) in [(1600.0, 240.0), (600.0, -28.0)] {
+                let target = mac_pet_position(x, y).to_logical::<f64>(scale);
+                assert_eq!((target.x, target.y), (x, y));
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn physical_to_logical_on_monitors(win: &tauri::WebviewWindow, px: i32, py: i32) -> (f64, f64) {
+    let position =
+        tauri::PhysicalPosition::new(px, py).to_logical::<f64>(win.scale_factor().unwrap_or(1.0));
+    (position.x, position.y)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn physical_to_logical_on_monitors(win: &tauri::WebviewWindow, px: i32, py: i32) -> (f64, f64) {
+    let monitors = collect_monitors(win);
+    let target_m = monitors
+        .iter()
+        .find(|m| {
+            let mw = (m.lw * m.scale).round() as i32;
+            let mh = (m.lh * m.scale).round() as i32;
+            px >= m.phys_x && px < m.phys_x + mw && py >= m.phys_y && py < m.phys_y + mh
+        })
+        .unwrap_or(&monitors[0]);
+
+    let lx = target_m.lx + ((px - target_m.phys_x) as f64) / target_m.scale;
+    let ly = target_m.ly + ((py - target_m.phys_y) as f64) / target_m.scale;
+    (lx, ly)
+}
+
+/// 单事务双窗同步提交：在同一主线程拍点内直接依据内存权威坐标与缓存屏幕工作区同步移动 `pet` 与未解绑的 `optimizer`，
+/// 根除 `WindowEvent::Moved` 二次回调中 6 次跨 WindowServer 查询导致的双窗橡皮筋脱节与主线程卡顿。
+fn apply_pet_logical_position(app: &AppHandle, logical_x: f64, logical_y: f64) {
+    let state = app.state::<SharedAppState>();
+    if let Ok(mut guard) = state.pet_actual_logical_pos.lock() {
+        *guard = Some((logical_x, logical_y));
+    }
+    state.suppress_pet_move_sync.store(true, Ordering::Release);
+    if let Some(pet_win) = app.get_webview_window("pet") {
+        #[cfg(target_os = "macos")]
+        let position = mac_pet_position(logical_x, logical_y);
+        #[cfg(not(target_os = "macos"))]
+        let position = {
+            let (x, y) = pet_physical_position(&collect_monitors(&pet_win), logical_x, logical_y);
+            tauri::Position::Physical(tauri::PhysicalPosition::new(x, y))
+        };
+        let _ = pet_win.set_position(position);
+
+        if state.optimizer_visible_atomic.load(Ordering::Acquire) {
+            let opt_meta = state
+                .optimizer_bounds
+                .lock()
+                .ok()
+                .filter(|b| !b.customized)
+                .map(|b| tauri::LogicalSize::new(b.logical_w, b.logical_h));
+            if let (Some(logical_size), Some(opt_win)) =
+                (opt_meta, app.get_webview_window("optimizer"))
+            {
+                let (work_x, work_y, work_w, work_h, scale) = state
+                    .cached_monitor_work_area
+                    .lock()
+                    .map(|g| *g)
+                    .unwrap_or((0, 25, 1920, 1055, 2.0));
+                let pet_px = (logical_x * scale).round() as i32;
+                let pet_py = (logical_y * scale).round() as i32;
+                let pet_pw = (180.0 * scale).round() as i32;
+                let pet_ph = (220.0 * scale).round() as i32;
+                let opt_phys = logical_size.to_physical::<u32>(scale);
+                let placement = compute_popup_anchor(
+                    pet_px,
+                    pet_py,
+                    pet_pw,
+                    pet_ph,
+                    opt_phys.width as i32,
+                    opt_phys.height as i32,
+                    work_x,
+                    work_y,
+                    work_w,
+                    work_h,
+                );
+                let _ = apply_optimizer_frame(&opt_win, logical_size, placement, scale);
+            }
+        }
+    }
+    state.suppress_pet_move_sync.store(false, Ordering::Release);
+}
+
+/// 300ms 防抖后台异步持久化：彻底移除拖拽/缩放面板期间的主线程同步磁盘 `fs::write` 阻塞
+fn save_optimizer_bounds_to_disk(state: &SharedAppState) {
+    let path_opt = state.bounds_file_path.lock().ok().and_then(|g| g.clone());
+    let bounds_opt = state.optimizer_bounds.lock().ok().map(|g| g.clone());
+    let (Some(path), Some(bounds)) = (path_opt, bounds_opt) else {
+        return;
+    };
+    let seq_arc = state.bounds_save_seq.clone();
+    let ticket = seq_arc.fetch_add(1, Ordering::AcqRel) + 1;
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        if seq_arc.load(Ordering::Acquire) != ticket {
+            return;
+        }
+        if let Some(parent) = path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        if let Ok(json) = serde_json::to_string_pretty(&bounds) {
+            let _ = fs::write(path, json);
+        }
+    });
+}
+
+fn apply_optimizer_frame(
+    opt_win: &tauri::WebviewWindow,
+    size: tauri::LogicalSize<f64>,
+    placement: PopupPlacement,
+    target_scale: f64,
+) -> Result<PopupPlacement, String> {
+    let state = opt_win.state::<SharedAppState>();
+    let position = tauri::PhysicalPosition::new(placement.x, placement.y);
+    let intended_size = size.cast::<u32>();
+    if let Ok(mut bounds) = state.optimizer_bounds.lock() {
+        bounds.expected_position = Some(position);
+        bounds.expected_size = Some(intended_size);
+    }
+    let logical_pos = position.to_logical::<f64>(target_scale.max(1.0));
+    if let Ok(mut rect_guard) = state.optimizer_logical_rect.lock() {
+        *rect_guard = (logical_pos.x, logical_pos.y, size.width, size.height);
+    }
+    state.suppress_opt_event_record.store(true, Ordering::Relaxed);
+    let apply = || -> tauri::Result<()> {
+        if opt_win.outer_size()?.to_logical::<u32>(opt_win.scale_factor()?) != intended_size {
+            opt_win.set_size(size)?;
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let target = position.to_logical::<f64>(target_scale);
+            let current = opt_win.outer_position()?.to_logical::<f64>(opt_win.scale_factor()?);
+            if (target.x - current.x).abs() >= 0.5 || (target.y - current.y).abs() >= 0.5 {
+                opt_win.set_position(target)?;
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = target_scale;
+            if opt_win.outer_position()? != position {
+                opt_win.set_position(position)?;
+            }
+        }
+        Ok(())
+    };
+    let result = apply();
+    state.suppress_opt_event_record.store(false, Ordering::Relaxed);
+    result.map_err(|e| e.to_string())?;
+    let _ = opt_win.emit("sena://popup-placement", &placement);
+    Ok(placement)
+}
+
+fn restore_or_sync_optimizer_bounds(app: &AppHandle) -> Result<PopupPlacement, String> {
+    let state = app.state::<SharedAppState>();
+    let saved = state
+        .optimizer_bounds
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_default();
+
+    if !saved.customized {
+        return sync_optimizer_position_to_pet(app);
+    }
+
+    let opt_win = app
+        .get_webview_window("optimizer")
+        .ok_or_else(|| "未找到提示词面板窗口".to_string())?;
+    let monitors = collect_monitors(&opt_win);
+
+    let header_probe_x = saved.logical_x + 80.0;
+    let header_probe_y = saved.logical_y + 20.0;
+    let mon = monitors
+        .iter()
+        .find(|m| {
+            header_probe_x >= m.lx
+                && header_probe_x <= m.lx + m.lw
+                && header_probe_y >= m.ly
+                && header_probe_y <= m.ly + m.lh
+        })
+        .unwrap_or(&monitors[0]);
+
+    let max_w = (mon.lw * 0.90).max(340.0);
+    let max_h = (mon.lh - 40.0).max(OPTIMIZER_MIN_HEIGHT);
+    let clamped_w = saved.logical_w.clamp(340.0, max_w);
+    let clamped_h = saved.logical_h.clamp(OPTIMIZER_MIN_HEIGHT, max_h);
+
+    let min_x = mon.lx + 8.0;
+    let max_x = (mon.lx + mon.lw - clamped_w - 8.0).max(min_x);
+    let min_y = mon.ly + 28.0;
+    let max_y = (mon.ly + mon.lh - clamped_h - 12.0).max(min_y);
+
+    let clamped_x = saved.logical_x.clamp(min_x, max_x);
+    let clamped_y = saved.logical_y.clamp(min_y, max_y);
+
+    let phys_x = mon.phys_x + ((clamped_x - mon.lx) * mon.scale).round() as i32;
+    let phys_y = mon.phys_y + ((clamped_y - mon.ly) * mon.scale).round() as i32;
+    let placement = PopupPlacement {
+        visible: true,
+        pointer_side: "none".to_string(),
+        x: phys_x,
+        y: phys_y,
+    };
+    apply_optimizer_frame(
+        &opt_win,
+        tauri::LogicalSize::new(clamped_w, clamped_h),
+        placement,
+        mon.scale,
+    )
+}
+
+fn sync_optimizer_position_to_pet(app: &AppHandle) -> Result<PopupPlacement, String> {
+    let pet_win = app
+        .get_webview_window("pet")
+        .ok_or_else(|| "未找到桌面伴侣窗口".to_string())?;
+    let opt_win = app
+        .get_webview_window("optimizer")
+        .ok_or_else(|| "未找到提示词面板窗口".to_string())?;
+
+    let pet_pos = pet_win.outer_position().map_err(|e| e.to_string())?;
+    let pet_size = pet_win.outer_size().map_err(|e| e.to_string())?;
+    let state = app.state::<SharedAppState>();
+    let logical_size = state
+        .optimizer_bounds
+        .lock()
+        .map(|g| tauri::LogicalSize::new(g.logical_w, g.logical_h))
+        .map_err(|e| e.to_string())?;
+    let monitor = pet_win.current_monitor().map_err(|e| e.to_string())?;
+    let (work_x, work_y, work_w, work_h, scale) = monitor.map_or(
+        (0, 0, 1920, 1080, 1.0),
+        |m| {
+            let work = m.work_area();
+            (
+                work.position.x,
+                work.position.y,
+                work.size.width as i32,
+                work.size.height as i32,
+                m.scale_factor(),
+            )
+        },
+    );
+    let opt_size = logical_size.to_physical::<u32>(scale);
+
+    let placement = compute_popup_anchor(
+        pet_pos.x,
+        pet_pos.y,
+        pet_size.width as i32,
+        pet_size.height as i32,
+        opt_size.width as i32,
+        opt_size.height as i32,
+        work_x,
+        work_y,
+        work_w,
+        work_h,
+    );
+
+    apply_optimizer_frame(&opt_win, logical_size, placement, scale)
+}
+
+fn optimizer_is_visible(app: &AppHandle) -> bool {
+    app.get_webview_window("optimizer")
+        .and_then(|window| window.is_visible().ok())
+        .unwrap_or(false)
+}
+
+fn optimizer_has_keyboard_focus(app: &AppHandle) -> bool {
+    app.get_webview_window("optimizer")
+        .and_then(|window| window.is_focused().ok())
+        .unwrap_or(false)
+}
+
+fn is_sena_frontmost_app() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        let our_pid = std::process::id() as i32;
+        macos_native::with_autorelease_pool(|| macos_native::get_frontmost_pid() == Some(our_pid))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        false
+    }
+}
+
+fn pet_is_on_screen(app: &AppHandle) -> bool {
+    let Some(window) = app.get_webview_window("pet") else {
+        return false;
+    };
+    window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(false)
+}
+
+fn hide_optimizer_and_restore_previous_app(app: &AppHandle) -> Result<(), String> {
+    let state = app.state::<SharedAppState>();
+    state
+        .optimizer_visible_atomic
+        .store(false, Ordering::Release);
+    state
+        .optimizer_focused_atomic
+        .store(false, Ordering::Release);
+    state.pet_focused_atomic.store(false, Ordering::Release);
+    if let Ok(mut act) = state.activity.lock() {
+        act.set_optimizer_open(false);
+    }
+    if let Some(opt_win) = app.get_webview_window("optimizer") {
+        opt_win.hide().map_err(|e| e.to_string())?;
+        let _ = opt_win.emit("sena://optimizer-manual-height", false);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let prev_pid = state.previous_frontmost_pid.lock().ok().and_then(|g| *g);
+        if let Some(pid) = prev_pid {
+            macos_native::restore_focus_to_pid(pid);
+        }
+    }
+    Ok(())
+}
+
+pub fn toggle_optimizer_window_internal(
+    app: &AppHandle,
+    force_open: Option<bool>,
+) -> Result<PopupPlacement, String> {
+    let opt_win = app
+        .get_webview_window("optimizer")
+        .ok_or_else(|| "未找到提示词面板窗口".to_string())?;
+
+    let is_visible = opt_win.is_visible().unwrap_or(false);
+    let should_open = force_open.unwrap_or(!is_visible);
+
+    if !should_open {
+        hide_optimizer_and_restore_previous_app(app)?;
+        return Ok(PopupPlacement {
+            visible: false,
+            pointer_side: "right".to_string(),
+            x: 0,
+            y: 0,
+        });
+    }
+
+    let state = app.state::<SharedAppState>();
+    record_external_pid_before_pet_interaction(&state);
+    state
+        .optimizer_visible_atomic
+        .store(true, Ordering::Release);
+    if let Ok(mut act) = state.activity.lock() {
+        act.set_optimizer_open(true);
+    }
+
+    // 单例复用：若面板当前已处于打开可见状态且用户再次点击桌宠（force_open == Some(true)），
+    // 直接恢复最小化、同步锚点并置顶聚焦，绝不误收起或清空正在编辑的提示词！
+    if is_visible && force_open == Some(true) {
+        let _ = opt_win.unminimize();
+        let placement = restore_or_sync_optimizer_bounds(app)?;
+        opt_win.show().map_err(|e| e.to_string())?;
+        opt_win.set_focus().map_err(|e| e.to_string())?;
+        state
+            .optimizer_focused_atomic
+            .store(true, Ordering::Release);
+        return Ok(placement);
+    }
+
+    let auto_clear = state
+        .user_prefs
+        .lock()
+        .map(|g| g.auto_clear_on_open)
+        .unwrap_or(true);
+    if let Ok(mut bounds) = state.optimizer_bounds.lock() {
+        bounds.manual_height = false;
+        if auto_clear {
+            bounds.logical_h = OPTIMIZER_MIN_HEIGHT;
+        }
+    }
+    let placement = restore_or_sync_optimizer_bounds(app)?;
+    let _ = opt_win.unminimize();
+    opt_win.show().map_err(|e| e.to_string())?;
+    opt_win.set_focus().map_err(|e| e.to_string())?;
+    state
+        .optimizer_focused_atomic
+        .store(true, Ordering::Release);
+
+    state.audio.trigger(SfxCue::PanelOpen);
+    let _ = app.emit("sena://optimizer-opened", &placement);
+    Ok(placement)
+}
+
+fn sync_global_shortcuts(
+    app: &AppHandle,
+    panel_raw: &str,
+    magic_raw: &str,
+    magic_enabled: bool,
+) -> (Result<ShortcutStatus, String>, Result<ShortcutStatus, String>) {
+    let p_trim = panel_raw.trim();
+    let m_trim = magic_raw.trim();
+    let p_parsed = Shortcut::from_str(p_trim)
+        .map_err(|e| format!("无效的面板快捷键格式「{p_trim}」: {e}"));
+    let m_parsed = Shortcut::from_str(m_trim)
+        .map_err(|e| format!("无效的魔法快捷键格式「{m_trim}」: {e}"));
+
+    let manager = app.global_shortcut();
+    let _ = manager.unregister_all();
+    let state = app.state::<SharedAppState>();
+
+    let panel_res = match p_parsed {
+        Ok(sc) => match manager.register(sc) {
+            Ok(()) => {
+                if let Ok(mut g) = state.active_shortcut.lock() {
+                    *g = p_trim.to_string();
+                }
+                if let Ok(mut err_g) = state.shortcut_error.lock() {
+                    *err_g = None;
+                }
+                Ok(ShortcutStatus {
+                    shortcut: p_trim.to_string(),
+                    registered: true,
+                    error: None,
+                })
+            }
+            Err(e) => {
+                let msg = format!("无法注册面板快捷键「{p_trim}」（可能已被占用）: {e}");
+                if let Ok(mut err_g) = state.shortcut_error.lock() {
+                    *err_g = Some(msg.clone());
+                }
+                Err(msg)
+            }
+        },
+        Err(msg) => {
+            if let Ok(mut err_g) = state.shortcut_error.lock() {
+                *err_g = Some(msg.clone());
+            }
+            Err(msg)
+        }
+    };
+
+    let magic_res = match m_parsed {
+        Ok(msc) => {
+            if let Ok(psc) = Shortcut::from_str(p_trim) {
+                if msc == psc {
+                    let msg = format!("魔法快捷键「{m_trim}」不能与打开面板快捷键相同");
+                    if let Ok(mut err_g) = state.magic_shortcut_error.lock() {
+                        *err_g = Some(msg.clone());
+                    }
+                    return (panel_res, Err(msg));
+                }
+            }
+            if !magic_enabled {
+                if let Ok(mut g) = state.active_magic_shortcut.lock() {
+                    *g = m_trim.to_string();
+                }
+                if let Ok(mut err_g) = state.magic_shortcut_error.lock() {
+                    *err_g = None;
+                }
+                Ok(ShortcutStatus {
+                    shortcut: m_trim.to_string(),
+                    registered: false,
+                    error: None,
+                })
+            } else {
+                match manager.register(msc) {
+                    Ok(()) => {
+                        if let Ok(mut g) = state.active_magic_shortcut.lock() {
+                            *g = m_trim.to_string();
+                        }
+                        if let Ok(mut err_g) = state.magic_shortcut_error.lock() {
+                            *err_g = None;
+                        }
+                        Ok(ShortcutStatus {
+                            shortcut: m_trim.to_string(),
+                            registered: true,
+                            error: None,
+                        })
+                    }
+                    Err(e) => {
+                        let msg =
+                            format!("无法注册魔法快捷键「{m_trim}」（可能已被占用）: {e}");
+                        if let Ok(mut err_g) = state.magic_shortcut_error.lock() {
+                            *err_g = Some(msg.clone());
+                        }
+                        Err(msg)
+                    }
+                }
+            }
+        }
+        Err(msg) => {
+            if let Ok(mut err_g) = state.magic_shortcut_error.lock() {
+                *err_g = Some(msg.clone());
+            }
+            Err(msg)
+        }
+    };
+
+    (panel_res, magic_res)
+}
+
+fn apply_global_shortcut(app: &AppHandle, shortcut_str: &str) -> Result<ShortcutStatus, String> {
+    let state = app.state::<SharedAppState>();
+    let (magic_sc, magic_on) = state
+        .user_prefs
+        .lock()
+        .map(|p| (p.magic_optimize.shortcut.clone(), p.magic_optimize.enabled))
+        .unwrap_or_else(|_| (user_settings::DEFAULT_MAGIC_SHORTCUT.to_string(), true));
+    sync_global_shortcuts(app, shortcut_str, &magic_sc, magic_on).0
+}
+
+fn apply_companion_enabled_internal(app: &AppHandle, enabled: bool) -> Result<bool, String> {
+    let state = app.state::<SharedAppState>();
+    let _writes = state.preference_store.lock().map_err(|err| err.to_string())?;
+    if !enabled {
+        state
+            .activity
+            .lock()
+            .map_err(|err| err.to_string())?
+            .set_preference(false);
+        state.audio.set_companion_enabled(false);
+    }
+    let dir = app.path().app_config_dir().map_err(|err| err.to_string())?;
+    companion_config::save_enabled(&dir, enabled).map_err(|err| err.to_string())?;
+    let final_pref = {
+        let mut activity = state.activity.lock().map_err(|err| err.to_string())?;
+        activity.set_preference(enabled);
+        activity.preference
+    };
+    state.audio.set_companion_enabled(final_pref);
+    sync_tray_companion_label(&state, final_pref);
+    let _ = app.emit("sena://companion-enabled-changed", final_pref);
+    Ok(final_pref)
+}
+
+#[tauri::command]
+fn record_activity_pulse(state: State<'_, SharedAppState>, count: Option<u32>) -> ActivitySnapshot {
+    let mut activity = state.activity.lock().unwrap();
+    activity.local_pulse(count.unwrap_or(1));
+    activity.snapshot()
+}
+
+#[tauri::command]
+fn get_activity_snapshot(state: State<'_, SharedAppState>) -> ActivitySnapshot {
+    state.activity.lock().unwrap().snapshot()
+}
+
+#[tauri::command]
+fn mark_self_clipboard_copy(state: State<'_, SharedAppState>) {
+    state.activity.lock().unwrap().mark_self_copy();
+}
+
+#[tauri::command]
+fn get_companion_enabled(state: State<'_, SharedAppState>) -> bool {
+    state.activity.lock().unwrap().preference
+}
+
+#[tauri::command]
+async fn set_companion_enabled(app: AppHandle, enabled: bool) -> Result<bool, String> {
+    apply_companion_enabled_internal(&app, enabled)
+}
+
+#[tauri::command]
+fn get_user_preferences(
+    app: AppHandle,
+    state: State<'_, SharedAppState>,
+) -> Result<LoadedUserPreferences, String> {
+    if state.prefs_exists_on_disk.load(Ordering::Acquire) {
+        let prefs = state
+            .user_prefs
+            .lock()
+            .map_err(|e| e.to_string())?
+            .clone();
+        return Ok(LoadedUserPreferences {
+            exists_on_disk: true,
+            preferences: prefs,
+        });
+    }
+    let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
+    let loaded = user_settings::load_preferences(&dir);
+    if loaded.exists_on_disk {
+        state.prefs_exists_on_disk.store(true, Ordering::Release);
+        state.audio.update_settings(loaded.preferences.audio.clone());
+        if let Ok(mut g) = state.user_prefs.lock() {
+            *g = loaded.preferences.clone();
+        }
+    }
+    Ok(loaded)
+}
+
+pub(crate) fn persist_preferred_rim_ratios_async(
+    app: &AppHandle,
+    ratios: std::collections::HashMap<String, f64>,
+) {
+    let state = app.state::<SharedAppState>();
+    let next_prefs = if let Ok(mut g) = state.user_prefs.lock() {
+        g.preferred_rim_ratios = ratios.into_iter().collect();
+        Some(g.clone())
+    } else {
+        None
+    };
+    let Some(prefs) = next_prefs else {
+        return;
+    };
+    let Ok(dir) = app.path().app_config_dir() else {
+        return;
+    };
+    std::thread::spawn(move || {
+        let _ = user_settings::save_preferences(&dir, prefs);
+    });
+}
+
+#[tauri::command]
+fn get_onboarding_state(state: State<'_, SharedAppState>) -> user_settings::OnboardingState {
+    state
+        .user_prefs
+        .lock()
+        .map(|g| g.onboarding.clone())
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+fn set_onboarding_status(
+    app: AppHandle,
+    state: State<'_, SharedAppState>,
+    status: String,
+) -> Result<user_settings::OnboardingState, String> {
+    let parsed = user_settings::OnboardingStatus::from_name(&status)
+        .ok_or_else(|| format!("无效的引导状态: {status}"))?;
+    let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
+    let mut prefs = state.user_prefs.lock().map_err(|e| e.to_string())?.clone();
+    prefs.onboarding = user_settings::OnboardingState {
+        status: parsed,
+        completed_version: match parsed {
+            user_settings::OnboardingStatus::Completed
+            | user_settings::OnboardingStatus::Skipped => {
+                Some(env!("CARGO_PKG_VERSION").to_string())
+            }
+            user_settings::OnboardingStatus::Pending => None,
+        },
+        updated_at_ms: user_settings::now_unix_ms(),
+    };
+    let saved = user_settings::save_preferences(&dir, prefs).map_err(|e| e.to_string())?;
+    state.prefs_exists_on_disk.store(true, Ordering::Release);
+    if let Ok(mut g) = state.user_prefs.lock() {
+        *g = saved.clone();
+    }
+    let _ = app.emit("sena://user-preferences-updated", &saved);
+    Ok(saved.onboarding)
+}
+
+#[tauri::command]
+fn get_app_update_config(state: State<'_, SharedAppState>) -> app_updater::AppUpdateConfigStatus {
+    let (channel, client_id) = state
+        .user_prefs
+        .lock()
+        .map(|p| (p.release_channel, p.install_client_id.clone()))
+        .unwrap_or_else(|_| (
+            user_settings::ReleaseChannel::Stable,
+            user_settings::generate_install_client_id(),
+        ));
+    let (primary_endpoint, fallback_endpoint) = app_updater::configured_updater_endpoints();
+    let bundle = app_updater::resolve_current_macos_app_bundle();
+    app_updater::AppUpdateConfigStatus {
+        current_version: env!("CARGO_PKG_VERSION").to_string(),
+        channel,
+        rollout_bucket: app_updater::compute_rollout_bucket(&client_id),
+        install_client_id: client_id,
+        primary_endpoint,
+        fallback_endpoint,
+        can_write_app_bundle: app_updater::can_write_app_bundle_path(bundle.as_deref()),
+    }
+}
+
+#[tauri::command]
+fn set_release_channel(
+    app: AppHandle,
+    state: State<'_, SharedAppState>,
+    channel: String,
+) -> Result<app_updater::AppUpdateConfigStatus, String> {
+    let parsed = user_settings::ReleaseChannel::from_name(&channel)
+        .ok_or_else(|| format!("无效的更新通道: {channel}"))?;
+    let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
+    let mut prefs = state.user_prefs.lock().map_err(|e| e.to_string())?.clone();
+    prefs.release_channel = parsed;
+    let saved = user_settings::save_preferences(&dir, prefs).map_err(|e| e.to_string())?;
+    state.prefs_exists_on_disk.store(true, Ordering::Release);
+    if let Ok(mut g) = state.user_prefs.lock() {
+        *g = saved.clone();
+    }
+    let _ = app.emit("sena://user-preferences-updated", &saved);
+    Ok(get_app_update_config(state))
+}
+
+#[tauri::command]
+async fn check_app_update(
+    app: AppHandle,
+    silent: Option<bool>,
+) -> Result<app_updater::AppUpdateCheckResult, String> {
+    let (channel, client_id) = {
+        let state = app.state::<SharedAppState>();
+        state
+            .user_prefs
+            .lock()
+            .map(|p| (p.release_channel, p.install_client_id.clone()))
+            .unwrap_or_else(|_| (
+                user_settings::ReleaseChannel::Stable,
+                user_settings::generate_install_client_id(),
+            ))
+    };
+    let (primary, fallback) = app_updater::configured_updater_endpoints();
+    let endpoints = vec![primary, fallback];
+    let res = app_updater::check_for_updates_from_endpoints(
+        &endpoints,
+        env!("CARGO_PKG_VERSION"),
+        &client_id,
+        channel,
+        true,
+    )
+    .await;
+    if res.available || !silent.unwrap_or(true) {
+        let _ = app.emit("sena://update-available", &res);
+    }
+    Ok(res)
+}
+
+#[tauri::command]
+async fn download_and_install_update(
+    app: AppHandle,
+    update: app_updater::AppUpdateInfo,
+) -> Result<app_updater::AppUpdateInstallResult, String> {
+    let pubkey = app_updater::configured_updater_pubkey();
+    Ok(app_updater::execute_update_install(&app, &update, &pubkey).await)
+}
+
+#[tauri::command]
+fn open_external_update_url(url: String) -> Result<(), String> {
+    if !url.trim().to_ascii_lowercase().starts_with("https://") {
+        return Err("仅支持打开 HTTPS 发布页链接".to_string());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        macos_native::with_autorelease_pool(|| unsafe {
+            use std::ffi::{c_char, c_void, CString};
+            extern "C" {
+                fn objc_getClass(name: *const c_char) -> *const c_void;
+                fn sel_registerName(name: *const c_char) -> *const c_void;
+                fn objc_msgSend();
+            }
+            let c_url = CString::new(url.trim()).map_err(|_| "无效的 URL 字符串".to_string())?;
+            let str_cls = objc_getClass(b"NSString\0".as_ptr().cast());
+            let url_cls = objc_getClass(b"NSURL\0".as_ptr().cast());
+            let ws_cls = objc_getClass(b"NSWorkspace\0".as_ptr().cast());
+            if str_cls.is_null() || url_cls.is_null() || ws_cls.is_null() {
+                return Err("无法访问系统浏览器接口".to_string());
+            }
+            let msg_str: unsafe extern "C" fn(*const c_void, *const c_void, *const c_char) -> *const c_void =
+                std::mem::transmute(objc_msgSend as *const ());
+            let msg_obj1: unsafe extern "C" fn(*const c_void, *const c_void, *const c_void) -> *const c_void =
+                std::mem::transmute(objc_msgSend as *const ());
+            let msg_obj0: unsafe extern "C" fn(*const c_void, *const c_void) -> *const c_void =
+                std::mem::transmute(objc_msgSend as *const ());
+            let msg_open: unsafe extern "C" fn(*const c_void, *const c_void, *const c_void) -> bool =
+                std::mem::transmute(objc_msgSend as *const ());
+            let ns_str = msg_str(str_cls, sel_registerName(b"stringWithUTF8String:\0".as_ptr().cast()), c_url.as_ptr());
+            let ns_url = msg_obj1(url_cls, sel_registerName(b"URLWithString:\0".as_ptr().cast()), ns_str);
+            let ws = msg_obj0(ws_cls, sel_registerName(b"sharedWorkspace\0".as_ptr().cast()));
+            if ns_url.is_null() || ws.is_null() {
+                return Err("构造系统 URL 失败".to_string());
+            }
+            if msg_open(ws, sel_registerName(b"openURL:\0".as_ptr().cast()), ns_url) {
+                Ok(())
+            } else {
+                Err("唤起默认浏览器失败".to_string())
+            }
+        })
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Err("当前平台请手动复制链接打开".to_string())
+    }
+}
+
+#[tauri::command]
+fn save_user_preferences(
+    app: AppHandle,
+    state: State<'_, SharedAppState>,
+    mut preferences: StoredUserPreferences,
+) -> Result<StoredUserPreferences, String> {
+    let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
+    if let Ok(cur) = state.user_prefs.lock() {
+        if preferences.preferred_rim_ratios.is_empty() && !cur.preferred_rim_ratios.is_empty() {
+            preferences.preferred_rim_ratios = cur.preferred_rim_ratios.clone();
+        }
+        if preferences.install_client_id.trim().is_empty() {
+            preferences.install_client_id = cur.install_client_id.clone();
+        }
+        if preferences.onboarding.updated_at_ms == 0 && cur.onboarding.updated_at_ms > 0 {
+            preferences.onboarding = cur.onboarding.clone();
+        }
+    }
+    let saved = user_settings::save_preferences(&dir, preferences).map_err(|e| e.to_string())?;
+    state.prefs_exists_on_disk.store(true, Ordering::Release);
+    state.audio.update_settings(saved.audio.clone());
+    if let Ok(mut act) = state.activity.lock() {
+        act.perch.set_auto_perch_enabled(saved.auto_perch_enabled);
+        if !saved.preferred_rim_ratios.is_empty() {
+            let map: std::collections::HashMap<String, f64> = saved
+                .preferred_rim_ratios
+                .iter()
+                .map(|(k, v)| (k.clone(), *v))
+                .collect();
+            act.perch.import_preferred_rim_ratios(map);
+        }
+    }
+    if let Ok(mut g) = state.user_prefs.lock() {
+        *g = saved.clone();
+    }
+    let panel_sc = state
+        .active_shortcut
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_else(|_| DEFAULT_GLOBAL_SHORTCUT.to_string());
+    let _ = sync_global_shortcuts(
+        &app,
+        &panel_sc,
+        &saved.magic_optimize.shortcut,
+        saved.magic_optimize.enabled,
+    );
+    if !saved.magic_optimize.enabled {
+        if let Ok(mut m) = state.magic.lock() {
+            m.phase = magic_optimizer::MagicPhase::Idle;
+        }
+    }
+    magic_optimizer::emit_magic_state(&app);
+    let _ = app.emit("sena://user-preferences-updated", &saved);
+    Ok(saved)
+}
+
+#[tauri::command]
+fn play_interaction_sfx(state: State<'_, SharedAppState>, cue: String) {
+    if let Some(parsed) = SfxCue::from_name(&cue) {
+        state.audio.trigger(parsed);
+    }
+}
+
+#[tauri::command]
+fn preview_typing_tone_mode(
+    state: State<'_, SharedAppState>,
+    mode: String,
+    piano_piece: Option<String>,
+) {
+    if let Some(parsed) = audio_engine::TypingToneMode::from_name(&mode) {
+        let piece = piano_piece
+            .as_deref()
+            .and_then(audio_engine::PianoPieceId::from_name);
+        state.audio.preview_tone_mode(parsed, piece);
+    }
+}
+
+#[tauri::command]
+fn trigger_agent_status_demo(app: AppHandle, status: Option<String>, agent: Option<String>) -> bool {
+    let parsed = agent_bridge::IncomingAgentEvent {
+        status: status.unwrap_or_else(|| "done".to_string()),
+        agent: Some(agent.unwrap_or_else(|| "Claude Code".to_string())),
+        message: None,
+    };
+    match parsed.validate() {
+        Ok(ev) => agent_bridge::dispatch_agent_event(&app, &ev),
+        Err(_) => false,
+    }
+}
+
+#[tauri::command]
+fn read_companion_config(app: AppHandle, state: State<'_, SharedAppState>) -> Result<String, String> {
+    let dir = app.path().app_config_dir().map_err(|err| err.to_string())?;
+    state
+        .companion_config
+        .lock()
+        .map_err(|err| err.to_string())?
+        .read(&dir)
+        .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+fn companion_config_path(app: AppHandle) -> Result<String, String> {
+    let dir = app.path().app_config_dir().map_err(|err| err.to_string())?;
+    Ok(companion_config::config_path(&dir)
+        .to_string_lossy()
+        .into_owned())
+}
+
+#[tauri::command]
+fn companion_config_stamp(app: AppHandle) -> Result<String, String> {
+    let dir = app.path().app_config_dir().map_err(|err| err.to_string())?;
+    companion_config::stamp(&dir).map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+fn copy_prompt_to_clipboard(
+    state: State<'_, SharedAppState>,
+    text: String,
+) -> Result<(), String> {
+    if text.trim().is_empty() {
+        return Err("复制内容为空".to_string());
+    }
+    state.activity.lock().unwrap().mark_self_copy();
+    #[cfg(target_os = "macos")]
+    {
+        let res = macos_native::write_clipboard_utf8(&text);
+        if res.is_ok() {
+            state.audio.trigger(SfxCue::PromptCopied);
+        }
+        res
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Err("当前平台请使用浏览器复制兜底".to_string())
+    }
+}
+
+#[tauri::command]
+fn dismiss_optimizer_and_restore_focus(app: AppHandle) -> Result<(), String> {
+    hide_optimizer_and_restore_previous_app(&app)
+}
+
+#[tauri::command]
+fn fit_optimizer_height(app: AppHandle, height: u32) -> Result<(), String> {
+    let state = app.state::<SharedAppState>();
+    let should_fit = state
+        .optimizer_bounds
+        .lock()
+        .map_err(|e| e.to_string())?
+        .fit_content_height(height);
+    if should_fit
+        && app
+            .get_webview_window("optimizer")
+            .is_some_and(|w| w.is_visible().unwrap_or(false))
+    {
+        restore_or_sync_optimizer_bounds(&app)?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn resize_optimizer_from_grip(
+    app: AppHandle,
+    x: i32,
+    y: i32,
+    width: u32,
+    height: Option<u32>,
+    finished: bool,
+) -> Result<(), String> {
+    let win = app
+        .get_webview_window("optimizer")
+        .ok_or_else(|| "未找到提示词面板窗口".to_string())?;
+    if !win.is_visible().unwrap_or(false) {
+        return Ok(());
+    }
+    let scale = win.scale_factor().map_err(|e| e.to_string())?;
+    let current = win
+        .outer_size()
+        .map_err(|e| e.to_string())?
+        .to_logical::<u32>(scale);
+    let size = tauri::LogicalSize::new(
+        f64::from(width).max(340.0),
+        f64::from(height.unwrap_or(current.height)).max(OPTIMIZER_MIN_HEIGHT),
+    );
+    let (logical_x, logical_y) = physical_to_logical_on_monitors(&win, x, y);
+    let state = app.state::<SharedAppState>();
+    let lock_height = {
+        let mut bounds = state.optimizer_bounds.lock().map_err(|e| e.to_string())?;
+        let lock_height = !bounds.manual_height && height.is_some_and(|h| h != current.height);
+        bounds.manual_height |= lock_height;
+        bounds.customized = true;
+        bounds.logical_x = logical_x;
+        bounds.logical_y = logical_y;
+        bounds.logical_w = size.width;
+        lock_height
+    };
+    if lock_height {
+        let _ = win.emit("sena://optimizer-manual-height", true);
+    }
+    apply_optimizer_frame(
+        &win,
+        size,
+        PopupPlacement {
+            visible: true,
+            pointer_side: "none".into(),
+            x,
+            y,
+        },
+        scale,
+    )?;
+    if finished {
+        save_optimizer_bounds_to_disk(&state);
+    }
+    Ok(())
+}
+
+fn record_optimizer_user_geometry(app: &AppHandle, event: &WindowEvent) {
+    if !matches!(event, WindowEvent::Moved(_) | WindowEvent::Resized(_)) {
+        return;
+    }
+    let state = app.state::<SharedAppState>();
+    if state.suppress_opt_event_record.load(Ordering::Relaxed) {
+        return;
+    }
+    let Some(opt_win) = app.get_webview_window("optimizer") else {
+        return;
+    };
+    if !opt_win.is_visible().unwrap_or(false) {
+        return;
+    }
+    let (Ok(pos), Ok(size), Ok(scale)) = (
+        opt_win.outer_position(),
+        opt_win.outer_size(),
+        opt_win.scale_factor(),
+    ) else {
+        return;
+    };
+    let size = size.to_logical::<u32>(scale);
+    let (x, y) = physical_to_logical_on_monitors(&opt_win, pos.x, pos.y);
+    if let Ok(mut rect_guard) = state.optimizer_logical_rect.lock() {
+        *rect_guard = (x, y, f64::from(size.width), f64::from(size.height));
+    }
+    let manual_height = {
+        let Ok(mut bounds) = state.optimizer_bounds.lock() else {
+            return;
+        };
+        let changed = match event {
+            WindowEvent::Moved(_) => bounds
+                .expected_position
+                .replace(pos)
+                .is_some_and(|old| old != pos),
+            WindowEvent::Resized(_) => bounds.record_external_resize(size),
+            _ => false,
+        };
+        if !changed {
+            return;
+        }
+        bounds.logical_x = x;
+        bounds.logical_y = y;
+        bounds.logical_w = f64::from(size.width).max(340.0);
+        bounds.customized = true;
+        bounds.manual_height
+    };
+    save_optimizer_bounds_to_disk(&state);
+    let _ = opt_win.emit("sena://optimizer-manual-height", manual_height);
+    let placement = PopupPlacement {
+        visible: true,
+        pointer_side: "none".into(),
+        x: pos.x,
+        y: pos.y,
+    };
+    let _ = opt_win.emit("sena://popup-placement", &placement);
+}
+
+#[tauri::command]
+fn prepare_pet_click_interaction(state: State<'_, SharedAppState>) {
+    record_external_pid_before_pet_interaction(&state);
+    if let Ok(mut act) = state.activity.lock() {
+        act.pet_focused();
+    }
+}
+
+#[tauri::command]
+fn restore_focus_after_pet_pat(app: AppHandle, state: State<'_, SharedAppState>) {
+    let opt_visible = app
+        .get_webview_window("optimizer")
+        .and_then(|w| w.is_visible().ok())
+        .unwrap_or(false);
+    if opt_visible {
+        return;
+    }
+    state.pet_focused_atomic.store(false, Ordering::Release);
+    #[cfg(target_os = "macos")]
+    {
+        let prev_pid = state
+            .previous_frontmost_pid
+            .lock()
+            .ok()
+            .and_then(|g| *g)
+            .or_else(|| {
+                state
+                    .activity
+                    .lock()
+                    .ok()
+                    .and_then(|act| act.last_external_pid)
+            });
+        if let Some(pid) = prev_pid {
+            macos_native::restore_focus_to_pid(pid);
+        }
+    }
+}
+
+#[tauri::command]
+fn toggle_optimizer_window_from_pet(app: AppHandle) -> Result<Option<PopupPlacement>, String> {
+    Ok(dispatch_deduped_pet_click_open_optimizer(&app))
+}
+
+#[tauri::command]
+fn trigger_pet_pat_interaction(app: AppHandle, zone: Option<String>) -> bool {
+    let parsed = zone
+        .as_deref()
+        .map(window_manager::PetTouchZone::from_name)
+        .unwrap_or(window_manager::PetTouchZone::Head);
+    dispatch_deduped_pet_touch(&app, parsed)
+}
+
+#[tauri::command]
+fn begin_pet_drag(app: AppHandle, state: State<'_, SharedAppState>) {
+    mark_pet_drag_activity(&state, Instant::now());
+    let already_dragging = {
+        let mut activity = state.activity.lock().unwrap();
+        let was = activity.perch.dragging;
+        activity.begin_native_drag();
+        was
+    };
+    if !already_dragging {
+        state.audio.trigger(SfxCue::PetLift);
+        let _ = app.emit(
+            "sena://pet-drag-motion",
+            companion_activity::PetDragMotionPayload {
+                phase: "started",
+                vx: 0.0,
+                vy: 0.0,
+                rail_sliding: false,
+            },
+        );
+    }
+}
+
+fn pet_logical_position(app: &AppHandle) -> Option<(f64, f64)> {
+    app.get_webview_window("pet").and_then(|window| {
+        let pos = window.outer_position().ok()?;
+        Some(physical_to_logical_on_monitors(&window, pos.x, pos.y))
+    })
+}
+
+#[tauri::command]
+fn notify_user_dragged_pet(app: AppHandle, state: State<'_, SharedAppState>) {
+    mark_pet_drag_activity(&state, Instant::now());
+    let position = pet_logical_position(&app);
+    if let Some(pos) = position {
+        if let Ok(mut guard) = state.pet_actual_logical_pos.lock() {
+            *guard = Some(pos);
+        }
+    }
+    let was_dragging = {
+        let mut activity = state.activity.lock().unwrap();
+        let was = activity.perch.dragging;
+        activity.finish_drag(position);
+        was
+    };
+    if was_dragging {
+        state.audio.trigger(SfxCue::PetLand);
+        let _ = app.emit(
+            "sena://pet-drag-motion",
+            companion_activity::PetDragMotionPayload {
+                phase: "landed",
+                vx: 0.0,
+                vy: 0.0,
+                rail_sliding: false,
+            },
+        );
+    }
+}
+
+#[tauri::command]
+fn get_perch_settings(state: State<'_, SharedAppState>) -> PerchSettingsStatus {
+    let trusted = window_perch::accessibility_trusted();
+    state
+        .activity
+        .lock()
+        .map(|g| g.perch.status(trusted))
+        .unwrap_or(PerchSettingsStatus {
+            auto_perch_enabled: true,
+            accessibility_trusted: false,
+            currently_perched: false,
+            target_app: None,
+            target_source: None,
+        })
+}
+
+#[tauri::command]
+fn set_auto_perch_enabled(
+    app: AppHandle,
+    state: State<'_, SharedAppState>,
+    enabled: bool,
+) -> PerchSettingsStatus {
+    let trusted = window_perch::accessibility_trusted();
+    let status = if let Ok(mut g) = state.activity.lock() {
+        g.invalidate_observations();
+        g.perch.set_auto_perch_enabled(enabled);
+        g.sync_perched();
+        g.send_snapshot();
+        g.perch.status(trusted)
+    } else {
+        PerchSettingsStatus {
+            auto_perch_enabled: enabled,
+            accessibility_trusted: false,
+            currently_perched: false,
+            target_app: None,
+            target_source: None,
+        }
+    };
+    if let Ok(mut prefs_guard) = state.user_prefs.lock() {
+        prefs_guard.auto_perch_enabled = enabled;
+        let snapshot = prefs_guard.clone();
+        if let Ok(dir) = app.path().app_config_dir() {
+            std::thread::spawn(move || {
+                let _ = user_settings::save_preferences(&dir, snapshot);
+            });
+        }
+    }
+    status
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn reset_and_prompt_macos_accessibility() -> bool {
+    if window_perch::accessibility_trusted() {
+        return true;
+    }
+    let _ = std::process::Command::new("tccutil")
+        .args(["reset", "Accessibility", "com.sena.promptpet"])
+        .status();
+    let trusted = window_perch::request_macos_accessibility_prompt();
+    if !trusted {
+        let _ = std::process::Command::new("open")
+            .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
+            .spawn();
+    }
+    trusted
+}
+
+#[tauri::command]
+fn request_accessibility_permission(state: State<'_, SharedAppState>) -> PerchSettingsStatus {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = reset_and_prompt_macos_accessibility();
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = window_perch::request_macos_accessibility_prompt();
+    }
+    get_perch_settings(state)
+}
+
+#[tauri::command]
+fn set_app_locale(state: State<'_, SharedAppState>, locale: String) -> Result<(), String> {
+    let is_en = locale == "en";
+    state.ui_locale_en.store(is_en, Ordering::Relaxed);
+    let comp_enabled = state
+        .activity
+        .lock()
+        .map(|g| g.preference)
+        .unwrap_or(true);
+    if let Ok(guard) = state.tray_items.lock() {
+        if let Some(items) = guard.as_ref() {
+            let _ = items.toggle.set_text(if is_en {
+                "✦ Toggle Prompt Optimizer (Option+Space)"
+            } else {
+                "✦ 打开 / 收起提示词面板 (Option+Space)"
+            });
+            let _ = items
+                .pause_companion
+                .set_text(format_tray_companion_label(comp_enabled, is_en));
+            let _ = items.reset.set_text(if is_en {
+                "Reset Window Positions"
+            } else {
+                "重置星奈与面板位置"
+            });
+            let _ = items.quit.set_text(if is_en {
+                "Quit Sena"
+            } else {
+                "退出星奈"
+            });
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn update_alpha_mask(state: State<'_, SharedAppState>, rows: Vec<u32>) -> Result<(), String> {
+    let mut guard = state.alpha_mask.lock().map_err(|e| e.to_string())?;
+    guard.update_from_slice(&rows);
+    Ok(())
+}
+
+#[tauri::command]
+fn set_pet_click_through(app: AppHandle, ignore: bool) -> Result<(), String> {
+    if let Some(pet_win) = app.get_webview_window("pet") {
+        pet_win
+            .set_ignore_cursor_events(ignore)
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn set_pinned_state(state: State<'_, SharedAppState>, pinned: bool) -> Result<bool, String> {
+    let mut guard = state.pinned.lock().map_err(|e| e.to_string())?;
+    *guard = pinned;
+    Ok(*guard)
+}
+
+#[tauri::command]
+fn get_global_shortcut_status(state: State<'_, SharedAppState>) -> ShortcutStatus {
+    let sc = state
+        .active_shortcut
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_else(|_| DEFAULT_GLOBAL_SHORTCUT.to_string());
+    let err = state.shortcut_error.lock().ok().and_then(|g| g.clone());
+    ShortcutStatus {
+        shortcut: sc,
+        registered: err.is_none(),
+        error: err,
+    }
+}
+
+#[tauri::command]
+fn update_global_shortcut(app: AppHandle, shortcut: String) -> Result<ShortcutStatus, String> {
+    apply_global_shortcut(&app, &shortcut)
+}
+
+#[tauri::command]
+fn get_magic_shortcut_status(state: State<'_, SharedAppState>) -> ShortcutStatus {
+    let sc = state
+        .active_magic_shortcut
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_else(|_| user_settings::DEFAULT_MAGIC_SHORTCUT.to_string());
+    let enabled = state
+        .user_prefs
+        .lock()
+        .map(|p| p.magic_optimize.enabled)
+        .unwrap_or(true);
+    let err = state
+        .magic_shortcut_error
+        .lock()
+        .ok()
+        .and_then(|g| g.clone());
+    ShortcutStatus {
+        shortcut: sc,
+        registered: enabled && err.is_none(),
+        error: err,
+    }
+}
+
+#[tauri::command]
+fn update_magic_shortcut(app: AppHandle, shortcut: String) -> Result<ShortcutStatus, String> {
+    let state = app.state::<SharedAppState>();
+    let panel_sc = state
+        .active_shortcut
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_else(|_| DEFAULT_GLOBAL_SHORTCUT.to_string());
+    let magic_on = state
+        .user_prefs
+        .lock()
+        .map(|p| p.magic_optimize.enabled)
+        .unwrap_or(true);
+    let status = sync_global_shortcuts(&app, &panel_sc, &shortcut, magic_on).1?;
+    let mut prefs = state.user_prefs.lock().map_err(|e| e.to_string())?.clone();
+    prefs.magic_optimize.shortcut = status.shortcut.clone();
+    if let Ok(dir) = app.path().app_config_dir() {
+        if let Ok(saved) = user_settings::save_preferences(&dir, prefs) {
+            state.prefs_exists_on_disk.store(true, Ordering::Release);
+            if let Ok(mut g) = state.user_prefs.lock() {
+                *g = saved.clone();
+            }
+            let _ = app.emit("sena://user-preferences-updated", &saved);
+        }
+    }
+    magic_optimizer::emit_magic_state(&app);
+    Ok(status)
+}
+
+#[tauri::command]
+fn get_magic_state(app: AppHandle) -> magic_optimizer::MagicStatePayload {
+    let state = app.state::<SharedAppState>();
+    let is_en = state.ui_locale_en.load(Ordering::Relaxed);
+    let sc = state
+        .user_prefs
+        .lock()
+        .map(|p| p.magic_optimize.shortcut.clone())
+        .unwrap_or_else(|_| user_settings::DEFAULT_MAGIC_SHORTCUT.to_string());
+    let payload = state.magic.lock().unwrap().build_payload(&sc, is_en);
+    payload
+}
+
+#[tauri::command]
+fn confirm_magic_privacy_consent(
+    app: AppHandle,
+    granted: bool,
+) -> Result<StoredUserPreferences, String> {
+    magic_optimizer::confirm_magic_privacy_consent_internal(&app, granted)
+}
+
+#[tauri::command]
+fn trigger_magic_optimize_now(app: AppHandle) {
+    magic_optimizer::trigger_magic_shortcut(&app);
+}
+
+#[tauri::command]
+fn undo_last_magic_optimization(app: AppHandle) -> Result<bool, String> {
+    magic_optimizer::undo_last_magic_optimization_internal(&app)
+}
+
+#[tauri::command]
+fn mute_magic_for_current_app(app: AppHandle, app_name: Option<String>) {
+    let state = app.state::<SharedAppState>();
+    {
+        let mut m = state.magic.lock().unwrap();
+        let target = app_name.unwrap_or_else(|| match &m.phase {
+            magic_optimizer::MagicPhase::SuggestReady { anchor, .. } => anchor.app_name.clone(),
+            _ => String::new(),
+        });
+        m.mute_app_for_cooldown(&target, Instant::now());
+    }
+    magic_optimizer::emit_magic_state(&app);
+}
+
+#[tauri::command]
+fn toggle_optimizer_window(
+    app: AppHandle,
+    force_open: Option<bool>,
+) -> Result<PopupPlacement, String> {
+    toggle_optimizer_window_internal(&app, force_open)
+}
+
+#[tauri::command]
+async fn test_llm_connection(req: ConnectionTestRequest) -> Result<ConnectionTestResult, String> {
+    prompt_engine::test_model_connection(req).await
+}
+
+#[tauri::command]
+async fn stream_optimize_prompt(
+    app: AppHandle,
+    request: OptimizeRequest,
+) -> Result<(), String> {
+    // 验收第 3 项：取消提示词优化过程中的持续流式打字音效输出，
+    // 仅保留面板打开 (PanelOpen)、优化完成 (OptimizeDone)、复制成功 (PromptCopied) 等离散反馈音效。
+    prompt_engine::execute_streaming_optimization(request, |chunk: OptimizeStreamChunk| {
+        let _ = app.emit("sena://optimize-stream", &chunk);
+    })
+    .await
+}
+
+fn dock_pet_bottom_right(app: &AppHandle, reset_opt_custom: bool) {
+    let state = app.state::<SharedAppState>();
+    if reset_opt_custom {
+        if let Ok(mut g) = state.optimizer_bounds.lock() {
+            *g = OptimizerWindowBounds {
+                logical_h: g.logical_h,
+                ..Default::default()
+            };
+        }
+        let _ = app.emit("sena://optimizer-manual-height", false);
+        save_optimizer_bounds_to_disk(&state);
+    }
+
+    if let Some(pet_win) = app.get_webview_window("pet") {
+        let _ = pet_win.set_focusable(false);
+        let _ = pet_win.set_visible_on_all_workspaces(true);
+        #[cfg(target_os = "macos")]
+        if let Ok(ns_win) = pet_win.ns_window() {
+            macos_native::configure_fullscreen_auxiliary_window(ns_win, true);
+        }
+
+        if let Ok(Some(monitor)) = pet_win.primary_monitor() {
+            let m_pos = monitor.position();
+            let m_size = monitor.size();
+            let scale = monitor.scale_factor().max(1.0);
+            let pet_phys_w = (180.0 * scale) as i32;
+            let pet_phys_h = (220.0 * scale) as i32;
+            let margin_x = (36.0 * scale) as i32;
+            let margin_bottom = (92.0 * scale) as i32;
+
+            let target_x =
+                (m_pos.x + (m_size.width as i32) - pet_phys_w - margin_x).max(m_pos.x + 20);
+            let target_y =
+                (m_pos.y + (m_size.height as i32) - pet_phys_h - margin_bottom).max(m_pos.y + 40);
+
+            let (lx, ly) = (f64::from(target_x) / scale, f64::from(target_y) / scale);
+            apply_pet_logical_position(app, lx, ly);
+            if let Ok(mut activity) = state.activity.lock() {
+                activity.invalidate_observations();
+                activity.perch.set_home_logical_pos(lx, ly);
+                activity.sync_perched();
+            }
+        }
+        let _ = pet_win.show();
+    }
+    if let Some(opt_win) = app.get_webview_window("optimizer") {
+        let _ = opt_win.set_focusable(true);
+        let _ = opt_win.set_visible_on_all_workspaces(true);
+        #[cfg(target_os = "macos")]
+        if let Ok(ns_win) = opt_win.ns_window() {
+            macos_native::configure_fullscreen_auxiliary_window(ns_win, false);
+        }
+        if reset_opt_custom && opt_win.is_visible().unwrap_or(false) {
+            let _ = sync_optimizer_position_to_pet(app);
+        }
+    }
+}
+
+pub fn run() {
+    let (activity, events) = CompanionActivity::new();
+    let audio = AudioEngineHandle::spawn(AudioSettings::default(), true);
+    tauri::Builder::default()
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, shortcut, event| {
+                    if event.state() != ShortcutState::Pressed {
+                        return;
+                    }
+                    let state = app.state::<SharedAppState>();
+                    let (magic_sc_str, magic_enabled) = state
+                        .user_prefs
+                        .lock()
+                        .map(|p| (p.magic_optimize.shortcut.clone(), p.magic_optimize.enabled))
+                        .unwrap_or_else(|_| {
+                            (user_settings::DEFAULT_MAGIC_SHORTCUT.to_string(), true)
+                        });
+                    if magic_enabled {
+                        if let Ok(parsed_magic) = Shortcut::from_str(magic_sc_str.trim()) {
+                            if shortcut == &parsed_magic {
+                                magic_optimizer::trigger_magic_shortcut(app);
+                                return;
+                            }
+                        }
+                    }
+                    let panel_sc_str = state
+                        .active_shortcut
+                        .lock()
+                        .map(|g| g.clone())
+                        .unwrap_or_else(|_| DEFAULT_GLOBAL_SHORTCUT.to_string());
+                    if let Ok(parsed_panel) = Shortcut::from_str(panel_sc_str.trim()) {
+                        if shortcut == &parsed_panel {
+                            let _ = toggle_optimizer_window_internal(app, None);
+                            return;
+                        }
+                    }
+                    let _ = toggle_optimizer_window_internal(app, None);
+                })
+                .build(),
+        )
+        .manage(SharedAppState {
+            activity: Mutex::new(activity),
+            magic: Mutex::new(magic_optimizer::MagicOptimizerController::new()),
+            preference_store: Mutex::new(()),
+            companion_config: Mutex::new(ConfigReader::default()),
+            audio,
+            user_prefs: Mutex::new(StoredUserPreferences::default()),
+            prefs_exists_on_disk: AtomicBool::new(false),
+            ui_locale_en: AtomicBool::new(false),
+            optimizer_visible_atomic: AtomicBool::new(false),
+            optimizer_focused_atomic: AtomicBool::new(false),
+            pet_focused_atomic: AtomicBool::new(false),
+            pet_visible_atomic: AtomicBool::new(true),
+            pet_actual_logical_pos: Mutex::new(None),
+            pet_monitor_x_bounds: Mutex::new((16.0, 1244.0)),
+            optimizer_logical_rect: Mutex::new((0.0, 0.0, 0.0, 0.0)),
+            last_pet_click_open_at: Mutex::new(None),
+            last_pet_pat_at: Mutex::new(None),
+            last_pet_drag_at: Mutex::new(None),
+            touch_combo: Mutex::new(TouchComboTracker::default()),
+            alpha_mask: Mutex::new(AlphaMask32::default_center_box()),
+            pinned: Mutex::new(false),
+            active_shortcut: Mutex::new(DEFAULT_GLOBAL_SHORTCUT.to_string()),
+            shortcut_error: Mutex::new(None),
+            active_magic_shortcut: Mutex::new(user_settings::DEFAULT_MAGIC_SHORTCUT.to_string()),
+            magic_shortcut_error: Mutex::new(None),
+            tray_items: Mutex::new(None),
+            previous_frontmost_pid: Mutex::new(None),
+            optimizer_bounds: Mutex::new(OptimizerWindowBounds::default()),
+            bounds_file_path: Mutex::new(None),
+            suppress_opt_event_record: AtomicBool::new(false),
+            suppress_pet_move_sync: AtomicBool::new(false),
+            cached_monitor_work_area: Mutex::new((0, 25, 1920, 1055, 2.0)),
+            bounds_save_seq: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
+        })
+        .on_window_event(|window, event| {
+            let app = window.app_handle();
+            let state = app.state::<SharedAppState>();
+
+            if window.label() == "pet" {
+                match event {
+                    WindowEvent::Focused(focused) => {
+                        state.pet_focused_atomic.store(*focused, Ordering::Release);
+                        if *focused {
+                            record_external_pid_before_pet_interaction(&state);
+                            if let Ok(mut act) = state.activity.lock() {
+                                act.pet_focused();
+                            }
+                        }
+                    }
+                    WindowEvent::Moved(_) => {
+                        if state.suppress_pet_move_sync.load(Ordering::Acquire) {
+                            return;
+                        }
+                        if let Some(pos) = pet_logical_position(app) {
+                            if let Ok(mut guard) = state.pet_actual_logical_pos.lock() {
+                                *guard = Some(pos);
+                            }
+                        }
+                        let is_custom = state
+                            .optimizer_bounds
+                            .lock()
+                            .map(|g| g.customized)
+                            .unwrap_or(false);
+                        if !is_custom {
+                            if let Some(opt_win) = app.get_webview_window("optimizer") {
+                                if opt_win.is_visible().unwrap_or(false) {
+                                    let _ = sync_optimizer_position_to_pet(app);
+                                }
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            } else if window.label() == "optimizer" {
+                if let WindowEvent::Focused(focused) = event {
+                    state
+                        .optimizer_focused_atomic
+                        .store(*focused, Ordering::Release);
+                    if *focused {
+                        state
+                            .optimizer_visible_atomic
+                            .store(true, Ordering::Release);
+                        state.activity.lock().unwrap().optimizer_focused();
+                    }
+                }
+                record_optimizer_user_geometry(app, event);
+            }
+        })
+        .setup(move |app| {
+            #[cfg(target_os = "macos")]
+            {
+                app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            }
+
+            let mut initial_comp_enabled = true;
+            if let Ok(cfg_dir) = app.path().app_config_dir() {
+                let bounds_path = cfg_dir.join("optimizer_bounds.json");
+                let state = app.state::<SharedAppState>();
+                initial_comp_enabled = companion_config::load_enabled(&cfg_dir);
+                state.activity.lock().unwrap().preference = initial_comp_enabled;
+                state.audio.set_companion_enabled(initial_comp_enabled);
+
+                let loaded_prefs = user_settings::load_preferences(&cfg_dir);
+                state
+                    .audio
+                    .update_settings(loaded_prefs.preferences.audio.clone());
+                if let Ok(mut act) = state.activity.lock() {
+                    act.perch
+                        .set_auto_perch_enabled(loaded_prefs.preferences.auto_perch_enabled);
+                    if !loaded_prefs.preferences.preferred_rim_ratios.is_empty() {
+                        let map: std::collections::HashMap<String, f64> = loaded_prefs
+                            .preferences
+                            .preferred_rim_ratios
+                            .iter()
+                            .map(|(k, v)| (k.clone(), *v))
+                            .collect();
+                        act.perch.import_preferred_rim_ratios(map);
+                    }
+                }
+                if loaded_prefs.exists_on_disk {
+                    state.prefs_exists_on_disk.store(true, Ordering::Release);
+                }
+                if let Ok(mut up) = state.user_prefs.lock() {
+                    *up = loaded_prefs.preferences;
+                }
+
+                if let Ok(raw) = fs::read_to_string(&bounds_path) {
+                    if let Ok(parsed) = serde_json::from_str::<OptimizerWindowBounds>(&raw) {
+                        if let Ok(mut g) = state.optimizer_bounds.lock() {
+                            *g = parsed;
+                        }
+                    }
+                }
+                if let Ok(mut pg) = state.bounds_file_path.lock() {
+                    *pg = Some(bounds_path);
+                };
+            }
+
+            let handle = app.handle().clone();
+            dock_pet_bottom_right(&handle, false);
+
+            let (init_magic_sc, init_magic_on) = handle
+                .state::<SharedAppState>()
+                .user_prefs
+                .lock()
+                .map(|p| (p.magic_optimize.shortcut.clone(), p.magic_optimize.enabled))
+                .unwrap_or_else(|_| (user_settings::DEFAULT_MAGIC_SHORTCUT.to_string(), true));
+            if sync_global_shortcuts(
+                &handle,
+                DEFAULT_GLOBAL_SHORTCUT,
+                &init_magic_sc,
+                init_magic_on,
+            )
+            .0
+            .is_err()
+            {
+                let _ = sync_global_shortcuts(&handle, "Alt+S", &init_magic_sc, init_magic_on);
+            }
+
+            let item_toggle = MenuItem::with_id(
+                app,
+                "toggle_opt",
+                "✦ 打开 / 收起提示词面板 (Option+Space)",
+                true,
+                None::<&str>,
+            )?;
+            let item_pause = MenuItem::with_id(
+                app,
+                "toggle_companion",
+                format_tray_companion_label(initial_comp_enabled, false),
+                true,
+                None::<&str>,
+            )?;
+            let item_reset =
+                MenuItem::with_id(app, "reset_pos", "重置星奈与面板位置", true, None::<&str>)?;
+            let item_quit = MenuItem::with_id(app, "quit", "退出星奈", true, None::<&str>)?;
+            let tray_menu =
+                Menu::with_items(app, &[&item_toggle, &item_pause, &item_reset, &item_quit])?;
+
+            if let Ok(mut tray_guard) = app.state::<SharedAppState>().tray_items.lock() {
+                *tray_guard = Some(TrayMenuItems {
+                    toggle: item_toggle,
+                    pause_companion: item_pause,
+                    reset: item_reset,
+                    quit: item_quit,
+                });
+            }
+
+            let mut tray_builder = TrayIconBuilder::new()
+                .menu(&tray_menu)
+                .tooltip("星奈 · 提示词优化助手 (Option + Space)")
+                .on_menu_event(|app, ev| match ev.id.as_ref() {
+                    "toggle_opt" => {
+                        let _ = toggle_optimizer_window_internal(app, None);
+                    }
+                    "toggle_companion" => {
+                        let cur = app
+                            .state::<SharedAppState>()
+                            .activity
+                            .lock()
+                            .map(|g| g.preference)
+                            .unwrap_or(true);
+                        let _ = apply_companion_enabled_internal(app, !cur);
+                    }
+                    "reset_pos" => {
+                        dock_pet_bottom_right(app, true);
+                    }
+                    "quit" => {
+                        app.exit(0);
+                    }
+                    _ => {}
+                });
+
+            if let Some(icon) = app.default_window_icon().cloned() {
+                tray_builder = tray_builder.icon(icon);
+            }
+            let _ = tray_builder.build(app)?;
+
+            let onboarding_pending = app
+                .state::<SharedAppState>()
+                .user_prefs
+                .lock()
+                .map(|p| p.onboarding.status == user_settings::OnboardingStatus::Pending)
+                .unwrap_or(false);
+
+            if onboarding_pending {
+                let onboard_handle = handle.clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(Duration::from_millis(450)).await;
+                    let onb_h = onboard_handle.clone();
+                    let _ = onboard_handle.run_on_main_thread(move || {
+                        let _ = toggle_optimizer_window_internal(&onb_h, Some(true));
+                        let _ = onb_h.emit("sena://open-onboarding", ());
+                    });
+                });
+            }
+
+            #[cfg(target_os = "macos")]
+            {
+                let should_prompt_ax = {
+                    let st = app.state::<SharedAppState>();
+                    let act = st.activity.lock().unwrap();
+                    !onboarding_pending
+                        && act.preference
+                        && act.perch.auto_perch_enabled
+                        && !window_perch::accessibility_trusted()
+                };
+                if should_prompt_ax {
+                    std::thread::spawn(|| {
+                        std::thread::sleep(std::time::Duration::from_millis(1200));
+                        if !window_perch::accessibility_trusted() {
+                            let _ = reset_and_prompt_macos_accessibility();
+                        }
+                    });
+                }
+            }
+
+            agent_bridge::spawn_loopback_listener(handle.clone());
+            let upd_handle = handle.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(Duration::from_secs(15)).await;
+                let _ = check_app_update(upd_handle, Some(true)).await;
+            });
+            tauri::async_runtime::spawn(companion_activity::run_loop(handle, events));
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_companion_enabled,
+            set_companion_enabled,
+            get_user_preferences,
+            save_user_preferences,
+            play_interaction_sfx,
+            preview_typing_tone_mode,
+            trigger_agent_status_demo,
+            read_companion_config,
+            companion_config_path,
+            companion_config_stamp,
+            record_activity_pulse,
+            get_activity_snapshot,
+            mark_self_clipboard_copy,
+            copy_prompt_to_clipboard,
+            dismiss_optimizer_and_restore_focus,
+            fit_optimizer_height,
+            resize_optimizer_from_grip,
+            prepare_pet_click_interaction,
+            restore_focus_after_pet_pat,
+            toggle_optimizer_window_from_pet,
+            trigger_pet_pat_interaction,
+            begin_pet_drag,
+            notify_user_dragged_pet,
+            get_perch_settings,
+            set_auto_perch_enabled,
+            request_accessibility_permission,
+            set_app_locale,
+            update_alpha_mask,
+            set_pet_click_through,
+            set_pinned_state,
+            get_global_shortcut_status,
+            update_global_shortcut,
+            get_magic_shortcut_status,
+            update_magic_shortcut,
+            get_magic_state,
+            confirm_magic_privacy_consent,
+            trigger_magic_optimize_now,
+            undo_last_magic_optimization,
+            mute_magic_for_current_app,
+            toggle_optimizer_window,
+            test_llm_connection,
+            stream_optimize_prompt,
+            get_onboarding_state,
+            set_onboarding_status,
+            get_app_update_config,
+            set_release_channel,
+            check_app_update,
+            download_and_install_update,
+            open_external_update_url,
+        ])
+        .run(tauri::generate_context!())
+        .expect("启动 SenaPromptPet 时发生错误");
+}

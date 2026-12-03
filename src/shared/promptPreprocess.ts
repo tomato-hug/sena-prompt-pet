@@ -1,0 +1,533 @@
+export type TriageMode = 'auto' | 'on' | 'off';
+
+export type ExemptReason =
+  | 'short_clear'
+  | 'proofread_or_translate'
+  | 'code_or_regex_heavy'
+  | 'style_mimicry'
+  | 'oversized';
+
+export type TriageTriggerSignal =
+  | 'oral_self_correction'
+  | 'unpunctuated_asr_stream'
+  | 'glued_stack_and_prose'
+  | 'manual_forced';
+
+export interface PreprocessReport {
+  losslessText: string;
+  chaosScore: number;
+  exemptReason: ExemptReason | null;
+  triggerSignals: TriageTriggerSignal[];
+  enableInlineTriage: boolean;
+  mustKeepTokens: string[];
+}
+
+export interface ParsedTriageMeta {
+  intent: string;
+  ambiguities: string | null;
+}
+
+const MAX_MUST_KEEP_TOKENS = 16;
+
+const ORAL_CORRECTION_PATTERNS_ZH = [
+  '不对应该是',
+  '不对，应该是',
+  '不对改成',
+  '不对，改成',
+  '不对换成',
+  '不对，换成',
+  '不对我是说',
+  '说错了应该是',
+  '刚才说错了',
+  '前面说错了',
+  '算了改成',
+  '算了，改成',
+  '算了换成',
+  '算了，换成',
+  '算了不用',
+  '更正一下',
+  '哦不对',
+  '啊不对',
+];
+
+const ORAL_CORRECTION_PATTERNS_EN = [
+  'wait no ',
+  'wait, no',
+  'no wait,',
+  'actually no,',
+  'scratch that',
+  'nevermind use ',
+  'never mind, use ',
+  'never mind use ',
+  'i mean use ',
+  'correction:',
+];
+
+const PROOFREAD_OR_TRANSLATE_PATTERNS = [
+  '找错',
+  '错别字',
+  '纠错',
+  '语病',
+  '修改病句',
+  '校对',
+  '润色以下',
+  '逐字翻译',
+  '直译',
+  '翻译成',
+  '翻译以下',
+  'proofread',
+  'fix typos',
+  'spot typos',
+  'grammar check',
+  'check grammar',
+  'translate verbatim',
+  'literal translation',
+  'translate the following',
+];
+
+const STYLE_MIMICRY_PATTERNS = [
+  '模仿文风',
+  '保留口语',
+  '按原话',
+  '方言',
+  '谐音梗',
+  '押韵',
+  '写一首诗',
+  '七言绝句',
+  '五言律诗',
+  'rap歌词',
+  'keep exact tone',
+  'mimic the style',
+  'preserve slang',
+];
+
+const STACK_LOG_MARKERS = [
+  'traceback (most recent',
+  'panicked at',
+  'exception in thread',
+  'error[e0',
+  'caused by:',
+  'syntaxerror:',
+  'typeerror:',
+  'referenceerror:',
+  'at async ',
+  'npm err!',
+  'cargo error',
+];
+
+const STOP_TOKENS = new Set([
+  'http',
+  'https',
+  'true',
+  'false',
+  'null',
+  'none',
+  'todo',
+  'json',
+  'bash',
+  'text',
+  'rust',
+  'html',
+]);
+
+function isDisallowedControlChar(code: number): boolean {
+  if (code === 0x09 || code === 0x0a) return false;
+  if (code >= 0x00 && code <= 0x1f) return true;
+  if (code === 0x7f) return true;
+  if (code >= 0x200b && code <= 0x200d) return true;
+  if (code === 0xfeff) return true;
+  return false;
+}
+
+/**
+ * Stage 0: 本地零损耗确定性规整（< 1ms 纯函数，零语义改写）
+ * - 清理零宽字符与非法控制字节，统一 CRLF -> LF
+ * - 代码块围栏内部 100% 原样保留缩进与符号
+ * - 代码块围栏外部自动切分粘连在文字末尾的 ``` 围栏，并折叠 >=4 连续空行
+ */
+export function sanitizeLosslessInput(raw: string): string {
+  if (!raw) return '';
+
+  let cleaned = '';
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    if (ch === '\r') {
+      if (raw[i + 1] === '\n') continue;
+      cleaned += '\n';
+      continue;
+    }
+    const code = ch.charCodeAt(0);
+    if (isDisallowedControlChar(code)) continue;
+    cleaned += ch;
+  }
+
+  const rawLines = cleaned.split('\n');
+  const outLines: string[] = [];
+  let inFence = false;
+  let blankStreak = 0;
+
+  for (const line of rawLines) {
+    const trimmedStart = line.trimStart();
+    if (trimmedStart.startsWith('```') || trimmedStart.startsWith('~~~')) {
+      inFence = !inFence;
+      blankStreak = 0;
+      outLines.push(line);
+      continue;
+    }
+
+    if (inFence) {
+      outLines.push(line);
+      continue;
+    }
+
+    // Outside fence: split prose glued right before opening ```lang
+    const fenceIdx = line.indexOf('```');
+    if (fenceIdx > 0) {
+      const prefix = line.slice(0, fenceIdx);
+      const suffix = line.slice(fenceIdx);
+      const backticksInPrefix = (prefix.match(/`/g) || []).length;
+      if (
+        backticksInPrefix === 0 &&
+        prefix.trim().length > 0 &&
+        /^```[a-zA-Z0-9_-]*\s*$/.test(suffix)
+      ) {
+        blankStreak = 0;
+        outLines.push(prefix.trimEnd());
+        outLines.push(suffix.trim());
+        inFence = true;
+        continue;
+      }
+    }
+
+    if (line.trim().length === 0) {
+      blankStreak += 1;
+      if (blankStreak <= 2) {
+        outLines.push('');
+      }
+    } else {
+      blankStreak = 0;
+      outLines.push(line);
+    }
+  }
+
+  return outLines.join('\n').trim();
+}
+
+function stripFencedCodeBlocks(text: string): string {
+  const lines = text.split('\n');
+  const prose: string[] = [];
+  let inFence = false;
+  for (const line of lines) {
+    const ts = line.trimStart();
+    if (ts.startsWith('```') || ts.startsWith('~~~')) {
+      inFence = !inFence;
+      continue;
+    }
+    if (!inFence) {
+      prose.push(line);
+    }
+  }
+  return prose.join('\n');
+}
+
+function hasOralSelfCorrection(prose: string): boolean {
+  const lower = prose.toLowerCase();
+  for (const pat of ORAL_CORRECTION_PATTERNS_ZH) {
+    if (prose.includes(pat)) return true;
+  }
+  for (const pat of ORAL_CORRECTION_PATTERNS_EN) {
+    if (lower.includes(pat)) return true;
+  }
+  return false;
+}
+
+function hasLongUnpunctuatedAsrRun(prose: string): boolean {
+  const withoutUrls = prose.replace(/https?:\/\/\S+/g, ' ');
+  const clauses = withoutUrls.split(/[，。！？；：,.!?;:\n\r()（）【】[\]—…]+/);
+  for (const clause of clauses) {
+    const trimmed = clause.trim();
+    if (!trimmed) continue;
+    let cjkCount = 0;
+    for (const ch of trimmed) {
+      const cp = ch.codePointAt(0) ?? 0;
+      if ((cp >= 0x4e00 && cp <= 0x9fff) || (cp >= 0x3400 && cp <= 0x4dbf)) {
+        cjkCount += 1;
+      }
+    }
+    if (cjkCount >= 70) return true;
+    const words = trimmed.split(/\s+/).filter((w) => /^[a-zA-Z']+$/.test(w));
+    if (words.length >= 48) return true;
+  }
+  return false;
+}
+
+function hasGluedStackAndProse(text: string, prose: string): boolean {
+  if (text.includes('```')) return false;
+  const lower = text.toLowerCase();
+  const hasStack = STACK_LOG_MARKERS.some((m) => lower.includes(m));
+  if (!hasStack) return false;
+  let proseChars = 0;
+  for (const ch of prose) {
+    const cp = ch.codePointAt(0) ?? 0;
+    if ((cp >= 0x4e00 && cp <= 0x9fff) || (cp >= 0x3400 && cp <= 0x4dbf)) {
+      proseChars += 1;
+    }
+  }
+  return proseChars >= 10 || prose.split(/\s+/).length >= 16;
+}
+
+function isCodeLineLikely(line: string): boolean {
+  const t = line.trim();
+  if (!t) return false;
+  if (
+    /^(fn |pub |let |const |var |import |export |from |def |class |return |if |for |while |match |SELECT |INSERT |UPDATE |DELETE |CREATE |ALTER |#include |package |func )/i.test(
+      t
+    )
+  ) {
+    return true;
+  }
+  if (/^(\/\/|\/\*|\* |#!\s*\/|\$\s)/.test(t)) return true;
+  if (/[{};()=<>[\]|&\\]{3,}/.test(t) && !/[\u4e00-\u9fff]{4,}/.test(t)) {
+    return true;
+  }
+  return false;
+}
+
+export function detectExemptionReason(losslessText: string): ExemptReason | null {
+  const charCount = Array.from(losslessText).length;
+  if (charCount > 4000) {
+    return 'oversized';
+  }
+
+  const prose = stripFencedCodeBlocks(losslessText);
+  const lowerProse = prose.toLowerCase();
+
+  const headSlice = lowerProse.slice(0, 260);
+  if (PROOFREAD_OR_TRANSLATE_PATTERNS.some((p) => headSlice.includes(p))) {
+    return 'proofread_or_translate';
+  }
+  if (STYLE_MIMICRY_PATTERNS.some((p) => headSlice.includes(p))) {
+    return 'style_mimicry';
+  }
+
+  const trimmed = losslessText.trim();
+  if (
+    (trimmed.startsWith('```') &&
+      trimmed.endsWith('```') &&
+      trimmed.slice(3, -3).indexOf('```') === -1) ||
+    prose.trim().length < 8
+  ) {
+    return 'code_or_regex_heavy';
+  }
+
+  const nonEmptyLines = losslessText
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (nonEmptyLines.length >= 3 && !hasGluedStackAndProse(losslessText, prose)) {
+    const codeLines = nonEmptyLines.filter(isCodeLineLikely).length;
+    if (codeLines / nonEmptyLines.length > 0.6) {
+      return 'code_or_regex_heavy';
+    }
+  }
+
+  if (charCount < 45 && !hasOralSelfCorrection(prose)) {
+    return 'short_clear';
+  }
+
+  return null;
+}
+
+/**
+ * 提取不可漂移硬约束词指纹（标识符、路径、CLI 参数、版本号、带单位数值，上限 16 个）
+ */
+export function extractMustKeepTokens(losslessText: string): string[] {
+  const found: string[] = [];
+  const seenLower = new Set<string>();
+
+  const pushCandidate = (rawTok: string) => {
+    const tok = rawTok.trim().replace(/^[`'"]+|[`'",.;:!?)]+$/g, '');
+    if (tok.length < 2 || tok.length > 48) return;
+    const low = tok.toLowerCase();
+    if (STOP_TOKENS.has(low)) return;
+    const isHttpCode =
+      /^(?:401|402|403|404|409|422|429|500|502|503|504)$/.test(tok);
+    if (/^\d+$/.test(tok) && !isHttpCode) return;
+    if (seenLower.has(low)) return;
+    seenLower.add(low);
+    found.push(tok);
+  };
+
+  // 1) Inline backticked short technical literals
+  for (const m of losslessText.matchAll(/`([^`\n]{2,40})`/g)) {
+    const inner = m[1].trim();
+    if (!/\s{2,}/.test(inner) && inner.split(/\s+/).length <= 3) {
+      pushCandidate(inner);
+    }
+    if (found.length >= MAX_MUST_KEEP_TOKENS) return found;
+  }
+
+  // 2) CLI flags, file paths, filenames with code/doc extensions
+  const pathAndFlagRe =
+    /(?:--[a-zA-Z0-9][a-zA-Z0-9_-]{1,30}|(?:\/[\w.-]+){2,}|(?:[\w.-]+\/)*[\w.-]+\.(?:rs|ts|tsx|js|mjs|py|go|json|toml|yaml|yml|md|sql|sh|css|html|swift|kt|cpp|h))\b/g;
+  for (const m of losslessText.matchAll(pathAndFlagRe)) {
+    pushCandidate(m[0]);
+    if (found.length >= MAX_MUST_KEEP_TOKENS) return found;
+  }
+
+  // 3) Versions, error codes, HTTP status codes & numbers with units
+  const versionAndMetricRe =
+    /\b(?:v\d+\.\d+(?:\.\d+)?|E\d{4}|(?:401|402|403|404|409|422|429|500|502|503|504)|\d+(?:\.\d+)?(?:ms|s|sec|fps|Hz|kHz|MB|GB|KB|TB|px|pt|vw|vh|%))(?![a-zA-Z])/g;
+  for (const m of losslessText.matchAll(versionAndMetricRe)) {
+    pushCandidate(m[0]);
+    if (found.length >= MAX_MUST_KEEP_TOKENS) return found;
+  }
+  for (const m of losslessText.matchAll(
+    /\d+(?:\.\d+)?\s*(?:秒|毫秒|分钟|小时|帧)/g
+  )) {
+    pushCandidate(m[0].replace(/\s+/g, ''));
+    if (found.length >= MAX_MUST_KEEP_TOKENS) return found;
+  }
+
+  // 4) snake_case, kebab-case, camelCase, PascalCase identifiers
+  const identifierRe =
+    /\b(?:[a-zA-Z][a-zA-Z0-9]*_[a-zA-Z0-9_]+|[a-zA-Z][a-zA-Z0-9]*-[a-zA-Z0-9-]+|[a-z]+[A-Z][a-zA-Z0-9]*|[A-Z]{2,}[a-z][a-zA-Z0-9]*|[A-Z][a-z0-9]+[A-Z][a-zA-Z0-9]*)\b/g;
+  for (const m of losslessText.matchAll(identifierRe)) {
+    pushCandidate(m[0]);
+    if (found.length >= MAX_MUST_KEEP_TOKENS) return found;
+  }
+
+  return found;
+}
+
+export function analyzePromptPreprocess(
+  rawInput: string,
+  mode: TriageMode = 'auto'
+): PreprocessReport {
+  const losslessText = sanitizeLosslessInput(rawInput);
+  const mustKeepTokens = extractMustKeepTokens(losslessText);
+  const exemptReason = detectExemptionReason(losslessText);
+  const prose = stripFencedCodeBlocks(losslessText);
+
+  const triggerSignals: TriageTriggerSignal[] = [];
+  let rawScore = 0;
+
+  if (hasOralSelfCorrection(prose)) {
+    triggerSignals.push('oral_self_correction');
+    rawScore += 0.6;
+  }
+  if (hasLongUnpunctuatedAsrRun(prose)) {
+    triggerSignals.push('unpunctuated_asr_stream');
+    rawScore += 0.55;
+  }
+  if (hasGluedStackAndProse(losslessText, prose)) {
+    triggerSignals.push('glued_stack_and_prose');
+    rawScore += 0.5;
+  }
+
+  const chaosScore = Math.min(1, Math.round(rawScore * 100) / 100);
+  const charCount = Array.from(losslessText).length;
+
+  let enableInlineTriage = false;
+  if (mode === 'off') {
+    enableInlineTriage = false;
+  } else if (
+    exemptReason === 'proofread_or_translate' ||
+    exemptReason === 'style_mimicry' ||
+    exemptReason === 'oversized' ||
+    exemptReason === 'code_or_regex_heavy'
+  ) {
+    enableInlineTriage = false;
+  } else if (mode === 'on') {
+    if (charCount >= 12) {
+      enableInlineTriage = true;
+      if (triggerSignals.length === 0) {
+        triggerSignals.push('manual_forced');
+      }
+    }
+  } else {
+    enableInlineTriage = exemptReason === null && chaosScore >= 0.48;
+  }
+
+  return {
+    losslessText,
+    chaosScore,
+    exemptReason,
+    triggerSignals,
+    enableInlineTriage,
+    mustKeepTokens,
+  };
+}
+
+export function normalizeAmbiguityField(raw: string): string | null {
+  const t = raw.trim();
+  if (!t) return null;
+  const lower = t.toLowerCase();
+  if (
+    lower === 'none' ||
+    lower === 'n/a' ||
+    lower === 'null' ||
+    t === '无' ||
+    t === '暂无' ||
+    t === '-' ||
+    t === '—'
+  ) {
+    return null;
+  }
+  return t;
+}
+
+export function parseTriageHeaderLine(line: string): ParsedTriageMeta | null {
+  const trimmed = line.trim();
+  if (!trimmed.startsWith('@triage:')) return null;
+  const rest = trimmed.slice('@triage:'.length).trim();
+  if (!rest) return null;
+  const sep = rest.indexOf('|');
+  if (sep === -1) {
+    return {
+      intent: rest,
+      ambiguities: null,
+    };
+  }
+  const intent = rest.slice(0, sep).trim();
+  const ambRaw = rest.slice(sep + 1).trim();
+  if (!intent) return null;
+  return {
+    intent,
+    ambiguities: normalizeAmbiguityField(ambRaw),
+  };
+}
+
+export function auditHardTokenFidelity(
+  mustKeepTokens: string[],
+  optimizedPrompt: string
+): string[] {
+  if (!mustKeepTokens.length || !optimizedPrompt.trim()) return [];
+  const hayLower = optimizedPrompt.toLowerCase();
+  const compactHay = hayLower.replace(/\s+/g, '');
+  return mustKeepTokens.filter((tok) => {
+    const needle = tok.toLowerCase();
+    const compactNeedle = needle.replace(/\s+/g, '');
+    return !hayLower.includes(needle) && !compactHay.includes(compactNeedle);
+  });
+}
+
+export function appendMissingHardConstraints(
+  optimizedPrompt: string,
+  missingTokens: string[],
+  isEn: boolean
+): string {
+  if (!missingTokens.length) return optimizedPrompt;
+  const base = optimizedPrompt.trimEnd();
+  const formatted = missingTokens.map((t) => `\`${t}\``).join(isEn ? ', ' : '、');
+  const sectionTitle = isEn
+    ? '# Preserved Hard Constraints'
+    : '# 补充硬性约束（源自原始输入）';
+  if (base.includes(sectionTitle)) {
+    return `${base}\n- ${formatted}`;
+  }
+  const clause = isEn
+    ? `\n\n${sectionTitle}\n- Strictly preserve and honor these exact identifiers, flags, paths, and metrics from the raw request without renaming or altering them: ${formatted}.`
+    : `\n\n${sectionTitle}\n- 执行时请严格保留并对齐以下源自原始输入的专有标识符、路径参数与量化指标，禁止擅自改名或省略：${formatted}。`;
+  return `${base}${clause}`;
+}

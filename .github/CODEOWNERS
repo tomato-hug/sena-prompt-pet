@@ -1,0 +1,7 @@
+# Protect sponsor QR codes, governance files, and release pipelines from unauthorized modification
+/docs/assets/sponsor/ @tomato-hug
+/SPONSORS.md @tomato-hug
+/LICENSE @tomato-hug
+/NOTICE @tomato-hug
+/SECURITY.md @tomato-hug
+/.github/ @tomato-hug

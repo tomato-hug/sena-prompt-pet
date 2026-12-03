@@ -1,0 +1,47 @@
+{
+  "name": "sena-prompt-pet",
+  "private": true,
+  "version": "1.9.0",
+  "license": "Apache-2.0",
+  "author": "tomato-hug",
+  "description": "星奈 · 桌面伴侣与专业角色提示词优化助手 (Sena · Desktop Companion & AI Prompt Optimizer)",
+  "homepage": "https://github.com/tomato-hug/sena-prompt-pet#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/tomato-hug/sena-prompt-pet.git"
+  },
+  "bugs": {
+    "url": "https://github.com/tomato-hug/sena-prompt-pet/issues"
+  },
+  "type": "module",
+  "scripts": {
+    "dev": "node ./node_modules/vite/bin/vite.js",
+    "build": "node ./node_modules/typescript/bin/tsc --noEmit && node ./node_modules/vite/bin/vite.js build",
+    "preview": "node ./node_modules/vite/bin/vite.js preview",
+    "bake:sprites": "node ./scripts/bake_sprites.mjs",
+    "bake:skin:qingci": "node ./scripts/bake_sprites.mjs --skin=qingci --faces=skip",
+    "bake:skin:jinli": "node ./scripts/bake_sprites.mjs --skin=jinli --faces=skip",
+    "bake:skin:shanhai": "node ./scripts/bake_sprites.mjs --skin=shanhai --faces=skip",
+    "verify:skins": "node ./scripts/verify_skins.mjs",
+    "export:skin-previews": "node ./scripts/export_skin_previews.mjs",
+    "build:skin-gallery": "node ./scripts/build_skin_gallery.mjs",
+    "bake:sfx": "node ./scripts/bake_sfx.mjs",
+    "test:companion": "node --experimental-strip-types --test tests/*.test.ts",
+    "companion:demo": "node --experimental-strip-types scripts/companion-demo.mjs",
+    "tauri": "node ./scripts/run_tauri.mjs"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.2.0",
+    "lucide-react": "^0.468.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.2.0",
+    "@types/react": "^18.3.18",
+    "@types/react-dom": "^18.3.5",
+    "@vitejs/plugin-react": "^4.3.4",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.5"
+  }
+}

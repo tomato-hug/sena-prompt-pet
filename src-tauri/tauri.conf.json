@@ -1,0 +1,65 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "SenaPromptPet",
+  "version": "1.9.0",
+  "identifier": "com.sena.promptpet",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "macOSPrivateApi": true,
+    "windows": [
+      {
+        "label": "pet",
+        "title": "星奈",
+        "url": "pet.html",
+        "width": 180,
+        "height": 220,
+        "focus": false,
+        "focusable": false,
+        "transparent": true,
+        "decorations": false,
+        "alwaysOnTop": true,
+        "acceptFirstMouse": true,
+        "resizable": false,
+        "shadow": false,
+        "skipTaskbar": true
+      },
+      {
+        "label": "optimizer",
+        "title": "星奈 · 提示词优化",
+        "url": "optimizer.html",
+        "width": 412,
+        "height": 480,
+        "minWidth": 340,
+        "minHeight": 280,
+        "visible": false,
+        "transparent": true,
+        "decorations": false,
+        "alwaysOnTop": true,
+        "acceptFirstMouse": true,
+        "resizable": true,
+        "shadow": false,
+        "skipTaskbar": true
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "macOS": {
+      "signingIdentity": "-"
+    },
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png"
+    ]
+  }
+}

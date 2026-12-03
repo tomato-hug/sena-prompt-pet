@@ -1,0 +1,106 @@
+name: Release SenaPromptPet Updater Bundle
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      rollout_percentage:
+        description: 'Staged rollout percentage (1-100)'
+        required: false
+        default: '100'
+      min_supported_version:
+        description: 'Minimum supported client version before mandatory upgrade (optional)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  release-macos-updater:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Setup Rust stable (aarch64-apple-darwin)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - name: Cache Cargo registry & target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install frontend dependencies & run verification gates
+        run: |
+          npm ci
+          npm run test:companion
+          npm run build
+          cargo test --manifest-path src-tauri/Cargo.toml
+
+      - name: Build Tauri macOS release bundle & updater archive
+        env:
+          CFG_SIGN_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          CFG_APPLE_ID: ${{ secrets.APPLE_ID }}
+          CFG_APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          CFG_APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          if [ -n "$CFG_SIGN_IDENTITY" ]; then
+            export APPLE_SIGNING_IDENTITY="$CFG_SIGN_IDENTITY"
+          fi
+          if [ -n "$CFG_APPLE_ID" ] && [ -n "$CFG_APPLE_PASSWORD" ] && [ -n "$CFG_APPLE_TEAM_ID" ]; then
+            export APPLE_ID="$CFG_APPLE_ID"
+            export APPLE_PASSWORD="$CFG_APPLE_PASSWORD"
+            export APPLE_TEAM_ID="$CFG_APPLE_TEAM_ID"
+          fi
+          npm run tauri -- build --target aarch64-apple-darwin
+
+      - name: Sign `.app.tar.gz` with Ed25519 Minisign & generate `latest.json`
+        if: ${{ secrets.SENA_UPDATER_PRIVATE_KEY_JSON != '' }}
+        env:
+          SENA_UPDATER_KEY: ${{ secrets.SENA_UPDATER_PRIVATE_KEY_JSON }}
+          TAG_NAME: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          VERSION="${TAG_NAME#v}"
+          ARCHIVE_PATH=$(find src-tauri/target/aarch64-apple-darwin/release/bundle/macos -name "*.app.tar.gz" | head -n 1)
+          printf '%s' "$SENA_UPDATER_KEY" > /tmp/sena_updater_key.json
+          chmod 600 /tmp/sena_updater_key.json
+          DOWNLOAD_URL="https://github.com/${REPO}/releases/download/${TAG_NAME}/$(basename "$ARCHIVE_PATH")"
+          node scripts/generate_update_manifest.mjs \
+            --sign \
+            --file "$ARCHIVE_PATH" \
+            --key /tmp/sena_updater_key.json \
+            --version "$VERSION" \
+            --url "$DOWNLOAD_URL" \
+            --notes "SenaPromptPet ${TAG_NAME}" \
+            --out latest.json
+          rm -f /tmp/sena_updater_key.json
+
+      - name: Upload macOS release artifacts to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          ASSETS=()
+          while IFS= read -r -d '' f; do
+            ASSETS+=("$f")
+          done < <(find src-tauri/target/aarch64-apple-darwin/release/bundle -type f \( -name "*.dmg" -o -name "*.app.tar.gz" -o -name "*.sig" \) -print0)
+          if [ -f latest.json ]; then
+            ASSETS+=("latest.json")
+          fi
+          if [ "${#ASSETS[@]}" -gt 0 ]; then
+            gh release view "$TAG_NAME" >/dev/null 2>&1 || gh release create "$TAG_NAME" --title "$TAG_NAME" --generate-notes
+            gh release upload "$TAG_NAME" "${ASSETS[@]}" --clobber
+          fi

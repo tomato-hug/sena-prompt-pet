@@ -1,0 +1,2557 @@
+import { CompanionSettings } from './CompanionSettings';
+import { OnboardingWizard } from './OnboardingWizard';
+import { UpdateBanner } from './UpdateBanner';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Activity,
+  AlertTriangle,
+  ArrowLeft,
+  Check,
+  ClipboardPaste,
+  Copy,
+  Cpu,
+  KeyRound,
+  Music,
+  Pencil,
+  Pin,
+  Play,
+  Plus,
+  RotateCcw,
+  Search,
+  Settings,
+  Shuffle,
+  Sliders,
+  Sparkles,
+  Trash2,
+  Volume2,
+  VolumeX,
+  X,
+} from 'lucide-react';
+import { isTauriRuntime, petBridge } from '../shared/bridge';
+import { I18N_DICT, loadAppLocale, saveAppLocale } from '../shared/i18n';
+import {
+  createCustomPersonaObject,
+  CUSTOM_COLOR_SWATCHES,
+  detectBestExpertRole,
+  getAllPersonas,
+  getPersonaLabel,
+  getPersonaRoleTitle,
+  loadCustomPersonas,
+  resolvePersona,
+  saveCustomPersonas,
+} from '../shared/personas';
+import { appendMissingHardConstraints } from '../shared/promptPreprocess';
+import {
+  DEFAULT_DEEPSEEK_MODEL,
+  loadModelSettings,
+  loadThinkingDepthMap,
+  resolveActiveEndpoint,
+  resolveThinkingDepthMode,
+  runRolePromptOptimization,
+  saveModelSettings,
+  saveThinkingDepthMap,
+  testModelConnection,
+  thinkingBucketKeyForRole,
+} from '../shared/promptService';
+import {
+  filterRepertoirePieces,
+  findRepertoirePiece,
+  formatActivePieceLabel,
+  REPERTOIRE_PIECES,
+} from '../shared/repertoireCatalog';
+import {
+  AppLocale,
+  AppUpdateCheckResult,
+  AppUpdateInfo,
+  AppUpdateInstallResult,
+  AppUpdateProgressPayload,
+  AudioSettings,
+  ConnectionTestResult,
+  ExpertId,
+  ExpertPersona,
+  ExpertSelection,
+  LoadedUserPreferences,
+  MagicOptimizeSettings,
+  MagicThinkingSetting,
+  ModelProviderMode,
+  ModelSettings,
+  PerchSettingsStatus,
+  PianoPieceId,
+  PointerSide,
+  ReleaseChannel,
+  RepertoireCategory,
+  StoredUserPreferences,
+  ThinkingDepthMode,
+  TriageMode,
+  TriageResolutionMeta,
+  TypingToneMode,
+} from '../shared/types';
+import {
+  checkAppUpdate,
+  dismissOptionalUpdateVersion,
+  downloadAndInstallAppUpdate,
+  isOptionalUpdateDismissed,
+  openUpdateFallbackUrl,
+  setAppReleaseChannel,
+} from '../shared/updaterClient';
+import { webStreamAudio } from '../shared/streamAudio';
+import {
+  buildAgentHookSnippet,
+  computeOpenSessionReset,
+  hydrateOrMigrateNativePreferences,
+  loadLocalUserPrefsMirror,
+  persistNativePreferences,
+  shouldAutoOpenOnboarding,
+  triggerInteractionSfx,
+  triggerTypingModePreview,
+  updateNativeOnboardingStatus,
+} from '../shared/userPreferences';
+
+type SettingsTabId = 'all' | 'sound' | 'model' | 'pet' | 'system';
+
+export interface PromptOptimizerPanelProps {
+  panelRef?: React.Ref<HTMLDivElement>;
+  pointerSide?: PointerSide;
+  pinned: boolean;
+  focusSignal?: number;
+  onHeaderDragStart?: (e: React.MouseEvent) => void;
+  onResizeCornerPointerDown?: (e: React.PointerEvent<HTMLElement>) => void;
+  onTogglePin: () => void;
+  onClose: () => void;
+  onAutoCollapseAfterCopy?: () => void;
+  onThinkingStart?: (activeExpert: ExpertId) => void;
+  onOptimizeDone?: (activeExpert: ExpertId) => void;
+  onPromptCopied?: () => void;
+}
+
+export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
+  panelRef,
+  pointerSide = 'right',
+  pinned,
+  focusSignal = 0,
+  onHeaderDragStart,
+  onResizeCornerPointerDown,
+  onTogglePin,
+  onClose,
+  onAutoCollapseAfterCopy,
+  onThinkingStart,
+  onOptimizeDone,
+  onPromptCopied,
+}) => {
+  const [locale, setLocale] = useState<AppLocale>(() => loadAppLocale());
+  const t = I18N_DICT[locale];
+
+  const [rawInput, setRawInput] = useState('');
+  const [selectedRole, setSelectedRole] = useState<ExpertSelection>('auto');
+  const [customRoles, setCustomRoles] = useState<ExpertPersona[]>(() =>
+    loadCustomPersonas()
+  );
+  const [llmMatchedRole, setLlmMatchedRole] = useState<{
+    id: ExpertId;
+    title: string;
+  } | null>(null);
+
+  const [thinkingMap, setThinkingMap] = useState<
+    Record<string, ThinkingDepthMode>
+  >(() => loadThinkingDepthMap());
+  const [manualThinkingOverride, setManualThinkingOverride] =
+    useState<ThinkingDepthMode | null>(null);
+
+  const [userPrefs, setUserPrefs] = useState<StoredUserPreferences>(() =>
+    loadLocalUserPrefsMirror()
+  );
+  const [restorableDraft, setRestorableDraft] = useState<string | null>(null);
+
+  const [optimizedPrompt, setOptimizedPrompt] = useState('');
+  const [triageMeta, setTriageMeta] = useState<TriageResolutionMeta | null>(
+    null
+  );
+  const [missingHardTokens, setMissingHardTokens] = useState<string[]>([]);
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const [settings, setSettings] = useState<ModelSettings>(() =>
+    loadModelSettings()
+  );
+  const [showSettings, setShowSettings] = useState(false);
+  const [showOnboarding, setShowOnboarding] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<SettingsTabId>('all');
+  const [pendingUpdate, setPendingUpdate] = useState<AppUpdateInfo | null>(null);
+  const [isCheckingUpdate, setIsCheckingUpdate] = useState(false);
+  const [updateStatusTip, setUpdateStatusTip] = useState<string | null>(null);
+  const [isInstallingUpdate, setIsInstallingUpdate] = useState(false);
+  const [updateProgress, setUpdateProgress] =
+    useState<AppUpdateProgressPayload | null>(null);
+  const [updateInstallResult, setUpdateInstallResult] =
+    useState<AppUpdateInstallResult | null>(null);
+  const [songQuery, setSongQuery] = useState('');
+  const [songCategory, setSongCategory] = useState<RepertoireCategory>('all');
+  const [lastManualPiece, setLastManualPiece] =
+    useState<Exclude<PianoPieceId, 'auto_cycle'>>('fur_elise');
+
+  const [isTestingConn, setIsTestingConn] = useState(false);
+  const [connTestResult, setConnTestResult] =
+    useState<ConnectionTestResult | null>(null);
+
+  const [shortcutInput, setShortcutInput] = useState('Alt+Space');
+  const [shortcutSavedTip, setShortcutSavedTip] = useState(false);
+  const [magicShortcutInput, setMagicShortcutInput] = useState('Alt+E');
+  const [magicShortcutSavedTip, setMagicShortcutSavedTip] = useState(false);
+  const [hookCopiedTip, setHookCopiedTip] = useState(false);
+
+  const [perchStatus, setPerchStatus] = useState<PerchSettingsStatus>({
+    autoPerchEnabled: true,
+    accessibilityTrusted: false,
+    currentlyPerched: false,
+  });
+
+  const [showRoleEditor, setShowRoleEditor] = useState(false);
+  const [editingRoleId, setEditingRoleId] = useState<string | null>(null);
+  const [roleNameDraft, setRoleNameDraft] = useState('');
+  const [roleSpecDraft, setRoleSpecDraft] = useState('');
+  const [roleKeywordsDraft, setRoleKeywordsDraft] = useState('');
+  const [roleColorDraft, setRoleColorDraft] = useState(CUSTOM_COLOR_SWATCHES[0]);
+
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const apiKeyInputRef = useRef<HTMLInputElement | null>(null);
+  const songSearchInputRef = useRef<HTMLInputElement | null>(null);
+  const copyCollapseTimerRef = useRef<number | null>(null);
+  const isComposingRef = useRef<boolean>(false);
+  const sessionStateRef = useRef({
+    autoClearOnOpen: userPrefs.autoClearOnOpen,
+    isGenerating: false,
+    rawInput: '',
+    copied: false,
+  });
+  sessionStateRef.current = {
+    autoClearOnOpen: userPrefs.autoClearOnOpen,
+    isGenerating,
+    rawInput,
+    copied,
+  };
+
+  const latestMirrorRef = useRef({
+    locale,
+    settings,
+    customRoles,
+    thinkingMap,
+    userPrefs,
+  });
+  latestMirrorRef.current = {
+    locale,
+    settings,
+    customRoles,
+    thinkingMap,
+    userPrefs,
+  };
+
+  const syncAllToDisk = useCallback(
+    (overrides?: {
+      locale?: AppLocale;
+      settings?: ModelSettings;
+      customRoles?: ExpertPersona[];
+      thinkingMap?: Record<string, ThinkingDepthMode>;
+      autoClearOnOpen?: boolean;
+      agentBridgeEnabled?: boolean;
+      audio?: AudioSettings;
+      magicOptimize?: MagicOptimizeSettings;
+    }) => {
+      const cur = latestMirrorRef.current;
+      const resolvedMagic =
+        overrides?.magicOptimize ?? cur.userPrefs.magicOptimize;
+      const nextPrefs: StoredUserPreferences = {
+        schemaVersion: cur.userPrefs.schemaVersion ?? 2,
+        autoClearOnOpen:
+          overrides?.autoClearOnOpen ?? cur.userPrefs.autoClearOnOpen,
+        agentBridgeEnabled:
+          overrides?.agentBridgeEnabled ?? cur.userPrefs.agentBridgeEnabled,
+        autoPerchEnabled: cur.userPrefs.autoPerchEnabled ?? true,
+        audio: overrides?.audio ?? cur.userPrefs.audio,
+        magicOptimize: resolvedMagic,
+        onboarding: cur.userPrefs.onboarding,
+        releaseChannel: cur.userPrefs.releaseChannel ?? 'stable',
+        installClientId: cur.userPrefs.installClientId,
+        preferredRimRatios: cur.userPrefs.preferredRimRatios,
+        clientProfile: {
+          locale: overrides?.locale ?? cur.locale,
+          modelSettings: overrides?.settings ?? cur.settings,
+          customPersonas: overrides?.customRoles ?? cur.customRoles,
+          thinkingDepthMap: overrides?.thinkingMap ?? cur.thinkingMap,
+          triageMode: resolvedMagic.triageMode ?? 'auto',
+        },
+      };
+      setUserPrefs(nextPrefs);
+      void persistNativePreferences(nextPrefs);
+    },
+    []
+  );
+
+  // Hydrate or migrate core user settings onto app_config_dir/user_preferences.json
+  useEffect(() => {
+    let alive = true;
+    void hydrateOrMigrateNativePreferences({
+      locale: latestMirrorRef.current.locale,
+      modelSettings: latestMirrorRef.current.settings,
+      customPersonas: latestMirrorRef.current.customRoles,
+      thinkingDepthMap: latestMirrorRef.current.thinkingMap,
+      triageMode:
+        latestMirrorRef.current.userPrefs.magicOptimize.triageMode ?? 'auto',
+    })
+      .then(({ existsOnDisk, preferences }) => {
+        if (!alive) return;
+        setUserPrefs(preferences);
+        if (shouldAutoOpenOnboarding(preferences)) {
+          setShowOnboarding(true);
+        }
+        if (preferences.magicOptimize?.shortcut) {
+          setMagicShortcutInput(preferences.magicOptimize.shortcut);
+        }
+        if (
+          preferences.audio.pianoPiece &&
+          preferences.audio.pianoPiece !== 'auto_cycle'
+        ) {
+          setLastManualPiece(preferences.audio.pianoPiece);
+        }
+        const cp = preferences.clientProfile;
+        if (existsOnDisk && cp) {
+          if (cp.locale === 'en' || cp.locale === 'zh-CN') {
+            setLocale(cp.locale);
+            saveAppLocale(cp.locale);
+          }
+          if (cp.modelSettings) {
+            setSettings(cp.modelSettings);
+            saveModelSettings(cp.modelSettings);
+          }
+          if (Array.isArray(cp.customPersonas)) {
+            setCustomRoles(cp.customPersonas);
+            saveCustomPersonas(cp.customPersonas);
+          }
+          if (cp.thinkingDepthMap && typeof cp.thinkingDepthMap === 'object') {
+            setThinkingMap(cp.thinkingDepthMap);
+            saveThinkingDepthMap(cp.thinkingDepthMap);
+          }
+        }
+      })
+      .catch(() => {});
+
+    let unlistenOnboarding: (() => void) | undefined;
+    let unlistenUpdateAvail: (() => void) | undefined;
+    let unlistenUpdateProg: (() => void) | undefined;
+    if (isTauriRuntime()) {
+      void import('@tauri-apps/api/event')
+        .then(async ({ listen }) => {
+          const u1 = await listen('sena://open-onboarding', () => {
+            if (alive) {
+              setShowSettings(false);
+              setShowOnboarding(true);
+            }
+          });
+          const u2 = await listen<AppUpdateCheckResult>(
+            'sena://update-available',
+            (ev) => {
+              if (!alive) return;
+              const info = ev.payload?.update;
+              if (info && !isOptionalUpdateDismissed(info.version, info.mandatory)) {
+                setPendingUpdate(info);
+              }
+            }
+          );
+          const u3 = await listen<AppUpdateProgressPayload>(
+            'sena://update-progress',
+            (ev) => {
+              if (alive) setUpdateProgress(ev.payload);
+            }
+          );
+          unlistenOnboarding = u1;
+          unlistenUpdateAvail = u2;
+          unlistenUpdateProg = u3;
+        })
+        .catch(() => {});
+    }
+    return () => {
+      alive = false;
+      unlistenOnboarding?.();
+      unlistenUpdateAvail?.();
+      unlistenUpdateProg?.();
+    };
+  }, []);
+
+  const allRoles = useMemo(() => getAllPersonas(customRoles), [customRoles]);
+
+  const effectiveRole: ExpertPersona = useMemo(() => {
+    if (selectedRole === 'auto') {
+      if (llmMatchedRole) {
+        return resolvePersona(llmMatchedRole.id, customRoles);
+      }
+      return detectBestExpertRole(rawInput, customRoles);
+    }
+    return resolvePersona(selectedRole, customRoles);
+  }, [selectedRole, llmMatchedRole, rawInput, customRoles]);
+
+  const didMountRoleSyncRef = useRef(false);
+  useEffect(() => {
+    if (!didMountRoleSyncRef.current) {
+      didMountRoleSyncRef.current = true;
+      return;
+    }
+    petBridge.emit({
+      type: 'OPTIMIZER_ROLE_CHANGED',
+      activeExpert: effectiveRole.id,
+    });
+  }, [effectiveRole.id]);
+
+  const activeThinkingMode: ThinkingDepthMode = useMemo(
+    () =>
+      resolveThinkingDepthMode(
+        effectiveRole.id,
+        thinkingMap,
+        manualThinkingOverride
+      ),
+    [effectiveRole.id, thinkingMap, manualThinkingOverride]
+  );
+
+  const activeTriageMode: TriageMode =
+    userPrefs.magicOptimize.triageMode ?? 'auto';
+
+  const handleSelectThinkingMode = useCallback(
+    (mode: ThinkingDepthMode) => {
+      setManualThinkingOverride(mode);
+      setThinkingMap((prev) => {
+        const bucket = thinkingBucketKeyForRole(effectiveRole.id);
+        const next = { ...prev, [bucket]: mode };
+        saveThinkingDepthMap(next);
+        syncAllToDisk({ thinkingMap: next });
+        return next;
+      });
+    },
+    [effectiveRole.id, syncAllToDisk]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (copyCollapseTimerRef.current) {
+        window.clearTimeout(copyCollapseTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    return petBridge.subscribe((msg) => {
+      if (msg.type === 'LOCALE_CHANGED' && msg.locale) {
+        setLocale(msg.locale);
+      } else if (msg.type === 'PERSONAS_UPDATED') {
+        setCustomRoles(loadCustomPersonas());
+      }
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    import('@tauri-apps/api/core')
+      .then(async ({ invoke }) => {
+        await invoke('set_app_locale', { locale }).catch(() => {});
+        const res = await invoke<{ shortcut: string }>(
+          'get_global_shortcut_status'
+        ).catch(() => null);
+        if (res?.shortcut) setShortcutInput(res.shortcut);
+        const magicRes = await invoke<{ shortcut: string }>(
+          'get_magic_shortcut_status'
+        ).catch(() => null);
+        if (magicRes?.shortcut) setMagicShortcutInput(magicRes.shortcut);
+      })
+      .catch(() => {});
+  }, [locale]);
+
+  const handleFinishOnboarding = useCallback(
+    (status: 'completed' | 'skipped') => {
+      setShowOnboarding(false);
+      void updateNativeOnboardingStatus(status, latestMirrorRef.current.userPrefs).then(
+        (nextOnb) => {
+          setUserPrefs((prev) => ({ ...prev, onboarding: nextOnb }));
+        }
+      );
+    },
+    []
+  );
+
+  const handleManualCheckUpdate = useCallback(async () => {
+    setIsCheckingUpdate(true);
+    setUpdateStatusTip(null);
+    try {
+      const res = await checkAppUpdate(false);
+      if (res?.available && res.update) {
+        setPendingUpdate(res.update);
+        setUpdateInstallResult(null);
+      } else if (res?.errorMessage) {
+        setUpdateStatusTip(res.errorMessage);
+      } else {
+        setUpdateStatusTip(t.updaterUpToDateText);
+      }
+    } finally {
+      setIsCheckingUpdate(false);
+    }
+  }, [t.updaterUpToDateText]);
+
+  const handleSwitchReleaseChannel = useCallback((ch: ReleaseChannel) => {
+    setUserPrefs((prev) => ({ ...prev, releaseChannel: ch }));
+    void setAppReleaseChannel(ch);
+  }, []);
+
+  const handleInstallPendingUpdate = useCallback(async () => {
+    if (!pendingUpdate) return;
+    setIsInstallingUpdate(true);
+    setUpdateInstallResult(null);
+    try {
+      const res = await downloadAndInstallAppUpdate(pendingUpdate);
+      setUpdateInstallResult(res);
+    } finally {
+      setIsInstallingUpdate(false);
+    }
+  }, [pendingUpdate]);
+
+  useEffect(() => {
+    if ((!showSettings && !showOnboarding) || !isTauriRuntime()) return;
+    let open = true;
+    const refresh = async () => {
+      if (document.hidden) return;
+      const { invoke } = await import('@tauri-apps/api/core');
+      const [status, diskPrefs] = await Promise.all([
+        invoke<PerchSettingsStatus>('get_perch_settings').catch(() => null),
+        invoke<LoadedUserPreferences>('get_user_preferences').catch(() => null),
+      ]);
+      if (open && status) setPerchStatus(status);
+      if (open && diskPrefs?.preferences?.magicOptimize) {
+        setUserPrefs((prev) => ({
+          ...prev,
+          magicOptimize: diskPrefs.preferences.magicOptimize,
+        }));
+        if (diskPrefs.preferences.magicOptimize.shortcut) {
+          setMagicShortcutInput(diskPrefs.preferences.magicOptimize.shortcut);
+        }
+      }
+    };
+    void refresh();
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    const timer = perchStatus.accessibilityTrusted
+      ? undefined
+      : window.setInterval(refresh, 1500);
+    return () => {
+      open = false;
+      window.clearInterval(timer);
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [showSettings, showOnboarding, focusSignal, perchStatus.accessibilityTrusted]);
+
+  useEffect(() => {
+    if (focusSignal <= 0) return;
+
+    const snap = sessionStateRef.current;
+    const decision = computeOpenSessionReset({
+      focusSignal,
+      autoClearOnOpen: snap.autoClearOnOpen,
+      isGenerating: snap.isGenerating,
+      rawInput: snap.rawInput,
+      copied: snap.copied,
+    });
+
+    if (decision.shouldClear) {
+      isComposingRef.current = false;
+      setRestorableDraft(decision.savedDraft);
+      setRawInput('');
+      setOptimizedPrompt('');
+      setTriageMeta(null);
+      setMissingHardTokens([]);
+      setLlmMatchedRole(null);
+      setManualThinkingOverride(null);
+      setErrorMsg(null);
+      setCopied(false);
+    }
+
+    if (!showSettings) {
+      const rafId = window.requestAnimationFrame(() => {
+        if (!isComposingRef.current) {
+          textareaRef.current?.focus();
+        }
+      });
+      return () => window.cancelAnimationFrame(rafId);
+    }
+  }, [focusSignal, showSettings]);
+
+  useEffect(() => {
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === 'd') {
+        ev.preventDefault();
+        handleSelectThinkingMode(
+          activeThinkingMode === 'deep' ? 'direct' : 'deep'
+        );
+        return;
+      }
+      if (ev.key === 'Escape') {
+        if (showSettings) {
+          ev.preventDefault();
+          setShowSettings(false);
+          return;
+        }
+        if (showRoleEditor) {
+          ev.preventDefault();
+          setShowRoleEditor(false);
+          return;
+        }
+        if (!pinned) {
+          onClose();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    onClose,
+    pinned,
+    showRoleEditor,
+    showSettings,
+    activeThinkingMode,
+    handleSelectThinkingMode,
+  ]);
+
+  const handleToggleLocale = () => {
+    const next: AppLocale = locale === 'zh-CN' ? 'en' : 'zh-CN';
+    setLocale(next);
+    saveAppLocale(next);
+    syncAllToDisk({ locale: next });
+    petBridge.emit({ type: 'LOCALE_CHANGED', locale: next });
+  };
+
+  const updateAndPersistSettings = (patch: Partial<ModelSettings>) => {
+    setSettings((prev) => {
+      const next = { ...prev, ...patch };
+      saveModelSettings(next);
+      syncAllToDisk({ settings: next });
+      return next;
+    });
+    setConnTestResult(null);
+    setErrorMsg(null);
+  };
+
+  const handleToggleAutoClear = (checked: boolean) => {
+    syncAllToDisk({ autoClearOnOpen: checked });
+  };
+
+  const handleToggleAgentBridge = (checked: boolean) => {
+    syncAllToDisk({ agentBridgeEnabled: checked });
+  };
+
+  const handleCopyAgentHook = async () => {
+    const snippet = buildAgentHookSnippet(locale);
+    try {
+      if (isTauriRuntime()) {
+        const { invoke } = await import('@tauri-apps/api/core');
+        await invoke('copy_prompt_to_clipboard', { text: snippet });
+      } else {
+        await navigator.clipboard.writeText(snippet);
+      }
+      setHookCopiedTip(true);
+      window.setTimeout(() => setHookCopiedTip(false), 1800);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleTestAgentNotification = async () => {
+    if (isTauriRuntime()) {
+      const { invoke } = await import('@tauri-apps/api/core');
+      await invoke('trigger_agent_status_demo', {
+        status: 'done',
+        agent: 'Claude Code',
+      }).catch(() => {});
+    } else {
+      onOptimizeDone?.(effectiveRole.id);
+    }
+  };
+
+  const handleUpdateAudio = (patch: Partial<AudioSettings>) => {
+    const nextAudio: AudioSettings = {
+      ...userPrefs.audio,
+      ...patch,
+    };
+    syncAllToDisk({ audio: nextAudio });
+  };
+
+  const handleSelectTypingToneMode = (mode: TypingToneMode) => {
+    const activePiece = userPrefs.audio.pianoPiece ?? 'fur_elise';
+    handleUpdateAudio({ typingToneMode: mode });
+    triggerTypingModePreview(mode, activePiece);
+    void webStreamAudio.previewToneMode(
+      mode,
+      userPrefs.audio.interactionVolume,
+      activePiece
+    );
+  };
+
+  const handleSelectRepertoirePiece = (piece: PianoPieceId) => {
+    const curMode = userPrefs.audio.typingToneMode ?? 'pebble';
+    const targetMode: TypingToneMode =
+      curMode === 'music_box' ? 'music_box' : 'piano';
+    if (piece !== 'auto_cycle') {
+      setLastManualPiece(piece);
+    }
+    handleUpdateAudio({ typingToneMode: targetMode, pianoPiece: piece });
+    triggerTypingModePreview(targetMode, piece);
+    void webStreamAudio.previewToneMode(
+      targetMode,
+      userPrefs.audio.interactionVolume,
+      piece
+    );
+  };
+
+  const handleAuditionCurrent = () => {
+    const curMode = userPrefs.audio.typingToneMode ?? 'pebble';
+    const piece = userPrefs.audio.pianoPiece ?? 'fur_elise';
+    triggerTypingModePreview(curMode, piece);
+    void webStreamAudio.previewToneMode(
+      curMode,
+      userPrefs.audio.interactionVolume,
+      piece
+    );
+  };
+
+  const openSoundRepertoireQuickPicker = () => {
+    setSettingsTab('sound');
+    setShowSettings(true);
+    window.requestAnimationFrame(() => {
+      songSearchInputRef.current?.focus();
+    });
+  };
+
+  const handleSwitchProviderMode = (mode: ModelProviderMode) => {
+    updateAndPersistSettings({ providerMode: mode });
+  };
+
+  const handleTestConnection = async () => {
+    const ep = resolveActiveEndpoint(settings);
+    if (!ep.isComplete) {
+      setConnTestResult({
+        ok: false,
+        latencyMs: 0,
+        message:
+          settings.providerMode === 'custom'
+            ? t.missingCustomFieldsHint
+            : t.missingDeepseekKeyHint,
+      });
+      return;
+    }
+    setIsTestingConn(true);
+    setConnTestResult(null);
+    try {
+      const res = await testModelConnection(settings, locale);
+      setConnTestResult(res);
+    } catch (err) {
+      setConnTestResult({
+        ok: false,
+        latencyMs: 0,
+        message: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setIsTestingConn(false);
+    }
+  };
+
+  const handleToggleAutoPerch = async (enabled: boolean) => {
+    setPerchStatus((prev) => ({ ...prev, autoPerchEnabled: enabled }));
+    if (isTauriRuntime()) {
+      const { invoke } = await import('@tauri-apps/api/core');
+      const res = await invoke<PerchSettingsStatus>('set_auto_perch_enabled', {
+        enabled,
+      }).catch(() => null);
+      if (res) setPerchStatus(res);
+    }
+  };
+
+  const handleGrantAccessibility = async () => {
+    if (!isTauriRuntime()) return;
+    const { invoke } = await import('@tauri-apps/api/core');
+    const res = await invoke<PerchSettingsStatus>(
+      'request_accessibility_permission'
+    ).catch(() => null);
+    if (res) setPerchStatus(res);
+  };
+
+  const handlePasteFromClipboard = async () => {
+    try {
+      const clip = await navigator.clipboard.readText();
+      if (clip) {
+        setRawInput(clip);
+        setRestorableDraft(null);
+        setErrorMsg(null);
+        textareaRef.current?.focus();
+      }
+    } catch {
+      textareaRef.current?.focus();
+    }
+  };
+
+  const handleRestoreDraft = () => {
+    if (!restorableDraft) return;
+    setRawInput(restorableDraft);
+    setRestorableDraft(null);
+    setErrorMsg(null);
+    textareaRef.current?.focus();
+  };
+
+  const handleUpdateMagicOptimize = (
+    patch: Partial<MagicOptimizeSettings>
+  ) => {
+    const nextMagic: MagicOptimizeSettings = {
+      ...userPrefs.magicOptimize,
+      ...patch,
+    };
+    syncAllToDisk({ magicOptimize: nextMagic });
+  };
+
+  const handleCycleTriageMode = () => {
+    const next: TriageMode =
+      activeTriageMode === 'auto'
+        ? 'on'
+        : activeTriageMode === 'on'
+          ? 'off'
+          : 'auto';
+    handleUpdateMagicOptimize({ triageMode: next });
+  };
+
+  const handleAppendMissingConstraints = () => {
+    if (!missingHardTokens.length || !optimizedPrompt.trim()) return;
+    const patched = appendMissingHardConstraints(
+      optimizedPrompt,
+      missingHardTokens,
+      locale === 'en'
+    );
+    setOptimizedPrompt(patched);
+    setMissingHardTokens([]);
+    setCopied(false);
+  };
+
+  const handleGenerate = async () => {
+    const cleanInput = rawInput.trim();
+    if (!cleanInput) {
+      setErrorMsg(t.emptyInputHint);
+      textareaRef.current?.focus();
+      return;
+    }
+
+    const ep = resolveActiveEndpoint(settings);
+    if (!ep.isComplete) {
+      if (settings.providerMode === 'custom') {
+        setErrorMsg(t.missingCustomFieldsHint);
+        setSettingsTab('model');
+        setShowSettings(true);
+      } else {
+        setErrorMsg(t.missingDeepseekKeyHint);
+        apiKeyInputRef.current?.focus();
+      }
+      return;
+    }
+
+    setIsGenerating(true);
+    setRestorableDraft(null);
+    setErrorMsg(null);
+    setCopied(false);
+    setOptimizedPrompt('');
+    setTriageMeta(null);
+    setMissingHardTokens([]);
+    if (selectedRole === 'auto') {
+      setLlmMatchedRole(null);
+    }
+
+    let finalExpertId: ExpertId = effectiveRole.id;
+    onThinkingStart?.(finalExpertId);
+
+    try {
+      const finalPrompt = await runRolePromptOptimization({
+        rawInput: cleanInput,
+        isAutoRole: selectedRole === 'auto',
+        thinkingMode: activeThinkingMode,
+        triageMode: activeTriageMode,
+        role: effectiveRole,
+        allRoles,
+        locale,
+        settings,
+        onRoleMatched: (roleId, roleTitle) => {
+          const resolved = resolvePersona(roleId, customRoles);
+          finalExpertId = resolved.id;
+          setLlmMatchedRole({
+            id: resolved.id,
+            title: roleTitle || getPersonaRoleTitle(resolved, locale),
+          });
+          onThinkingStart?.(resolved.id);
+        },
+        onTriageResolved: (meta) => {
+          setTriageMeta(meta);
+        },
+        onFidelityAudit: (missing) => {
+          setMissingHardTokens(missing);
+        },
+        onUpdate: (partial) => {
+          setOptimizedPrompt(partial);
+        },
+      });
+      setOptimizedPrompt(finalPrompt);
+      triggerInteractionSfx('optimize_done');
+      onOptimizeDone?.(finalExpertId);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setIsGenerating(false);
+    }
+  };
+
+  const handleCopyOptimized = async (e: React.MouseEvent) => {
+    const text = optimizedPrompt.trim();
+    if (!text) return;
+
+    const keepWindowOpen = pinned || e.altKey || !isTauriRuntime();
+    if (copyCollapseTimerRef.current) {
+      window.clearTimeout(copyCollapseTimerRef.current);
+      copyCollapseTimerRef.current = null;
+    }
+
+    try {
+      if (isTauriRuntime()) {
+        const { invoke } = await import('@tauri-apps/api/core');
+        await invoke('copy_prompt_to_clipboard', { text });
+      } else {
+        await navigator.clipboard.writeText(text);
+      }
+
+      setCopied(true);
+      setRestorableDraft(null);
+      setErrorMsg(null);
+      onPromptCopied?.();
+
+      if (!keepWindowOpen && onAutoCollapseAfterCopy) {
+        copyCollapseTimerRef.current = window.setTimeout(() => {
+          setCopied(false);
+          onAutoCollapseAfterCopy();
+          copyCollapseTimerRef.current = null;
+        }, 160);
+      } else {
+        copyCollapseTimerRef.current = window.setTimeout(() => {
+          setCopied(false);
+          copyCollapseTimerRef.current = null;
+        }, 1800);
+      }
+    } catch (err) {
+      setCopied(false);
+      setErrorMsg(
+        err instanceof Error && err.message
+          ? `${t.copyFailedHint} (${err.message})`
+          : t.copyFailedHint
+      );
+    }
+  };
+
+  const openNewCustomRoleModal = () => {
+    setEditingRoleId(null);
+    setRoleNameDraft('');
+    setRoleSpecDraft('');
+    setRoleKeywordsDraft('');
+    setRoleColorDraft(CUSTOM_COLOR_SWATCHES[0]);
+    setShowRoleEditor(true);
+  };
+
+  const openEditCustomRoleModal = (role: ExpertPersona) => {
+    setEditingRoleId(role.id);
+    setRoleNameDraft(role.roleTitleZh);
+    setRoleSpecDraft(role.customRules || role.roleSystemSpecZh);
+    setRoleKeywordsDraft(role.keywords.join(', '));
+    setRoleColorDraft(role.accentHex);
+    setShowRoleEditor(true);
+  };
+
+  const handleSaveCustomRole = () => {
+    if (!roleNameDraft.trim()) return;
+    const built = createCustomPersonaObject({
+      id: editingRoleId || undefined,
+      name: roleNameDraft,
+      accentHex: roleColorDraft,
+      customRules: roleSpecDraft,
+      keywordsRaw: roleKeywordsDraft,
+    });
+    const nextList = editingRoleId
+      ? customRoles.map((r) => (r.id === editingRoleId ? built : r))
+      : [...customRoles, built];
+    setCustomRoles(nextList);
+    saveCustomPersonas(nextList);
+    syncAllToDisk({ customRoles: nextList });
+    setSelectedRole(built.id);
+    setManualThinkingOverride(null);
+    setLlmMatchedRole(null);
+    setShowRoleEditor(false);
+    petBridge.emit({ type: 'PERSONAS_UPDATED' });
+  };
+
+  const handleDeleteCustomRole = () => {
+    if (!editingRoleId) return;
+    const nextList = customRoles.filter((r) => r.id !== editingRoleId);
+    setCustomRoles(nextList);
+    saveCustomPersonas(nextList);
+    syncAllToDisk({ customRoles: nextList });
+    if (selectedRole === editingRoleId) {
+      setSelectedRole('auto');
+      setManualThinkingOverride(null);
+    }
+    setShowRoleEditor(false);
+    petBridge.emit({ type: 'PERSONAS_UPDATED' });
+  };
+
+  const handleApplyShortcut = async () => {
+    if (!isTauriRuntime() || !shortcutInput.trim()) return;
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      await invoke('update_global_shortcut', {
+        shortcut: shortcutInput.trim(),
+      });
+      setShortcutSavedTip(true);
+      window.setTimeout(() => setShortcutSavedTip(false), 1800);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleApplyMagicShortcut = async () => {
+    const trimmed = magicShortcutInput.trim();
+    if (!trimmed) return;
+    if (!isTauriRuntime()) {
+      handleUpdateMagicOptimize({ shortcut: trimmed });
+      setMagicShortcutSavedTip(true);
+      window.setTimeout(() => setMagicShortcutSavedTip(false), 1800);
+      return;
+    }
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      const res = await invoke<{ shortcut: string }>('update_magic_shortcut', {
+        shortcut: trimmed,
+      });
+      const canonical = res?.shortcut || trimmed;
+      setMagicShortcutInput(canonical);
+      handleUpdateMagicOptimize({ shortcut: canonical });
+      setMagicShortcutSavedTip(true);
+      window.setTimeout(() => setMagicShortcutSavedTip(false), 1800);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleHeaderMouseDown = (e: React.MouseEvent<HTMLElement>) => {
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('button, input, textarea, a, label')) return;
+    onHeaderDragStart?.(e);
+  };
+
+  const activeEndpoint = resolveActiveEndpoint(settings);
+  const activeAccent = effectiveRole.accentHex;
+  const activeBorder = effectiveRole.accentBorder;
+  const activeSoftBg = effectiveRole.accentSoftBg;
+
+  const needsInlineDeepseekKey =
+    settings.providerMode === 'deepseek' &&
+    !settings.deepseekApiKey.trim() &&
+    !showSettings;
+  const needsInlineCustomPrompt =
+    settings.providerMode === 'custom' &&
+    !activeEndpoint.isComplete &&
+    !showSettings;
+
+  const roleBadgeText = useMemo(() => {
+    if (selectedRole === 'auto') {
+      if (isGenerating && !llmMatchedRole) {
+        return t.autoMatchingBadge;
+      }
+      if (llmMatchedRole?.title) {
+        return `${t.autoMatchedPrefix}${llmMatchedRole.title}`;
+      }
+      return `${t.autoMatchedPrefix}${getPersonaRoleTitle(effectiveRole, locale)}`;
+    }
+    return getPersonaRoleTitle(effectiveRole, locale);
+  }, [
+    selectedRole,
+    isGenerating,
+    llmMatchedRole,
+    effectiveRole,
+    locale,
+    t.autoMatchingBadge,
+    t.autoMatchedPrefix,
+  ]);
+
+  const activeModelDisplay =
+    settings.providerMode === 'custom'
+      ? settings.customModelName.trim() || t.modeCustomLabel
+      : DEFAULT_DEEPSEEK_MODEL;
+
+  const masterVolumePct = Math.round(userPrefs.audio.interactionVolume * 100);
+  const currentToneMode: TypingToneMode =
+    userPrefs.audio.typingToneMode ?? 'pebble';
+  const currentPieceId: PianoPieceId =
+    userPrefs.audio.pianoPiece ?? 'fur_elise';
+  const isMelodicMode =
+    currentToneMode === 'piano' || currentToneMode === 'music_box';
+  const activePieceMeta = findRepertoirePiece(currentPieceId);
+
+  const filteredPieces = useMemo(
+    () => filterRepertoirePieces(songQuery, songCategory),
+    [songQuery, songCategory]
+  );
+
+  const quickToolbarToneText = useMemo(() => {
+    if (!userPrefs.audio.enabled || !userPrefs.audio.typingSoundEnabled) {
+      return locale === 'en' ? 'Muted' : '静音';
+    }
+    if (isMelodicMode) {
+      return formatActivePieceLabel(currentPieceId, locale);
+    }
+    if (currentToneMode === 'chord_flow') {
+      return locale === 'en' ? 'Chord' : '和弦琴';
+    }
+    return locale === 'en' ? 'Pebble' : '石子音';
+  }, [
+    userPrefs.audio.enabled,
+    userPrefs.audio.typingSoundEnabled,
+    isMelodicMode,
+    currentPieceId,
+    currentToneMode,
+    locale,
+  ]);
+
+  const triageChipLabel =
+    activeTriageMode === 'on'
+      ? t.triageChipOn
+      : activeTriageMode === 'off'
+        ? t.triageChipOff
+        : t.triageChipAuto;
+
+  const showSection = (id: Exclude<SettingsTabId, 'all'>) =>
+    settingsTab === 'all' || settingsTab === id;
+
+  return (
+    <div
+      ref={panelRef}
+      className={`sena-glass-panel ${showSettings ? 'is-settings-mode' : ''}`}
+      style={{
+        ['--role-accent' as string]: activeAccent,
+        ['--role-border' as string]: activeBorder,
+        ['--role-soft-bg' as string]: activeSoftBg,
+      }}
+    >
+      {pointerSide !== 'none' && (
+        <div
+          className={`sena-panel-pointer ${
+            pointerSide === 'left' ? 'is-left' : 'is-right'
+          }`}
+        />
+      )}
+
+      {/* 1. 极简可拖拽顶部标题栏 */}
+      <header
+        className={`sena-header ${onHeaderDragStart ? 'is-draggable' : ''}`}
+        onMouseDown={handleHeaderMouseDown}
+      >
+        <div className="sena-title-row">
+          {showSettings ? (
+            <>
+              <button
+                type="button"
+                className="sena-back-pill"
+                onClick={() => setShowSettings(false)}
+              >
+                <ArrowLeft size={12} />
+                <span>{t.settingsBackBtn}</span>
+              </button>
+              <span className="sena-title">{t.settingsHubTitle}</span>
+            </>
+          ) : showOnboarding ? (
+            <>
+              <Sparkles size={14} color={activeAccent} />
+              <span className="sena-title">{t.onboardingTitle}</span>
+            </>
+          ) : (
+            <>
+              <Sparkles size={14} color={activeAccent} />
+              <span className="sena-title">{t.panelTitle}</span>
+            </>
+          )}
+        </div>
+
+        <div className="sena-header-actions">
+          <button
+            type="button"
+            className="sena-lang-btn"
+            onClick={handleToggleLocale}
+            title="切换语言 / Switch Language"
+          >
+            {t.langToggleLabel}
+          </button>
+          <button
+            type="button"
+            className={`sena-icon-btn ${showSettings ? 'is-active' : ''}`}
+            onClick={() => {
+              if (!showSettings) {
+                setSettingsTab('all');
+              }
+              setShowSettings((s) => !s);
+            }}
+            title={t.settingsTip}
+          >
+            <Settings size={14} />
+          </button>
+          <button
+            type="button"
+            className={`sena-icon-btn ${pinned ? 'is-active' : ''}`}
+            onClick={onTogglePin}
+            title={pinned ? t.unpinTip : t.pinTip}
+          >
+            <Pin size={14} />
+          </button>
+          <button
+            type="button"
+            className="sena-icon-btn"
+            onClick={onClose}
+            title={t.closeTip}
+          >
+            <X size={15} />
+          </button>
+        </div>
+      </header>
+
+      {/* 2. 独立全屏感「偏好设置中心」或「三步首次引导」视图 */}
+      {showOnboarding && !showSettings ? (
+        <OnboardingWizard
+          t={t}
+          locale={locale}
+          settings={settings}
+          audio={userPrefs.audio}
+          perchStatus={perchStatus}
+          isTestingConn={isTestingConn}
+          connTestResult={connTestResult}
+          onUpdateModelSettings={updateAndPersistSettings}
+          onTestConnection={handleTestConnection}
+          onUpdateAudio={handleUpdateAudio}
+          onSelectToneMode={handleSelectTypingToneMode}
+          onToggleAutoPerch={handleToggleAutoPerch}
+          onGrantAccessibility={handleGrantAccessibility}
+          onSkip={() => handleFinishOnboarding('skipped')}
+          onComplete={() => handleFinishOnboarding('completed')}
+        />
+      ) : showSettings ? (
+        <div className="sena-settings-hub">
+          {/* 顶部吸顶 5 分栏导航 */}
+          <nav
+            className="sena-settings-nav"
+            aria-label={t.settingsHubTitle}
+          >
+            {(
+              [
+                ['all', t.settingsTabAll],
+                ['sound', t.settingsTabSound],
+                ['model', t.settingsTabModel],
+                ['pet', t.settingsTabPet],
+                ['system', t.settingsTabSystem],
+              ] as Array<[SettingsTabId, string]>
+            ).map(([tabKey, tabLabel]) => (
+              <button
+                key={tabKey}
+                type="button"
+                className={`sena-settings-nav-pill ${
+                  settingsTab === tabKey ? 'is-active' : ''
+                }`}
+                onClick={() => setSettingsTab(tabKey)}
+              >
+                {tabLabel}
+              </button>
+            ))}
+          </nav>
+
+          <div className="sena-settings-scroll">
+            {/* 分区 A：🎵 敲击音效与 17 首世界名曲曲库 */}
+            {showSection('sound') && (
+              <section className="sena-settings-card">
+                <div className="sena-settings-card-head">
+                  <div className="sena-settings-card-title">
+                    <Music size={13} color={activeAccent} />
+                    <span>{t.settingsSoundSectionTitle}</span>
+                  </div>
+                  {userPrefs.audio.enabled && (
+                    <div className="sena-header-volume">
+                      <Volume2 size={12} color="#64748b" />
+                      <input
+                        type="range"
+                        min={5}
+                        max={100}
+                        step={5}
+                        aria-label={t.sfxVolumeLabel}
+                        value={masterVolumePct}
+                        onChange={(e) => {
+                          const v = Number(e.target.value) / 100;
+                          handleUpdateAudio({
+                            interactionVolume: v,
+                            typingVolume: Math.round(v * 72) / 100,
+                          });
+                        }}
+                        className="sena-volume-slider"
+                      />
+                      <span className="sena-volume-pct">
+                        {masterVolumePct}%
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                <div className="sena-switch-stack">
+                  <label className="sena-switch-row is-compact">
+                    <span className="sena-switch-title">
+                      {t.sfxMasterToggleLabel}
+                    </span>
+                    <input
+                      type="checkbox"
+                      className="sena-switch-input"
+                      checked={userPrefs.audio.enabled}
+                      onChange={(e) =>
+                        handleUpdateAudio({ enabled: e.target.checked })
+                      }
+                    />
+                  </label>
+
+                  {userPrefs.audio.enabled && (
+                    <label className="sena-switch-row is-compact">
+                      <span className="sena-switch-title">
+                        {t.sfxTypingToggleLabel}
+                      </span>
+                      <input
+                        type="checkbox"
+                        className="sena-switch-input"
+                        checked={userPrefs.audio.typingSoundEnabled}
+                        onChange={(e) =>
+                          handleUpdateAudio({
+                            typingSoundEnabled: e.target.checked,
+                          })
+                        }
+                      />
+                    </label>
+                  )}
+                </div>
+
+                {userPrefs.audio.enabled &&
+                  userPrefs.audio.typingSoundEnabled && (
+                    <div className="sena-tone-explorer">
+                      <div
+                        className="sena-tone-cards-grid"
+                        role="group"
+                        aria-label={t.sfxToneModeLabel}
+                      >
+                        {(
+                          [
+                            [
+                              'pebble',
+                              '🪨',
+                              t.sfxTonePebbleShort,
+                              t.sfxTonePebbleSub,
+                            ],
+                            [
+                              'piano',
+                              '🎹',
+                              t.sfxTonePianoShort,
+                              t.sfxTonePianoSub,
+                            ],
+                            [
+                              'music_box',
+                              '🎐',
+                              t.sfxToneMusicBoxShort,
+                              t.sfxToneMusicBoxSub,
+                            ],
+                            [
+                              'chord_flow',
+                              '✨',
+                              t.sfxToneChordFlowShort,
+                              t.sfxToneChordFlowSub,
+                            ],
+                          ] as Array<[TypingToneMode, string, string, string]>
+                        ).map(([modeKey, emoji, titleText, subText]) => {
+                          const isCurrent = currentToneMode === modeKey;
+                          return (
+                            <button
+                              key={modeKey}
+                              type="button"
+                              className={`sena-tone-card ${
+                                isCurrent ? 'is-active' : ''
+                              }`}
+                              onClick={() => handleSelectTypingToneMode(modeKey)}
+                            >
+                              <span className="sena-tone-emoji" aria-hidden="true">
+                                {emoji}
+                              </span>
+                              <span className="sena-tone-card-body">
+                                <span className="sena-tone-card-title">
+                                  {titleText}
+                                </span>
+                                <span className="sena-tone-card-sub">
+                                  {subText}
+                                </span>
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <p className="sena-sfx-mode-hint">
+                        {currentToneMode === 'piano'
+                          ? t.sfxTonePianoHint
+                          : currentToneMode === 'music_box'
+                            ? t.sfxToneMusicBoxHint
+                            : currentToneMode === 'chord_flow'
+                              ? t.sfxToneChordFlowHint
+                              : t.sfxTonePebbleHint}
+                      </p>
+
+                      {isMelodicMode && (
+                        <div className="sena-repertoire-panel">
+                          <div className="sena-now-playing-bar">
+                            <div className="sena-now-playing-info">
+                              <span className="sena-now-playing-dot" />
+                              <span className="sena-now-playing-text">
+                                {currentPieceId === 'auto_cycle'
+                                  ? t.sfxAutoCycleActiveDesc
+                                  : activePieceMeta
+                                    ? `${
+                                        locale === 'en'
+                                          ? activePieceMeta.titleEn
+                                          : activePieceMeta.titleZh
+                                      } · ${
+                                        locale === 'en'
+                                          ? activePieceMeta.composerEn
+                                          : activePieceMeta.composerZh
+                                      }`
+                                    : formatActivePieceLabel(
+                                        currentPieceId,
+                                        locale
+                                      )}
+                              </span>
+                            </div>
+                            <div className="sena-now-playing-actions">
+                              <button
+                                type="button"
+                                className="sena-mini-pill-btn"
+                                onClick={handleAuditionCurrent}
+                              >
+                                <Play size={10} />
+                                <span>{t.sfxAuditionBtn}</span>
+                              </button>
+                              <button
+                                type="button"
+                                className={`sena-mini-pill-btn ${
+                                  currentPieceId === 'auto_cycle'
+                                    ? 'is-active'
+                                    : ''
+                                }`}
+                                onClick={() =>
+                                  handleSelectRepertoirePiece(
+                                    currentPieceId === 'auto_cycle'
+                                      ? lastManualPiece
+                                      : 'auto_cycle'
+                                  )
+                                }
+                              >
+                                <Shuffle size={10} />
+                                <span>{t.sfxAutoCycleShort}</span>
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="sena-song-search-box">
+                            <Search size={12} className="sena-song-search-icon" />
+                            <input
+                              ref={songSearchInputRef}
+                              type="text"
+                              value={songQuery}
+                              onChange={(e) => setSongQuery(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (
+                                  e.key === 'Enter' &&
+                                  filteredPieces.length > 0
+                                ) {
+                                  e.preventDefault();
+                                  handleSelectRepertoirePiece(
+                                    filteredPieces[0].id
+                                  );
+                                }
+                              }}
+                              placeholder={t.sfxSearchPlaceholder}
+                              className="sena-song-search-input"
+                            />
+                            {songQuery ? (
+                              <button
+                                type="button"
+                                className="sena-song-search-clear"
+                                onClick={() => {
+                                  setSongQuery('');
+                                  songSearchInputRef.current?.focus();
+                                }}
+                                aria-label={t.clearBtn}
+                              >
+                                <X size={11} />
+                              </button>
+                            ) : (
+                              <span className="sena-song-count-badge">
+                                {filteredPieces.length}/{REPERTOIRE_PIECES.length}
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="sena-song-cat-row">
+                            {(
+                              [
+                                ['all', t.sfxCatAll],
+                                ['lively', `⚡ ${t.sfxCatLively}`],
+                                ['serene', `🌙 ${t.sfxCatSerene}`],
+                                ['lyrical', `🌸 ${t.sfxCatLyrical}`],
+                                ['joyful', `☀️ ${t.sfxCatJoyful}`],
+                              ] as Array<[RepertoireCategory, string]>
+                            ).map(([catId, catLabel]) => (
+                              <button
+                                key={catId}
+                                type="button"
+                                className={`sena-song-cat-chip ${
+                                  songCategory === catId ? 'is-active' : ''
+                                }`}
+                                onClick={() => setSongCategory(catId)}
+                              >
+                                {catLabel}
+                              </button>
+                            ))}
+                          </div>
+
+                          {filteredPieces.length === 0 ? (
+                            <div className="sena-song-empty">
+                              <span>{t.sfxEmptySearchHint}</span>
+                              <button
+                                type="button"
+                                className="sena-text-link"
+                                onClick={() => {
+                                  setSongQuery('');
+                                  setSongCategory('all');
+                                }}
+                              >
+                                {t.sfxResetFilterBtn}
+                              </button>
+                            </div>
+                          ) : (
+                            <div
+                              className="sena-song-list"
+                              role="listbox"
+                              aria-label={t.sfxPianoPieceLabel}
+                            >
+                              {filteredPieces.map((piece) => {
+                                const isSel = currentPieceId === piece.id;
+                                return (
+                                  <button
+                                    key={piece.id}
+                                    type="button"
+                                    role="option"
+                                    aria-selected={isSel}
+                                    className={`sena-song-row ${
+                                      isSel ? 'is-selected' : ''
+                                    }`}
+                                    onClick={() =>
+                                      handleSelectRepertoirePiece(piece.id)
+                                    }
+                                  >
+                                    <div className="sena-song-row-main">
+                                      <span className="sena-song-title">
+                                        {locale === 'en'
+                                          ? piece.titleEn
+                                          : piece.titleZh}
+                                      </span>
+                                      <span className="sena-song-composer">
+                                        {locale === 'en'
+                                          ? piece.composerEn
+                                          : piece.composerZh}
+                                      </span>
+                                    </div>
+                                    <div className="sena-song-row-meta">
+                                      <span className="sena-song-tag">
+                                        {locale === 'en'
+                                          ? piece.tagEn
+                                          : piece.tagZh}
+                                      </span>
+                                      {isSel ? (
+                                        <Check
+                                          size={12}
+                                          color="var(--role-accent)"
+                                        />
+                                      ) : (
+                                        <Play
+                                          size={10}
+                                          className="sena-song-hover-play"
+                                        />
+                                      )}
+                                    </div>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+              </section>
+            )}
+
+            {/* 分区 B：🤖 模型接口设置 */}
+            {showSection('model') && (
+              <section className="sena-settings-card">
+                <div className="sena-settings-card-head">
+                  <div className="sena-settings-card-title">
+                    <Cpu size={13} color={activeAccent} />
+                    <span>{t.apiSettingsTitle}</span>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={isTestingConn}
+                    className="sena-text-link"
+                    onClick={() => void handleTestConnection()}
+                  >
+                    <Activity size={11} />
+                    <span>
+                      {isTestingConn ? t.testingConnBtn : t.testConnBtn}
+                    </span>
+                  </button>
+                </div>
+
+                <div className="sena-segmented-tabs">
+                  <button
+                    type="button"
+                    className={`sena-seg-tab ${
+                      settings.providerMode === 'deepseek' ? 'is-active' : ''
+                    }`}
+                    onClick={() => handleSwitchProviderMode('deepseek')}
+                  >
+                    {t.modeDeepseekLabel}
+                  </button>
+                  <button
+                    type="button"
+                    className={`sena-seg-tab ${
+                      settings.providerMode === 'custom' ? 'is-active' : ''
+                    }`}
+                    onClick={() => handleSwitchProviderMode('custom')}
+                  >
+                    {t.modeCustomLabel}
+                  </button>
+                </div>
+
+                {settings.providerMode === 'deepseek' ? (
+                  <div className="sena-field-group">
+                    <label>API Key ({DEFAULT_DEEPSEEK_MODEL})</label>
+                    <input
+                      type="password"
+                      value={settings.deepseekApiKey}
+                      onChange={(e) =>
+                        updateAndPersistSettings({
+                          deepseekApiKey: e.target.value,
+                        })
+                      }
+                      placeholder={t.apiKeyPlaceholder}
+                      className="sena-text-input"
+                    />
+                  </div>
+                ) : (
+                  <>
+                    <div className="sena-grid-2">
+                      <div className="sena-field-group">
+                        <label>{t.modelNameLabel}</label>
+                        <input
+                          type="text"
+                          value={settings.customModelName}
+                          onChange={(e) =>
+                            updateAndPersistSettings({
+                              customModelName: e.target.value,
+                            })
+                          }
+                          placeholder={t.customModelPlaceholder}
+                          className="sena-text-input"
+                        />
+                      </div>
+                      <div className="sena-field-group">
+                        <label>{t.apiBaseUrlLabel}</label>
+                        <input
+                          type="text"
+                          value={settings.customBaseUrl}
+                          onChange={(e) =>
+                            updateAndPersistSettings({
+                              customBaseUrl: e.target.value,
+                            })
+                          }
+                          placeholder={t.customBaseUrlPlaceholder}
+                          className="sena-text-input"
+                        />
+                      </div>
+                    </div>
+                    <div className="sena-field-group">
+                      <label>API Key</label>
+                      <input
+                        type="password"
+                        value={settings.customApiKey}
+                        onChange={(e) =>
+                          updateAndPersistSettings({
+                            customApiKey: e.target.value,
+                          })
+                        }
+                        placeholder={t.apiKeyPlaceholder}
+                        className="sena-text-input"
+                      />
+                    </div>
+                  </>
+                )}
+
+                {connTestResult && (
+                  <div
+                    className={`sena-conn-status ${
+                      connTestResult.ok ? 'is-ok' : 'is-err'
+                    }`}
+                  >
+                    {connTestResult.message}
+                  </div>
+                )}
+              </section>
+            )}
+
+            {/* 分区 C：🐾 桌宠外观与伴随互动 */}
+            {showSection('pet') && (
+              <CompanionSettings
+                t={t}
+                locale={locale}
+                activeExpert={effectiveRole.id}
+              />
+            )}
+
+            {/* 分区 D1：✨ 10 秒主动魔法优化 */}
+            {showSection('system') && (
+              <section className="sena-settings-card sena-magic-settings-card">
+                <div className="sena-settings-card-head">
+                  <div className="sena-settings-card-title">
+                    <Sparkles size={13} color={activeAccent} />
+                    <span>{t.magicSectionTitle}</span>
+                  </div>
+                  <span className="sena-magic-shortcut-badge">
+                    {userPrefs.magicOptimize.shortcut}
+                  </span>
+                </div>
+
+                <div className="sena-switch-stack">
+                  <label className="sena-switch-row">
+                    <div className="sena-switch-copy">
+                      <span className="sena-switch-title">
+                        {t.magicEnableLabel}
+                      </span>
+                      <span className="sena-helper-note">
+                        {t.magicEnableSubHint}
+                      </span>
+                    </div>
+                    <input
+                      type="checkbox"
+                      className="sena-switch-input"
+                      checked={userPrefs.magicOptimize.enabled}
+                      onChange={(e) =>
+                        handleUpdateMagicOptimize({ enabled: e.target.checked })
+                      }
+                    />
+                  </label>
+
+                  <label className="sena-switch-row">
+                    <div className="sena-switch-copy">
+                      <span className="sena-switch-title">
+                        {t.magicConsentLabel}
+                      </span>
+                      <span className="sena-helper-note">
+                        {t.magicConsentSubHint}
+                      </span>
+                    </div>
+                    <input
+                      type="checkbox"
+                      className="sena-switch-input"
+                      checked={userPrefs.magicOptimize.consentGranted}
+                      onChange={(e) =>
+                        handleUpdateMagicOptimize({
+                          consentGranted: e.target.checked,
+                        })
+                      }
+                    />
+                  </label>
+
+                  <div className="sena-grid-2">
+                    <div className="sena-field-group">
+                      <label>
+                        {t.magicIdleSecsLabel} ({userPrefs.magicOptimize.idleThresholdSecs}s)
+                      </label>
+                      <input
+                        type="range"
+                        min={5}
+                        max={30}
+                        step={1}
+                        value={userPrefs.magicOptimize.idleThresholdSecs}
+                        onChange={(e) =>
+                          handleUpdateMagicOptimize({
+                            idleThresholdSecs: Number(e.target.value),
+                          })
+                        }
+                        className="sena-volume-slider"
+                        style={{ width: '100%' }}
+                      />
+                    </div>
+
+                    <div className="sena-field-group">
+                      <label>{t.magicDepthLabel}</label>
+                      <div className="sena-segmented-tabs is-3col">
+                        {(
+                          [
+                            ['auto', t.magicDepthAuto],
+                            ['direct', t.modeDirectShort],
+                            ['deep', t.modeDeepShort],
+                          ] as Array<[MagicThinkingSetting, string]>
+                        ).map(([mKey, mLabel]) => (
+                          <button
+                            key={mKey}
+                            type="button"
+                            className={`sena-seg-tab ${
+                              userPrefs.magicOptimize.thinkingMode === mKey
+                                ? 'is-active'
+                                : ''
+                            }`}
+                            onClick={() =>
+                              handleUpdateMagicOptimize({ thinkingMode: mKey })
+                            }
+                          >
+                            {mLabel}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="sena-field-group">
+                    <label>{t.magicTriageLabel}</label>
+                    <div className="sena-segmented-tabs is-3col">
+                      {(
+                        [
+                          ['auto', t.magicTriageAuto],
+                          ['on', t.magicTriageOn],
+                          ['off', t.magicTriageOff],
+                        ] as Array<[TriageMode, string]>
+                      ).map(([trKey, trLabel]) => (
+                        <button
+                          key={trKey}
+                          type="button"
+                          className={`sena-seg-tab ${
+                            activeTriageMode === trKey ? 'is-active' : ''
+                          }`}
+                          onClick={() =>
+                            handleUpdateMagicOptimize({ triageMode: trKey })
+                          }
+                        >
+                          {trLabel}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="sena-field-group">
+                    <label>{t.magicRoleLabel}</label>
+                    <select
+                      value={userPrefs.magicOptimize.defaultRole}
+                      onChange={(e) =>
+                        handleUpdateMagicOptimize({
+                          defaultRole: e.target.value as ExpertSelection,
+                        })
+                      }
+                      className="sena-text-input"
+                    >
+                      <option value="auto">{t.autoRoleLabel}</option>
+                      {allRoles.map((role) => (
+                        <option key={role.id} value={role.id}>
+                          {getPersonaLabel(role, locale)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="sena-shortcut-row">
+                    <label>{t.magicShortcutLabel}</label>
+                    <div className="sena-shortcut-controls">
+                      <input
+                        type="text"
+                        value={magicShortcutInput}
+                        onChange={(e) => setMagicShortcutInput(e.target.value)}
+                        className="sena-text-input"
+                      />
+                      <button
+                        type="button"
+                        className="sena-mini-btn"
+                        onClick={() => void handleApplyMagicShortcut()}
+                      >
+                        {magicShortcutSavedTip
+                          ? t.shortcutApplied
+                          : t.shortcutApplyBtn}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="sena-magic-stats-strip">
+                    {t.magicStatsSummary(userPrefs.magicOptimize.stats)}
+                  </div>
+                </div>
+              </section>
+            )}
+
+            {/* 分区 D2：⚡ 面板习惯、吸附与外部联动 */}
+            {showSection('system') && (
+              <section className="sena-settings-card">
+                <div className="sena-settings-card-head">
+                  <div className="sena-settings-card-title">
+                    <Sliders size={13} color={activeAccent} />
+                    <span>{t.settingsSystemSectionTitle}</span>
+                  </div>
+                </div>
+
+                <div className="sena-switch-stack">
+                  <label className="sena-switch-row">
+                    <div className="sena-switch-copy">
+                      <span className="sena-switch-title">
+                        {t.autoClearToggleLabel}
+                      </span>
+                      <span className="sena-helper-note">
+                        {t.autoClearSubHint}
+                      </span>
+                    </div>
+                    <input
+                      type="checkbox"
+                      className="sena-switch-input"
+                      checked={userPrefs.autoClearOnOpen}
+                      onChange={(e) => handleToggleAutoClear(e.target.checked)}
+                    />
+                  </label>
+
+                  <div className="sena-integration-block">
+                    <label className="sena-switch-row is-compact">
+                      <span className="sena-switch-title">
+                        {t.agentBridgeToggleLabel}
+                      </span>
+                      <input
+                        type="checkbox"
+                        className="sena-switch-input"
+                        checked={userPrefs.agentBridgeEnabled}
+                        onChange={(e) =>
+                          handleToggleAgentBridge(e.target.checked)
+                        }
+                      />
+                    </label>
+                    <p className="sena-helper-note">
+                      {t.agentBridgeHelperHint}
+                    </p>
+                    <div className="sena-inline-btn-group">
+                      <button
+                        type="button"
+                        className="sena-mini-btn"
+                        disabled={!userPrefs.agentBridgeEnabled}
+                        onClick={() => void handleTestAgentNotification()}
+                      >
+                        {t.agentBridgeTestBtn}
+                      </button>
+                      <button
+                        type="button"
+                        className="sena-mini-btn"
+                        onClick={() => void handleCopyAgentHook()}
+                      >
+                        {hookCopiedTip
+                          ? t.agentBridgeHookCopiedBtn
+                          : t.agentBridgeCopyHookBtn}
+                      </button>
+                    </div>
+                  </div>
+
+                  {isTauriRuntime() && (
+                    <>
+                      <div className="sena-integration-block">
+                        <div className="sena-perch-row">
+                          <label className="sena-switch-row is-compact is-flex1">
+                            <span className="sena-switch-title">
+                              {t.perchToggleLabel}
+                            </span>
+                            <input
+                              type="checkbox"
+                              className="sena-switch-input"
+                              checked={perchStatus.autoPerchEnabled}
+                              onChange={(e) =>
+                                void handleToggleAutoPerch(e.target.checked)
+                              }
+                            />
+                          </label>
+                        </div>
+                        <div className="sena-perch-row">
+                          <span className="sena-helper-note">
+                            {t.perchHelperHint}
+                          </span>
+                          {perchStatus.accessibilityTrusted ? (
+                            <span className="sena-ax-ok-badge">
+                              {t.perchAxGrantedBadge}
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              className="sena-mini-btn"
+                              onClick={() => void handleGrantAccessibility()}
+                            >
+                              {t.perchAxGrantBtn}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="sena-shortcut-row">
+                        <label>{t.shortcutLabel}</label>
+                        <div className="sena-shortcut-controls">
+                          <input
+                            type="text"
+                            value={shortcutInput}
+                            onChange={(e) => setShortcutInput(e.target.value)}
+                            className="sena-text-input"
+                          />
+                          <button
+                            type="button"
+                            className="sena-mini-btn"
+                            onClick={() => void handleApplyShortcut()}
+                          >
+                            {shortcutSavedTip
+                              ? t.shortcutApplied
+                              : t.shortcutApplyBtn}
+                          </button>
+                        </div>
+                      </div>
+                    </>
+                  )}
+
+                  <div className="sena-integration-block">
+                    <div className="sena-perch-row">
+                      <div className="sena-switch-copy">
+                        <span className="sena-switch-title">
+                          {t.onboardingReopenLabel}
+                        </span>
+                        <span className="sena-helper-note">
+                          {t.onboardingReopenHint}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        className="sena-mini-btn"
+                        onClick={() => {
+                          setShowSettings(false);
+                          setShowOnboarding(true);
+                        }}
+                      >
+                        {t.onboardingReopenBtn}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="sena-integration-block">
+                    <div className="sena-perch-row">
+                      <span className="sena-switch-title">
+                        {t.updaterSectionTitle}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={isCheckingUpdate}
+                        className="sena-mini-btn"
+                        onClick={() => void handleManualCheckUpdate()}
+                      >
+                        {isCheckingUpdate ? t.updaterCheckingBtn : t.updaterCheckBtn}
+                      </button>
+                    </div>
+                    <div className="sena-segmented-tabs">
+                      {(
+                        [
+                          ['stable', t.updaterChannelStable],
+                          ['beta', t.updaterChannelBeta],
+                        ] as Array<[ReleaseChannel, string]>
+                      ).map(([chKey, chLabel]) => (
+                        <button
+                          key={chKey}
+                          type="button"
+                          className={`sena-seg-tab ${
+                            (userPrefs.releaseChannel ?? 'stable') === chKey
+                              ? 'is-active'
+                              : ''
+                          }`}
+                          onClick={() => handleSwitchReleaseChannel(chKey)}
+                        >
+                          {chLabel}
+                        </button>
+                      ))}
+                    </div>
+                    {updateStatusTip && (
+                      <span className="sena-helper-note">{updateStatusTip}</span>
+                    )}
+                  </div>
+                </div>
+              </section>
+            )}
+          </div>
+        </div>
+      ) : (
+        /* 3. 主界面：提示词优化工作流 */
+        <>
+          {pendingUpdate && (
+            <UpdateBanner
+              t={t}
+              locale={locale}
+              update={pendingUpdate}
+              isInstalling={isInstallingUpdate}
+              progress={updateProgress}
+              installResult={updateInstallResult}
+              onInstall={() => void handleInstallPendingUpdate()}
+              onDismissOptional={() => {
+                dismissOptionalUpdateVersion(pendingUpdate.version);
+                setPendingUpdate(null);
+                setUpdateInstallResult(null);
+              }}
+              onOpenManualDownload={(url) => void openUpdateFallbackUrl(url)}
+            />
+          )}
+
+          <section className="sena-role-section">
+            <div className="sena-role-meta-row">
+              <span className="sena-section-label">{t.roleBarLabel}</span>
+              <span className="sena-active-role-badge">
+                {roleBadgeText}
+                {effectiveRole.isCustom &&
+                  selectedRole === effectiveRole.id && (
+                    <button
+                      type="button"
+                      className="sena-inline-edit-btn"
+                      onClick={() => openEditCustomRoleModal(effectiveRole)}
+                      title={t.customRoleModalTitleEdit}
+                    >
+                      <Pencil size={10} />
+                    </button>
+                  )}
+              </span>
+            </div>
+
+            <div className="sena-role-pills">
+              <button
+                type="button"
+                className={`sena-role-pill ${
+                  selectedRole === 'auto' ? 'is-selected' : ''
+                }`}
+                onClick={() => {
+                  setSelectedRole('auto');
+                  setManualThinkingOverride(null);
+                }}
+              >
+                {t.autoRoleLabel}
+              </button>
+
+              {allRoles.map((role) => {
+                const isSel = selectedRole === role.id;
+                return (
+                  <button
+                    key={role.id}
+                    type="button"
+                    className={`sena-role-pill ${isSel ? 'is-selected' : ''}`}
+                    onClick={() => {
+                      setSelectedRole(role.id);
+                      setManualThinkingOverride(null);
+                      setLlmMatchedRole(null);
+                    }}
+                  >
+                    <span
+                      className="sena-role-dot"
+                      style={{ background: role.accentHex }}
+                    />
+                    <span>{getPersonaLabel(role, locale)}</span>
+                  </button>
+                );
+              })}
+
+              <button
+                type="button"
+                className="sena-role-pill is-add"
+                onClick={openNewCustomRoleModal}
+              >
+                <Plus size={11} />
+                <span>{t.addCustomRoleBtn.replace(/^\+\s*/, '')}</span>
+              </button>
+            </div>
+          </section>
+
+          {showRoleEditor && (
+            <section className="sena-drawer-card">
+              <div className="sena-drawer-header">
+                <span>
+                  {editingRoleId
+                    ? t.customRoleModalTitleEdit
+                    : t.customRoleModalTitleNew}
+                </span>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  {editingRoleId && (
+                    <button
+                      type="button"
+                      className="sena-text-link is-danger"
+                      onClick={handleDeleteCustomRole}
+                    >
+                      <Trash2 size={11} />
+                      <span>{t.deleteRoleBtn}</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="sena-text-link"
+                    onClick={() => setShowRoleEditor(false)}
+                  >
+                    {t.cancelBtn}
+                  </button>
+                </div>
+              </div>
+
+              <div className="sena-field-group">
+                <label>{t.customRoleNameLabel}</label>
+                <input
+                  type="text"
+                  value={roleNameDraft}
+                  onChange={(e) => setRoleNameDraft(e.target.value)}
+                  placeholder={t.customRoleNamePlaceholder}
+                  className="sena-text-input"
+                />
+              </div>
+
+              <div className="sena-field-group">
+                <label>{t.customRoleSpecLabel}</label>
+                <textarea
+                  rows={2}
+                  value={roleSpecDraft}
+                  onChange={(e) => setRoleSpecDraft(e.target.value)}
+                  placeholder={t.customRoleSpecPlaceholder}
+                  className="sena-text-input sena-mini-textarea"
+                />
+              </div>
+
+              <div className="sena-grid-2" style={{ alignItems: 'end' }}>
+                <div className="sena-field-group">
+                  <label>{t.customRoleKeywordsLabel}</label>
+                  <input
+                    type="text"
+                    value={roleKeywordsDraft}
+                    onChange={(e) => setRoleKeywordsDraft(e.target.value)}
+                    placeholder={t.customRoleKeywordsPlaceholder}
+                    className="sena-text-input"
+                  />
+                </div>
+
+                <div className="sena-color-row">
+                  {CUSTOM_COLOR_SWATCHES.map((hex) => (
+                    <button
+                      key={hex}
+                      type="button"
+                      onClick={() => setRoleColorDraft(hex)}
+                      className={`sena-swatch ${
+                        roleColorDraft === hex ? 'is-picked' : ''
+                      }`}
+                      style={{ background: hex }}
+                    />
+                  ))}
+                  <button
+                    type="button"
+                    className="sena-mini-btn is-primary"
+                    onClick={handleSaveCustomRole}
+                  >
+                    {t.saveRoleBtn}
+                  </button>
+                </div>
+              </div>
+            </section>
+          )}
+
+          {needsInlineDeepseekKey && (
+            <div className="sena-inline-key-bar">
+              <div className="sena-inline-key-label">
+                <KeyRound size={12} color={activeAccent} />
+                <span>{t.apiKeyBannerDeepseek}</span>
+              </div>
+              <input
+                ref={apiKeyInputRef}
+                type="password"
+                value={settings.deepseekApiKey}
+                onChange={(e) =>
+                  updateAndPersistSettings({ deepseekApiKey: e.target.value })
+                }
+                placeholder={t.apiKeyPlaceholder}
+                className="sena-text-input"
+              />
+            </div>
+          )}
+
+          {needsInlineCustomPrompt && (
+            <div
+              className="sena-inline-key-bar is-clickable"
+              onClick={() => {
+                setSettingsTab('model');
+                setShowSettings(true);
+              }}
+            >
+              <div className="sena-inline-key-label">
+                <KeyRound size={12} color={activeAccent} />
+                <span>{t.missingCustomFieldsHint}</span>
+              </div>
+            </div>
+          )}
+
+          <div
+            className={`sena-input-card ${
+              !optimizedPrompt && !isGenerating ? 'is-expanded' : ''
+            }`}
+          >
+            <div className="sena-input-lines">
+              <div className="sena-input-measure" aria-hidden="true">
+                {(rawInput || t.inputPlaceholder) + '\u200b'}
+              </div>
+              <textarea
+                ref={textareaRef}
+                value={rawInput}
+                onCompositionStart={() => {
+                  isComposingRef.current = true;
+                }}
+                onCompositionEnd={() => {
+                  isComposingRef.current = false;
+                }}
+                onChange={(e) => {
+                  setRawInput(e.target.value);
+                  if (restorableDraft) setRestorableDraft(null);
+                  if (errorMsg) setErrorMsg(null);
+                }}
+                onKeyDown={(e) => {
+                  if (
+                    (e.metaKey || e.ctrlKey) &&
+                    e.key === 'Enter' &&
+                    !isComposingRef.current
+                  ) {
+                    e.preventDefault();
+                    void handleGenerate();
+                    return;
+                  }
+                  if (
+                    !e.repeat &&
+                    !e.metaKey &&
+                    !e.ctrlKey &&
+                    !e.altKey &&
+                    userPrefs.audio.enabled &&
+                    userPrefs.audio.typingSoundEnabled &&
+                    (e.key.length === 1 ||
+                      e.key === 'Backspace' ||
+                      e.key === 'Delete' ||
+                      e.key === 'Enter')
+                  ) {
+                    triggerInteractionSfx('typing_key_local');
+                  }
+                }}
+                placeholder={t.inputPlaceholder}
+                rows={1}
+                className="sena-main-textarea"
+              />
+            </div>
+
+            <div className="sena-input-toolbar">
+              <div className="sena-input-quick-btns">
+                <button
+                  type="button"
+                  className="sena-ghost-btn"
+                  onClick={() => void handlePasteFromClipboard()}
+                >
+                  <ClipboardPaste size={12} />
+                  <span>{t.pasteBtn}</span>
+                </button>
+                {rawInput ? (
+                  <button
+                    type="button"
+                    className="sena-ghost-btn"
+                    onClick={() => {
+                      setRawInput('');
+                      setOptimizedPrompt('');
+                      setTriageMeta(null);
+                      setMissingHardTokens([]);
+                      setRestorableDraft(null);
+                      setManualThinkingOverride(null);
+                      setLlmMatchedRole(null);
+                      setErrorMsg(null);
+                      textareaRef.current?.focus();
+                    }}
+                  >
+                    <span>{t.clearBtn}</span>
+                  </button>
+                ) : restorableDraft ? (
+                  <button
+                    type="button"
+                    className="sena-ghost-btn"
+                    onClick={handleRestoreDraft}
+                  >
+                    <RotateCcw size={11} />
+                    <span>{t.restoreDraftBtn}</span>
+                  </button>
+                ) : null}
+              </div>
+
+              <div className="sena-toolbar-right">
+                <button
+                  type="button"
+                  className={`sena-quick-tone-chip ${
+                    isMelodicMode &&
+                    userPrefs.audio.enabled &&
+                    userPrefs.audio.typingSoundEnabled
+                      ? 'is-melodic'
+                      : ''
+                  }`}
+                  onClick={openSoundRepertoireQuickPicker}
+                  title={t.settingsSoundSectionTitle}
+                >
+                  {!userPrefs.audio.enabled ||
+                  !userPrefs.audio.typingSoundEnabled ? (
+                    <VolumeX size={11} />
+                  ) : (
+                    <Music size={11} />
+                  )}
+                  <span>{quickToolbarToneText}</span>
+                </button>
+                <button
+                  type="button"
+                  className={`sena-triage-mode-chip is-${activeTriageMode}`}
+                  onClick={handleCycleTriageMode}
+                  title={t.triageChipTip}
+                >
+                  <span>{triageChipLabel}</span>
+                </button>
+                <span className="sena-model-tag">{activeModelDisplay}</span>
+                <div
+                  className="sena-depth-switch"
+                  role="group"
+                  aria-label="思考深度档位"
+                >
+                  <button
+                    type="button"
+                    className={`sena-depth-pill ${
+                      activeThinkingMode === 'direct' ? 'is-active' : ''
+                    }`}
+                    onClick={() => handleSelectThinkingMode('direct')}
+                    title={t.modeDirectTip}
+                  >
+                    {t.modeDirectShort}
+                  </button>
+                  <button
+                    type="button"
+                    className={`sena-depth-pill is-deep ${
+                      activeThinkingMode === 'deep' ? 'is-active' : ''
+                    }`}
+                    onClick={() => handleSelectThinkingMode('deep')}
+                    title={t.modeDeepTip}
+                  >
+                    {t.modeDeepShort}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {errorMsg && (
+            <div className="sena-error-bar">
+              <div>{errorMsg}</div>
+            </div>
+          )}
+
+          <button
+            type="button"
+            disabled={isGenerating}
+            onClick={() => void handleGenerate()}
+            className="sena-generate-btn"
+          >
+            {isGenerating ? t.generatingBtn : t.generateBtn}
+          </button>
+
+          {(optimizedPrompt || isGenerating) && (
+            <section className="sena-output-card">
+              <div className="sena-output-header">
+                <span className="sena-section-label">{t.outputLabel}</span>
+
+                <button
+                  type="button"
+                  disabled={!optimizedPrompt || isGenerating}
+                  onClick={(e) => void handleCopyOptimized(e)}
+                  title={t.copyHoldAltTip}
+                  className={`sena-copy-btn ${copied ? 'is-copied' : ''}`}
+                >
+                  {copied ? <Check size={13} /> : <Copy size={13} />}
+                  <span>{copied ? t.copiedBtn : t.copyBtn}</span>
+                </button>
+              </div>
+
+              {triageMeta?.triggered && triageMeta.intent && (
+                <div className="sena-triage-summary-bar">
+                  <span className="sena-triage-intent-text">
+                    {t.triageSummaryPrefix}
+                    {triageMeta.intent}
+                  </span>
+                  {triageMeta.ambiguities && (
+                    <span className="sena-triage-ambiguity-tag">
+                      {t.triageAmbiguityPrefix}
+                      {triageMeta.ambiguities}
+                    </span>
+                  )}
+                </div>
+              )}
+
+              {!isGenerating && missingHardTokens.length > 0 && (
+                <div className="sena-fidelity-bar">
+                  <div className="sena-fidelity-copy">
+                    <AlertTriangle size={12} className="sena-fidelity-icon" />
+                    <span>
+                      {t.fidelityMissingPrefix}
+                      {missingHardTokens
+                        .map((tok) => `\`${tok}\``)
+                        .join(locale === 'en' ? ', ' : '、')}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="sena-fidelity-append-btn"
+                    onClick={handleAppendMissingConstraints}
+                  >
+                    {t.fidelityAppendBtn}
+                  </button>
+                </div>
+              )}
+
+              <pre className="sena-output-pre">
+                {optimizedPrompt ||
+                  (locale === 'en' ? 'Generating…' : '正在生成…')}
+              </pre>
+            </section>
+          )}
+        </>
+      )}
+
+      {/* 右下角可视化缩放手柄 */}
+      {onResizeCornerPointerDown && (
+        <div
+          className="sena-resize-grip"
+          onPointerDown={onResizeCornerPointerDown}
+          title="拖拽缩放窗口"
+        />
+      )}
+    </div>
+  );
+};
