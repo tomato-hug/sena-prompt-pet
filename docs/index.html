@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>星奈 Sena Prompt Pet — 按一下 ⌥E，口语草稿原地变专业提示词</title>
+<meta name="description" content="开源提示词优化助手：任何输入框里按 ⌥E 一键优化，跨 Claude Code / Codex / Cursor / 浏览器；附带键盘音乐桌宠，17 首名曲。macOS / Windows 免费下载。">
+<meta property="og:title" content="星奈 Sena Prompt Pet">
+<meta property="og:description" content="按一下 ⌥E，口语草稿在任何输入框里直接变成专业提示词。开源免费，Mac / Windows 双端。">
+<meta property="og:image" content="assets/download/og.png">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🦊</text></svg>">
+<style>
+  :root{
+    --bg:#0d1117; --bg2:#161b22; --card:#1c2333; --line:#2d3a52;
+    --text:#e8ecf4; --muted:#9aa7bd; --accent:#ffb454; --accent2:#7cc4ff;
+    --star:#ffd75e; --qq:#12b7f5;
+  }
+  *{margin:0;padding:0;box-sizing:border-box}
+  body{background:linear-gradient(180deg,#0b0f1a 0%,var(--bg) 320px);color:var(--text);
+    font-family:-apple-system,"PingFang SC","Microsoft YaHei","Noto Sans SC",sans-serif;line-height:1.65}
+  .wrap{max-width:880px;margin:0 auto;padding:0 20px 80px}
+  header{padding:56px 0 8px;text-align:center}
+  .badge{display:inline-block;padding:4px 14px;border:1px solid var(--line);border-radius:999px;
+    color:var(--accent);font-size:13px;background:rgba(255,180,84,.08)}
+  h1{font-size:clamp(30px,5.4vw,46px);line-height:1.25;margin:18px 0 10px;font-weight:800}
+  h1 .hl{color:var(--accent)}
+  .sub{color:var(--muted);font-size:clamp(15px,2.4vw,18px);max-width:640px;margin:0 auto}
+  .demo{margin:34px auto 6px;max-width:760px;border:1px solid var(--line);border-radius:16px;overflow:hidden;
+    box-shadow:0 24px 60px rgba(0,0,0,.45);background:var(--bg2)}
+  .demo img{display:block;width:100%}
+  .demo figcaption{padding:10px 14px;font-size:13px;color:var(--muted);text-align:center;border-top:1px solid var(--line)}
+  .cta{margin:36px auto 0;max-width:760px;background:var(--card);border:1px solid var(--line);
+    border-radius:18px;padding:26px 24px;text-align:center}
+  .cta h2{font-size:21px;margin-bottom:6px}
+  .cta p{color:var(--muted);font-size:14.5px;margin-bottom:18px}
+  .starbtn{display:inline-flex;align-items:center;gap:8px;background:var(--star);color:#3a2c00;
+    font-weight:700;font-size:16px;padding:12px 26px;border-radius:12px;text-decoration:none;
+    box-shadow:0 6px 20px rgba(255,215,94,.25);transition:transform .15s}
+  .starbtn:hover{transform:translateY(-2px)}
+  .starnum{font-weight:600;opacity:.75}
+  .dlrow{display:flex;gap:14px;justify-content:center;flex-wrap:wrap;margin-top:18px}
+  .dlbtn{display:inline-flex;flex-direction:column;align-items:center;gap:2px;min-width:210px;
+    background:#238636;color:#fff;padding:13px 22px;border-radius:12px;text-decoration:none;font-weight:700;font-size:16px;
+    box-shadow:0 6px 20px rgba(35,134,54,.3);transition:transform .15s}
+  .dlbtn:hover{transform:translateY(-2px)}
+  .dlbtn small{font-weight:500;font-size:12.5px;opacity:.85}
+  .dlbtn.disabled{background:#374151;box-shadow:none;pointer-events:none}
+  .vernote{margin-top:14px;font-size:13px;color:var(--muted)}
+  .vernote a{color:var(--accent2)}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px;margin:36px auto 0;max-width:760px}
+  .feat{background:var(--bg2);border:1px solid var(--line);border-radius:14px;padding:18px}
+  .feat h3{font-size:16px;margin-bottom:6px;color:var(--accent)}
+  .feat p{font-size:14px;color:var(--muted)}
+  .qq{margin:36px auto 0;max-width:760px;background:linear-gradient(135deg,rgba(18,183,245,.12),rgba(124,196,255,.06));
+    border:1px solid rgba(18,183,245,.4);border-radius:18px;padding:24px;text-align:center}
+  .qq h2{font-size:20px;margin-bottom:6px}
+  .qq p{color:var(--muted);font-size:14.5px;margin-bottom:16px}
+  .qqnum{display:inline-flex;align-items:center;gap:12px;background:#0b1220;border:1px dashed rgba(18,183,245,.6);
+    border-radius:12px;padding:10px 18px;font-size:22px;font-weight:800;letter-spacing:2px;color:#fff}
+  .qqnum button{background:var(--qq);color:#fff;border:none;border-radius:8px;padding:7px 14px;
+    font-size:13.5px;font-weight:700;cursor:pointer;letter-spacing:0}
+  .qqnum button:active{transform:scale(.96)}
+  .perks{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:16px;font-size:13px;color:var(--muted)}
+  .perks span{background:rgba(255,255,255,.05);border:1px solid var(--line);padding:4px 12px;border-radius:999px}
+  footer{margin-top:48px;text-align:center;color:var(--muted);font-size:13px}
+  footer a{color:var(--accent2);text-decoration:none}
+  .compare{margin:36px auto 0;max-width:760px}
+  .compare h2{text-align:center;font-size:21px;margin-bottom:14px}
+  .cmp{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  @media(max-width:640px){.cmp{grid-template-columns:1fr}}
+  .cmp div{border-radius:14px;padding:16px;font-size:14px}
+  .cmp .before{background:#2a1a1a;border:1px solid #5a3030}
+  .cmp .after{background:#14261c;border:1px solid #2c5a3c}
+  .cmp b{display:block;margin-bottom:8px;font-size:13px;letter-spacing:1px}
+  .cmp .before b{color:#ff9c9c}.cmp .after b{color:#8fe3ae}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <span class="badge">开源免费 · Apache-2.0 · macOS / Windows</span>
+    <h1>按一下 <span class="hl">⌥E</span>，口语草稿<br>在任何输入框里变成专业提示词</h1>
+    <p class="sub">星奈 Sena Prompt Pet 是贴在输入框边的提示词优化助手：Claude Code、Codex、Cursor、浏览器 ChatGPT 里都能用，不切窗口、不复制粘贴，8 秒内可撤回。打字时她还会跟着节奏弹钢琴。</p>
+  </header>
+
+  <div class="compare">
+    <h2>同一句话，两种命运</h2>
+    <div class="cmp">
+      <div class="before"><b>优化前</b>「帮我写个接口，要快一点，别出错。」</div>
+      <div class="after"><b>⌥E 优化后</b>「请实现一个 REST 接口：目标为 X；约束：响应 &lt;200ms、输入做参数校验、异常返回结构化错误码；验收：给出 curl 示例与边界用例。」</div>
+    </div>
+  </div>
+
+  <figure class="demo">
+    <img src="assets/screenshots/perch-actions-demo.gif" alt="星奈趴在输入框边跟随打字的演示">
+    <figcaption>点到哪个输入框，她就跟到哪个输入框旁边</figcaption>
+  </figure>
+
+  <section class="cta" id="download">
+    <h2>免费下载</h2>
+    <p>开源项目靠 Star 续命——下载前顺手点个 Star，是对作者最大的支持 ⭐</p>
+    <a class="starbtn" href="https://github.com/tomato-hug/sena-prompt-pet" target="_blank" rel="noopener">⭐ Star on GitHub <span class="starnum" id="starnum"></span></a>
+    <div class="dlrow">
+      <a class="dlbtn" id="dl-mac" href="https://github.com/tomato-hug/sena-prompt-pet/releases/latest" target="_blank" rel="noopener">🍎 下载 macOS 版<small id="dl-mac-sub">Apple Silicon · .dmg</small></a>
+      <a class="dlbtn" id="dl-win" href="https://github.com/tomato-hug/sena-prompt-pet/releases/latest" target="_blank" rel="noopener">🪟 下载 Windows 版<small id="dl-win-sub">x64 · 安装包 .exe</small></a>
+    </div>
+    <p class="vernote" id="vernote">最新版本 <span id="ver">v2.1.0</span> · <a href="https://github.com/tomato-hug/sena-prompt-pet/releases" target="_blank" rel="noopener">查看全部版本与更新日志</a></p>
+  </section>
+
+  <div class="grid">
+    <div class="feat"><h3>⌥E 原位优化</h3><p>在当前输入框直接改写，URL、代码、参数硬约束保真对账，8 秒一键撤回原文。</p></div>
+    <div class="feat"><h3>跨应用跨会话</h3><p>贴框定位跟随焦点：终端、编辑器、网页、桌面客户端，一套专家风格全程通用。</p></div>
+    <div class="feat"><h3>6 大专家风格</h3><p>架构编程、产品需求、深度调研等内置风格 + 自定义；默认 DeepSeek，支持 OpenAI 兼容与 Ollama。</p></div>
+    <div class="feat"><h3>键盘音乐桌宠</h3><p>17 首名曲随敲击节奏推进，四套皮肤、108 条双语台词。零键码留存，只读计数器不读按键。</p></div>
+    <div class="feat"><h3>隐私优先</h3><p>API Key 存系统钥匙串，不落明文；无账号、无广告、不追踪。</p></div>
+    <div class="feat"><h3>开源可审计</h3><p>Tauri v2 + Rust + React，Apache-2.0。源码、构建脚本、更新包全部公开。</p></div>
+  </div>
+
+  <section class="qq">
+    <h2>加入 QQ 交流群</h2>
+    <p>新皮肤、新曲包、内测版和答疑都在群里，群友点歌优先排进曲库 🎹</p>
+    <div class="qqnum"><span id="qqnum">512365124</span><button id="copyqq" type="button">复制群号</button></div>
+    <div class="perks"><span>🎨 新皮肤抢先</span><span>🎵 曲包点歌</span><span>🧪 内测资格</span><span>💬 作者在线答疑</span></div>
+  </section>
+
+  <footer>
+    <p><a href="https://github.com/tomato-hug/sena-prompt-pet" target="_blank" rel="noopener">GitHub 仓库</a> · <a href="https://github.com/tomato-hug/sena-prompt-pet/issues" target="_blank" rel="noopener">反馈问题</a> · <a href="https://github.com/tomato-hug/sena-prompt-pet/releases" target="_blank" rel="noopener">版本历史</a></p>
+    <p style="margin-top:8px">Sena Prompt Pet · Apache-2.0 · 由 tomato-hug 开发维护</p>
+  </footer>
+</div>
+
+<script>
+(function(){
+  var API='https://api.github.com/repos/tomato-hug/sena-prompt-pet';
+  fetch(API).then(function(r){return r.json()}).then(function(d){
+    if(d && typeof d.stargazers_count==='number'){
+      document.getElementById('starnum').textContent='· '+d.stargazers_count+' stars';
+    }
+  }).catch(function(){});
+  fetch(API+'/releases/latest').then(function(r){return r.json()}).then(function(d){
+    if(!d || !d.assets) return;
+    document.getElementById('ver').textContent=d.tag_name;
+    d.assets.forEach(function(a){
+      if(/\.dmg$/i.test(a.name)){
+        var m=document.getElementById('dl-mac');
+        m.href=a.browser_download_url;
+        document.getElementById('dl-mac-sub').textContent='Apple Silicon · .dmg · 已下载 '+a.download_count+' 次';
+      }
+      if(/\.exe$/i.test(a.name)){
+        var w=document.getElementById('dl-win');
+        w.href=a.browser_download_url;
+        document.getElementById('dl-win-sub').textContent='x64 · 安装包 · 已下载 '+a.download_count+' 次';
+      }
+    });
+  }).catch(function(){});
+  document.getElementById('copyqq').addEventListener('click',function(){
+    var n=document.getElementById('qqnum').textContent, b=this;
+    function done(){ b.textContent='已复制 ✓'; setTimeout(function(){b.textContent='复制群号'},1600); }
+    if(navigator.clipboard && navigator.clipboard.writeText){ navigator.clipboard.writeText(n).then(done).catch(done); }
+    else{ var t=document.createElement('textarea'); t.value=n; document.body.appendChild(t); t.select(); try{document.execCommand('copy')}catch(e){} document.body.removeChild(t); done(); }
+  });
+})();
+</script>
+</body>
+</html>

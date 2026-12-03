@@ -15,7 +15,7 @@
 
 **星奈（Sena Prompt Pet）** 是一款基于 **Tauri v2 + Rust + React + TypeScript** 打造的开源陪伴型桌面宠物与跨会话 AI 提示词优化助手。她集 **「键盘音乐与桌宠陪伴的情绪价值」**、**「快捷键一键原位优化提示词（支持官定与自定义优化风格）」** 与 **「跨应用、跨会话无缝联动」** 于一体——平时安静趴在你的编辑器或聊天输入框沿上随敲击节奏弹奏名曲、伴读回应；需要打磨提示词时，一键即可完成专业重写，彻底告别在多个窗口和会话间来回复制粘贴。
 
-> **快速体验提示**：已提供 **[macOS 预编译安装包（`.dmg`）与 Windows 10/11 单用户安装包（`*-setup.exe`）](https://github.com/tomato-hug/sena-prompt-pet/releases/latest)** 直接下载开箱即用；任意桌面系统亦可通过内置 Web 双窗口工作台（`npm run dev`）零 Rust 编译即刻体验。
+> **⬇️ 快速下载**：前往 **[星奈下载页](https://tomato-hug.github.io/sena-prompt-pet/)** 一键获取 macOS（`.dmg`）与 Windows 10/11（`*-setup.exe`）预编译安装包（自动对接最新版本）；也可直接在 [Releases](https://github.com/tomato-hug/sena-prompt-pet/releases/latest) 下载。觉得好用请顺手点个 ⭐ Star 支持作者；新皮肤、新曲包与内测资格都在 QQ 交流群 **512365124**。任意桌面系统亦可通过内置 Web 双窗口工作台（`npm run dev`）零 Rust 编译即刻体验。
 
 ---
 
