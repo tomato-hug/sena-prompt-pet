@@ -16,6 +16,14 @@ pub const DEFAULT_UPDATER_PUBKEY: &str =
 pub const DEFAULT_REPO_RELEASES_LATEST: &str =
     "https://github.com/tomato-hug/sena-prompt-pet/releases/latest";
 
+pub const DEFAULT_PAGES_BASE_URL: &str =
+    "https://tomato-hug.github.io/sena-prompt-pet";
+
+pub const PUBLIC_GITHUB_MIRROR_PREFIXES: &[&str] = &[
+    "https://ghfast.top/",
+    "https://gh-proxy.com/",
+];
+
 const MAX_UPDATE_ARCHIVE_BYTES: u64 = 180 * 1024 * 1024;
 
 pub fn default_github_channel_endpoints(channel: ReleaseChannel) -> (String, String) {
@@ -31,6 +39,32 @@ pub fn default_github_channel_endpoints(channel: ReleaseChannel) -> (String, Str
             format!("{releases_base}/latest/download/latest.json"),
         ),
     }
+}
+
+pub fn default_builtin_channel_endpoints(channel: ReleaseChannel) -> Vec<String> {
+    let pages_base = DEFAULT_PAGES_BASE_URL.trim_end_matches('/');
+    let (gh_first, gh_second) = default_github_channel_endpoints(channel);
+    let mut out = Vec::with_capacity(7);
+    match channel {
+        ReleaseChannel::Stable => {
+            out.push(format!("{pages_base}/updates/latest-stable.json"));
+            for prefix in PUBLIC_GITHUB_MIRROR_PREFIXES {
+                out.push(format!("{prefix}{gh_first}"));
+            }
+            out.push(gh_first);
+            out.push(gh_second);
+        }
+        ReleaseChannel::Beta => {
+            out.push(format!("{pages_base}/updates/latest-beta.json"));
+            for prefix in PUBLIC_GITHUB_MIRROR_PREFIXES {
+                out.push(format!("{prefix}{gh_first}"));
+            }
+            out.push(gh_first);
+            out.push(format!("{pages_base}/updates/latest-stable.json"));
+            out.push(gh_second);
+        }
+    }
+    out
 }
 
 pub fn configured_updater_pubkey() -> String {
@@ -102,9 +136,9 @@ pub fn resolve_effective_updater_endpoints(
         env_fallback.as_deref().and_then(normalize_mirror_endpoint),
     );
 
-    let (gh_first, gh_second) = default_github_channel_endpoints(channel);
-    push_unique_endpoint(&mut out, Some(gh_first));
-    push_unique_endpoint(&mut out, Some(gh_second));
+    for builtin_ep in default_builtin_channel_endpoints(channel) {
+        push_unique_endpoint(&mut out, Some(builtin_ep));
+    }
     out
 }
 
@@ -450,6 +484,7 @@ pub fn evaluate_manifest_for_client(
             fallback_urls.push(trimmed.to_string());
         }
     }
+    augment_github_release_fallbacks(&download_url, &mut fallback_urls);
 
     let raw_notes = parsed.notes.unwrap_or_default();
     let (clean_notes, min_supported) = extract_min_supported_directive(&raw_notes);
@@ -461,7 +496,7 @@ pub fn evaluate_manifest_for_client(
     let fallback_browser = parsed
         .fallback_browser_url
         .filter(|u| is_allowed_download_url(u))
-        .unwrap_or_else(|| download_url.clone());
+        .unwrap_or_else(|| format!("{}/#download", DEFAULT_PAGES_BASE_URL.trim_end_matches('/')));
 
     Ok(Some(AppUpdateInfo {
         version: rem_clean,
@@ -615,6 +650,26 @@ where
     }
 }
 
+pub fn augment_github_release_fallbacks(primary_url: &str, fallback_urls: &mut Vec<String>) {
+    let mut gh_sources = Vec::new();
+    if primary_url.starts_with("https://github.com/") {
+        gh_sources.push(primary_url.to_string());
+    }
+    for fb in fallback_urls.iter() {
+        if fb.starts_with("https://github.com/") && !gh_sources.contains(fb) {
+            gh_sources.push(fb.clone());
+        }
+    }
+    for gh in gh_sources {
+        for prefix in PUBLIC_GITHUB_MIRROR_PREFIXES {
+            let mirrored = format!("{prefix}{gh}");
+            if mirrored != primary_url && !fallback_urls.contains(&mirrored) {
+                fallback_urls.push(mirrored);
+            }
+        }
+    }
+}
+
 pub async fn check_for_updates_from_endpoints(
     endpoints: &[String],
     current_version: &str,
@@ -625,11 +680,12 @@ pub async fn check_for_updates_from_endpoints(
     let (_, _, platform_key) = current_platform_target_arch();
     let rollout_bucket = compute_rollout_bucket(client_id);
     let checked_at_ms = now_unix_ms();
+    let ua = format!("SenaPromptPet/{current_version} ({platform_key})");
 
     let client = match reqwest::Client::builder()
-        .timeout(Duration::from_secs(6))
-        .connect_timeout(Duration::from_secs(4))
-        .user_agent(format!("SenaPromptPet/{current_version} ({platform_key})"))
+        .timeout(Duration::from_secs(10))
+        .connect_timeout(Duration::from_secs(5))
+        .user_agent(ua.clone())
         .build()
     {
         Ok(c) => c,
@@ -647,6 +703,14 @@ pub async fn check_for_updates_from_endpoints(
         }
     };
 
+    let direct_client = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(10))
+        .connect_timeout(Duration::from_secs(5))
+        .user_agent(ua)
+        .build()
+        .ok();
+
     let cid = client_id.to_string();
     check_for_updates_with_fetcher(
         endpoints,
@@ -656,16 +720,29 @@ pub async fn check_for_updates_from_endpoints(
         allow_server_rollback,
         move |url, bucket| {
             let cl = client.clone();
+            let direct_cl = direct_client.clone();
             let cid_h = cid.clone();
             async move {
-                let resp = cl
-                    .get(&url)
-                    .header("X-Client-Id", cid_h)
-                    .header("X-Release-Channel", channel.as_str())
-                    .header("X-Rollout-Bucket", bucket.to_string())
-                    .send()
-                    .await
-                    .map_err(|e| e.to_string())?;
+                let send_once = |http: reqwest::Client, u: String, cid_val: String| async move {
+                    http.get(&u)
+                        .header("X-Client-Id", cid_val)
+                        .header("X-Release-Channel", channel.as_str())
+                        .header("X-Rollout-Bucket", bucket.to_string())
+                        .send()
+                        .await
+                };
+                let resp = match send_once(cl, url.clone(), cid_h.clone()).await {
+                    Ok(r) => r,
+                    Err(primary_err) => {
+                        if let Some(dcl) = direct_cl {
+                            send_once(dcl, url, cid_h)
+                                .await
+                                .map_err(|_| primary_err.to_string())?
+                        } else {
+                            return Err(primary_err.to_string());
+                        }
+                    }
+                };
                 let code = resp.status().as_u16();
                 if code == 204 {
                     return Ok((204, String::new()));
@@ -807,14 +884,29 @@ where
     }
 
     let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(180))
+        .timeout(Duration::from_secs(240))
         .connect_timeout(Duration::from_secs(8))
         .build()
         .map_err(|e| ("HTTP_CLIENT_ERROR".to_string(), e.to_string()))?;
 
+    let direct_client = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(240))
+        .connect_timeout(Duration::from_secs(8))
+        .build()
+        .ok();
+
     let mut last_err: Option<(String, String)> = None;
     for candidate_url in &candidates {
-        match download_raw_archive_from_single_url(&client, candidate_url, &mut on_progress).await {
+        let mut dl_res =
+            download_raw_archive_from_single_url(&client, candidate_url, &mut on_progress).await;
+        if dl_res.is_err() {
+            if let Some(ref dcl) = direct_client {
+                dl_res = download_raw_archive_from_single_url(dcl, candidate_url, &mut on_progress)
+                    .await;
+            }
+        }
+        match dl_res {
             Ok(bytes) => {
                 match verify_and_stage_bytes(
                     &bytes,
@@ -1263,11 +1355,28 @@ mod tests {
     #[test]
     fn default_and_custom_mirror_endpoints_resolve_cleanly_for_stable_and_beta() {
         let stable_eps = resolve_effective_updater_endpoints(ReleaseChannel::Stable, "");
+        assert_eq!(
+            stable_eps[0],
+            "https://tomato-hug.github.io/sena-prompt-pet/updates/latest-stable.json"
+        );
+        assert!(
+            stable_eps.iter().any(|u| u.starts_with("https://ghfast.top/https://github.com/")),
+            "Stable channel must include Mainland China direct mirror fallback"
+        );
         assert!(
             stable_eps.iter().any(|u| u.ends_with("/latest-stable.json")),
             "Stable channel must never have empty endpoints out-of-the-box"
         );
         assert!(stable_eps.iter().any(|u| u.ends_with("/latest.json")));
+
+        let mut fallbacks = Vec::new();
+        augment_github_release_fallbacks(
+            "https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.1.6/SenaPromptPet.app.tar.gz",
+            &mut fallbacks,
+        );
+        assert_eq!(fallbacks.len(), 2);
+        assert!(fallbacks[0].starts_with("https://ghfast.top/https://github.com/"));
+        assert!(fallbacks[1].starts_with("https://gh-proxy.com/https://github.com/"));
 
         let beta_eps =
             resolve_effective_updater_endpoints(ReleaseChannel::Beta, "https://localhost:9443/pet");

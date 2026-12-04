@@ -142,6 +142,11 @@ export function buildLatestManifest({
  * - `githubManifest`: Primary = GitHub Releases URL, `fallbackUrls` = Mainland CDN URL (if configured)
  * - `cnManifest`: Primary = Mainland CDN URL (`<cnBaseUrl>/releases/<tag>/<fileName>`), `fallbackUrls` = GitHub Releases URL
  */
+export const DEFAULT_PUBLIC_MIRROR_PREFIXES = [
+  'https://ghfast.top/',
+  'https://gh-proxy.com/',
+];
+
 export function composeDualSourceManifests({
   partialManifests,
   version,
@@ -153,6 +158,8 @@ export function composeDualSourceManifests({
   minSupportedVersion = null,
   cnBaseUrl = '',
   cnBrowserFallbackUrl = '',
+  publicMirrorPrefixes = [],
+  pagesFallbackBrowserUrl = '',
 }) {
   if (!Array.isArray(partialManifests) || partialManifests.length === 0) {
     throw new Error('composeDualSourceManifests requires at least one partial manifest');
@@ -177,8 +184,15 @@ export function composeDualSourceManifests({
     : strippedNotes;
 
   const pct = Math.max(1, Math.min(100, Number(rolloutPercentage) || 100));
+  const cleanMirrors = Array.isArray(publicMirrorPrefixes)
+    ? publicMirrorPrefixes
+        .map((p) => String(p || '').trim())
+        .filter((p) => p.startsWith('https://'))
+        .map((p) => (p.endsWith('/') ? p : `${p}/`))
+    : [];
   const ghPlatforms = {};
   const cnPlatforms = {};
+  const pagesPlatforms = {};
 
   for (const partial of partialManifests) {
     const platforms = partial?.platforms || {};
@@ -189,20 +203,37 @@ export function composeDualSourceManifests({
         ? `https://github.com/${githubRepo}/releases/download/${resolvedTag}/${fileName}`
         : asset.url;
       const cnUrl = hasCnCdn ? `${cleanCnBase}/releases/${resolvedTag}/${fileName}` : '';
+      const mirrorUrls = ghUrl.startsWith('https://github.com/')
+        ? cleanMirrors.map((prefix) => `${prefix}${ghUrl}`)
+        : [];
 
+      const ghFallbacks = [...(cnUrl ? [cnUrl] : []), ...mirrorUrls];
       ghPlatforms[platKey] = {
         url: ghUrl,
         signature: asset.signature,
-        ...(cnUrl ? { fallbackUrls: [cnUrl] } : {}),
+        ...(ghFallbacks.length > 0 ? { fallbackUrls: ghFallbacks } : {}),
       };
 
       if (hasCnCdn) {
         cnPlatforms[platKey] = {
           url: cnUrl,
           signature: asset.signature,
-          fallbackUrls: [ghUrl],
+          fallbackUrls: [...mirrorUrls, ghUrl],
         };
       }
+
+      const pagesPrimary = cnUrl || mirrorUrls[0] || ghUrl;
+      const pagesFallbackCandidates = [
+        ...(cnUrl ? mirrorUrls : mirrorUrls.slice(1)),
+        ghUrl,
+      ].filter((u) => u && u !== pagesPrimary);
+      pagesPlatforms[platKey] = {
+        url: pagesPrimary,
+        signature: asset.signature,
+        ...(pagesFallbackCandidates.length > 0
+          ? { fallbackUrls: [...new Set(pagesFallbackCandidates)] }
+          : {}),
+      };
     }
   }
 
@@ -237,6 +268,25 @@ export function composeDualSourceManifests({
       }
     : null;
 
+  const defaultPagesSite = githubRepo
+    ? `https://${githubRepo.split('/')[0]}.github.io/${githubRepo.split('/')[1]}/#download`
+    : ghReleasePage;
+  const resolvedPagesBrowserUrl =
+    pagesFallbackBrowserUrl && pagesFallbackBrowserUrl.startsWith('https://')
+      ? pagesFallbackBrowserUrl
+      : cnBrowserFallbackUrl && cnBrowserFallbackUrl.startsWith('https://')
+        ? cnBrowserFallbackUrl
+        : defaultPagesSite;
+
+  const pagesManifest = {
+    version: cleanVersion,
+    notes: formattedNotes,
+    pub_date: pubDate,
+    rolloutPercentage: pct,
+    ...(resolvedPagesBrowserUrl ? { fallbackBrowserUrl: resolvedPagesBrowserUrl } : {}),
+    platforms: pagesPlatforms,
+  };
+
   const channelFileName = `latest-${channel}.json`;
   return {
     channel,
@@ -244,6 +294,7 @@ export function composeDualSourceManifests({
     alsoEmitLegacyLatestJson: channel === 'stable',
     githubManifest,
     cnManifest,
+    pagesManifest,
   };
 }
 
@@ -359,6 +410,7 @@ if (
       minSupportedVersion: minSupported,
       cnBaseUrl,
       cnBrowserFallbackUrl: cnBrowserUrl,
+      publicMirrorPrefixes: DEFAULT_PUBLIC_MIRROR_PREFIXES,
     });
 
     const ghDir = path.join(outDir, 'github');
@@ -367,6 +419,16 @@ if (
     fs.writeFileSync(path.join(ghDir, composed.channelFileName), ghJson, 'utf8');
     if (composed.alsoEmitLegacyLatestJson) {
       fs.writeFileSync(path.join(ghDir, 'latest.json'), ghJson, 'utf8');
+    }
+
+    if (composed.pagesManifest) {
+      const pagesDir = path.join(outDir, 'pages');
+      fs.mkdirSync(pagesDir, { recursive: true });
+      const pagesJson = JSON.stringify(composed.pagesManifest, null, 2) + '\n';
+      fs.writeFileSync(path.join(pagesDir, composed.channelFileName), pagesJson, 'utf8');
+      if (composed.alsoEmitLegacyLatestJson) {
+        fs.writeFileSync(path.join(pagesDir, 'latest.json'), pagesJson, 'utf8');
+      }
     }
 
     if (composed.cnManifest) {

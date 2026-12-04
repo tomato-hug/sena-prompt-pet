@@ -34,7 +34,8 @@ sena-updater.key*
 *.pfx
 *.keychain*
 *.sig
-latest.json
+/latest.json
+!docs/updates/*.json
 
 # Local API Credentials & Environment Files
 credentials.vault.json

@@ -327,6 +327,37 @@ jobs:
             gh release upload channel-beta "dist-manifests/github/latest-beta.json" --clobber
           fi
 
+      - name: Sync Mainland-reachable manifest feed to GitHub Pages (docs/updates/)
+        if: >-
+          (startsWith(github.ref, 'refs/tags/v') || github.event.inputs.target_tag != '') &&
+          steps.compose.outputs.manifests_ready == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ steps.compose.outputs.tag_name }}
+        run: |
+          set -euo pipefail
+          if [ ! -d "dist-manifests/pages" ]; then
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for attempt in 1 2 3; do
+            git fetch origin main
+            git checkout -B pages-sync origin/main
+            mkdir -p docs/updates
+            cp -f dist-manifests/pages/*.json docs/updates/
+            if git diff --quiet -- docs/updates/; then
+              echo "docs/updates/ is already up to date."
+              break
+            fi
+            git add -f docs/updates/*.json
+            git commit -m "chore(release): sync Mainland update manifest feed for ${TAG_NAME} [skip ci]"
+            if git push origin pages-sync:main; then
+              break
+            fi
+            sleep 2
+          done
+
       - name: Sync installers & CN manifests to Mainland Object Storage (Aliyun OSS / Tencent COS / S3-R2)
         env:
           PROVIDER: ${{ vars.SENA_CN_STORAGE_PROVIDER }}

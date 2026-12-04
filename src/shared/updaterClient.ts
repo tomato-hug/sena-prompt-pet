@@ -13,7 +13,7 @@ export function getBundledAppVersion(): string {
   if (typeof __APP_VERSION__ === 'string' && __APP_VERSION__.trim().length > 0) {
     return __APP_VERSION__.trim().replace(/^v/i, '');
   }
-  return '2.1.5';
+  return '2.1.6';
 }
 
 function inTauri(): boolean {

@@ -38,7 +38,13 @@
     box-shadow:0 6px 20px rgba(255,215,94,.25);transition:transform .15s}
   .starbtn:hover{transform:translateY(-2px)}
   .starnum{font-weight:600;opacity:.75}
-  .dlrow{display:flex;gap:14px;justify-content:center;flex-wrap:wrap;margin-top:18px}
+  .dlrow{display:flex;gap:14px;justify-content:center;flex-wrap:wrap;margin-top:14px}
+  .routebar{display:inline-flex;gap:6px;flex-wrap:wrap;justify-content:center;margin-top:16px;padding:4px;
+    background:var(--bg2);border:1px solid var(--line);border-radius:999px}
+  .routebtn{background:transparent;color:var(--muted);border:none;border-radius:999px;padding:5px 13px;
+    font-size:12.5px;font-weight:700;cursor:pointer;transition:all .15s}
+  .routebtn:hover{color:var(--text)}
+  .routebtn.active{background:rgba(255,180,84,.16);color:var(--accent);box-shadow:inset 0 0 0 1px rgba(255,180,84,.45)}
   .dlbtn{display:inline-flex;flex-direction:column;align-items:center;gap:2px;min-width:210px;
     background:#238636;color:#fff;padding:13px 22px;border-radius:12px;text-decoration:none;font-weight:700;font-size:16px;
     box-shadow:0 6px 20px rgba(35,134,54,.3);transition:transform .15s}
@@ -100,11 +106,18 @@
     <h2>免费下载</h2>
     <p>开源项目靠 Star 续命——下载前顺手点个 Star，是对作者最大的支持 ⭐</p>
     <a class="starbtn" href="https://github.com/tomato-hug/sena-prompt-pet" target="_blank" rel="noopener">⭐ Star on GitHub <span class="starnum" id="starnum"></span></a>
-    <div class="dlrow">
-      <a class="dlbtn" id="dl-mac" href="https://github.com/tomato-hug/sena-prompt-pet/releases/latest" target="_blank" rel="noopener">🍎 下载 macOS 版<small id="dl-mac-sub">Apple Silicon · .dmg</small></a>
-      <a class="dlbtn" id="dl-win" href="https://github.com/tomato-hug/sena-prompt-pet/releases/latest" target="_blank" rel="noopener">🪟 下载 Windows 版<small id="dl-win-sub">x64 · 安装包 .exe</small></a>
+    <div>
+      <div class="routebar" role="tablist" aria-label="下载线路选择">
+        <button class="routebtn active" type="button" data-prefix="https://ghfast.top/">🚀 国内高速直连 1（免代理）</button>
+        <button class="routebtn" type="button" data-prefix="https://gh-proxy.com/">⚡ 国内高速直连 2</button>
+        <button class="routebtn" type="button" data-prefix="">🌍 GitHub 官方源</button>
+      </div>
     </div>
-    <p class="vernote" id="vernote">最新版本 <span id="ver">v2.1.5</span> · <a href="https://github.com/tomato-hug/sena-prompt-pet/releases" target="_blank" rel="noopener">查看全部版本与更新日志</a></p>
+    <div class="dlrow">
+      <a class="dlbtn" id="dl-mac" href="https://ghfast.top/https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.1.5/SenaPromptPet_2.1.5_aarch64.dmg" target="_blank" rel="noopener">🍎 下载 macOS 版<small id="dl-mac-sub">Apple Silicon · .dmg · 国内加速直连</small></a>
+      <a class="dlbtn" id="dl-win" href="https://ghfast.top/https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.1.5/SenaPromptPet_2.1.5_x64-setup.exe" target="_blank" rel="noopener">🪟 下载 Windows 版<small id="dl-win-sub">x64 · 安装包 .exe · 国内加速直连</small></a>
+    </div>
+    <p class="vernote" id="vernote">最新版本 <span id="ver">v2.1.6</span> · 若个别地区加速满载可切换上方线路 · <a href="https://github.com/tomato-hug/sena-prompt-pet/releases" target="_blank" rel="noopener">查看全部版本</a></p>
   </section>
 
   <div class="grid">
@@ -132,6 +145,32 @@
 <script>
 (function(){
   var API='https://api.github.com/repos/tomato-hug/sena-prompt-pet';
+  var GH_DL='https://github.com/tomato-hug/sena-prompt-pet/releases/download';
+  var curPrefix='https://ghfast.top/';
+  var rawMacUrl=GH_DL+'/v2.1.5/SenaPromptPet_2.1.5_aarch64.dmg';
+  var rawWinUrl=GH_DL+'/v2.1.5/SenaPromptPet_2.1.5_x64-setup.exe';
+  function applyLinks(){
+    document.getElementById('dl-mac').href=curPrefix+rawMacUrl;
+    document.getElementById('dl-win').href=curPrefix+rawWinUrl;
+  }
+  Array.prototype.forEach.call(document.querySelectorAll('.routebtn'),function(btn){
+    btn.addEventListener('click',function(){
+      Array.prototype.forEach.call(document.querySelectorAll('.routebtn'),function(b){b.classList.remove('active')});
+      btn.classList.add('active');
+      curPrefix=btn.getAttribute('data-prefix')||'';
+      applyLinks();
+    });
+  });
+  // 优先读取同源 updates/latest-stable.json（国内免翻墙零限流毫秒级返回）
+  fetch('./updates/latest-stable.json?t='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null}).then(function(m){
+    if(!m || !m.version) return;
+    var v=String(m.version).replace(/^v/i,'');
+    var tag='v'+v;
+    document.getElementById('ver').textContent=tag;
+    rawMacUrl=GH_DL+'/'+tag+'/SenaPromptPet_'+v+'_aarch64.dmg';
+    rawWinUrl=GH_DL+'/'+tag+'/SenaPromptPet_'+v+'_x64-setup.exe';
+    applyLinks();
+  }).catch(function(){});
   fetch(API).then(function(r){return r.json()}).then(function(d){
     if(d && typeof d.stargazers_count==='number'){
       document.getElementById('starnum').textContent='· '+d.stargazers_count+' stars';
@@ -141,18 +180,10 @@
     if(!d || !d.assets) return;
     document.getElementById('ver').textContent=d.tag_name;
     d.assets.forEach(function(a){
-      if(/\.dmg$/i.test(a.name)){
-        var m=document.getElementById('dl-mac');
-        m.href=a.browser_download_url;
-        document.getElementById('dl-mac-sub').textContent='Apple Silicon · .dmg · 已下载 '+a.download_count+' 次';
-      }
-      if(/\.exe$/i.test(a.name)){
-        var w=document.getElementById('dl-win');
-        w.href=a.browser_download_url;
-        document.getElementById('dl-win-sub').textContent='x64 · 安装包 · 已下载 '+a.download_count+' 次';
-      }
+      if(/\.dmg$/i.test(a.name)) rawMacUrl=a.browser_download_url;
+      if(/\.exe$/i.test(a.name)) rawWinUrl=a.browser_download_url;
     });
-    // 累计下载量：汇总全部版本的 dmg / exe 下载数，覆盖上面的最新版数字
+    applyLinks();
     return fetch(API+'/releases?per_page=100');
   }).then(function(r){ return r ? r.json() : null; }).then(function(rels){
     if(!rels || !rels.length) return;

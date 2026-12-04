@@ -1,6 +1,6 @@
 [package]
 name = "sena-prompt-pet"
-version = "2.1.5"
+version = "2.1.6"
 description = "星奈 · 桌面伴侣与专业角色提示词优化助手"
 authors = ["tomato-hug"]
 license = "Apache-2.0"
@@ -23,7 +23,7 @@ tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["time", "sync", "macros"] }
-reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls", "rustls-tls-native-roots", "system-proxy", "socks", "http2"] }
 futures-util = "0.3"
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]

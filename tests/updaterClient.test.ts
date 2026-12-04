@@ -8,6 +8,7 @@ import {
 import {
   buildLatestManifest,
   composeDualSourceManifests,
+  DEFAULT_PUBLIC_MIRROR_PREFIXES,
   generateTauriMinisignKeypair,
   inferReleaseChannel,
   signArchiveWithMinisign,
@@ -165,4 +166,24 @@ test('composeDualSourceManifests merges macOS + Windows assets and wires bidirec
   assert.equal(betaComposed.channelFileName, 'latest-beta.json');
   assert.equal(betaComposed.alsoEmitLegacyLatestJson, false);
   assert.equal(betaComposed.cnManifest, null);
+
+  const pagesComposed = composeDualSourceManifests({
+    partialManifests: [macPartial, winPartial],
+    version: '2.1.6',
+    tagName: 'v2.1.6',
+    githubRepo: 'tomato-hug/sena-prompt-pet',
+    cnBaseUrl: '',
+    publicMirrorPrefixes: DEFAULT_PUBLIC_MIRROR_PREFIXES,
+  });
+  assert.ok(pagesComposed.pagesManifest);
+  assert.equal(
+    pagesComposed.pagesManifest.fallbackBrowserUrl,
+    'https://tomato-hug.github.io/sena-prompt-pet/#download'
+  );
+  const pagesWin = pagesComposed.pagesManifest.platforms['windows-x86_64'];
+  assert.ok(pagesWin.url.startsWith('https://ghfast.top/https://github.com/'));
+  assert.deepEqual(pagesWin.fallbackUrls, [
+    'https://gh-proxy.com/https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.1.6/SenaPromptPet_2.1.0_x64-setup.exe',
+    'https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.1.6/SenaPromptPet_2.1.0_x64-setup.exe',
+  ]);
 });
