@@ -114,8 +114,8 @@
 
 | 系统平台 | 安装与首次启动说明 |
 | :--- | :--- |
-| **macOS 13+** | 前往 **[GitHub Latest Release](https://github.com/tomato-hug/sena-prompt-pet/releases/latest)** 下载 `.dmg` 安装包拖入 `/Applications` 启动。默认按 **`⌥Space`** 唤出面板、**`⌥E`** 原位一键优化；如需贴附外部输入框，按提示授予「辅助功能」权限即可。 |
-| **Windows 10 / 11 (x64)** | 前往 **[GitHub Latest Release](https://github.com/tomato-hug/sena-prompt-pet/releases/latest)** 下载 `SenaPromptPet_*_x64-setup.exe` 双击安装（单用户免管理员提权）。默认按 **`Alt+S`** 唤出面板（或左键单击右下角托盘图标）、按 **`Alt+E`** 原位一键优化。<br>*注：首次运行开源未商业签名安装包若遇 Windows SmartScreen 提示，点击「更多信息 → 仍要运行」即可。* |
+| **macOS 13+** | 前往 **[星奈下载页](https://tomato-hug.github.io/sena-prompt-pet/)** 下载 `.dmg` 安装包（默认国内高速直连线路，免代理；也可去 [GitHub Latest Release](https://github.com/tomato-hug/sena-prompt-pet/releases/latest)），拖入 `/Applications` 启动。默认按 **`⌥Space`** 唤出面板、**`⌥E`** 原位一键优化；如需贴附外部输入框，按提示授予「辅助功能」权限即可。 |
+| **Windows 10 / 11 (x64)** | 前往 **[星奈下载页](https://tomato-hug.github.io/sena-prompt-pet/)** 下载 `SenaPromptPet_*_x64-setup.exe` 双击安装（默认国内高速直连线路，免代理；单用户免管理员提权）。默认按 **`Alt+S`** 唤出面板（或左键单击右下角托盘图标）、按 **`Alt+E`** 原位一键优化。<br>*注：首次运行开源未商业签名安装包若遇 Windows SmartScreen 提示，点击「更多信息 → 仍要运行」即可。* |
 
 ### 方式二：任意系统运行 Web 双窗口预览工作台（无需安装 Rust）
 
