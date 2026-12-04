@@ -128,6 +128,7 @@
         <button class="routebtn" type="button" data-prefix="https://ghfast.top/">⚡ 国内直连 2<span class="rdot" data-dot></span></button>
         <button class="routebtn" type="button" data-prefix="https://gh-proxy.org/">国内直连 3<span class="rdot" data-dot></span></button>
         <button class="routebtn" type="button" data-prefix="https://gh.noki.icu/">国内直连 4<span class="rdot" data-dot></span></button>
+        <button class="routebtn" type="button" data-prefix="https://gh.idayer.com/">国内直连 5<span class="rdot" data-dot></span></button>
         <button class="routebtn" type="button" data-prefix="">🌍 GitHub 官方源<span class="rdot" data-dot></span></button>
       </div>
       <p class="robenote" id="robenote">正在为你测速，自动选最快线路…</p>
@@ -237,10 +238,10 @@
     var mac='SenaPromptPet_'+vn+'_aarch64.dmg';
     var win='SenaPromptPet_'+vn+'_x64-setup.exe';
     var base='https://github.com/tomato-hug/sena-prompt-pet/releases/download/'+v+'/';
-    var mirrors=['https://gh-proxy.com/','https://ghfast.top/','https://gh-proxy.org/','https://gh.noki.icu/',''];
+    var mirrors=['https://gh-proxy.com/','https://ghfast.top/','https://gh-proxy.org/','https://gh.noki.icu/','https://gh.idayer.com/',''];
     function urls(f){ return mirrors.map(function(m,i){ return '  '+(i+1)+'. '+(m?m+base+f:base+f+'（GitHub 官方源）'); }).join('\n'); }
     return '请帮我下载并安装「星奈 Sena Prompt Pet」'+v+'（一款开源的提示词优化 + 音乐桌宠工具，Apache-2.0，官网 https://tomato-hug.github.io/sena-prompt-pet/ ）。\n\n'
-      +'第一步：判断我的操作系统，按对应地址下载（每个系统给了 5 条线路）：\n'
+      +'第一步：判断我的操作系统，按对应地址下载（每个系统给了 6 条线路）：\n'
       +'· macOS（Apple Silicon）下载 '+mac+'：\n'+urls(mac)+'\n'
       +'· Windows 10/11（x64）下载 '+win+'：\n'+urls(win)+'\n\n'
       +'第二步：按顺序逐个尝试上面的地址，哪个能下就用哪个；下完确认文件大小正常（几 MB 以上，不是几 KB 的错误页）。\n\n'
