@@ -121,6 +121,19 @@ pub fn pet_star_bubble_hit_logical(rel_x: f64, rel_y: f64, star_bubble_height: u
     (0.0..=max_y).contains(&rel_y)
 }
 
+/// 星奈休眠模式下的头顶星星热区（逻辑像素坐标系）：
+/// 休眠态下星奈缩进头顶星星，仅保留顶部星星光环区域响应点击与右键双击唤醒，下方原躯干空白区 100% 穿透。
+#[inline]
+pub fn pet_dormant_star_hit_logical(rel_x: f64, rel_y: f64, mode: PetSpatialMode) -> bool {
+    if !rel_x.is_finite() || !rel_y.is_finite() || !(56.0..=132.0).contains(&rel_x) {
+        return false;
+    }
+    match mode {
+        PetSpatialMode::WallPerched => (34.0..=84.0).contains(&rel_y),
+        PetSpatialMode::FreeDesktop => (2.0..=48.0).contains(&rel_y),
+    }
+}
+
 /// 根据全局逻辑光标坐标与 pet 窗口当前逻辑左上角坐标，判断是否应当捕获鼠标事件（`ignore_cursor_events = false`）。
 /// 解决 macOS `NSWindow.ignoresMouseEvents = YES` 后 WebView 无法再收到 `mousemove` 恢复可点击状态的单向锁死缺陷。
 #[inline]
@@ -132,7 +145,7 @@ pub fn should_capture_pet_cursor(
     mode: PetSpatialMode,
     is_dragging: bool,
 ) -> bool {
-    should_capture_pet_cursor_with_bubbles(
+    should_capture_pet_cursor_with_state(
         cursor_lx,
         cursor_ly,
         pet_lx,
@@ -141,6 +154,7 @@ pub fn should_capture_pet_cursor(
         is_dragging,
         false,
         0,
+        false,
     )
 }
 
@@ -154,7 +168,7 @@ pub fn should_capture_pet_cursor_with_bubble(
     is_dragging: bool,
     magic_bubble_interactive: bool,
 ) -> bool {
-    should_capture_pet_cursor_with_bubbles(
+    should_capture_pet_cursor_with_state(
         cursor_lx,
         cursor_ly,
         pet_lx,
@@ -163,6 +177,7 @@ pub fn should_capture_pet_cursor_with_bubble(
         is_dragging,
         magic_bubble_interactive,
         0,
+        false,
     )
 }
 
@@ -178,6 +193,32 @@ pub fn should_capture_pet_cursor_with_bubbles(
     magic_bubble_interactive: bool,
     star_bubble_height: u32,
 ) -> bool {
+    should_capture_pet_cursor_with_state(
+        cursor_lx,
+        cursor_ly,
+        pet_lx,
+        pet_ly,
+        mode,
+        is_dragging,
+        magic_bubble_interactive,
+        star_bubble_height,
+        false,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline]
+pub fn should_capture_pet_cursor_with_state(
+    cursor_lx: f64,
+    cursor_ly: f64,
+    pet_lx: f64,
+    pet_ly: f64,
+    mode: PetSpatialMode,
+    is_dragging: bool,
+    magic_bubble_interactive: bool,
+    star_bubble_height: u32,
+    pet_dormant: bool,
+) -> bool {
     if is_dragging {
         return true;
     }
@@ -185,6 +226,9 @@ pub fn should_capture_pet_cursor_with_bubbles(
     let rel_y = cursor_ly - pet_ly;
     if !(0.0..=PET_LOGICAL_WIDTH).contains(&rel_x) || !(0.0..=PET_LOGICAL_HEIGHT).contains(&rel_y) {
         return true;
+    }
+    if pet_dormant {
+        return pet_dormant_star_hit_logical(rel_x, rel_y, mode);
     }
     if star_bubble_height > 0 && pet_star_bubble_hit_logical(rel_x, rel_y, star_bubble_height) {
         return true;
@@ -343,6 +387,57 @@ mod tests {
         assert_eq!(right_pop.pointer_side, "left");
         assert_eq!(right_pop.x, 120 + 180 + 12);
         assert!(right_pop.y >= 25 + 16);
+    }
+
+    #[test]
+    fn dormant_star_hit_captures_top_star_and_passes_through_empty_body_below() {
+        let (px, py) = (400.0, 300.0);
+        // 桌面休眠态：头顶星星 (94, 20) 捕获光标，下方原躯干 (94, 130) 完全穿透
+        assert!(should_capture_pet_cursor_with_state(
+            px + 94.0,
+            py + 20.0,
+            px,
+            py,
+            PetSpatialMode::FreeDesktop,
+            false,
+            false,
+            0,
+            true,
+        ));
+        assert!(!should_capture_pet_cursor_with_state(
+            px + 94.0,
+            py + 130.0,
+            px,
+            py,
+            PetSpatialMode::FreeDesktop,
+            false,
+            false,
+            0,
+            true,
+        ));
+        // 贴墙休眠态：头顶星星 (94, 58) 捕获光标，下方原躯干 (94, 145) 完全穿透
+        assert!(should_capture_pet_cursor_with_state(
+            px + 94.0,
+            py + 58.0,
+            px,
+            py,
+            PetSpatialMode::WallPerched,
+            false,
+            false,
+            0,
+            true,
+        ));
+        assert!(!should_capture_pet_cursor_with_state(
+            px + 94.0,
+            py + 145.0,
+            px,
+            py,
+            PetSpatialMode::WallPerched,
+            false,
+            false,
+            0,
+            true,
+        ));
     }
 
     #[test]

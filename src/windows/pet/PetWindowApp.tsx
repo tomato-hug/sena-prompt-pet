@@ -20,6 +20,11 @@ import {
   shouldSuppressPostDragClick,
 } from '../../shared/petInteraction';
 import {
+  resolveDormantSafeBubbleText,
+  RightClickDoubleTapDetector,
+  SenaDormantPhase,
+} from '../../shared/senaDormantMode';
+import {
   canTriggerStarPrompt,
   DEFAULT_STAR_PROMPT_STATE,
   dispatchNativeStarPromptAction,
@@ -76,6 +81,11 @@ export const PetWindowApp: React.FC = () => {
   const [particleBurst, setParticleBurst] = useState<PetParticleBurst | null>(null);
   const [touchEmotion, setTouchEmotion] = useState<Emotion | null>(null);
   const [farewell, setFarewell] = useState<boolean>(false);
+  const [dormantRequested, setDormantRequested] = useState<boolean>(false);
+  const [dormantPhase, setDormantPhase] = useState<SenaDormantPhase>('normal');
+  const [dormantCompletionTwinkleSeq, setDormantCompletionTwinkleSeq] =
+    useState<number>(0);
+  const [liveTypingKpm, setLiveTypingKpm] = useState<number>(0);
   const [starPrompt, setStarPrompt] = useState<StarPromptState>(
     () =>
       loadLocalUserPrefsMirror().star_prompt ?? DEFAULT_STAR_PROMPT_STATE
@@ -89,6 +99,14 @@ export const PetWindowApp: React.FC = () => {
   const arbitratorRef = useRef<PreemptiveMotionArbitrator>(
     new PreemptiveMotionArbitrator()
   );
+  const dormantRequestedRef = useRef<boolean>(false);
+  dormantRequestedRef.current = dormantRequested;
+  const dormantPhaseRef = useRef<SenaDormantPhase>('normal');
+  dormantPhaseRef.current = dormantPhase;
+  const rightDoubleTapRef = useRef<RightClickDoubleTapDetector>(
+    new RightClickDoubleTapDetector()
+  );
+  const localKeySeqRef = useRef<number>(900_000);
   const leaseTimerRef = useRef<number | null>(null);
   const bubbleTimerRef = useRef<number | null>(null);
   const touchEmotionTimerRef = useRef<number | null>(null);
@@ -122,6 +140,8 @@ export const PetWindowApp: React.FC = () => {
     locale,
     () =>
       dragging.current ||
+      dormantRequestedRef.current ||
+      dormantPhaseRef.current !== 'normal' ||
       magicActiveRef.current ||
       starBubbleVisibleRef.current ||
       bubbleTimerRef.current !== null ||
@@ -173,7 +193,35 @@ export const PetWindowApp: React.FC = () => {
     setPerchedCasting(false);
   };
 
+  const toggleDormantMode = () => {
+    const next = !dormantRequestedRef.current;
+    dormantRequestedRef.current = next;
+    setDormantRequested(next);
+    setDormantPhase(next ? 'retracting' : 'emerging');
+    if (next) {
+      if (bubbleTimerRef.current) {
+        window.clearTimeout(bubbleTimerRef.current);
+        bubbleTimerRef.current = null;
+      }
+      setBubbleText(undefined);
+      companion.interrupt();
+      notifyNativeStarBubbleHeight(0);
+    }
+    if (isTauriRuntime()) {
+      void import('@tauri-apps/api/core')
+        .then(({ invoke }) => invoke('set_pet_dormant_mode', { dormant: next }))
+        .catch(() => {});
+    } else {
+      triggerInteractionSfx('bubble_pop');
+    }
+  };
+  const toggleDormantModeRef = useRef(toggleDormantMode);
+  toggleDormantModeRef.current = toggleDormantMode;
+
   const showTemporaryBubble = (text: string, durationMs = 2600) => {
+    if (dormantRequestedRef.current || dormantPhaseRef.current !== 'normal') {
+      return;
+    }
     if (bubbleTimerRef.current) {
       window.clearTimeout(bubbleTimerRef.current);
     }
@@ -359,6 +407,15 @@ export const PetWindowApp: React.FC = () => {
       } else if (msg.type === 'OPTIMIZER_KEYSTROKE') {
         lastInputActivityAtRef.current = Date.now();
         latestIdleSecsRef.current = 0;
+        if (!isTauriRuntime() && !dormantRequestedRef.current) {
+          localKeySeqRef.current += 1;
+          setKeyStrike({
+            hand: localKeySeqRef.current % 2 === 0 ? 'left' : 'right',
+            seq: localKeySeqRef.current,
+            kpm: 42,
+            state: motionStateRef.current,
+          });
+        }
       } else if (msg.type === 'STAR_PROMPT_UPDATED' && msg.starPrompt) {
         const nextStar = sanitizeStarPromptState(msg.starPrompt);
         setStarPrompt(nextStar);
@@ -408,29 +465,37 @@ export const PetWindowApp: React.FC = () => {
         lastInputActivityAtRef.current = Date.now();
         if (msg.activeExpert) setActiveExpert(msg.activeExpert);
         stopPerchedSpellCast();
-        emitParticles('confetti');
-        setCopiedPulseSeq((n) => n + 1);
-        if (!rustPerchedRef.current) {
-          requestArbitratedOverride('happy', 2400);
+        if (dormantRequestedRef.current || dormantPhaseRef.current !== 'normal') {
+          setDormantCompletionTwinkleSeq((n) => n + 1);
         } else {
-          triggerImpulse(0.024);
-          triggerReactionCue('spark', 920);
-          flashPerchedEmotion('playful', 2200);
+          emitParticles('confetti');
+          setCopiedPulseSeq((n) => n + 1);
+          if (!rustPerchedRef.current) {
+            requestArbitratedOverride('happy', 2400);
+          } else {
+            triggerImpulse(0.024);
+            triggerReactionCue('spark', 920);
+            flashPerchedEmotion('playful', 2200);
+          }
+          showTemporaryBubble(dict.bubbleDone, 2600);
         }
-        showTemporaryBubble(dict.bubbleDone, 2600);
       } else if (msg.type === 'OPTIMIZER_COPIED') {
         setOptimizerGenerating(false);
         stopPerchedSpellCast();
-        emitParticles('confetti');
-        setCopiedPulseSeq((n) => n + 1);
-        if (!rustPerchedRef.current) {
-          requestArbitratedOverride('happy', 2200);
+        if (dormantRequestedRef.current || dormantPhaseRef.current !== 'normal') {
+          setDormantCompletionTwinkleSeq((n) => n + 1);
         } else {
-          triggerImpulse(0.022);
-          triggerReactionCue('spark', 880);
-          flashPerchedEmotion('caring', 2000);
+          emitParticles('confetti');
+          setCopiedPulseSeq((n) => n + 1);
+          if (!rustPerchedRef.current) {
+            requestArbitratedOverride('happy', 2200);
+          } else {
+            triggerImpulse(0.022);
+            triggerReactionCue('spark', 880);
+            flashPerchedEmotion('caring', 2000);
+          }
+          showTemporaryBubble(dict.bubbleCopiedPrompt, 2400);
         }
-        showTemporaryBubble(dict.bubbleCopiedPrompt, 2400);
       } else if (msg.type === 'COMPANION_GREET_FLASH' && msg.bubbleText) {
         emitParticles('tail_star');
         triggerImpulse(0.02);
@@ -485,18 +550,22 @@ export const PetWindowApp: React.FC = () => {
         cancelAmbientLeases();
       }
       if (p.phase === 'casting' || p.phase === 'pasting_back') {
-        if (!rustPerchedRef.current) {
+        if (!rustPerchedRef.current && !dormantRequestedRef.current) {
           requestArbitratedOverride('magic_cast', 65000);
         }
       } else if (p.phase === 'success_undoable' || p.phase === 'clipboard_fallback') {
-        emitParticles('confetti');
-        setCopiedPulseSeq((n) => n + 1);
-        if (!rustPerchedRef.current) {
-          requestArbitratedOverride('happy', 3200);
+        if (dormantRequestedRef.current || dormantPhaseRef.current !== 'normal') {
+          setDormantCompletionTwinkleSeq((n) => n + 1);
         } else {
-          triggerImpulse(0.024);
-          triggerReactionCue('spark', 920);
-          flashPerchedEmotion('playful', 2200);
+          emitParticles('confetti');
+          setCopiedPulseSeq((n) => n + 1);
+          if (!rustPerchedRef.current) {
+            requestArbitratedOverride('happy', 3200);
+          } else {
+            triggerImpulse(0.024);
+            triggerReactionCue('spark', 920);
+            flashPerchedEmotion('playful', 2200);
+          }
         }
       } else if (p.phase === 'suggest_ready' || p.phase === 'awaiting_consent') {
         if (!rustPerchedRef.current && motionStateRef.current === 'idle') {
@@ -546,6 +615,11 @@ export const PetWindowApp: React.FC = () => {
       void import('@tauri-apps/api/event')
         .then(({ listen }) =>
           Promise.all([
+            listen('sena://pet-toggle-dormant', () => {
+              if (alive) {
+                toggleDormantModeRef.current();
+              }
+            }).then(keep),
             listen<StoredUserPreferences>('sena://user-preferences-updated', (ev) => {
               if (!alive || !ev.payload) return;
               const nextStar = sanitizeStarPromptState(ev.payload.star_prompt);
@@ -697,7 +771,7 @@ export const PetWindowApp: React.FC = () => {
               }
             }).then(keep),
             listen('sena://pet-dizzy', () => {
-              if (alive) {
+              if (alive && !dormantRequestedRef.current) {
                 playDizzyVisualOnly();
               }
             }).then(keep),
@@ -707,12 +781,12 @@ export const PetWindowApp: React.FC = () => {
               }
             }).then(keep),
             listen<PetTouchFeedbackPayload>('sena://pet-touch-feedback', (ev) => {
-              if (alive) {
+              if (alive && !dormantRequestedRef.current) {
                 playTouchZoneVisualOnly(ev.payload.zone, ev.payload.comboTriggered);
               }
             }).then(keep),
             listen('sena://pet-pat-feedback', () => {
-              if (alive) {
+              if (alive && !dormantRequestedRef.current) {
                 playTouchZoneVisualOnly('head');
               }
             }).then(keep),
@@ -755,6 +829,7 @@ export const PetWindowApp: React.FC = () => {
                 }
                 const idleNow = ev.payload.idleSecs ?? 0;
                 latestIdleSecsRef.current = idleNow;
+                setLiveTypingKpm(ev.payload.ewmaKpm ?? 0);
                 if (idleNow < 3) {
                   lastInputActivityAtRef.current = Date.now() - idleNow * 1000;
                 }
@@ -1096,19 +1171,28 @@ export const PetWindowApp: React.FC = () => {
       ? 'idle'
       : motionState;
 
+  const effectiveDormantPhase: SenaDormantPhase =
+    dormantRequested && dormantPhase === 'normal' ? 'retracting' : dormantPhase;
+  const isDormantSilent =
+    dormantRequested || effectiveDormantPhase !== 'normal';
+
   const isMagicCastingNow =
     magicState?.phase === 'casting' ||
     magicState?.phase === 'pasting_back' ||
     (isAuthoritativelyPerched && perchedCasting);
-  const isMagicBubbleInteractive = Boolean(
-    magicState &&
-      (magicState.canTriggerCast ||
-        magicState.canConfirmConsent ||
-        magicState.canUndo)
-  );
+  const isOptimizingForStar = optimizerGenerating || isMagicCastingNow;
+  const isMagicBubbleInteractive =
+    !isDormantSilent &&
+    Boolean(
+      magicState &&
+        (magicState.canTriggerCast ||
+          magicState.canConfirmConsent ||
+          magicState.canUndo)
+    );
 
   const nowSecsForStar = Math.floor(starIdleClock / 1000);
   const starEligibleForPolling =
+    !isDormantSilent &&
     starPrompt.state === 'pending' &&
     (starSessionActive || canTriggerStarPrompt(starPrompt, nowSecsForStar));
 
@@ -1128,6 +1212,7 @@ export const PetWindowApp: React.FC = () => {
     ? Math.min(localIdleMs, latestIdleSecsRef.current * 1000)
     : localIdleMs;
   const isStarBusy =
+    isDormantSilent ||
     optimizerGenerating ||
     (magicState !== null && magicState.phase !== 'idle') ||
     isMagicCastingNow ||
@@ -1137,6 +1222,7 @@ export const PetWindowApp: React.FC = () => {
     effectiveMotionState === 'magic_cast';
 
   const starBubbleVisible =
+    !isDormantSilent &&
     petBubbleAvailable &&
     shouldRenderStarPromptSurface({
       starPrompt,
@@ -1210,6 +1296,13 @@ export const PetWindowApp: React.FC = () => {
     const dragMoved = suppressClickRef.current || postDragSuppressed;
     suppressClickRef.current = false;
 
+    if (isDormantSilent) {
+      if (!dragMoved && point.x >= 56 && point.x <= 132 && point.y >= 2 && point.y <= 86) {
+        void invokeToggleOptimizer();
+      }
+      return;
+    }
+
     const spatialMode = resolvePetSpatialMode(
       effectiveMotionState,
       isAuthoritativelyPerched
@@ -1236,10 +1329,16 @@ export const PetWindowApp: React.FC = () => {
     }
   };
 
+  const safeBubbleText = resolveDormantSafeBubbleText(
+    isDormantSilent ? 'dormant' : 'normal',
+    magicState?.bubbleText ?? bubbleText ?? companion.bubble
+  );
+
   return (
     <div
       data-wall-state={isAuthoritativelyPerched ? 'perched' : companion.state}
       data-emotion={companion.emotion}
+      data-dormant={isDormantSilent ? 'true' : 'false'}
       onMouseDown={handleMouseDown}
       onContextMenu={(e) => {
         e.preventDefault();
@@ -1254,16 +1353,34 @@ export const PetWindowApp: React.FC = () => {
           }
           return;
         }
+        if (isTauriRuntime()) {
+          // Tauri 原生环境由 8ms NativePetPointerArbiter 统一仲裁单击触摸与右键双击休眠切换
+          return;
+        }
         const rect = e.currentTarget.getBoundingClientRect();
+        const relX = e.clientX - rect.left;
+        const relY = e.clientY - rect.top;
+        const verdict = rightDoubleTapRef.current.recordTap({
+          nowMs: Date.now(),
+          x: relX,
+          y: relY,
+          shiftKey: e.shiftKey,
+          metaKey: e.metaKey,
+          altKey: e.altKey,
+          ctrlKey: e.ctrlKey,
+        });
+        if (verdict === 'double_toggle') {
+          toggleDormantMode();
+          return;
+        }
+        if (isDormantSilent || verdict !== 'single_tap') {
+          return;
+        }
         const spatialMode = resolvePetSpatialMode(
           effectiveMotionState,
           isAuthoritativelyPerched
         );
-        const zone = classifyPetTouchZone(
-          e.clientX - rect.left,
-          e.clientY - rect.top,
-          spatialMode
-        );
+        const zone = classifyPetTouchZone(relX, relY, spatialMode);
         invokeTouchZone(zone);
       }}
       style={{
@@ -1292,6 +1409,11 @@ export const PetWindowApp: React.FC = () => {
         gazeOffset={gazeOffset}
         particleBurst={particleBurst}
         magicCasting={isMagicCastingNow}
+        isOptimizing={isOptimizingForStar}
+        dormantRequested={dormantRequested}
+        dormantCompletionTwinkleSeq={dormantCompletionTwinkleSeq}
+        onDormantPhaseChange={setDormantPhase}
+        liveTypingKpm={liveTypingKpm}
         farewell={farewell}
         magicBubbleInteractive={isMagicBubbleInteractive}
         onMagicBubbleClick={invokeMagicBubbleAction}
@@ -1302,7 +1424,7 @@ export const PetWindowApp: React.FC = () => {
         expression={touchEmotion ?? companion.expression}
         ambient={companion.ambient}
         wallPose={isAuthoritativelyPerched ? companion.pose : null}
-        bubbleText={magicState?.bubbleText ?? bubbleText ?? companion.bubble}
+        bubbleText={safeBubbleText}
         onStageActivate={handleStageActivate}
         onTouchZone={invokeTouchZone}
       />

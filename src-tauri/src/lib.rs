@@ -504,6 +504,7 @@ pub struct SharedAppState {
     pub fullscreen_auto_hidden: AtomicBool,
     pub star_bubble_height_px: std::sync::atomic::AtomicU32,
     pub star_session_counted: AtomicBool,
+    pub pet_dormant_atomic: AtomicBool,
     pub cached_monitor_work_area: Mutex<(i32, i32, i32, i32, f64)>,
     pub bounds_save_seq: std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
@@ -2009,6 +2010,7 @@ pub struct StarPromptRuntimeStatus {
 
 pub(crate) fn compute_pet_bubble_available(app: &AppHandle, state: &SharedAppState) -> bool {
     let pet_on_screen = pet_is_on_screen(app);
+    let pet_dormant = state.pet_dormant_atomic.load(Ordering::Acquire);
     let comp_enabled = state.activity.lock().map(|a| a.preference).unwrap_or(true);
     let speech_muted = app
         .path()
@@ -2016,7 +2018,7 @@ pub(crate) fn compute_pet_bubble_available(app: &AppHandle, state: &SharedAppSta
         .ok()
         .and_then(|dir| companion_config::read_overlay_summary(&dir).mute_until_ms)
         .is_some_and(|until| until > (user_settings::now_unix_ms() as i64));
-    pet_on_screen && comp_enabled && !speech_muted
+    pet_on_screen && !pet_dormant && comp_enabled && !speech_muted
 }
 
 pub(crate) fn record_magic_in_place_success_and_star_count(app: &AppHandle) {
@@ -2150,12 +2152,73 @@ fn act_star_prompt(
 }
 
 #[tauri::command]
-fn set_star_bubble_active(state: State<'_, SharedAppState>, height: u32) {
-    let clamped = height.min(160);
+fn set_star_bubble_active(
+    state: State<'_, SharedAppState>,
+    height: Option<u32>,
+    height_px: Option<u32>,
+) {
+    let clamped = height.or(height_px).unwrap_or(0).min(160);
     state.star_bubble_height_px.store(clamped, Ordering::Release);
     if clamped > 0 {
         if let Ok(mut act) = state.activity.lock() {
             act.perch.arm_pet_hover_guard(Instant::now());
+        }
+    }
+}
+
+#[tauri::command]
+fn set_pet_dormant_mode(state: State<'_, SharedAppState>, dormant: bool) {
+    state.pet_dormant_atomic.store(dormant, Ordering::Release);
+    if dormant {
+        state.star_bubble_height_px.store(0, Ordering::Release);
+    }
+}
+
+pub(crate) fn dispatch_toggle_pet_dormant(app: &AppHandle) {
+    let state = app.state::<SharedAppState>();
+    if is_pet_click_suppressed_by_recent_drag(&state, Instant::now()) {
+        return;
+    }
+    state.audio.trigger(SfxCue::BubblePop);
+    let _ = app.emit("sena://pet-toggle-dormant", ());
+    let opt_visible = state.optimizer_visible_atomic.load(Ordering::Acquire);
+    if !opt_visible {
+        state.pet_focused_atomic.store(false, Ordering::Release);
+        #[cfg(target_os = "macos")]
+        {
+            let prev_pid = state
+                .previous_frontmost_pid
+                .lock()
+                .ok()
+                .and_then(|g| *g)
+                .or_else(|| {
+                    state
+                        .activity
+                        .lock()
+                        .ok()
+                        .and_then(|act| act.last_external_pid)
+                });
+            if let Some(pid) = prev_pid {
+                macos_native::restore_focus_to_pid(pid);
+            }
+        }
+        #[cfg(target_os = "windows")]
+        {
+            let prev_pid = state
+                .previous_frontmost_pid
+                .lock()
+                .ok()
+                .and_then(|g| *g)
+                .or_else(|| {
+                    state
+                        .activity
+                        .lock()
+                        .ok()
+                        .and_then(|act| act.last_external_pid)
+                });
+            if let Some(pid) = prev_pid {
+                windows_native::restore_focus_to_pid(pid);
+            }
         }
     }
 }
@@ -3064,6 +3127,7 @@ pub fn run() {
             fullscreen_auto_hidden: AtomicBool::new(false),
             star_bubble_height_px: std::sync::atomic::AtomicU32::new(0),
             star_session_counted: AtomicBool::new(false),
+            pet_dormant_atomic: AtomicBool::new(false),
             cached_monitor_work_area: Mutex::new((0, 25, 1920, 1055, 2.0)),
             bounds_save_seq: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
         })
@@ -3534,6 +3598,7 @@ pub fn run() {
             mark_star_prompt_shown,
             act_star_prompt,
             set_star_bubble_active,
+            set_pet_dormant_mode,
         ])
         .run(tauri::generate_context!())
         .expect("启动 SenaPromptPet 时发生错误");
