@@ -9,7 +9,6 @@ if [[ ${APPLE_SIGNING_IDENTITY:-} != 'Developer ID Application: '* ]]; then
   exit 1
 fi
 
-umask 077
 work=$(mktemp -d)
 mounted=false
 cleanup() {
@@ -25,7 +24,7 @@ if [[ -n ${APPLE_API_KEY_P8:-}${APPLE_API_KEY:-}${APPLE_API_ISSUER:-} ]]; then
   : "${APPLE_API_KEY:?Missing the App Store Connect key ID}"
   : "${APPLE_API_ISSUER:?Missing the App Store Connect issuer ID}"
   export APPLE_API_KEY_PATH="$work/notarization.p8"
-  printf '%s\n' "$APPLE_API_KEY_P8" > "$APPLE_API_KEY_PATH"
+  (umask 077 && printf '%s\n' "$APPLE_API_KEY_P8" > "$APPLE_API_KEY_PATH")
   unset APPLE_API_KEY_P8 APPLE_ID APPLE_PASSWORD
   auth=(--key "$APPLE_API_KEY_PATH" --key-id "$APPLE_API_KEY" --issuer "$APPLE_API_ISSUER")
 else
