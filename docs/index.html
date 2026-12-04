@@ -137,7 +137,8 @@
       document.getElementById('starnum').textContent='· '+d.stargazers_count+' stars';
     }
   }).catch(function(){});
-  fetch(API+'/releases/latest').then(function(r){return r.json()}).then(function(d){
+  // 下载版本固定为 v2.1.1（更新版本存在致命错误，修复前不跟随 latest）
+  fetch(API+'/releases/tags/v2.1.1').then(function(r){return r.json()}).then(function(d){
     if(!d || !d.assets) return;
     document.getElementById('ver').textContent=d.tag_name;
     d.assets.forEach(function(a){
