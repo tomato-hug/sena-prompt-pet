@@ -3734,7 +3734,7 @@ dependencies = [
 
 [[package]]
 name = "sena-prompt-pet"
-version = "2.1.7"
+version = "2.1.8"
 dependencies = [
  "futures-util",
  "keyring",
