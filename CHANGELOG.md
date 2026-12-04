@@ -4,6 +4,11 @@
 
 ---
 
+## [2.1.9] — macOS 安装包通过 Apple 公证
+
+- Apple Silicon 版使用 Developer ID Application 证书签名。打开 DMG，将星奈拖入「应用程序」即可启动。
+- 安装镜像和应用都附有 Apple 公证票据。发布流程会挂载 DMG，并解开自动更新包，分别检查应用签名与 Gatekeeper 评估结果。
+
 ## [2.1.8] — 首登引导改版：以「第一次用成功」为目标；第二轮稳定性修复与说明更正
 
 - **首登引导改版（`OnboardingWizard.tsx` / `PromptOptimizerPanel.tsx` / `userPreferences.ts`）**：流程改为 欢迎 → 连接模型 → 先试一次 → 授权（仅 macOS）→ 音效，先让用户看到改写效果，再请求辅助功能权限。
