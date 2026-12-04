@@ -30,6 +30,18 @@ node scripts/generate_update_manifest.mjs --keygen ./tmp-updater-keys
 
 配置完成后立即执行 `rm -rf ./tmp-updater-keys` 清理本地临时目录，并妥善离线备份私钥。
 
+### macOS 安装包的 Developer ID 签名和 Apple 公证
+
+在同一仓库的 Actions Secrets 中配置签名身份及一组公证凭据。
+
+| 用途 | Actions Secrets |
+| --- | --- |
+| Developer ID Application 签名 | `APPLE_CERTIFICATE` 为包含私钥的 `.p12` 的 Base64，`APPLE_CERTIFICATE_PASSWORD` 为导出密码，`APPLE_SIGNING_IDENTITY` 为证书完整名称，`APPLE_TEAM_ID` 为开发团队 ID |
+| 公证方式一，App Store Connect 团队密钥 | `APPLE_API_KEY` 为 Key ID，`APPLE_API_ISSUER` 为 Issuer ID，`APPLE_API_KEY_P8` 为下载的 `.p8` 原文 |
+| 公证方式二，Apple 账户 | `APPLE_ID` 为账户邮箱，`APPLE_PASSWORD` 为 App 专用密码 |
+
+在 Actions 手动运行 `Release SenaPromptPet Dual-Source Updater Bundle`，选择分支并留空 `target_tag`，可生成验证用的构建产物。macOS 步骤会检查 DMG 的公证票据，并分别对镜像内和更新压缩包内的应用执行 Gatekeeper 评估。正式版本在 macOS 检查通过后进入发布阶段。
+
 ## 三、第二步：配置国内 Git 源码镜像（Gitee / GitCode）
 
 在 GitHub 仓库 **Settings -> Secrets and variables -> Actions** 中按需配置一个或两个平台（未配置的平台会自动温和跳过，不会导致 Actions 报错）：
