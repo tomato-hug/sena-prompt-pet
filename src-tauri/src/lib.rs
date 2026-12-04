@@ -1746,6 +1746,7 @@ fn set_onboarding_status(
         .ok_or_else(|| format!("无效的引导状态: {status}"))?;
     let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
     let mut prefs = state.user_prefs.lock().map_err(|e| e.to_string())?.clone();
+    // 只改状态本身，保留已记录的里程碑时间。
     prefs.onboarding = user_settings::OnboardingState {
         status: parsed,
         completed_version: match parsed {
@@ -1756,7 +1757,30 @@ fn set_onboarding_status(
             user_settings::OnboardingStatus::Pending => None,
         },
         updated_at_ms: user_settings::now_unix_ms(),
+        ..prefs.onboarding.clone()
     };
+    let saved = user_settings::save_preferences(&dir, prefs).map_err(|e| e.to_string())?;
+    state.prefs_exists_on_disk.store(true, Ordering::Release);
+    if let Ok(mut g) = state.user_prefs.lock() {
+        *g = saved.clone();
+    }
+    let _ = app.emit("sena://user-preferences-updated", &saved);
+    Ok(saved.onboarding)
+}
+
+#[tauri::command]
+fn mark_onboarding_milestone(
+    app: AppHandle,
+    state: State<'_, SharedAppState>,
+    milestone: String,
+) -> Result<user_settings::OnboardingState, String> {
+    let parsed = user_settings::OnboardingMilestone::from_name(&milestone)
+        .ok_or_else(|| format!("无效的引导里程碑: {milestone}"))?;
+    let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
+    let mut prefs = state.user_prefs.lock().map_err(|e| e.to_string())?.clone();
+    prefs
+        .onboarding
+        .record_milestone(parsed, user_settings::now_unix_ms());
     let saved = user_settings::save_preferences(&dir, prefs).map_err(|e| e.to_string())?;
     state.prefs_exists_on_disk.store(true, Ordering::Release);
     if let Ok(mut g) = state.user_prefs.lock() {
@@ -3329,6 +3353,7 @@ pub fn run() {
             stream_optimize_prompt,
             get_onboarding_state,
             set_onboarding_status,
+            mark_onboarding_milestone,
             get_app_update_config,
             set_release_channel,
             check_app_update,

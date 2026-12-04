@@ -1,5 +1,6 @@
 import { CompanionSettings } from './CompanionSettings';
-import { OnboardingWizard } from './OnboardingWizard';
+import { OnboardingWizard, detectIsMac, formatShortcutForDisplay } from './OnboardingWizard';
+import type { OnboardingEntry } from './OnboardingWizard';
 import { UpdateBanner } from './UpdateBanner';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -30,6 +31,7 @@ import {
 import { isTauriRuntime, petBridge } from '../shared/bridge';
 import { I18N_DICT, loadAppLocale, saveAppLocale } from '../shared/i18n';
 import {
+  BUILTIN_EXPERT_PERSONAS,
   createCustomPersonaObject,
   CUSTOM_COLOR_SWATCHES,
   detectBestExpertRole,
@@ -72,6 +74,7 @@ import {
   ExpertSelection,
   LoadedUserPreferences,
   MagicOptimizeSettings,
+  OnboardingMilestone,
   MagicThinkingSetting,
   ModelProviderMode,
   ModelSettings,
@@ -99,10 +102,14 @@ import {
 import { webStreamAudio } from '../shared/streamAudio';
 import {
   buildAgentHookSnippet,
+  buildOnboardingChecklist,
   computeOpenSessionReset,
+  hasConfiguredApiKey,
   hydrateOrMigrateNativePreferences,
   loadLocalUserPrefsMirror,
+  markNativeOnboardingMilestone,
   persistNativePreferences,
+  sanitizeOnboardingState,
   shouldAutoOpenOnboarding,
   triggerInteractionSfx,
   triggerTypingModePreview,
@@ -181,6 +188,8 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
   );
   const [showSettings, setShowSettings] = useState(false);
   const [showOnboarding, setShowOnboarding] = useState(false);
+  const [onboardingEntry, setOnboardingEntry] = useState<OnboardingEntry>('full');
+  const isMac = useMemo(() => detectIsMac(), []);
   const [settingsTab, setSettingsTab] = useState<SettingsTabId>('all');
   const [appVersion, setAppVersion] = useState<string>(() =>
     getBundledAppVersion()
@@ -256,6 +265,17 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
     userPrefs,
   };
 
+  // 引导里程碑只写本机偏好文件；失败时留日志，不影响当前操作。
+  const recordOnboardingMilestone = useCallback((milestone: OnboardingMilestone) => {
+    void markNativeOnboardingMilestone(milestone, latestMirrorRef.current.userPrefs)
+      .then((next) => {
+        setUserPrefs((prev) => ({ ...prev, onboarding: next }));
+      })
+      .catch((err) => {
+        console.warn('[onboarding] failed to save milestone:', milestone, err);
+      });
+  }, []);
+
   const syncAllToDisk = useCallback(
     (overrides?: {
       locale?: AppLocale;
@@ -315,8 +335,22 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
         if (!alive) return;
         setUserPrefs(preferences);
         setMirrorInput(preferences.customUpdateEndpoint ?? '');
-        if (shouldAutoOpenOnboarding(preferences)) {
+        const hasModelConfig =
+          hasConfiguredApiKey(preferences.clientProfile) ||
+          resolveActiveEndpoint(latestMirrorRef.current.settings).isComplete;
+        if (shouldAutoOpenOnboarding(preferences, { hasModelConfig })) {
+          setOnboardingEntry('full');
           setShowOnboarding(true);
+          if (preferences.onboarding?.status === 'skipped') {
+            // 被动提醒：记下这次提醒，7 天内不再自动打开。
+            void markNativeOnboardingMilestone('reminder_shown', preferences)
+              .then((next) => {
+                if (alive) setUserPrefs((prev) => ({ ...prev, onboarding: next }));
+              })
+              .catch((err) => {
+                console.warn('[onboarding] failed to save reminder time:', err);
+              });
+          }
         }
         if (preferences.magicOptimize?.shortcut) {
           setMagicShortcutInput(preferences.magicOptimize.shortcut);
@@ -361,12 +395,16 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
       });
       void import('@tauri-apps/api/event')
         .then(async ({ listen }) => {
-          const u1 = await listen('sena://open-onboarding', () => {
-            if (alive) {
-              setShowSettings(false);
-              setShowOnboarding(true);
+          const u1 = await listen<{ step?: string } | null>(
+            'sena://open-onboarding',
+            (ev) => {
+              if (alive) {
+                setOnboardingEntry(ev.payload?.step === 'key' ? 'key' : 'full');
+                setShowSettings(false);
+                setShowOnboarding(true);
+              }
             }
-          });
+          );
           const u2 = await listen<AppUpdateCheckResult>(
             'sena://update-available',
             (ev) => {
@@ -497,8 +535,14 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
   }, [locale]);
 
   const handleFinishOnboarding = useCallback(
-    (status: 'completed' | 'skipped') => {
+    (requested: 'completed' | 'skipped') => {
       setShowOnboarding(false);
+      // 没连上模型就点“完成”，按跳过记，之后仍会按 7 天节奏提醒。
+      const status =
+        requested === 'completed' &&
+        !resolveActiveEndpoint(latestMirrorRef.current.settings).isComplete
+          ? 'skipped'
+          : requested;
       void updateNativeOnboardingStatus(status, latestMirrorRef.current.userPrefs).then(
         (nextOnb) => {
           setUserPrefs((prev) => ({ ...prev, onboarding: nextOnb }));
@@ -558,6 +602,9 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
         setUserPrefs((prev) => ({
           ...prev,
           magicOptimize: diskPrefs.preferences.magicOptimize,
+          onboarding: diskPrefs.preferences.onboarding
+            ? sanitizeOnboardingState(diskPrefs.preferences.onboarding)
+            : prev.onboarding,
         }));
         if (diskPrefs.preferences.magicOptimize.shortcut) {
           setMagicShortcutInput(diskPrefs.preferences.magicOptimize.shortcut);
@@ -623,6 +670,15 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
         return;
       }
       if (ev.key === 'Escape') {
+        if (showOnboarding && !showSettings) {
+          ev.preventDefault();
+          if (onboardingEntry === 'key') {
+            setShowOnboarding(false);
+          } else {
+            handleFinishOnboarding('skipped');
+          }
+          return;
+        }
         if (showSettings) {
           ev.preventDefault();
           setShowSettings(false);
@@ -645,6 +701,9 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
     pinned,
     showRoleEditor,
     showSettings,
+    showOnboarding,
+    onboardingEntry,
+    handleFinishOnboarding,
     activeThinkingMode,
     handleSelectThinkingMode,
   ]);
@@ -780,6 +839,9 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
     try {
       const res = await testModelConnection(settings, locale);
       setConnTestResult(res);
+      if (res.ok && !latestMirrorRef.current.userPrefs.onboarding?.keyVerifiedAtMs) {
+        recordOnboardingMilestone('key_verified');
+      }
     } catch (err) {
       setConnTestResult({
         ok: false,
@@ -876,14 +938,12 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
 
     const ep = resolveActiveEndpoint(settings);
     if (!ep.isComplete) {
-      if (settings.providerMode === 'custom') {
-        setErrorMsg(t.missingCustomFieldsHint);
-        setSettingsTab('model');
-        setShowSettings(true);
-      } else {
-        setErrorMsg(t.missingDeepseekKeyHint);
-        apiKeyInputRef.current?.focus();
-      }
+      // 用户正要用功能：只弹“填密钥”这一步，填好测通后回到原输入。
+      setErrorMsg(null);
+      setConnTestResult(null);
+      setOnboardingEntry('key');
+      setShowSettings(false);
+      setShowOnboarding(true);
       return;
     }
 
@@ -934,11 +994,45 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
       setOptimizedPrompt(finalPrompt);
       triggerInteractionSfx('optimize_done');
       onOptimizeDone?.(finalExpertId);
+      if (!latestMirrorRef.current.userPrefs.onboarding?.firstOptimizeAtMs) {
+        recordOnboardingMilestone('first_optimize');
+      }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
     } finally {
       generatingRef.current = false;
       setIsGenerating(false);
+    }
+  };
+
+  // 引导里的“先试一次”：固定用通用角色 + 直出、关闭梳理，只在这一次生效，不改用户偏好。
+  const handleRunOnboardingPractice = async (
+    text: string,
+    onUpdate: (partial: string) => void
+  ): Promise<string> => {
+    if (generatingRef.current) {
+      throw new Error(t.onboardingPracticeBusy);
+    }
+    generatingRef.current = true;
+    try {
+      const result = await runRolePromptOptimization({
+        rawInput: text,
+        isAutoRole: false,
+        thinkingMode: 'direct',
+        triageMode: 'off',
+        role: BUILTIN_EXPERT_PERSONAS.general_structurer,
+        allRoles,
+        locale,
+        settings,
+        onUpdate,
+      });
+      triggerInteractionSfx('optimize_done');
+      if (!latestMirrorRef.current.userPrefs.onboarding?.firstOptimizeAtMs) {
+        recordOnboardingMilestone('first_optimize');
+      }
+      return result;
+    } finally {
+      generatingRef.current = false;
     }
   };
 
@@ -1209,7 +1303,9 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
           ) : showOnboarding ? (
             <>
               <Sparkles size={14} color={activeAccent} />
-              <span className="sena-title">{t.onboardingTitle}</span>
+              <span className="sena-title">
+                {onboardingEntry === 'key' ? t.panelTitle : t.onboardingTitle}
+              </span>
             </>
           ) : (
             <>
@@ -1263,21 +1359,34 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
       {/* 2. 独立全屏感「偏好设置中心」或「三步首次引导」视图 */}
       {showOnboarding && !showSettings ? (
         <OnboardingWizard
+          key={onboardingEntry}
           t={t}
           locale={locale}
+          entry={onboardingEntry}
+          isMac={isMac}
+          magicShortcut={userPrefs.magicOptimize.shortcut || magicShortcutInput}
           settings={settings}
+          hasModelConfig={resolveActiveEndpoint(settings).isComplete}
           audio={userPrefs.audio}
           perchStatus={perchStatus}
           isTestingConn={isTestingConn}
           connTestResult={connTestResult}
           onUpdateModelSettings={updateAndPersistSettings}
           onTestConnection={handleTestConnection}
+          onRunPractice={handleRunOnboardingPractice}
           onUpdateAudio={handleUpdateAudio}
           onSelectToneMode={handleSelectTypingToneMode}
           onToggleAutoPerch={handleToggleAutoPerch}
           onGrantAccessibility={handleGrantAccessibility}
+          onOpenExternal={(url) => void openUpdateFallbackUrl(url)}
+          onOpenSettings={() => {
+            handleFinishOnboarding('skipped');
+            setSettingsTab('model');
+            setShowSettings(true);
+          }}
           onSkip={() => handleFinishOnboarding('skipped')}
           onComplete={() => handleFinishOnboarding('completed')}
+          onCloseKeyOnly={() => setShowOnboarding(false)}
         />
       ) : showSettings ? (
         <div className="sena-settings-hub">
@@ -2107,6 +2216,7 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
                         type="button"
                         className="sena-mini-btn"
                         onClick={() => {
+                          setOnboardingEntry('full');
                           setShowSettings(false);
                           setShowOnboarding(true);
                         }}
@@ -2114,6 +2224,32 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
                         {t.onboardingReopenBtn}
                       </button>
                     </div>
+                    <ul className="sena-onboarding-checklist">
+                      {buildOnboardingChecklist({
+                        prefs: userPrefs,
+                        hasModelConfig: resolveActiveEndpoint(settings).isComplete,
+                        isMac,
+                        accessibilityTrusted: perchStatus.accessibilityTrusted,
+                      }).map((item) => (
+                        <li key={item.id} className={item.done ? 'is-done' : ''}>
+                          <span aria-hidden="true">{item.done ? '✓' : '○'}</span>
+                          <span>
+                            {(item.id === 'model'
+                              ? t.onboardingChecklistModel
+                              : item.id === 'permission'
+                                ? t.onboardingChecklistPermission
+                                : t.onboardingChecklistFirstMagic
+                            ).replace(
+                              '{shortcut}',
+                              formatShortcutForDisplay(
+                                userPrefs.magicOptimize.shortcut || magicShortcutInput,
+                                isMac
+                              )
+                            )}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
                   </div>
 
                   <div className="sena-integration-block">

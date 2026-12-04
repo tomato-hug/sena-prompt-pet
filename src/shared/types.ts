@@ -238,7 +238,15 @@ export interface OnboardingState {
   status: OnboardingStatus;
   completedVersion?: string | null;
   updatedAtMs: number;
+  /** 首次测试连接通过的时间，0 = 尚未通过 */
+  keyVerifiedAtMs?: number;
+  /** 首次在面板或引导里成功生成的时间，0 = 尚未成功 */
+  firstOptimizeAtMs?: number;
+  /** 最近一次启动时自动重新打开引导的时间 */
+  lastReminderAtMs?: number;
 }
+
+export type OnboardingMilestone = 'key_verified' | 'first_optimize' | 'reminder_shown';
 
 export type ReleaseChannel = 'stable' | 'beta';
 

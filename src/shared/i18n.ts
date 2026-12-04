@@ -165,14 +165,46 @@ export interface UiDictionary {
   onboardingReopenLabel: string;
   onboardingReopenHint: string;
   onboardingReopenBtn: string;
-  onboardingStep1Title: string;
-  onboardingStep1Desc: string;
-  onboardingKeychainNote: string;
-  onboardingStep2Title: string;
-  onboardingStep2Desc: string;
-  onboardingStep3Title: string;
-  onboardingStep3Desc: string;
-  onboardingRailTip: string;
+  onboardingWelcomeHeadline: string;
+  onboardingWelcomeSub: string;
+  onboardingPrivacyLocal: string;
+  onboardingPrivacyEndpoint: string;
+  onboardingPrivacyNoTracking: string;
+  onboardingWelcomeHaveKey: string;
+  onboardingWelcomeNoKey: string;
+  onboardingWelcomeSelfSetup: string;
+  onboardingKeyTitle: string;
+  onboardingKeyOnlyTitle: string;
+  onboardingKeyDesc: string;
+  onboardingKeyAutoTestHint: string;
+  onboardingNoKeyLink: string;
+  onboardingGetKeyTitle: string;
+  onboardingGetKeyStep1: string;
+  onboardingGetKeyStep2: string;
+  onboardingGetKeyStep3: string;
+  onboardingGetKeyOpenBtn: string;
+  onboardingGetKeyBack: string;
+  onboardingLaterBtn: string;
+  onboardingCloseBtn: string;
+  onboardingPracticeTitle: string;
+  onboardingPracticeDesc: string;
+  onboardingPracticeSample: string;
+  onboardingPracticeRunBtn: string;
+  onboardingPracticeRunning: string;
+  onboardingPracticeNeedKey: string;
+  onboardingPracticeBusy: string;
+  onboardingPracticeModeTip: string;
+  onboardingPermissionTitle: string;
+  onboardingPermissionDesc: string;
+  onboardingPermissionTryHint: string;
+  onboardingSoundTitle: string;
+  onboardingSoundDesc: string;
+  onboardingSoundPrivacy: string;
+  onboardingMuteBtn: string;
+  onboardingUnmuteBtn: string;
+  onboardingChecklistModel: string;
+  onboardingChecklistPermission: string;
+  onboardingChecklistFirstMagic: string;
 
   updaterSectionTitle: string;
   updaterCurrentVersionBadge: (ver: string) => string;
@@ -396,17 +428,49 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
     onboardingPrevBtn: '上一步',
     onboardingNextBtn: '下一步',
     onboardingFinishBtn: '完成设置并开启 ✦',
-    onboardingReopenLabel: '新手快速设置引导',
-    onboardingReopenHint: '随时重新运行 3 步引导（模型密钥、敲击音效试听与辅助功能授权）。',
+    onboardingReopenLabel: '新手引导',
+    onboardingReopenHint: '还没完成的项目会显示在下面，也可以随时重新走一遍引导。',
     onboardingReopenBtn: '重新打开引导',
-    onboardingStep1Title: '1/3 · 配置 AI 模型密钥（可跳过）',
-    onboardingStep1Desc: '配置密钥后即可使用专业提示词编译与 10 秒原地魔法优化；未配置也可先作为桌面伴写桌宠使用。',
-    onboardingKeychainNote: '🔒 密钥只保存在本机配置目录（混淆存储，并非加密），只发送给你填写的模型接口。',
-    onboardingStep2Title: '2/3 · 精选敲击伴奏与互动音效',
-    onboardingStep2Desc: '已为你默认开启清脆石子音（专注档 42%），点击下方卡片即可实时试听切换：',
-    onboardingStep3Title: '3/3 · 输入框跟随与对话线拖动',
-    onboardingStep3Desc: '授权辅助功能后，星奈会自动趴在外部输入框沿上伴写，并支持沿对话线水平拖动调整位置。',
-    onboardingRailTip: '✦ 交互小贴士：趴墙时左右拖动可沿对话线顺滑移动并自动记忆位置；Option + Space 随时唤出面板。',
+    onboardingWelcomeHeadline: '选中写得乱的一段，按 {shortcut}，星奈原地帮你改好',
+    onboardingWelcomeSub: '也可以在这个面板里把需求整理成结构化提示词。先花一分钟连上你的模型。',
+    onboardingPrivacyLocal: '🔒 密钥只保存在本机配置目录（混淆存储，并非加密）',
+    onboardingPrivacyEndpoint: '📡 只发送给你填写的模型接口，不经过任何其他服务器',
+    onboardingPrivacyNoTracking: '🙈 无账号、无广告、不追踪',
+    onboardingWelcomeHaveKey: '我有 API Key',
+    onboardingWelcomeNoKey: '我还没有 Key',
+    onboardingWelcomeSelfSetup: '我自己去设置里配',
+    onboardingKeyTitle: '连接你的模型',
+    onboardingKeyOnlyTitle: '还差一步：填好模型密钥就能用',
+    onboardingKeyDesc: '默认用 DeepSeek；也可以选「自定义」接入任意 OpenAI 兼容接口。',
+    onboardingKeyAutoTestHint: '粘贴后会自动测一次连接（只发一个字，几乎不耗额度）。',
+    onboardingNoKeyLink: '还没有 Key？',
+    onboardingGetKeyTitle: '三步拿到 DeepSeek API Key',
+    onboardingGetKeyStep1: '打开 DeepSeek 开放平台，注册或登录',
+    onboardingGetKeyStep2: '在「API keys」页面点「创建 API key」，复制 sk- 开头的那串',
+    onboardingGetKeyStep3: '回到这里粘贴。按量计费，余额不足时需要先在平台充值',
+    onboardingGetKeyOpenBtn: '打开 DeepSeek 开放平台',
+    onboardingGetKeyBack: '我拿到了，去填写',
+    onboardingLaterBtn: '稍后再填',
+    onboardingCloseBtn: '关闭',
+    onboardingPracticeTitle: '先试一次',
+    onboardingPracticeDesc: '下面是一段随手写的需求，可以改成你自己的。点按钮看星奈怎么改写：',
+    onboardingPracticeSample: '帮我写个周报 就是这周主要做了登录页改版 然后修了几个bug 下周打算做支付 语气别太正式',
+    onboardingPracticeRunBtn: '让星奈改写',
+    onboardingPracticeRunning: '改写中…',
+    onboardingPracticeNeedKey: '需要先连上模型才能试。也可以跳过，之后随时在设置里补上。',
+    onboardingPracticeBusy: '上一次生成还没结束，请稍候再试。',
+    onboardingPracticeModeTip: '这次用的是「{direct}」：直接给出可用的指令。想让星奈先追问、再给几种方案，按 {toggle} 切到「{deep}」。每类任务会分别记住你的选择。',
+    onboardingPermissionTitle: '让 {shortcut} 在其他应用里也能用',
+    onboardingPermissionDesc: '{shortcut} 需要读取并写回你当前输入框里的文字，所以要在「系统设置 → 隐私与安全性 → 辅助功能」里允许星奈。授权后这里会自动打勾。',
+    onboardingPermissionTryHint: '已授权。去任意应用选中一段文字，按 {shortcut} 试试。',
+    onboardingSoundTitle: '敲击音效（可选）',
+    onboardingSoundDesc: '默认开启清脆石子音，点卡片可以试听切换；开会或录屏时可以一键静音。',
+    onboardingSoundPrivacy: '🔒 只感知「按了键」这件事来配音，不记录按了哪个键，也不上传。',
+    onboardingMuteBtn: '全部静音',
+    onboardingUnmuteBtn: '打开音效',
+    onboardingChecklistModel: '连上模型（测试连接通过）',
+    onboardingChecklistPermission: '允许辅助功能',
+    onboardingChecklistFirstMagic: '在任意应用里用一次 {shortcut}',
 
     updaterSectionTitle: '版本更新与发布通道',
     updaterCurrentVersionBadge: (ver) => `当前 v${ver}`,
@@ -660,16 +724,48 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
     onboardingNextBtn: 'Next',
     onboardingFinishBtn: 'Finish & Start ✦',
     onboardingReopenLabel: 'First-Launch Setup Guide',
-    onboardingReopenHint: 'Re-run the 3-step setup wizard (API key, typing sound preview & Accessibility).',
+    onboardingReopenHint: 'Unfinished items are listed below; you can re-run the guide anytime.',
     onboardingReopenBtn: 'Re-open Guide',
-    onboardingStep1Title: '1/3 · Connect AI Model Key (Optional)',
-    onboardingStep1Desc: 'Set an API key for structured prompt optimization & 10s Magic Cast, or skip to enjoy Sena as a desktop companion first.',
-    onboardingKeychainNote: '🔒 Your key stays in the local config folder (obfuscated, not encrypted) and is sent only to the model API you configure.',
-    onboardingStep2Title: '2/3 · Curated Typing & Companion Audio',
-    onboardingStep2Desc: 'Crisp Pebble sound (42% focus volume) is enabled by default. Click any card to audition live:',
-    onboardingStep3Title: '3/3 · Input Rim Perch & Rail Drag',
-    onboardingStep3Desc: 'Grant Accessibility so Sena perches on external input rims and slides horizontally along the dialog line.',
-    onboardingRailTip: '✦ Pro tip: Slide Sena horizontally along any input rim to adjust position; press Option + Space anytime.',
+    onboardingWelcomeHeadline: 'Select some messy text, press {shortcut}, and Sena rewrites it in place',
+    onboardingWelcomeSub: 'You can also turn rough requests into structured prompts in this panel. First, take a minute to connect your model.',
+    onboardingPrivacyLocal: '🔒 Your key stays in the local config folder (obfuscated, not encrypted)',
+    onboardingPrivacyEndpoint: '📡 Sent only to the model API you configure—no other servers in between',
+    onboardingPrivacyNoTracking: '🙈 No account, no ads, no tracking',
+    onboardingWelcomeHaveKey: 'I have an API key',
+    onboardingWelcomeNoKey: 'I don\'t have a key yet',
+    onboardingWelcomeSelfSetup: 'I\'ll set it up in Settings myself',
+    onboardingKeyTitle: 'Connect your model',
+    onboardingKeyOnlyTitle: 'One more step: add your model key to use this',
+    onboardingKeyDesc: 'DeepSeek by default; choose Custom for any OpenAI-compatible API.',
+    onboardingKeyAutoTestHint: 'We test the connection right after you paste (one tiny request, almost free).',
+    onboardingNoKeyLink: 'Don\'t have a key?',
+    onboardingGetKeyTitle: 'Get a DeepSeek API key in three steps',
+    onboardingGetKeyStep1: 'Open the DeepSeek platform and sign up or sign in',
+    onboardingGetKeyStep2: 'On the "API keys" page, create a key and copy the string starting with sk-',
+    onboardingGetKeyStep3: 'Paste it here. Usage is pay-as-you-go; top up on the platform if your balance runs out',
+    onboardingGetKeyOpenBtn: 'Open DeepSeek platform',
+    onboardingGetKeyBack: 'Got it, enter key',
+    onboardingLaterBtn: 'Later',
+    onboardingCloseBtn: 'Close',
+    onboardingPracticeTitle: 'Try it once',
+    onboardingPracticeDesc: 'Here is a quickly typed request—edit it if you like, then see how Sena rewrites it:',
+    onboardingPracticeSample: 'write my weekly update mostly did the login page redesign fixed a few bugs next week payments keep it casual',
+    onboardingPracticeRunBtn: 'Rewrite with Sena',
+    onboardingPracticeRunning: 'Rewriting…',
+    onboardingPracticeNeedKey: 'Connect a model first to try this. You can also skip and add it in Settings anytime.',
+    onboardingPracticeBusy: 'A previous request is still running—please try again in a moment.',
+    onboardingPracticeModeTip: 'This used "{direct}": a ready-to-use instruction. Press {toggle} to switch to "{deep}" when you want Sena to ask questions first and offer options. Each kind of task remembers your choice.',
+    onboardingPermissionTitle: 'Make {shortcut} work in other apps',
+    onboardingPermissionDesc: '{shortcut} reads and writes back the text in your current input box, so allow Sena under System Settings → Privacy & Security → Accessibility. This turns green automatically once granted.',
+    onboardingPermissionTryHint: 'Granted. Select some text in any app and press {shortcut}.',
+    onboardingSoundTitle: 'Typing sounds (optional)',
+    onboardingSoundDesc: 'Crisp Pebble is on by default. Click a card to audition; mute in one click for meetings or recordings.',
+    onboardingSoundPrivacy: '🔒 Sounds react only to the fact that a key was pressed—which key is never recorded or uploaded.',
+    onboardingMuteBtn: 'Mute all',
+    onboardingUnmuteBtn: 'Turn sounds on',
+    onboardingChecklistModel: 'Model connected (test passed)',
+    onboardingChecklistPermission: 'Accessibility allowed',
+    onboardingChecklistFirstMagic: 'Use {shortcut} once in any app',
 
     updaterSectionTitle: 'Software Updates & Channel',
     updaterCurrentVersionBadge: (ver) => `Current v${ver}`,

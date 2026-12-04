@@ -10,6 +10,7 @@ import type {
   MagicOptimizeSettings,
   MagicOptimizeStats,
   MagicThinkingSetting,
+  OnboardingMilestone,
   OnboardingState,
   OnboardingStatus,
   PianoPieceId,
@@ -58,7 +59,13 @@ export const DEFAULT_ONBOARDING_STATE: OnboardingState = {
   status: 'pending',
   completedVersion: null,
   updatedAtMs: 0,
+  keyVerifiedAtMs: 0,
+  firstOptimizeAtMs: 0,
+  lastReminderAtMs: 0,
 };
+
+/** 跳过引导且仍没配好模型时，启动时最多每 7 天自动重新打开一次。 */
+export const ONBOARDING_REMINDER_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
 
 export const DEFAULT_USER_PREFERENCES: StoredUserPreferences = {
   schemaVersion: CURRENT_PREFS_SCHEMA_VERSION,
@@ -177,17 +184,61 @@ export function sanitizeOnboardingState(
     raw.completedVersion.trim().length > 0
       ? raw.completedVersion.trim()
       : null;
-  const updatedAtMs =
-    typeof raw?.updatedAtMs === 'number' &&
-    Number.isFinite(raw.updatedAtMs) &&
-    raw.updatedAtMs >= 0
-      ? Math.floor(raw.updatedAtMs)
-      : 0;
   return {
     status,
     completedVersion,
-    updatedAtMs,
+    updatedAtMs: clampTimestamp(raw?.updatedAtMs),
+    keyVerifiedAtMs: clampTimestamp(raw?.keyVerifiedAtMs),
+    firstOptimizeAtMs: clampTimestamp(raw?.firstOptimizeAtMs),
+    lastReminderAtMs: clampTimestamp(raw?.lastReminderAtMs),
   };
+}
+
+function clampTimestamp(raw: unknown): number {
+  return typeof raw === 'number' && Number.isFinite(raw) && raw >= 0
+    ? Math.floor(raw)
+    : 0;
+}
+
+/** 激活 = 第一次 ⌥E/Alt+E 成功（原地写回或复制到剪贴板），或第一次在面板/引导里生成成功。 */
+export function isOnboardingActivated(prefs: StoredUserPreferences): boolean {
+  const stats = prefs.magicOptimize?.stats;
+  const magicWins = (stats?.succeeded ?? 0) + (stats?.fallbackCopied ?? 0);
+  return magicWins > 0 || (prefs.onboarding?.firstOptimizeAtMs ?? 0) > 0;
+}
+
+export type OnboardingChecklistItemId = 'model' | 'permission' | 'first_magic';
+
+export interface OnboardingChecklistItem {
+  id: OnboardingChecklistItemId;
+  done: boolean;
+}
+
+/**
+ * 设置页里的引导待办清单。授权一项只在 macOS 出现（Windows 不需要系统授权）。
+ */
+export function buildOnboardingChecklist(params: {
+  prefs: StoredUserPreferences;
+  hasModelConfig: boolean;
+  isMac: boolean;
+  accessibilityTrusted: boolean;
+}): OnboardingChecklistItem[] {
+  const { prefs, hasModelConfig, isMac, accessibilityTrusted } = params;
+  const stats = prefs.magicOptimize?.stats;
+  const items: OnboardingChecklistItem[] = [
+    {
+      id: 'model',
+      done: hasModelConfig && (prefs.onboarding?.keyVerifiedAtMs ?? 0) > 0,
+    },
+  ];
+  if (isMac) {
+    items.push({ id: 'permission', done: accessibilityTrusted });
+  }
+  items.push({
+    id: 'first_magic',
+    done: (stats?.succeeded ?? 0) + (stats?.fallbackCopied ?? 0) > 0,
+  });
+  return items;
 }
 
 export function sanitizePreferredRimRatios(
@@ -266,13 +317,29 @@ export function sanitizeUserPreferences(
   };
 }
 
+/**
+ * 启动时是否自动打开完整引导：
+ * - 已激活、已完成、或已配好模型的用户：不打开；
+ * - pending：打开；
+ * - skipped 且仍没配好模型：距上次跳过/提醒满 7 天才再打开一次。
+ * 用户主动触发时（没密钥就按 ⌥E 或点生成）的“填密钥”卡片不受此限制。
+ */
 export function shouldAutoOpenOnboarding(
-  prefs: StoredUserPreferences
+  prefs: StoredUserPreferences,
+  opts: { nowMs?: number; hasModelConfig?: boolean } = {}
 ): boolean {
-  const status = prefs.onboarding?.status ?? 'pending';
-  if (status !== 'pending') return false;
-  if (hasConfiguredApiKey(prefs.clientProfile)) return false;
-  return true;
+  const hasModelConfig =
+    opts.hasModelConfig ?? hasConfiguredApiKey(prefs.clientProfile);
+  if (hasModelConfig || isOnboardingActivated(prefs)) return false;
+  const onboarding = prefs.onboarding ?? DEFAULT_ONBOARDING_STATE;
+  if (onboarding.status === 'pending') return true;
+  if (onboarding.status !== 'skipped') return false;
+  const nowMs = opts.nowMs ?? Date.now();
+  const lastNudge = Math.max(
+    onboarding.updatedAtMs,
+    onboarding.lastReminderAtMs ?? 0
+  );
+  return nowMs - lastNudge >= ONBOARDING_REMINDER_INTERVAL_MS;
 }
 
 export function redactPreferencesForLocalMirror(
@@ -455,6 +522,7 @@ export async function updateNativeOnboardingStatus(
   currentPrefs: StoredUserPreferences
 ): Promise<OnboardingState> {
   const fallback: OnboardingState = {
+    ...sanitizeOnboardingState(currentPrefs.onboarding),
     status,
     completedVersion: status === 'pending' ? null : '1.8.0',
     updatedAtMs: Date.now(),
@@ -474,6 +542,41 @@ export async function updateNativeOnboardingStatus(
   } catch {
     return fallback;
   }
+}
+
+export function applyOnboardingMilestone(
+  current: OnboardingState | undefined,
+  milestone: OnboardingMilestone,
+  nowMs: number
+): OnboardingState {
+  const next = sanitizeOnboardingState(current);
+  if (milestone === 'key_verified') {
+    if (!next.keyVerifiedAtMs) next.keyVerifiedAtMs = nowMs;
+  } else if (milestone === 'first_optimize') {
+    if (!next.firstOptimizeAtMs) next.firstOptimizeAtMs = nowMs;
+  } else {
+    next.lastReminderAtMs = nowMs;
+  }
+  return next;
+}
+
+/** 记一个引导里程碑。只写本机偏好文件，不上传。 */
+export async function markNativeOnboardingMilestone(
+  milestone: OnboardingMilestone,
+  currentPrefs: StoredUserPreferences
+): Promise<OnboardingState> {
+  const fallback = applyOnboardingMilestone(
+    currentPrefs.onboarding,
+    milestone,
+    Date.now()
+  );
+  saveLocalUserPrefsMirror({ ...currentPrefs, onboarding: fallback });
+  if (!inTauri()) return fallback;
+  const { invoke } = await import('@tauri-apps/api/core');
+  const saved = await invoke<OnboardingState>('mark_onboarding_milestone', {
+    milestone,
+  });
+  return sanitizeOnboardingState(saved);
 }
 
 export type InteractionSfxName =

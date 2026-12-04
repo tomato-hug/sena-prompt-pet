@@ -813,6 +813,14 @@ pub fn infer_smart_role_preview(raw_input: &str, is_en: bool) -> (&'static str, 
     (def.id, name.to_string())
 }
 
+fn missing_api_key_message(is_en: bool) -> String {
+    if is_en {
+        "✦ No model API key yet—click Sena and follow the prompt to add one".to_string()
+    } else {
+        "✦ 还没配置模型密钥：点一下星奈，按提示填好就能用".to_string()
+    }
+}
+
 fn build_optimize_request_from_prefs(
     raw_input: String,
     prefs: &StoredUserPreferences,
@@ -857,11 +865,7 @@ fn build_optimize_request_from_prefs(
     }
 
     if api_key.is_empty() {
-        return Err(if is_en {
-            "✦ Please click Sena → Settings to configure your API Key first".to_string()
-        } else {
-            "✦ 请先点击星奈打开设置，填写模型 API Key 后即可施法".to_string()
-        });
+        return Err(missing_api_key_message(is_en));
     }
 
     let mut candidates: Vec<CandidateRoleItem> = BUILTIN_ROLES
@@ -1851,6 +1855,13 @@ async fn run_magic_cast_pipeline(app: AppHandle) {
         match build_optimize_request_from_prefs(raw_input.clone(), &prefs_snapshot, is_en) {
             Ok(v) => v,
             Err(err_msg) => {
+                if err_msg == missing_api_key_message(is_en) {
+                    // 下次打开面板时直接停在“填密钥”这一步，而不是整套引导。
+                    let _ = app.emit(
+                        "sena://open-onboarding",
+                        serde_json::json!({ "step": "key" }),
+                    );
+                }
                 show_transient_failure(&app, err_msg);
                 return;
             }

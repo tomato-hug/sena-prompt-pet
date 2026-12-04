@@ -2626,3 +2626,88 @@ body,
   padding-top: 4px;
   border-top: 1px dashed rgba(203, 213, 225, 0.9);
 }
+
+/* 首登引导 v2：信任清单、获取 Key、练习、设置页待办 */
+.sena-onboarding-trust-list,
+.sena-onboarding-checklist {
+  list-style: none;
+  margin: 0;
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  border-radius: 8px;
+  background: rgba(241, 245, 249, 0.9);
+  border: 1px solid rgba(203, 213, 225, 0.75);
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #475569;
+  line-height: 1.45;
+}
+
+.sena-onboarding-checklist {
+  margin-top: 6px;
+}
+
+.sena-onboarding-checklist li {
+  display: flex;
+  gap: 6px;
+}
+
+.sena-onboarding-checklist li.is-done {
+  color: var(--role-accent);
+}
+
+.sena-onboarding-getkey {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sena-onboarding-ol {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 10.5px;
+  color: #334155;
+  line-height: 1.5;
+}
+
+.sena-onboarding-inline-actions,
+.sena-onboarding-choice-stack {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.sena-onboarding-choice-stack {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.sena-onboarding-card .sena-mini-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+
+.sena-onboarding-practice-input {
+  resize: vertical;
+  min-height: 54px;
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.sena-onboarding-practice-output {
+  max-height: 160px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: #ffffff;
+  border: 1px solid var(--role-border);
+  font-size: 11px;
+  line-height: 1.5;
+  color: #1e293b;
+}
