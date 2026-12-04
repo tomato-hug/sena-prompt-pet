@@ -306,6 +306,42 @@ pub fn is_allowed_download_url(url: &str) -> bool {
         || (cfg!(test) && trimmed.starts_with("http://localhost:"))
 }
 
+/// 官方发布页前缀：清单里的 `fallbackBrowserUrl` 会被直接用系统浏览器打开。
+const TRUSTED_RELEASE_PAGE_PREFIXES: &[&str] = &[
+    "https://github.com/tomato-hug/sena-prompt-pet/",
+    "https://tomato-hug.github.io/sena-prompt-pet/",
+];
+
+fn https_origin(url: &str) -> Option<String> {
+    let lower = url.trim().to_ascii_lowercase();
+    let rest = lower.strip_prefix("https://")?;
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if host.is_empty() || host.contains('@') {
+        return None;
+    }
+    Some(format!("https://{host}/"))
+}
+
+/// 更新清单本身没有签名，且可能经第三方 GitHub 代理（`PUBLIC_GITHUB_MIRROR_PREFIXES`）获取，
+/// 因此只信任官方发布页，或与「非公共代理、非 github.com」的自建镜像清单同源的页面，
+/// 防止被篡改的清单把「手动下载」按钮指向钓鱼页。
+pub fn is_trusted_release_page_url(url: &str, endpoint_used: &str) -> bool {
+    if !is_allowed_download_url(url) {
+        return false;
+    }
+    let lower = url.trim().to_ascii_lowercase();
+    if TRUSTED_RELEASE_PAGE_PREFIXES.iter().any(|p| lower.starts_with(p)) {
+        return true;
+    }
+    let ep = endpoint_used.trim().to_ascii_lowercase();
+    if PUBLIC_GITHUB_MIRROR_PREFIXES.iter().any(|p| ep.starts_with(p))
+        || ep.starts_with("https://github.com/")
+    {
+        return false;
+    }
+    matches!((https_origin(url), https_origin(endpoint_used)), (Some(a), Some(b)) if a == b)
+}
+
 #[derive(Debug, Clone, Deserialize)]
 struct PlatformAsset {
     url: String,
@@ -495,7 +531,7 @@ pub fn evaluate_manifest_for_client(
     let mandatory = parsed.mandatory.unwrap_or(false) || below_min || is_rollback;
     let fallback_browser = parsed
         .fallback_browser_url
-        .filter(|u| is_allowed_download_url(u))
+        .filter(|u| is_trusted_release_page_url(u, endpoint_used))
         .unwrap_or_else(|| format!("{}/#download", DEFAULT_PAGES_BASE_URL.trim_end_matches('/')));
 
     Ok(Some(AppUpdateInfo {
@@ -1315,6 +1351,33 @@ pub async fn execute_update_install(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fallback_browser_url_only_trusts_official_pages_or_same_origin_private_mirror() {
+        let gh = "https://github.com/tomato-hug/sena-prompt-pet/releases/latest/download/latest.json";
+        let proxied = "https://ghfast.top/https://github.com/tomato-hug/sena-prompt-pet/releases/latest/download/latest-stable.json";
+        assert!(is_trusted_release_page_url(
+            "https://github.com/tomato-hug/sena-prompt-pet/releases/tag/v2.1.6",
+            proxied
+        ));
+        assert!(is_trusted_release_page_url(
+            "https://tomato-hug.github.io/sena-prompt-pet/#download",
+            gh
+        ));
+        // 第三方代理或 github.com 上的其他仓库不能借清单塞入任意跳转页
+        assert!(!is_trusted_release_page_url("https://ghfast.top/phish", proxied));
+        assert!(!is_trusted_release_page_url("https://evil.example/download", proxied));
+        assert!(!is_trusted_release_page_url("https://github.com/attacker/fake/releases", gh));
+        assert!(!is_trusted_release_page_url(
+            "https://github.com/tomato-hug/sena-prompt-pet.evil.example/x",
+            gh
+        ));
+        // 自建镜像（非公共代理）允许同源发布页
+        let cn = "https://cdn.example.cn/updates/latest-stable.json";
+        assert!(is_trusted_release_page_url("https://cdn.example.cn/releases/v2.1.6/", cn));
+        assert!(!is_trusted_release_page_url("https://other.example.cn/releases/", cn));
+        assert!(!is_trusted_release_page_url("http://cdn.example.cn/releases/", cn));
+    }
 
     const TEST_FIXTURE_PUBKEY: &str =
         "untrusted comment: minisign public key 235B026178970B5A\nRWRbC5d4YQJbI9EizCce0QPdYSXYTa5SY8zNybq6q9JDCeTXJUQwulgk";
