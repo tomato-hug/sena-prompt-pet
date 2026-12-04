@@ -102,6 +102,16 @@ pub struct OnboardingState {
     pub completed_version: Option<String>,
     #[serde(default)]
     pub updated_at_ms: u64,
+    /// 首次测试连接通过的时间；0 表示尚未通过。
+    #[serde(default)]
+    pub key_verified_at_ms: u64,
+    /// 首次在面板/引导里成功生成的时间；0 表示尚未成功。
+    /// 首次 ⌥E 成功不单独记录，直接看 magic_optimize.stats。
+    #[serde(default)]
+    pub first_optimize_at_ms: u64,
+    /// 最近一次被动提醒（启动时自动重新打开引导）的时间。
+    #[serde(default)]
+    pub last_reminder_at_ms: u64,
 }
 
 impl Default for OnboardingState {
@@ -110,6 +120,48 @@ impl Default for OnboardingState {
             status: OnboardingStatus::Pending,
             completed_version: None,
             updated_at_ms: 0,
+            key_verified_at_ms: 0,
+            first_optimize_at_ms: 0,
+            last_reminder_at_ms: 0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OnboardingMilestone {
+    KeyVerified,
+    FirstOptimize,
+    ReminderShown,
+}
+
+impl OnboardingMilestone {
+    pub fn from_name(raw: &str) -> Option<Self> {
+        match raw.trim() {
+            "key_verified" => Some(Self::KeyVerified),
+            "first_optimize" => Some(Self::FirstOptimize),
+            "reminder_shown" => Some(Self::ReminderShown),
+            _ => None,
+        }
+    }
+}
+
+impl OnboardingState {
+    /// 里程碑只记第一次；提醒时间每次覆盖。
+    pub fn record_milestone(&mut self, milestone: OnboardingMilestone, now_ms: u64) {
+        match milestone {
+            OnboardingMilestone::KeyVerified => {
+                if self.key_verified_at_ms == 0 {
+                    self.key_verified_at_ms = now_ms;
+                }
+            }
+            OnboardingMilestone::FirstOptimize => {
+                if self.first_optimize_at_ms == 0 {
+                    self.first_optimize_at_ms = now_ms;
+                }
+            }
+            OnboardingMilestone::ReminderShown => {
+                self.last_reminder_at_ms = now_ms;
+            }
         }
     }
 }
@@ -436,6 +488,7 @@ pub fn load_preferences_internal(dir: &Path, use_os_keychain: bool) -> LoadedUse
                 status: OnboardingStatus::Completed,
                 completed_version: Some(env!("CARGO_PKG_VERSION").to_string()),
                 updated_at_ms: now_unix_ms(),
+                ..OnboardingState::default()
             };
         }
         return LoadedUserPreferences {
@@ -520,6 +573,7 @@ pub fn load_preferences_internal(dir: &Path, use_os_keychain: bool) -> LoadedUse
             status: OnboardingStatus::Completed,
             completed_version: Some(env!("CARGO_PKG_VERSION").to_string()),
             updated_at_ms: now_unix_ms(),
+            ..prefs.onboarding.clone()
         };
         needs_migration_commit = true;
     }
@@ -621,6 +675,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn onboarding_milestones_keep_first_time_and_old_json_still_loads() {
+        let legacy: OnboardingState =
+            serde_json::from_str(r#"{"status":"skipped","updatedAtMs":5}"#).unwrap();
+        assert_eq!(legacy.status, OnboardingStatus::Skipped);
+        assert_eq!(legacy.key_verified_at_ms, 0);
+        assert_eq!(legacy.first_optimize_at_ms, 0);
+
+        let mut st = legacy;
+        st.record_milestone(OnboardingMilestone::KeyVerified, 100);
+        st.record_milestone(OnboardingMilestone::KeyVerified, 200);
+        assert_eq!(st.key_verified_at_ms, 100);
+        st.record_milestone(OnboardingMilestone::FirstOptimize, 300);
+        st.record_milestone(OnboardingMilestone::FirstOptimize, 400);
+        assert_eq!(st.first_optimize_at_ms, 300);
+        st.record_milestone(OnboardingMilestone::ReminderShown, 500);
+        st.record_milestone(OnboardingMilestone::ReminderShown, 600);
+        assert_eq!(st.last_reminder_at_ms, 600);
+
+        let json = serde_json::to_value(&st).unwrap();
+        assert_eq!(json["keyVerifiedAtMs"], 100);
+        assert_eq!(json["firstOptimizeAtMs"], 300);
+        assert_eq!(json["lastReminderAtMs"], 600);
+        assert_eq!(OnboardingMilestone::from_name("first_optimize"), Some(OnboardingMilestone::FirstOptimize));
+        assert_eq!(OnboardingMilestone::from_name("bogus"), None);
+    }
+
+    #[test]
     fn atomic_preferences_round_trip_and_sanitize_audio_and_magic_settings() {
         let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
         let dir =
@@ -686,6 +767,9 @@ mod tests {
                 status: OnboardingStatus::Skipped,
                 completed_version: None,
                 updated_at_ms: 12345,
+                key_verified_at_ms: 111,
+                first_optimize_at_ms: 0,
+                last_reminder_at_ms: 222,
             },
             release_channel: ReleaseChannel::Beta,
             custom_update_endpoint: "https://localhost:9443/sena".to_string(),

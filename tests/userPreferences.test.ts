@@ -206,14 +206,16 @@ test('Schema v2 migration upgrades v1 users with keys to completed, keeps fresh 
   assert.equal(migratedV1.onboarding?.status, 'completed');
   assert.equal(shouldAutoOpenOnboarding(migratedV1), false);
 
-  // 3) Skipped user without API key -> does not nag again automatically
+  // 3) Skipped user without API key -> quiet for 7 days, then one passive reminder
   const skipped = sanitizeUserPreferences({
     schemaVersion: 2,
     onboarding: { status: 'skipped', completedVersion: '1.8.0', updatedAtMs: 100 },
     preferredRimRatios: { Antigravity: 0.25, BadHigh: 2.4, BadLow: -0.5 },
   });
   assert.equal(skipped.onboarding?.status, 'skipped');
-  assert.equal(shouldAutoOpenOnboarding(skipped), false);
+  const week = 7 * 24 * 60 * 60 * 1000;
+  assert.equal(shouldAutoOpenOnboarding(skipped, { nowMs: 100 + week - 1 }), false);
+  assert.equal(shouldAutoOpenOnboarding(skipped, { nowMs: 100 + week }), true);
   assert.deepEqual(skipped.preferredRimRatios, {
     Antigravity: 0.25,
     BadHigh: 1,
@@ -224,4 +226,65 @@ test('Schema v2 migration upgrades v1 users with keys to completed, keeps fresh 
   const redacted = redactPreferencesForLocalMirror(migratedV1);
   assert.equal(redacted.clientProfile?.modelSettings?.deepseekApiKey, '');
   assert.equal(redacted.clientProfile?.modelSettings?.customApiKey, '');
+});
+
+test('onboarding activation, reminder throttling, milestones and checklist', async () => {
+  const {
+    applyOnboardingMilestone,
+    buildOnboardingChecklist,
+    isOnboardingActivated,
+    shouldAutoOpenOnboarding,
+  } = await import('../src/shared/userPreferences.ts');
+  const week = 7 * 24 * 60 * 60 * 1000;
+
+  // 老配置文件没有新字段 -> 补 0，不丢原有状态
+  const legacy = sanitizeUserPreferences({
+    schemaVersion: 2,
+    onboarding: { status: 'skipped', completedVersion: '2.1.7', updatedAtMs: 1000 },
+  });
+  assert.equal(legacy.onboarding?.keyVerifiedAtMs, 0);
+  assert.equal(legacy.onboarding?.firstOptimizeAtMs, 0);
+  assert.equal(legacy.onboarding?.lastReminderAtMs, 0);
+
+  // 提醒过一次后，从提醒时间起再算 7 天
+  const reminded = sanitizeUserPreferences({
+    ...legacy,
+    onboarding: applyOnboardingMilestone(legacy.onboarding, 'reminder_shown', 1000 + week),
+  });
+  assert.equal(shouldAutoOpenOnboarding(reminded, { nowMs: 1000 + week + 1 }), false);
+  assert.equal(shouldAutoOpenOnboarding(reminded, { nowMs: 1000 + 2 * week }), true);
+
+  // 配好模型、或已经用 ⌥E 成功过的用户都不再自动打开
+  assert.equal(shouldAutoOpenOnboarding(legacy, { nowMs: 9e12, hasModelConfig: true }), false);
+  const usedMagic = sanitizeUserPreferences({
+    ...legacy,
+    magicOptimize: { ...legacy.magicOptimize, stats: { ...legacy.magicOptimize.stats, fallbackCopied: 1 } },
+  });
+  assert.equal(isOnboardingActivated(usedMagic), true);
+  assert.equal(shouldAutoOpenOnboarding(usedMagic, { nowMs: 9e12, hasModelConfig: false }), false);
+
+  // 里程碑只记第一次
+  const once = applyOnboardingMilestone(legacy.onboarding, 'first_optimize', 50);
+  const twice = applyOnboardingMilestone(once, 'first_optimize', 99);
+  assert.equal(twice.firstOptimizeAtMs, 50);
+  assert.equal(isOnboardingActivated(sanitizeUserPreferences({ ...legacy, onboarding: twice })), true);
+
+  // 清单：Windows 不显示授权；配置项要“有配置 + 测试通过过”才算完成
+  const verified = sanitizeUserPreferences({
+    ...legacy,
+    onboarding: applyOnboardingMilestone(legacy.onboarding, 'key_verified', 7),
+  });
+  const win = buildOnboardingChecklist({
+    prefs: verified, hasModelConfig: true, isMac: false, accessibilityTrusted: false,
+  });
+  assert.deepEqual(win.map((i) => i.id), ['model', 'first_magic']);
+  assert.deepEqual(win.map((i) => i.done), [true, false]);
+  const mac = buildOnboardingChecklist({
+    prefs: legacy, hasModelConfig: true, isMac: true, accessibilityTrusted: true,
+  });
+  assert.deepEqual(mac.map((i) => [i.id, i.done]), [
+    ['model', false],
+    ['permission', true],
+    ['first_magic', false],
+  ]);
 });
