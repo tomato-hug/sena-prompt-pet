@@ -4,6 +4,10 @@
 
 ---
 
+## [2.1.4] — Windows 移动鼠标误触发按键音紧急热修复与键鼠信号物理级隔离
+
+- **根除 Windows 移动鼠标/高回报率鼠标亚像素报告/滚轮误触发琴音（`windows_native.rs`）**：彻底移除 `read_keydown_counter()` 中基于无设备类型区分 `GetLastInputInfo` 的 `UIPI_FALLBACK_PULSES` 回路（此前在 8ms 采样窗内慢速移动鼠标 `< 2px`、1000Hz 游戏鼠标亚像素移动或滚轮滚动时会更新 `LASTINPUTINFO.dwTime` 并误计为按键脉冲）；改为纯锁无关原子直读物理硬件 `RIM_TYPEKEYBOARD` 按键事件，并显式过滤鼠标虚拟键码（`VK_LBUTTON..=VK_XBUTTON2`）与修饰键；鼠标浏览与移动计数改由独立 `RIM_TYPEMOUSE` 硬件通道提供。同步复核确认 macOS 版采用内核独立 `kCGEventKeyDown (10)` 硬件计数器，完全不受鼠标移动影响。
+
 ## [2.1.3] — AI 生图与生视频「零元指令污染」直投协议、参数光学保真与纯画面运镜路由升级（Windows / macOS 双端同步）
 
 - **生图/生视频「纯画面与时空运镜直投输出协议」（`prompt_engine.rs` / `promptService.ts`）**：针对 `image_generator`（Midjourney、Flux、SDXL、即梦、可灵图像、Imagen、GPT Image、ComfyUI）与 `video_generator`（Sora、Runway、Kling 可灵、即梦 Seedance、Wan 万相、Veo、海螺、Vidu）实装专属直投编译协议与智能匹配双轨分流规则，彻底剔除 `# 角色设定 / # 核心任务 / # 输出规范` 对话型标题与 `# 推进与决策协议` 尾缀对 Diffusion / DiT 文本编码器词权重的污染；中文输入默认输出高密度中文提示词 + `Prompt (EN):` 英文提示词 + `Negative Prompt:` 负向排除项。

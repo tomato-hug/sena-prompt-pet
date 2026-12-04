@@ -8,8 +8,8 @@
 //! - Verified exclusive fullscreen game / presentation auto-avoidance (`SHQueryUserNotificationState`
 //!   excluding `QUNS_BUSY` Focus-Assist false positives)
 //! - De-identified hardware keystroke counter via post-`EventLoop` `RegisterRawInputDevices`
-//!   (`RIDEV_INPUTSINK | RIDEV_DEVNOTIFY`) with self-healing ownership check, 256-byte dynamic
-//!   `GetRawInputData` buffer, and session-global `GetLastInputInfo` UIPI fallback
+//!   (`RIDEV_INPUTSINK | RIDEV_DEVNOTIFY`) with self-healing ownership check and 256-byte dynamic
+//!   `GetRawInputData` buffer (strictly `RIM_TYPEKEYBOARD` hardware packets — zero mouse cross-talk)
 //! - Hybrid 4-layer input box locator: `GetGUIThreadInfo` (`hwndFocus` + `rcCaret`) +
 //!   `SetWinEventHook` dirty tracking + batched `IUIAutomationCacheRequest` (`CachedIsReadOnly` +
 //!   `TextPattern`/`TextEditPattern` + `TreeWalker` ancestor snapping + real MSAA/UIA browser AX
@@ -63,8 +63,8 @@ use windows::Win32::UI::Accessibility::{
 };
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, GetKeyState, GetLastInputInfo, LASTINPUTINFO, VK_CONTROL, VK_LBUTTON,
-    VK_LMENU, VK_LWIN, VK_MENU, VK_RBUTTON, VK_RMENU, VK_RWIN,
+    GetAsyncKeyState, GetKeyState, VK_CONTROL, VK_LBUTTON, VK_LMENU, VK_LWIN, VK_MENU, VK_RBUTTON,
+    VK_RMENU, VK_RWIN,
 };
 use windows::Win32::UI::Input::{
     GetRawInputData, GetRegisteredRawInputDevices, RegisterRawInputDevices, HRAWINPUT, RAWINPUT,
@@ -831,18 +831,34 @@ pub fn process_display_name(pid: u32) -> String {
 }
 
 // ---------------------------------------------------------------------------
-// De-identified Hardware Keystroke Counter (Post-EventLoop Raw Input + UIPI Fallback)
+// De-identified Hardware Keystroke Counter (Strict RIM_TYPEKEYBOARD Isolation)
 // ---------------------------------------------------------------------------
 
 static RAW_INPUT_ARMED: AtomicBool = AtomicBool::new(false);
 static RAW_INPUT_ACTIVE: AtomicBool = AtomicBool::new(false);
 static RAW_KEYDOWN_PULSES: AtomicU32 = AtomicU32::new(0);
-static LAST_RAW_EVENT_TICK: AtomicU32 = AtomicU32::new(0);
-static UIPI_FALLBACK_PULSES: AtomicU32 = AtomicU32::new(0);
+static RAW_MOUSE_BROWSE_PULSES: AtomicU32 = AtomicU32::new(0);
+static RAW_MOUSE_MOVE_PULSES: AtomicU32 = AtomicU32::new(0);
 static PHYSICAL_RAW_PULSES: AtomicU32 = AtomicU32::new(0);
 static SYNTHETIC_AGENT_PULSES: AtomicU32 = AtomicU32::new(0);
 static LAST_LEFT_PRESS_SYNTHETIC: AtomicBool = AtomicBool::new(false);
 static WIN_AGENT_YIELDING: AtomicBool = AtomicBool::new(false);
+
+const RI_MOUSE_RIGHT_BUTTON_DOWN_BIT: u32 = 0x0004;
+const RI_MOUSE_MIDDLE_BUTTON_DOWN_BIT: u32 = 0x0010;
+const RI_MOUSE_WHEEL_BIT: u32 = 0x0400;
+const RI_MOUSE_HWHEEL_BIT: u32 = 0x0800;
+
+/// Pure predicate: accepts only genuine non-modifier keyboard virtual keys (`0x08..0xFE`),
+/// explicitly rejecting mouse button VKeys (`0x01..=0x06`), dummy `0x00`/`0xFF` scan-code
+/// prefixes, and pure modifier keys (`Shift`/`Ctrl`/`Alt`/`Win`/`CapsLock`).
+#[inline]
+fn is_qualifying_keyboard_vkey(vkey: usize) -> bool {
+    if vkey < 0x08 || vkey >= 0xFF {
+        return false;
+    }
+    !matches!(vkey, 0x10..=0x12 | 0x14 | 0x5B | 0x5C | 0xA0..=0xA5)
+}
 
 pub fn poll_input_provenance_deltas() -> (u32, u32) {
     (
@@ -963,10 +979,9 @@ unsafe fn decode_and_count_raw_input(hraw: HRAWINPUT) {
     let is_hardware_device = !raw.header.hDevice.0.is_null();
 
     if raw.header.dwType == RIM_TYPEMOUSE.0 {
-        let btn_flags = u32::from(raw.data.mouse.Anonymous.Anonymous.usButtonFlags);
+        let mouse = unsafe { raw.data.mouse };
+        let btn_flags = u32::from(unsafe { mouse.Anonymous.Anonymous.usButtonFlags });
         if (btn_flags & RI_MOUSE_LEFT_BUTTON_DOWN) != 0 {
-            let now_tick = GetTickCount().max(1);
-            LAST_RAW_EVENT_TICK.store(now_tick, Ordering::Release);
             if is_hardware_device {
                 LAST_LEFT_PRESS_SYNTHETIC.store(false, Ordering::Release);
                 PHYSICAL_RAW_PULSES.fetch_add(1, Ordering::Release);
@@ -974,6 +989,19 @@ unsafe fn decode_and_count_raw_input(hraw: HRAWINPUT) {
                 // SendInput / mouse_event from Computer Use has hDevice == NULL!
                 LAST_LEFT_PRESS_SYNTHETIC.store(true, Ordering::Release);
                 SYNTHETIC_AGENT_PULSES.fetch_add(1, Ordering::Release);
+            }
+        }
+        if is_hardware_device {
+            let browse_mask = RI_MOUSE_LEFT_BUTTON_DOWN
+                | RI_MOUSE_RIGHT_BUTTON_DOWN_BIT
+                | RI_MOUSE_MIDDLE_BUTTON_DOWN_BIT
+                | RI_MOUSE_WHEEL_BIT
+                | RI_MOUSE_HWHEEL_BIT;
+            if (btn_flags & browse_mask) != 0 {
+                RAW_MOUSE_BROWSE_PULSES.fetch_add(1, Ordering::Release);
+            }
+            if mouse.lLastX != 0 || mouse.lLastY != 0 {
+                RAW_MOUSE_MOVE_PULSES.fetch_add(1, Ordering::Release);
             }
         }
         return;
@@ -984,20 +1012,12 @@ unsafe fn decode_and_count_raw_input(hraw: HRAWINPUT) {
     }
 
     let now_tick = GetTickCount().max(1);
-    LAST_RAW_EVENT_TICK.store(now_tick, Ordering::Release);
-
-    let kb = raw.data.keyboard;
+    let kb = unsafe { raw.data.keyboard };
     let vkey = u32::from(kb.VKey) as usize;
-    // Ignore dummy 0xFF scan-code prefix packets; allow valid keys (1..0xFE)
-    if vkey == 0 || vkey >= 0xFF {
+    if !is_qualifying_keyboard_vkey(vkey) {
         return;
     }
     let is_key_up = (u32::from(kb.Flags) & RI_KEY_BREAK) != 0;
-    // Exclude pure modifier keys (Shift/Ctrl/Alt/Win/CapsLock) to match macOS kCGEventKeyDown
-    let is_modifier_only = matches!(vkey, 0x10..=0x12 | 0x14 | 0x5B | 0x5C | 0xA0..=0xA5);
-    if is_modifier_only {
-        return;
-    }
     if !is_hardware_device {
         if !is_key_up {
             SYNTHETIC_AGENT_PULSES.fetch_add(1, Ordering::Release);
@@ -1114,76 +1134,43 @@ fn is_shortcut_modifier_down() -> bool {
 }
 
 #[derive(Default)]
-struct AnonymousTickTracker {
+struct FallbackPointerTracker {
     initialized: bool,
-    last_dw_time: u32,
-    last_uipi_key_dw_time: u32,
     last_cursor: (i32, i32),
     last_buttons: (bool, bool),
     browse_ticks: u32,
     move_ticks: u32,
 }
 
-static ANON_TRACKER: Mutex<AnonymousTickTracker> = Mutex::new(AnonymousTickTracker {
-    initialized: false,
-    last_dw_time: 0,
-    last_uipi_key_dw_time: 0,
-    last_cursor: (0, 0),
-    last_buttons: (false, false),
-    browse_ticks: 0,
-    move_ticks: 0,
-});
+static FALLBACK_POINTER_TRACKER: Mutex<FallbackPointerTracker> =
+    Mutex::new(FallbackPointerTracker {
+        initialized: false,
+        last_cursor: (0, 0),
+        last_buttons: (false, false),
+        browse_ticks: 0,
+        move_ticks: 0,
+    });
 
-fn refresh_anonymous_counters() -> (u32, u32) {
+fn fallback_pointer_counters() -> (u32, u32) {
     unsafe {
-        let mut lii = LASTINPUTINFO {
-            cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32,
-            dwTime: 0,
-        };
-        if !GetLastInputInfo(&mut lii).as_bool() {
-            let g = ANON_TRACKER.lock().unwrap();
-            return (g.browse_ticks, g.move_ticks);
-        }
         let mut pt = POINT::default();
         let _ = GetCursorPos(&mut pt);
         let left = (GetKeyState(i32::from(VK_LBUTTON.0)) as u16 & 0x8000) != 0;
         let right = (GetKeyState(i32::from(VK_RBUTTON.0)) as u16 & 0x8000) != 0;
 
-        let mut g = ANON_TRACKER.lock().unwrap();
+        let mut g = FALLBACK_POINTER_TRACKER.lock().unwrap();
         if !g.initialized {
             g.initialized = true;
-            g.last_dw_time = lii.dwTime;
-            g.last_uipi_key_dw_time = lii.dwTime;
             g.last_cursor = (pt.x, pt.y);
             g.last_buttons = (left, right);
             return (g.browse_ticks, g.move_ticks);
         }
 
-        let cursor_moved = (pt.x - g.last_cursor.0).abs() + (pt.y - g.last_cursor.1).abs() >= 2;
-        let button_edge = (left && !g.last_buttons.0) || (right && !g.last_buttons.1);
-        let button_changed = (left, right) != g.last_buttons;
-
-        if cursor_moved {
+        if pt.x != g.last_cursor.0 || pt.y != g.last_cursor.1 {
             g.move_ticks = g.move_ticks.wrapping_add(1);
         }
-        if button_edge {
+        if (left && !g.last_buttons.0) || (right && !g.last_buttons.1) {
             g.browse_ticks = g.browse_ticks.wrapping_add(1);
-        }
-
-        if lii.dwTime != g.last_dw_time {
-            g.last_dw_time = lii.dwTime;
-            if !cursor_moved && !button_changed {
-                let now_tick = GetTickCount().max(1);
-                let last_raw = LAST_RAW_EVENT_TICK.load(Ordering::Acquire);
-                let raw_silent = last_raw == 0 || now_tick.wrapping_sub(last_raw) > 95;
-                // UIPI fallback: when typing in an elevated (Administrator) foreground window,
-                // WM_INPUT is suppressed by UIPI while GetLastInputInfo still advances globally.
-                // Debounce >= 72ms so a single keydown + keyup pair is counted once.
-                if raw_silent && lii.dwTime.wrapping_sub(g.last_uipi_key_dw_time) >= 72 {
-                    g.last_uipi_key_dw_time = lii.dwTime;
-                    UIPI_FALLBACK_PULSES.fetch_add(1, Ordering::Release);
-                }
-            }
         }
 
         g.last_cursor = (pt.x, pt.y);
@@ -1193,20 +1180,25 @@ fn refresh_anonymous_counters() -> (u32, u32) {
 }
 
 /// Returns `(cumulative_keydown_pulses, shortcut_modifier_is_down)`.
+/// Strictly isolated to physical `RIM_TYPEKEYBOARD` key-down packets — moving the mouse,
+/// scrolling the wheel, or using high-polling-rate mice/touchpads can NEVER increment this counter.
 pub fn read_keydown_counter() -> (u32, bool) {
     if RAW_INPUT_ARMED.load(Ordering::Acquire) {
         spawn_raw_input_listener_once();
     }
-    let _ = refresh_anonymous_counters();
     let shortcut_down = is_shortcut_modifier_down();
-    let total = RAW_KEYDOWN_PULSES
-        .load(Ordering::Acquire)
-        .wrapping_add(UIPI_FALLBACK_PULSES.load(Ordering::Acquire));
-    (total, shortcut_down)
+    (RAW_KEYDOWN_PULSES.load(Ordering::Acquire), shortcut_down)
 }
 
 pub fn read_pointer_counters() -> (u32, u32) {
-    refresh_anonymous_counters()
+    if RAW_INPUT_ACTIVE.load(Ordering::Acquire) {
+        (
+            RAW_MOUSE_BROWSE_PULSES.load(Ordering::Acquire),
+            RAW_MOUSE_MOVE_PULSES.load(Ordering::Acquire),
+        )
+    } else {
+        fallback_pointer_counters()
+    }
 }
 
 pub fn read_clipboard_sequence() -> isize {
@@ -2599,5 +2591,21 @@ mod tests {
         assert!(is_agent_coexistence_yielding());
         set_agent_coexistence_yielding(false);
         assert!(!is_agent_coexistence_yielding());
+    }
+
+    #[test]
+    fn keyboard_vkey_filter_strictly_excludes_mouse_buttons_modifiers_and_dummy_codes() {
+        // Mouse virtual keys (VK_LBUTTON..=VK_XBUTTON2) and dummy 0x00/0xFF must NEVER count as keyboard keys
+        for mouse_or_dummy in [0x00usize, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0xFF] {
+            assert!(!is_qualifying_keyboard_vkey(mouse_or_dummy));
+        }
+        // Pure modifiers (Shift/Ctrl/Alt/CapsLock/Win) must NEVER count as typing strikes
+        for modifier in [0x10usize, 0x11, 0x12, 0x14, 0x5B, 0x5C, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5] {
+            assert!(!is_qualifying_keyboard_vkey(modifier));
+        }
+        // Standard typing keys (Backspace=0x08, Enter=0x0D, Space=0x20, 'A'=0x41, VK_PROCESSKEY=0xE5) MUST count
+        for valid_key in [0x08usize, 0x0D, 0x20, 0x41, 0x5A, 0xE5] {
+            assert!(is_qualifying_keyboard_vkey(valid_key));
+        }
     }
 }
