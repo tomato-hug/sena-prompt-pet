@@ -1983,7 +1983,8 @@ async fn run_magic_cast_pipeline(app: AppHandle) {
     let optimized_for_paste = optimized.clone();
     let app_for_paste = app.clone();
 
-    let pasted_in_place = tokio::task::spawn_blocking(move || -> bool {
+    // Some(true)=原位回写；Some(false)=已复制到剪贴板；None=连剪贴板也写入失败
+    let write_outcome = tokio::task::spawn_blocking(move || -> Option<bool> {
         #[cfg(target_os = "macos")]
         {
             let fg = ForegroundTarget::read();
@@ -2016,13 +2017,14 @@ async fn run_magic_cast_pipeline(app: AppHandle) {
                             Some(written_count),
                         );
                     });
-                    return true;
+                    return Some(true);
                 }
             }
 
             // 切窗或权限不足安全降级：绝不盲发合成按键，仅写入剪贴板供用户手动粘贴
-            let _ = macos_tx::write_clipboard_utf8_and_count(&optimized_for_paste);
-            false
+            macos_tx::write_clipboard_utf8_and_count(&optimized_for_paste)
+                .ok()
+                .map(|_| false)
         }
         #[cfg(target_os = "windows")]
         {
@@ -2048,19 +2050,35 @@ async fn run_magic_cast_pipeline(app: AppHandle) {
                     120,
                 )
             {
-                return true;
+                return Some(true);
             }
-            let _ = app_for_paste.clipboard().write_text(optimized_for_paste);
-            false
+            app_for_paste
+                .clipboard()
+                .write_text(optimized_for_paste)
+                .ok()
+                .map(|_| false)
         }
         #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         {
             let _ = (anchor_for_paste, optimized_for_paste, app_for_paste);
-            false
+            Some(false)
         }
     })
     .await
-    .unwrap_or(false);
+    .unwrap_or(None);
+
+    // 回写失败后的剪贴板兜底也失败时，不能再提示「已复制」：如实报错，原输入框未被改动。
+    let Some(pasted_in_place) = write_outcome else {
+        show_transient_failure(
+            &app,
+            if is_en {
+                "✦ Could not copy the result to the clipboard—your input is unchanged, please retry".to_string()
+            } else {
+                "✦ 结果写入剪贴板失败，原输入框未改动，请重试".to_string()
+            },
+        );
+        return;
+    };
 
     state.audio.trigger(SfxCue::OptimizeDone);
     let now = Instant::now();

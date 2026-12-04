@@ -170,6 +170,9 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
   );
   const [missingHardTokens, setMissingHardTokens] = useState<string[]>([]);
   const [isGenerating, setIsGenerating] = useState(false);
+  // ⌘/Ctrl+Enter 不受按钮 disabled 约束；流式结果走全局事件且不带请求编号，
+  // 并发两次会把两路输出交错拼进同一结果，因此用 ref 同步拦截重入。
+  const generatingRef = useRef(false);
   const [copied, setCopied] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -863,6 +866,7 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
   };
 
   const handleGenerate = async () => {
+    if (generatingRef.current) return;
     const cleanInput = rawInput.trim();
     if (!cleanInput) {
       setErrorMsg(t.emptyInputHint);
@@ -883,6 +887,7 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
       return;
     }
 
+    generatingRef.current = true;
     setIsGenerating(true);
     setRestorableDraft(null);
     setErrorMsg(null);
@@ -932,6 +937,7 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
     } finally {
+      generatingRef.current = false;
       setIsGenerating(false);
     }
   };

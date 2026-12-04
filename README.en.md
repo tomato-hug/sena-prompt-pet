@@ -53,7 +53,7 @@ Classic desktop pets bring charm without utility, while web-based prompt tools t
 | **Prompting Friction** | No AI productivity features | Write draft → copy → switch tab/chat → optimize → paste back | **1-Key Hotkey Optimization**: press `⌥E` to optimize & replace **in place** (with 8s 1-click undo) or `⌥Space` for the floating panel—**zero copy-paste or session switching** |
 | **Style Control & Fidelity** | — | Rigid templates; rewrites often drop URLs, code, or exact specs | **9 Official Expert Personas + Unlimited Custom Styles**, backed by a **Gated Zero-Drift Fidelity Pipeline** |
 | **Cross-App & Cross-Session** | Static overlay unaware of active inputs | Custom instructions locked inside one app or chat session | **Every App, Every Session**: one hotkey & shared custom style library across IDEs, desktop AI clients, and web chats |
-| **Privacy & Key Security** | Intrusive hooks may log raw keycodes | Prompts & API keys hosted on third-party clouds | **De-identified by Design**: counts anonymous KPM via `AtomicU32` (zero keycode logging); stores API keys in OS Keychain |
+| **Privacy & Key Security** | Intrusive hooks may log raw keycodes | Prompts & API keys hosted on third-party clouds | **De-identified by Design**: counts anonymous KPM via `AtomicU32` (zero keycode logging); keeps API keys only in the local config folder (obfuscated, sent only to the model API you configure) |
 
 ---
 
@@ -101,8 +101,8 @@ We state clearly what works natively today versus what is planned next so expect
 
 | Platform / Runtime | Status | Exact Capabilities & Scope |
 | :--- | :---: | :--- |
-| **macOS 13+** (Apple Silicon / Intel) | ✅ Ready | **Full Native Experience**: dual transparent always-on-top windows (`32×32` Alpha click-through mask), `AXObserver` external input-rim tracking & rail sliding, `⌥E` in-place magic optimization, `⌥Space` global floating panel, 17-piece keyboard music, 4 skins, macOS Keychain storage, Launch at Login, and Ed25519-verified auto-updates. |
-| **Windows 10 (1809+) / 11** (`x86_64`) | ✅ Ready | **Full Native Experience**: per-user NSIS installer (`*-setup.exe`), border-free DWM transparent windows (`WS_EX_NOACTIVATE` focus protection), Per-Monitor DPI v2 multi-screen work-area positioning, left-click tray toggle + Login autostart, fullscreen game/presentation auto-hide & mute, 17-piece `rodio` polyphonic audio, Windows Credential Manager, UI Automation input-rim perching, and `Alt+E` one-key optimization (gracefully falls back to clipboard copy for custom non-`ValuePattern` or elevated windows; default panel hotkey is `Alt+S`). |
+| **macOS 13+** (Apple Silicon) | ✅ Ready | **Full Native Experience**: dual transparent always-on-top windows (`32×32` Alpha click-through mask), `AXObserver` external input-rim tracking & rail sliding, `⌥E` in-place magic optimization, `⌥Space` global floating panel, 17-piece keyboard music, 4 skins, local API key storage, Launch at Login, and Ed25519-verified auto-updates. |
+| **Windows 10 (1809+) / 11** (`x86_64`) | ✅ Ready | **Full Native Experience**: per-user NSIS installer (`*-setup.exe`), border-free DWM transparent windows (`WS_EX_NOACTIVATE` focus protection), Per-Monitor DPI v2 multi-screen work-area positioning, left-click tray toggle + Login autostart, fullscreen game/presentation auto-hide & mute, 17-piece `rodio` polyphonic audio, local API key storage, UI Automation input-rim perching, and `Alt+E` one-key optimization (gracefully falls back to clipboard copy for custom non-`ValuePattern` or elevated windows; default panel hotkey is `Alt+S`). |
 | **Cross-Platform Web Workbench** (macOS / Windows / Linux Browsers) | ✅ Ready | Run `npm run dev` and open `http://localhost:1420` with zero Rust build: includes the **full Prompt Optimizer panel (official + custom styles, streaming rewrite, hard-constraint check)**, **all 4 skins & 27 motion previews**, and **Web Audio feedback**. |
 | **Linux Native Desktop** | 🚧 Planned | Frontend, `rodio` audio bank, and keyring store build cross-platform; Linux compositor click-through and window-rim tracking adapters are planned. |
 
@@ -162,7 +162,7 @@ src-tauri/src/
   ├─ window_perch.rs     macOS AXObserver input-rim tracking, rail sliding & damped spring follower
   ├─ input_sensor.rs     De-identified anonymous KPM activity sensor (zero keycode logging)
   ├─ audio_engine.rs     49-key chromatic classical sequencer & low-latency audio synthesizer
-  ├─ credential_store.rs OS Keychain integration & local obfuscated vault fallback
+  ├─ credential_store.rs local obfuscated credential file (default) & optional OS Keychain
   └─ app_updater.rs      BLAKE2b-512 + Ed25519 (Minisign) verified dual-endpoint updater
 public/sprites/        WebP sprite sheets for all 4 built-in skins
 docs/                  Companion persona spec, UI design docs, screenshots & sponsor assets

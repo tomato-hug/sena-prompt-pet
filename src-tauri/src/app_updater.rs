@@ -1160,6 +1160,21 @@ pub async fn execute_update_install(
     pubkey: &str,
 ) -> AppUpdateInstallResult {
     let bundle_opt = resolve_current_macos_app_bundle();
+    // macOS 不在 .app 包内运行（开发构建 / 直接运行可执行文件）时没有可替换的 bundle：
+    // 之前会跳过安装却落到末尾返回 ok:true「正在完成升级」。
+    #[cfg(target_os = "macos")]
+    if bundle_opt.is_none() {
+        return AppUpdateInstallResult {
+            ok: false,
+            installed_version: None,
+            staged_path: None,
+            requires_manual_download: true,
+            fallback_browser_url: Some(update.fallback_browser_url.clone()),
+            error_code: Some("UPDATE_NOT_IN_APP_BUNDLE".to_string()),
+            message: "当前不是从 .app 安装包运行，无法自动替换，请从发布页下载最新安装包。"
+                .to_string(),
+        };
+    }
     if !can_write_app_bundle_path(bundle_opt.as_deref()) {
         return AppUpdateInstallResult {
             ok: false,
