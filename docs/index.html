@@ -68,21 +68,8 @@
   .vernote{margin-top:14px;font-size:13px;color:var(--muted)}
   .winhint{margin-top:10px;font-size:12.5px;color:var(--muted);background:rgba(255,180,84,.07);border:1px solid rgba(255,180,84,.25);border-radius:10px;padding:9px 12px;text-align:left}
   .winhint b{color:var(--text)}
-  .machint{margin-top:14px;background:rgba(124,196,255,.06);border:1px solid rgba(124,196,255,.3);border-radius:14px;padding:16px;text-align:left}
-  .machint h3{font-size:15px;margin-bottom:6px;color:var(--text)}
-  .machint p{font-size:13px;color:var(--muted);line-height:1.7}
+  .machint{margin-top:10px;font-size:13px;color:var(--muted);line-height:1.7;text-align:left}
   .machint b{color:var(--text)}
-  .macsteps{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;margin-top:12px}
-  .macstep{background:#0b1220;border:1px solid var(--line);border-radius:12px;padding:12px;font-size:12.5px;color:var(--muted);line-height:1.65}
-  .macstep .n{display:inline-flex;width:20px;height:20px;border-radius:50%;background:#238636;color:#fff;font-weight:700;font-size:12px;align-items:center;justify-content:center;margin-bottom:6px}
-  .macmock{margin-top:10px;background:#1c1c22;border:1px solid #3a3a44;border-radius:10px;padding:10px;font-size:11.5px;color:#d6d6de}
-  .macmock .mtitle{font-weight:700;color:#fff;font-size:12px;margin-bottom:6px}
-  .macmock .mrow{display:flex;justify-content:space-between;align-items:center;gap:8px;background:#26262f;border-radius:8px;padding:7px 9px;margin-top:6px}
-  .macmock .mrow>span:first-child{min-width:0;overflow-wrap:anywhere}
-  .macmock .mbtn{background:#0a84ff;color:#fff;border-radius:6px;padding:3px 10px;font-weight:700;white-space:nowrap;flex-shrink:0;box-shadow:0 0 0 2px rgba(255,215,94,.85)}
-  .macmock .mbtn.grey{background:#3a3a44;box-shadow:none}
-  .macmock .mnote{color:#9a9aa6;margin-top:6px}
-  .macmock code{background:#000;border-radius:5px;padding:1px 5px;color:#7ee787;font-size:11px}
   .vernote a{color:var(--accent2)}
   .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px;margin:36px auto 0;max-width:760px}
   .feat{background:var(--bg2);border:1px solid var(--line);border-radius:14px;padding:18px}
@@ -149,28 +136,13 @@
       <p class="robenote" id="robenote">正在为你测速，自动选最快线路…</p>
     </div>
     <div class="dlrow">
-      <a class="dlbtn" id="dl-mac" href="https://gh-proxy.com/https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.1.8/SenaPromptPet_2.1.8_aarch64.dmg" target="_blank" rel="noopener">🍎 下载 macOS 版<small id="dl-mac-sub">Apple Silicon · .dmg · 国内加速直连</small></a>
-      <a class="dlbtn" id="dl-win" href="https://gh-proxy.com/https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.1.8/SenaPromptPet_2.1.8_x64-setup.exe" target="_blank" rel="noopener">🪟 下载 Windows 版<small id="dl-win-sub">x64 · 安装包 .exe · 国内加速直连</small></a>
+      <a class="dlbtn" id="dl-mac" href="https://gh-proxy.com/https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.1.9/SenaPromptPet_2.1.9_aarch64.dmg" target="_blank" rel="noopener">🍎 下载 macOS 版<small id="dl-mac-sub">Apple Silicon · .dmg · 国内加速直连</small></a>
+      <a class="dlbtn" id="dl-win" href="https://gh-proxy.com/https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.1.9/SenaPromptPet_2.1.9_x64-setup.exe" target="_blank" rel="noopener">🪟 下载 Windows 版<small id="dl-win-sub">x64 · 安装包 .exe · 国内加速直连</small></a>
     </div>
     <p style="margin-top:14px;font-size:13.5px;color:#f5c542">⚠️ 用的是 v2.1.4 或更早版本？旧版自动更新已失效，请直接下载上方新版覆盖安装（设置和数据都在，不会丢）。v2.1.5 起可正常自动更新。</p>
-    <p class="vernote" id="vernote">最新版本 <span id="ver">v2.1.8</span> · 线路会自动测速优选，也可手动切换 · <a href="https://github.com/tomato-hug/sena-prompt-pet/releases" target="_blank" rel="noopener">查看全部版本</a></p>
+    <p class="vernote" id="vernote">最新版本 <span id="ver">v2.1.9</span> · 线路会自动测速优选，也可手动切换 · <a href="https://github.com/tomato-hug/sena-prompt-pet/releases" target="_blank" rel="noopener">查看全部版本</a></p>
     <p class="winhint">🪟 <b>Windows 用户注意</b>：Chrome 若提示「不常下载 / isn't commonly downloaded」，点下载条目右侧 <b>⋯ →「保留」</b>即可；双击安装时若弹 SmartScreen，点<b>「更多信息 → 仍要运行」</b>。这是新软件下载量还少时的常规提示，不是病毒拦截，放心装。</p>
-    <div class="machint">
-      <h3>🍎 macOS 用户注意：第一次打开会被系统拦下，按下面三步放行</h3>
-      <p>星奈是开源软件，暂未做苹果公证，所以 macOS 会提示「无法验证开发者 / 可能有害」。这不是病毒——代码全部开源可查。按下面步骤在「隐私与安全性」里点一次「仍要打开」即可，之后正常使用：</p>
-      <div class="macsteps">
-        <div class="macstep"><span class="n">1</span><br>把星奈拖进「应用程序」后双击打开，弹出拦截提示时点<b>「完成」</b>（不要点「移到废纸篓」）。
-          <div class="macmock"><div class="mtitle">无法打开「SenaPromptPet」</div>Apple 无法验证此 App 是否包含恶意软件。<div class="mrow"><span>移到废纸篓</span><span class="mbtn">完成</span></div></div>
-        </div>
-        <div class="macstep"><span class="n">2</span><br>打开<b>「系统设置 → 隐私与安全性」</b>，向下滚动到<b>「安全性」</b>一栏。
-          <div class="macmock"><div class="mtitle">隐私与安全性</div><div class="mrow"><span>安全性</span><span>›</span></div><div class="mnote">已阻止使用「SenaPromptPet」，因为它来自身份不明的开发者。</div></div>
-        </div>
-        <div class="macstep"><span class="n">3</span><br>点<b>「仍要打开」</b>，输入开机密码或用指纹确认，再点<b>「打开」</b>。只需这一次，之后双击正常启动。
-          <div class="macmock"><div class="mtitle">安全性</div><div class="mrow"><span>已阻止「SenaPromptPet」</span><span class="mbtn">仍要打开</span></div></div>
-        </div>
-      </div>
-      <p style="margin-top:10px">进阶方法（熟悉终端的用户）：在终端运行 <code style="background:#000;border-radius:5px;padding:1px 5px;color:#7ee787">xattr -dr com.apple.quarantine /Applications/SenaPromptPet.app</code> 后即可直接打开。</p>
-    </div>
+    <p class="machint"><b>macOS 安装</b>　Apple Silicon 版已通过 Apple 公证。打开 DMG，把星奈拖入「应用程序」，再从那里启动。旧安装包遇到验证提示时，请重新下载本页版本。</p>
     <div class="aicard">
       <h3>🤖 不想手动下载？让 AI 助手帮你装</h3>
       <p>点下面按钮复制一段提示词，粘贴发给 <b>WorkBuddy、豆包</b> 等 AI 助手，它会自己挑最快的线路把星奈下载并装好，你只需跟着它的提示点几下。</p>
@@ -206,8 +178,8 @@
   var API='https://api.github.com/repos/tomato-hug/sena-prompt-pet';
   var GH_DL='https://github.com/tomato-hug/sena-prompt-pet/releases/download';
   var curPrefix='https://gh-proxy.com/';
-  var rawMacUrl=GH_DL+'/v2.1.8/SenaPromptPet_2.1.8_aarch64.dmg';
-  var rawWinUrl=GH_DL+'/v2.1.8/SenaPromptPet_2.1.8_x64-setup.exe';
+  var rawMacUrl=GH_DL+'/v2.1.9/SenaPromptPet_2.1.9_aarch64.dmg';
+  var rawWinUrl=GH_DL+'/v2.1.9/SenaPromptPet_2.1.9_x64-setup.exe';
   function applyLinks(){
     document.getElementById('dl-mac').href=curPrefix+rawMacUrl;
     document.getElementById('dl-win').href=curPrefix+rawWinUrl;
@@ -265,7 +237,7 @@
   setTimeout(probeRoutes,2600);
   // 一键复制安装提示词（发给 WorkBuddy / 豆包等 AI 助手）
   function buildPrompt(){
-    var v=(document.getElementById('ver').textContent||'v2.1.8').trim();
+    var v=(document.getElementById('ver').textContent||'v2.1.9').trim();
     var vn=v.replace(/^v/i,'');
     var mac='SenaPromptPet_'+vn+'_aarch64.dmg';
     var win='SenaPromptPet_'+vn+'_x64-setup.exe';
@@ -278,7 +250,7 @@
       +'· Windows 10/11（x64）下载 '+win+'：\n'+urls(win)+'\n\n'
       +'第二步：按顺序逐个尝试上面的地址，哪个能下就用哪个；下完确认文件大小正常（几 MB 以上，不是几 KB 的错误页）。\n\n'
       +'第三步：指导我安装。\n'
-      +'· macOS：打开 .dmg，把应用拖进「应用程序」文件夹后启动；若 macOS 提示「无法验证开发者」，先点「完成」，再去「系统设置 → 隐私与安全性」下滑到「安全性」点「仍要打开」并确认（开源软件未做苹果公证的常规拦截，不是病毒）；首次用贴附输入框功能时，按提示在「系统设置 → 隐私与安全性 → 辅助功能」里允许它。\n'
+      +'· macOS 请打开已通过 Apple 公证的 .dmg，把星奈拖入「应用程序」后启动。首次使用贴附输入框功能时，按系统提示为星奈授予「辅助功能」权限。\n'
       +'· Windows：下载后若 Chrome 提示「不常下载」（isn\'t commonly downloaded），点下载条目右侧 ⋯ →「保留」；双击 .exe 安装（单用户安装，不需要管理员权限）；若弹出 SmartScreen 提示，点「更多信息 → 仍要运行」。这是新软件下载量少时的常规提示，不是病毒拦截。\n\n'
       +'第四步：装好后告诉我怎么用：在任意输入框打一句口语草稿，按 ⌥E（Windows 按 Alt+E）就能原地优化成专业提示词；打字时小宠物会弹钢琴。最后提醒我一句：这是开源项目，如果用着顺手，去 GitHub 搜 sena-prompt-pet 点个 Star 支持作者（正在冲 50 Star 上 Product Hunt）。\n\n'
       +'如果所有地址都下载失败，请告诉我卡在哪一步、报什么错，我再去官网换线路，或到 QQ 群 512365124 求助。';
