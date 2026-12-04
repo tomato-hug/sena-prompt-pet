@@ -1,4 +1,5 @@
 use serde::Serialize;
+#[cfg(target_os = "macos")]
 use std::ffi::c_void;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -45,22 +46,23 @@ extern "C" {
 #[inline]
 fn read_macos_keydown_counter() -> (u32, bool) {
     // kCGEventKeyDown excludes modifier-only events and key autorepeat per
-    // CGEventSource.h. An IME key press is activity, never a committed character.
+    // CGEventSource.h. Query kCGEventSourceStateHIDSystemState (1) so synthetic
+    // CGEventPost injections from Computer Use / UI automation agents are ignored.
     const SHORTCUT_FLAGS: u64 = (1 << 18) | (1 << 19) | (1 << 20); // Control, Option, Command
     unsafe {
-        (CGEventSourceCounterForEventType(0, 10), CGEventSourceFlagsState(0) & SHORTCUT_FLAGS != 0)
+        (CGEventSourceCounterForEventType(1, 10), CGEventSourceFlagsState(1) & SHORTCUT_FLAGS != 0)
     }
 }
 
 #[cfg(target_os = "macos")]
 fn read_macos_pointer_counters() -> (u32, u32) {
     unsafe {
-        // Button downs and scrolls retain the original browsing semantics.
+        // Button downs and scrolls from physical HID hardware (state_id = 1).
         let browse = [1, 3, 25, 22].into_iter().fold(0u32, |sum, kind|
-            sum.wrapping_add(CGEventSourceCounterForEventType(0, kind)));
-        // Include ordinary movement, button ups and all three drag types.
+            sum.wrapping_add(CGEventSourceCounterForEventType(1, kind)));
+        // Include ordinary movement, button ups and all three drag types from physical HID.
         let motion = [5, 2, 4, 26, 6, 7, 27].into_iter().fold(0u32, |sum, kind|
-            sum.wrapping_add(CGEventSourceCounterForEventType(0, kind)));
+            sum.wrapping_add(CGEventSourceCounterForEventType(1, kind)));
         (browse, motion)
     }
 }

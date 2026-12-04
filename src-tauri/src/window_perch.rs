@@ -1,6 +1,10 @@
 use serde::Serialize;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
+#[cfg(target_os = "macos")]
+use std::collections::HashSet;
+#[cfg(target_os = "macos")]
 use std::ffi::{c_char, c_void, CString};
+#[cfg(target_os = "macos")]
 use std::ptr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -60,6 +64,7 @@ const POST_DRAG_CLICK_RESUME_GRACE: Duration = Duration::from_millis(260);
 // The first visible pixels of the perched sprite are 133 pt above its grip.
 const VISIBLE_PERCH_HEADROOM: f64 = 136.0;
 // Keep the entire 178pt-above-grip pet window (including top magic bubble) clear of the macOS menu bar / notch.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 const MIN_DISPLAY_TOP_RIM_CLEARANCE: f64 = PET_RIM_ANCHOR_Y + 28.0;
 
 /// 纯函数：识别模型选择器下拉框、浮动菜单、Popover、Dialog、Tooltip 等临时浮层节点语义。
@@ -442,6 +447,463 @@ pub(crate) struct PerchProbeOutcome {
     pub window_id: Option<u32>,
 }
 
+const SOFT_TARGET_MEMORY_TTL: Duration = Duration::from_millis(4500);
+const SOFT_MEMORY_RECENT_KEY_WINDOW: Duration = Duration::from_millis(900);
+const AGENT_BURST_WINDOW: Duration = Duration::from_millis(1200);
+const AGENT_BURST_THRESHOLD: u32 = 4;
+const AGENT_YIELD_HOLD: Duration = Duration::from_millis(2200);
+
+/// 跨平台 Z 序窗口图层特征采样：用于鉴别并穿透「虚拟光标 / Computer Use 覆盖层 / 录屏批注 / 透明防窥层 / IME 浮窗」。
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct WindowLayerSample<'a> {
+    pub pid: u32,
+    pub own_pid: u32,
+    pub target_pid: Option<u32>,
+    pub owner_name: &'a str,
+    pub class_name: &'a str,
+    pub win32_ex_style: u32,
+    pub alpha_u8: Option<u8>,
+    pub macos_layer: i32,
+    pub width: f64,
+    pub height: f64,
+    pub screen_width: f64,
+    pub screen_height: f64,
+}
+
+/// 识别已知的虚拟光标、Computer Use 视觉浮层、按键回显 HUD、屏幕画笔、系统阴影与输入法透明层。
+pub(crate) fn is_known_virtual_cursor_or_hud_owner(owner_name: &str, class_name: &str) -> bool {
+    let owner = owner_name.trim().to_ascii_lowercase();
+    let cls = class_name.trim().to_ascii_lowercase();
+
+    const OWNER_KEYWORDS: &[&str] = &[
+        "computer use",
+        "computer-use",
+        "computer_use",
+        "ui-tars",
+        "uitars",
+        "omniparser",
+        "virtualcursor",
+        "virtual_cursor",
+        "virtual-cursor",
+        "agentcursor",
+        "cursoroverlay",
+        "cursor_overlay",
+        "cursor-overlay",
+        "mousepose",
+        "keycastr",
+        "carnac",
+        "keyviz",
+        "zoomit",
+        "epicpen",
+        "gink",
+        "presentify",
+        "screenbrush",
+        "clickshow",
+        "showclicks",
+        "windowserver",
+        "universalcontrol",
+    ];
+    if !owner.is_empty() && OWNER_KEYWORDS.iter().any(|kw| owner.contains(kw)) {
+        return true;
+    }
+    if matches!(owner.as_str(), "dock" | "dwm" | "chsime" | "ctfmon" | "textinputhost") {
+        return true;
+    }
+
+    const CLASS_KEYWORDS: &[&str] = &[
+        "virtualcursor",
+        "virtual_cursor",
+        "cursoroverlay",
+        "agentoverlay",
+        "computeruseoverlay",
+        "sysshadow",
+        "msctfime ui",
+        "imepad",
+        "tooltips_class32",
+        "cursorhighlight",
+        "screenborder",
+    ];
+    !cls.is_empty() && CLASS_KEYWORDS.iter().any(|kw| cls.contains(kw))
+}
+
+#[inline]
+fn is_genuine_system_popup_owner_or_class(owner_name: &str, class_name: &str) -> bool {
+    let owner = owner_name.trim().to_ascii_lowercase();
+    let cls = class_name.trim();
+    if matches!(
+        owner.as_str(),
+        "spotlight" | "controlcenter" | "控制中心" | "systemuiserver" | "notificationcenter"
+    ) {
+        return true;
+    }
+    matches!(
+        cls,
+        "#32768"
+            | "Shell_TrayWnd"
+            | "Shell_SecondaryTrayWnd"
+            | "Xaml_WindowedPopupClass"
+            | "DropDown"
+    )
+}
+
+/// 纯函数判定 Z 序上方的某个窗口是否为「虚拟光标 / Computer Use 透明覆盖层 / 穿透型 HUD」：
+/// 返回 `true` 表示命中测试与遮挡判定应当跳过该层继续向下穿透；
+/// 返回 `false` 表示该层是真实的宿主窗口或真实的系统级遮挡弹窗（如 Spotlight、右键菜单、星奈优化面板）。
+pub(crate) fn is_virtual_cursor_or_overlay_window(sample: &WindowLayerSample<'_>) -> bool {
+    const WS_EX_TOPMOST_BIT: u32 = 0x0000_0008;
+    const WS_EX_TRANSPARENT_BIT: u32 = 0x0000_0020;
+    const WS_EX_TOOLWINDOW_BIT: u32 = 0x0000_0080;
+    const WS_EX_LAYERED_BIT: u32 = 0x0008_0000;
+    const WS_EX_NOACTIVATE_BIT: u32 = 0x0800_0000;
+
+    if sample.own_pid != 0 && sample.pid == sample.own_pid {
+        return false;
+    }
+
+    let ex = sample.win32_ex_style;
+    let click_through_layered =
+        (ex & (WS_EX_LAYERED_BIT | WS_EX_TRANSPARENT_BIT)) == (WS_EX_LAYERED_BIT | WS_EX_TRANSPARENT_BIT);
+    let near_invisible = sample.alpha_u8.is_some_and(|a| a <= 28);
+
+    // 若命中了当前期望探测的目标宿主进程自身：仅在其是纯透明穿透玻璃层时跳过，绝不跳过目标真实业务窗口！
+    if sample.target_pid.is_some_and(|tp| tp != 0 && tp == sample.pid) {
+        return click_through_layered || near_invisible;
+    }
+
+    if click_through_layered || near_invisible {
+        return true;
+    }
+
+    if is_known_virtual_cursor_or_hud_owner(sample.owner_name, sample.class_name) {
+        return true;
+    }
+
+    if is_genuine_system_popup_owner_or_class(sample.owner_name, sample.class_name) {
+        return false;
+    }
+
+    let is_elevated_layer = sample.macos_layer >= 20 || (ex & WS_EX_TOPMOST_BIT) != 0;
+    let is_tiny_cursor_sprite =
+        sample.width > 0.0 && sample.height > 0.0 && sample.width <= 160.0 && sample.height <= 160.0;
+    let is_fullscreen_shield = sample.screen_width > 0.0
+        && sample.screen_height > 0.0
+        && sample.width >= sample.screen_width * 0.85
+        && sample.height >= sample.screen_height * 0.85;
+
+    // Win32 非激活置顶分层浮窗（未挂 WS_EX_TRANSPARENT 的虚拟光标精灵、屏幕边框高亮或半透明 HUD）
+    if (ex & WS_EX_TOPMOST_BIT) != 0
+        && (ex & WS_EX_LAYERED_BIT) != 0
+        && (ex & (WS_EX_NOACTIVATE_BIT | WS_EX_TOOLWINDOW_BIT)) != 0
+        && (is_tiny_cursor_sprite
+            || is_fullscreen_shield
+            || sample.alpha_u8.is_some_and(|a| a < 245))
+    {
+        return true;
+    }
+
+    // macOS 高层级悬浮微尺寸虚拟光标精灵（<= 128×128pt）或全屏透明合成器玻璃层
+    if sample.macos_layer >= 20
+        && ((sample.width > 0.0
+            && sample.height > 0.0
+            && sample.width <= 128.0
+            && sample.height <= 128.0)
+            || is_fullscreen_shield
+            || (is_elevated_layer && sample.alpha_u8.is_some_and(|a| a <= 180)))
+    {
+        return true;
+    }
+
+    false
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum CaretSignal {
+    #[default]
+    None,
+    TextPatternPassive,
+    Win32GuiCaret,
+    ActiveTextCaret,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum CandidateSourceKind {
+    #[default]
+    FocusedElement,
+    GuiThreadFocusHwnd,
+    PhysicalClickPoint,
+    LiveCursorPoint,
+    SubtreeFallback,
+    Win32CaretFallback,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ConfidenceTier {
+    High,
+    GrayZone,
+    Rejected,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum VetoReason {
+    PasswordOrSecure,
+    ReadOnly,
+    OverlayOrVirtualCursor,
+    TerminalOrCodeTab,
+    OffscreenOrCollapsed,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct InputCandidateSignals {
+    pub source_kind: CandidateSourceKind,
+    pub has_keyboard_focus: bool,
+    pub is_writable_composer: bool,
+    pub is_explicitly_readonly: bool,
+    pub has_text_edit_pattern: bool,
+    pub is_password: bool,
+    pub is_overlay_or_virtual_cursor: bool,
+    pub is_terminal_or_code_tab: bool,
+    pub is_offscreen: bool,
+    pub promoted_from_collapsed_proxy: bool,
+    pub caret: CaretSignal,
+    pub has_active_physical_click: bool,
+    pub matches_physical_click_anchor: bool,
+    pub bounds_logical: Option<(f64, f64, f64, f64)>,
+    pub window_size_logical: (f64, f64),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ScoredInputDecision {
+    pub score: u8,
+    pub tier: ConfidenceTier,
+    pub veto: Option<VetoReason>,
+}
+
+/// 多信号置信度打分引擎（0..=100）+ 5 类硬性一票否决护栏
+pub(crate) fn score_input_candidate(sig: &InputCandidateSignals) -> ScoredInputDecision {
+    let reject = |reason: VetoReason| ScoredInputDecision {
+        score: 0,
+        tier: ConfidenceTier::Rejected,
+        veto: Some(reason),
+    };
+
+    if sig.is_password {
+        return reject(VetoReason::PasswordOrSecure);
+    }
+    if sig.is_terminal_or_code_tab {
+        return reject(VetoReason::TerminalOrCodeTab);
+    }
+    if sig.is_overlay_or_virtual_cursor {
+        return reject(VetoReason::OverlayOrVirtualCursor);
+    }
+    if sig.is_explicitly_readonly || !sig.is_writable_composer {
+        return reject(VetoReason::ReadOnly);
+    }
+    let Some((l, t, r, b)) = sig.bounds_logical else {
+        return reject(VetoReason::OffscreenOrCollapsed);
+    };
+    let (w, h) = (r - l, b - t);
+    if sig.is_offscreen || !w.is_finite() || !h.is_finite() || w < 36.0 || h < 14.0 {
+        return reject(VetoReason::OffscreenOrCollapsed);
+    }
+
+    let mut pts: i32 = 32;
+    if sig.has_text_edit_pattern {
+        pts += 4;
+    }
+    if sig.has_keyboard_focus {
+        pts += if sig.source_kind == CandidateSourceKind::Win32CaretFallback {
+            20
+        } else {
+            32
+        };
+    } else if matches!(
+        sig.source_kind,
+        CandidateSourceKind::FocusedElement | CandidateSourceKind::GuiThreadFocusHwnd
+    ) {
+        pts += 18;
+    } else if sig.source_kind == CandidateSourceKind::SubtreeFallback {
+        pts += 6;
+    }
+
+    pts += match sig.caret {
+        CaretSignal::ActiveTextCaret => 25,
+        CaretSignal::Win32GuiCaret => 18,
+        CaretSignal::TextPatternPassive => 10,
+        CaretSignal::None => 0,
+    };
+
+    if sig.has_active_physical_click {
+        if sig.matches_physical_click_anchor {
+            pts += 24;
+            if sig.source_kind == CandidateSourceKind::PhysicalClickPoint {
+                pts += 8;
+            }
+        } else {
+            // 用户刚刚在窗口其他区域完成了真实物理点击，未命中该点击锚点的旧分栏焦点予以陈旧焦点扣分
+            pts -= 18;
+        }
+    }
+
+    if sig.promoted_from_collapsed_proxy {
+        pts += 8;
+    }
+
+    if w >= 96.0 && (18.0..=440.0).contains(&h) {
+        pts += 8;
+    }
+
+    let (win_w, win_h) = sig.window_size_logical;
+    if win_w > 200.0
+        && win_h > 200.0
+        && w >= win_w * 0.92
+        && h >= win_h * 0.82
+        && sig.caret == CaretSignal::None
+    {
+        pts -= 35;
+    }
+
+    let score = pts.clamp(0, 100) as u8;
+    let tier = if score >= 70 {
+        ConfidenceTier::High
+    } else if score >= 45 {
+        ConfidenceTier::GrayZone
+    } else {
+        ConfidenceTier::Rejected
+    };
+    ScoredInputDecision {
+        score,
+        tier,
+        veto: None,
+    }
+}
+
+#[inline]
+fn source_tiebreak_rank(kind: CandidateSourceKind) -> u8 {
+    match kind {
+        CandidateSourceKind::PhysicalClickPoint => 6,
+        CandidateSourceKind::FocusedElement => 5,
+        CandidateSourceKind::GuiThreadFocusHwnd => 4,
+        CandidateSourceKind::Win32CaretFallback => 3,
+        CandidateSourceKind::LiveCursorPoint => 2,
+        CandidateSourceKind::SubtreeFallback => 1,
+    }
+}
+
+/// 多候选竞争与冲突消解器：
+/// 1. 任何候选触发 `PasswordOrSecure` 立即全局一票否决（防止密码框被拒后误退回同窗口子树搜索框）；
+/// 2. 当存在与最新真实物理点击锚点吻合且得分 `>= 54` 的候选时，优先仲裁给该点击目标，压制陈旧分栏焦点；
+/// 3. 其余情况按置信度得分降序、路径优先级择优。
+pub(crate) fn select_best_input_candidate<T>(
+    candidates: Vec<(T, InputCandidateSignals)>,
+) -> (Option<(T, ScoredInputDecision)>, Option<VetoReason>) {
+    let mut scored: Vec<(T, InputCandidateSignals, ScoredInputDecision)> =
+        Vec::with_capacity(candidates.len());
+    let mut first_veto: Option<VetoReason> = None;
+
+    for (item, sig) in candidates {
+        let dec = score_input_candidate(&sig);
+        if dec.veto == Some(VetoReason::PasswordOrSecure) {
+            return (None, Some(VetoReason::PasswordOrSecure));
+        }
+        if dec.tier == ConfidenceTier::Rejected {
+            if first_veto.is_none() {
+                first_veto = dec.veto;
+            }
+            continue;
+        }
+        scored.push((item, sig, dec));
+    }
+
+    if scored.is_empty() {
+        return (None, first_veto);
+    }
+
+    let has_click_override = scored.iter().any(|(_, sig, dec)| {
+        sig.has_active_physical_click && sig.matches_physical_click_anchor && dec.score >= 54
+    });
+
+    let mut best_idx = 0usize;
+    for idx in 1..scored.len() {
+        let (_, cur_sig, cur_dec) = &scored[idx];
+        let (_, best_sig, best_dec) = &scored[best_idx];
+        let cur_click_ok =
+            !has_click_override || (cur_sig.matches_physical_click_anchor && cur_dec.score >= 54);
+        let best_click_ok =
+            !has_click_override || (best_sig.matches_physical_click_anchor && best_dec.score >= 54);
+
+        let better = match (cur_click_ok, best_click_ok) {
+            (true, false) => true,
+            (false, true) => false,
+            _ => (
+                cur_dec.score,
+                source_tiebreak_rank(cur_sig.source_kind),
+            )
+                > (
+                    best_dec.score,
+                    source_tiebreak_rank(best_sig.source_kind),
+                ),
+        };
+        if better {
+            best_idx = idx;
+        }
+    }
+
+    let (winner_item, _, winner_dec) = scored.swap_remove(best_idx);
+    (Some((winner_item, winner_dec)), None)
+}
+
+/// Computer Use / UI 自动化智能体礼让守卫：
+/// - 1.2s 窗口内观测到 >= 4 次合成注入脉冲（`LLKHF_INJECTED` / `LLMHF_INJECTED` 或 `CGEventPost`）自动进入 `AgentYielding`（2.2s 保持）；
+/// - 一旦捕获到任何真实物理 HID 键鼠事件，0ms 立即解除礼让恢复正常跟随。
+#[derive(Debug, Clone, Default)]
+pub(crate) struct AgentCoexistenceGuard {
+    window_started_at: Option<Instant>,
+    synthetic_pulses_in_window: u32,
+    yielding_until: Option<Instant>,
+    last_physical_at: Option<Instant>,
+}
+
+impl AgentCoexistenceGuard {
+    pub fn note_physical_activity(&mut self, now: Instant) {
+        self.window_started_at = None;
+        self.synthetic_pulses_in_window = 0;
+        self.yielding_until = None;
+        self.last_physical_at = Some(now);
+        #[cfg(target_os = "windows")]
+        {
+            crate::windows_native::set_agent_coexistence_yielding(false);
+        }
+    }
+
+    pub fn note_synthetic_pulses(&mut self, pulses: u32, now: Instant) -> bool {
+        if pulses == 0 {
+            return self.is_yielding(now);
+        }
+        let reset_win = self
+            .window_started_at
+            .is_none_or(|start| now.saturating_duration_since(start) > AGENT_BURST_WINDOW);
+        if reset_win {
+            self.window_started_at = Some(now);
+            self.synthetic_pulses_in_window = 0;
+        }
+        self.synthetic_pulses_in_window = self.synthetic_pulses_in_window.saturating_add(pulses);
+        if self.synthetic_pulses_in_window >= AGENT_BURST_THRESHOLD {
+            self.yielding_until = Some(now + AGENT_YIELD_HOLD);
+        }
+        let yielding = self.is_yielding(now);
+        #[cfg(target_os = "windows")]
+        {
+            crate::windows_native::set_agent_coexistence_yielding(yielding);
+        }
+        yielding
+    }
+
+    #[inline]
+    pub fn is_yielding(&self, now: Instant) -> bool {
+        self.yielding_until.is_some_and(|until| now < until)
+    }
+}
+
 #[cfg(target_os = "macos")]
 mod macos_ax {
     use super::*;
@@ -457,6 +919,7 @@ mod macos_ax {
 
     const K_CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
     const K_CF_NUMBER_SINT32_TYPE: i32 = 3;
+    const K_CF_NUMBER_FLOAT64_TYPE: i32 = 6;
     const K_AX_ERROR_SUCCESS: i32 = 0;
     const K_AX_VALUE_CGPOINT_TYPE: u32 = 1;
     const K_AX_VALUE_CGSIZE_TYPE: u32 = 2;
@@ -1535,14 +1998,80 @@ mod macos_ax {
         }
     }
 
-    pub fn current_pointer_snapshot() -> Option<(f64, f64, bool, bool, bool)> {
+    pub fn current_pointer_snapshot_with_provenance() -> Option<(f64, f64, bool, bool, bool, bool)> {
         const ALT_MASK: u64 = 1 << 19;
         let (x, y) = current_cursor_position()?;
         unsafe {
+            // state_id = 0: CombinedSessionState (physical + synthetic)
+            // state_id = 1: HIDSystemState (strictly physical hardware HID driver state)
             let left_down = CGEventSourceButtonState(0, 0);
+            let physical_left_down = CGEventSourceButtonState(1, 0);
             let right_down = CGEventSourceButtonState(0, 1);
             let alt_down = (CGEventSourceFlagsState(0) & ALT_MASK) != 0;
-            Some((x, y, left_down, right_down, alt_down))
+            Some((x, y, left_down, physical_left_down, right_down, alt_down))
+        }
+    }
+
+    pub fn current_pointer_snapshot() -> Option<(f64, f64, bool, bool, bool)> {
+        let (x, y, left_down, _, right_down, alt_down) = current_pointer_snapshot_with_provenance()?;
+        Some((x, y, left_down, right_down, alt_down))
+    }
+
+    /// 对比 macOS `HIDSystemState (1)` 与 `CombinedSessionState (0)` 脉冲增量，
+    /// 零权限精准剥离真实物理键鼠输入与 `CGEventPost` 合成注入脉冲。
+    pub fn poll_input_provenance_deltas() -> (u32, u32) {
+        static LAST_COUNTERS: std::sync::Mutex<Option<(u32, u32)>> = std::sync::Mutex::new(None);
+        unsafe {
+            let hid = [1u32, 3, 10]
+                .into_iter()
+                .fold(0u32, |acc, ev| acc.wrapping_add(CGEventSourceCounterForEventType(1, ev)));
+            let comb = [1u32, 3, 10]
+                .into_iter()
+                .fold(0u32, |acc, ev| acc.wrapping_add(CGEventSourceCounterForEventType(0, ev)));
+            let Ok(mut guard) = LAST_COUNTERS.lock() else {
+                return (0, 0);
+            };
+            let Some((prev_hid, prev_comb)) = guard.replace((hid, comb)) else {
+                return (0, 0);
+            };
+            let raw_hid_delta = hid.wrapping_sub(prev_hid);
+            let raw_comb_delta = comb.wrapping_sub(prev_comb);
+            let phys = if raw_hid_delta < 128 { raw_hid_delta } else { 0 };
+            let comb_bounded = if raw_comb_delta < 128 { raw_comb_delta } else { 0 };
+            let synth = comb_bounded.saturating_sub(phys);
+            (phys, synth)
+        }
+    }
+
+    unsafe fn display_size_at_point(x: f64, y: f64) -> (f64, f64) {
+        let mut disp_id: u32 = 0;
+        let mut disp_count: u32 = 0;
+        if CGGetDisplaysWithPoint(CGPoint { x, y }, 1, &mut disp_id, &mut disp_count) == 0
+            && disp_count > 0
+        {
+            let b = CGDisplayBounds(disp_id);
+            if b.size.width > 0.0 && b.size.height > 0.0 {
+                return (b.size.width, b.size.height);
+            }
+        }
+        (1440.0, 900.0)
+    }
+
+    unsafe fn read_window_alpha_u8(dict: CFDictionaryRef, k_alpha: CFStringRef) -> Option<u8> {
+        let alpha_num = CFDictionaryGetValue(dict, k_alpha);
+        if alpha_num.is_null() {
+            return None;
+        }
+        let mut alpha_f64: f64 = 1.0;
+        if CFNumberGetValue(
+            alpha_num,
+            K_CF_NUMBER_FLOAT64_TYPE,
+            &mut alpha_f64 as *mut _ as *mut c_void,
+        ) && alpha_f64.is_finite()
+        {
+            Some((alpha_f64.clamp(0.0, 1.0) * 255.0).round() as u8)
+        } else {
+            None
         }
     }
 
@@ -1566,6 +2095,8 @@ mod macos_ax {
             let Some(k_bounds) = make_cfstring("kCGWindowBounds") else {
                 return true;
             };
+            let k_alpha = make_cfstring("kCGWindowAlpha");
+            let (screen_w, screen_h) = display_size_at_point(x, y);
 
             let count = CFArrayGetCount(arr);
             for i in 0..count {
@@ -1627,13 +2158,23 @@ mod macos_ax {
                 if (25..2000).contains(&layer) {
                     let owner_name = cfstring_to_rust(CFDictionaryGetValue(dict, k_owner.0))
                         .unwrap_or_default();
-                    let lower = owner_name.to_lowercase();
-                    // 跳过全屏透明合成器辅助层（如 WindowServer / Dock 全屏透明层）
-                    let is_fullscreen_compositor =
-                        rect.size.width >= 1200.0 && rect.size.height >= 720.0;
-                    if is_fullscreen_compositor
-                        || matches!(lower.as_str(), "windowserver" | "dock")
-                    {
+                    let alpha_u8 =
+                        k_alpha.as_ref().and_then(|ka| read_window_alpha_u8(dict, ka.0));
+                    let sample = super::WindowLayerSample {
+                        pid: pid.max(0) as u32,
+                        own_pid: our_pid.max(0) as u32,
+                        target_pid: None,
+                        owner_name: &owner_name,
+                        class_name: "",
+                        win32_ex_style: 0,
+                        alpha_u8,
+                        macos_layer: layer,
+                        width: rect.size.width,
+                        height: rect.size.height,
+                        screen_width: screen_w,
+                        screen_height: screen_h,
+                    };
+                    if super::is_virtual_cursor_or_overlay_window(&sample) {
                         continue;
                     }
                     // 存在真实的系统高优弹出菜单（如 Spotlight、状态栏菜单）遮挡该点
@@ -1644,13 +2185,105 @@ mod macos_ax {
         }
     }
 
+    /// Z 序窗口穿透：当鼠标坐标上方覆盖了虚拟光标精灵或 `Computer Use` 透明 HUD 层时，
+    /// 沿 `CGWindowListCopyWindowInfo` 向下穿透并定位真实底层业务窗口的 `owner_pid`。
+    unsafe fn penetrate_window_owner_at_point(
+        x: f64,
+        y: f64,
+        our_pid: i32,
+        expected_pid: Option<i32>,
+    ) -> (Option<i32>, bool) {
+        let arr = CGWindowListCopyWindowInfo(CG_WINDOW_LIST_OPTS, 0);
+        if arr.is_null() {
+            return (expected_pid, false);
+        }
+        let _arr_guard = CfGuard(arr);
+        let (Some(k_layer), Some(k_pid), Some(k_owner), Some(k_bounds)) = (
+            make_cfstring("kCGWindowLayer"),
+            make_cfstring("kCGWindowOwnerPID"),
+            make_cfstring("kCGWindowOwnerName"),
+            make_cfstring("kCGWindowBounds"),
+        ) else {
+            return (expected_pid, false);
+        };
+        let k_alpha = make_cfstring("kCGWindowAlpha");
+        let (screen_w, screen_h) = display_size_at_point(x, y);
+        let mut penetrated = false;
+        let count = CFArrayGetCount(arr);
+        for i in 0..count {
+            let dict = CFArrayGetValueAtIndex(arr, i);
+            if dict.is_null() {
+                continue;
+            }
+            let bounds_dict = CFDictionaryGetValue(dict, k_bounds.0);
+            if bounds_dict.is_null() {
+                continue;
+            }
+            let mut rect = CGRect::default();
+            if !CGRectMakeWithDictionaryRepresentation(bounds_dict, &mut rect) {
+                continue;
+            }
+            if x < rect.origin.x || x > rect.right() || y < rect.origin.y || y > rect.bottom() {
+                continue;
+            }
+            let mut pid: i32 = 0;
+            let pid_num = CFDictionaryGetValue(dict, k_pid.0);
+            if !pid_num.is_null() {
+                let _ = CFNumberGetValue(
+                    pid_num,
+                    K_CF_NUMBER_SINT32_TYPE,
+                    &mut pid as *mut _ as *mut c_void,
+                );
+            }
+            if pid <= 0 || pid == our_pid {
+                continue;
+            }
+            let mut layer: i32 = 0;
+            let layer_num = CFDictionaryGetValue(dict, k_layer.0);
+            if !layer_num.is_null() {
+                let _ = CFNumberGetValue(
+                    layer_num,
+                    K_CF_NUMBER_SINT32_TYPE,
+                    &mut layer as *mut _ as *mut c_void,
+                );
+            }
+            let owner_name =
+                cfstring_to_rust(CFDictionaryGetValue(dict, k_owner.0)).unwrap_or_default();
+            if is_ignored_system_owner(&owner_name) {
+                penetrated = true;
+                continue;
+            }
+            let alpha_u8 = k_alpha.as_ref().and_then(|ka| read_window_alpha_u8(dict, ka.0));
+            let sample = super::WindowLayerSample {
+                pid: pid as u32,
+                own_pid: our_pid.max(0) as u32,
+                target_pid: expected_pid.filter(|&p| p > 0).map(|p| p as u32),
+                owner_name: &owner_name,
+                class_name: "",
+                win32_ex_style: 0,
+                alpha_u8,
+                macos_layer: layer,
+                width: rect.size.width,
+                height: rect.size.height,
+                screen_width: screen_w,
+                screen_height: screen_h,
+            };
+            if super::is_virtual_cursor_or_overlay_window(&sample) {
+                penetrated = true;
+                continue;
+            }
+            return (Some(pid), penetrated);
+        }
+        (expected_pid, penetrated)
+    }
+
     pub fn new_click_position(previous: &mut Option<u32>) -> Option<(f64, f64)> {
         if !may_probe() {
             return None;
         }
         unsafe {
-            // Poll a click count only. Cursor motion while reading should not wake the pet.
-            let count = CGEventSourceCounterForEventType(0, 1);
+            // Poll physical HID click count (state_id = 1) only; synthetic Computer Use clicks are ignored.
+            let count = CGEventSourceCounterForEventType(1, 1);
             let delta = count.wrapping_sub(previous.replace(count)?);
             if !(1..64).contains(&delta) || !may_probe() {
                 return None;
@@ -2074,6 +2707,12 @@ mod macos_ax {
         if !hit_in_win || !may_probe() {
             return None;
         }
+        let (penetrated_pid_opt, penetrated_overlay) = penetrate_window_owner_at_point(
+            click_pt.0,
+            click_pt.1,
+            std::process::id() as i32,
+            Some(host_pid),
+        );
         let mut raw_hit: AXUIElementRef = ptr::null();
         let code = AXUIElementCopyElementAtPosition(
             app_el,
@@ -2086,7 +2725,29 @@ mod macos_ax {
         } else {
             None
         };
+        // 若 Z 序穿透发现顶层存在虚拟光标覆盖层且底层归属另一 helper/宿主 PID，直接向底层 PID 发起定点命中
         if hit_guard.is_none() {
+            if let Some(real_pid) = penetrated_pid_opt.filter(|&p| p > 0 && p != host_pid) {
+                set_electron_ax_manual_flags(real_pid);
+                let target_app = AXUIElementCreateApplication(real_pid);
+                if !target_app.is_null() {
+                    let _tg = CfGuard(target_app);
+                    AXUIElementSetMessagingTimeout(target_app, 0.065);
+                    let mut p_hit: AXUIElementRef = ptr::null();
+                    if AXUIElementCopyElementAtPosition(
+                        target_app,
+                        click_pt.0 as f32,
+                        click_pt.1 as f32,
+                        &mut p_hit,
+                    ) == K_AX_ERROR_SUCCESS
+                        && !p_hit.is_null()
+                    {
+                        hit_guard = Some(CfGuard(p_hit));
+                    }
+                }
+            }
+        }
+        if hit_guard.is_none() && !penetrated_overlay {
             let sys = AXUIElementCreateSystemWide();
             if !sys.is_null() {
                 let _sys_g = CfGuard(sys);
@@ -2105,7 +2766,10 @@ mod macos_ax {
                     if AXUIElementGetPid(cand.0, &mut owner) == K_AX_ERROR_SUCCESS && owner > 0 {
                         if owner == host_pid {
                             hit_guard = Some(cand);
-                        } else {
+                        } else if !super::is_known_virtual_cursor_or_hud_owner(
+                            &read_ax_string(cand.0, "AXTitle").unwrap_or_default(),
+                            "",
+                        ) {
                             set_electron_ax_manual_flags(owner);
                             if read_ax_rect(cand.0).is_some_and(|r| r.intersects(win)) {
                                 hit_guard = Some(cand);
@@ -2730,13 +3394,35 @@ mod macos_ax {
             && (card.origin.y - editor.origin.y).abs() <= 4.0
     }
 
-    fn surface_matches_click_hint(surface: &ComposerSurface, click_hint: Option<(f64, f64)>) -> bool {
+    fn surface_matches_click_anchor(
+        surface: &ComposerSurface,
+        click_hint: Option<(f64, f64)>,
+    ) -> bool {
         let Some((cx, cy)) = click_hint else {
-            return true;
+            return false;
         };
         let b = surface.bounds;
         ((b.origin.x - 36.0)..=(b.right() + 36.0)).contains(&cx)
             && ((b.origin.y - 36.0)..=(b.bottom() + 36.0)).contains(&cy)
+    }
+
+    unsafe fn probe_macos_ax_caret_signal(
+        elem: AXUIElementRef,
+        is_focused: bool,
+    ) -> super::CaretSignal {
+        let has_sel_range = copy_ax_attr(elem, "AXSelectedTextRange").is_some()
+            || copy_ax_attr(elem, "AXInsertionPointLineNumber").is_some();
+        let has_marked = read_ax_marked_ime_composing(elem);
+        if is_focused && (has_sel_range || has_marked) {
+            return super::CaretSignal::ActiveTextCaret;
+        }
+        if has_sel_range
+            || copy_ax_attr(elem, "AXValue").is_some()
+            || copy_ax_attr(elem, "AXPlaceholderValue").is_some()
+        {
+            return super::CaretSignal::TextPatternPassive;
+        }
+        super::CaretSignal::None
     }
 
     fn query_focused_input_box(
@@ -2746,26 +3432,35 @@ mod macos_ax {
         click_hint: Option<(f64, f64)>,
         force_ax_wake: bool,
         activated_ax_pids: &mut HashSet<i32>,
-    ) -> (Option<ComposerSurface>, bool, bool) {
+    ) -> (Option<(ComposerSurface, u8)>, bool, bool, bool) {
         if !is_accessibility_trusted() {
-            return (None, false, false);
+            return (None, false, false, false);
         }
         prewarm_electron_ax_tree(pid, activated_ax_pids, force_ax_wake);
 
         unsafe {
             let app_el = AXUIElementCreateApplication(pid);
             if app_el.is_null() {
-                return (None, false, false);
+                return (None, false, false, false);
             }
             let _app_guard = CfGuard(app_el);
             AXUIElementSetMessagingTimeout(app_el, 0.085);
 
+            let window_size_logical = (win_rect.size.width, win_rect.size.height);
+            let has_click = click_hint.is_some();
+            let mut candidates: Vec<((CfGuard, ComposerSurface, bool), super::InputCandidateSignals)> =
+                Vec::with_capacity(4);
+
             let focused_opt = resolve_focused_ui_element(app_el, pid, Some(win_rect));
 
             let mut focused_in_overlay = false;
-            let mut focused_fallback: Option<(CfGuard, ComposerSurface, bool)> = None;
+            let mut focused_resolved_composer = false;
             if let Some(ref focused) = focused_opt {
                 let f_role = read_ax_string(focused.0, "AXRole").unwrap_or_default();
+                let f_subrole = read_ax_string(focused.0, "AXSubrole").unwrap_or_default();
+                if f_role == "AXSecureTextField" || f_subrole == "AXSecureTextField" {
+                    return (None, false, false, true);
+                }
                 let readonly_combobox =
                     f_role == "AXComboBox" && !is_editable_combobox_node(focused.0);
                 if matches!(f_role.as_str(), "AXButton" | "AXPopUpButton")
@@ -2780,15 +3475,28 @@ mod macos_ax {
                         r.intersects(win_rect) && is_editable_composer_node(focused.0, r, win_rect)
                     }) {
                         let ime = read_ax_marked_ime_composing(focused.0);
-                        if let Some(surface) = snap_to_outer_composer_card(focused.0, rect, win_rect) {
-                            if surface_matches_click_hint(&surface, click_hint) {
-                                activated_ax_pids.insert(pid);
-                                store_cached_composer(pid, window_id, focused.0);
-                                return (Some(surface), false, ime);
-                            }
-                            if let Some(retained) = retain_guard(focused.0) {
-                                focused_fallback = Some((retained, surface, ime));
-                            }
+                        let caret = probe_macos_ax_caret_signal(focused.0, true);
+                        if let (Some(surface), Some(retained)) = (
+                            snap_to_outer_composer_card(focused.0, rect, win_rect),
+                            retain_guard(focused.0),
+                        ) {
+                            let b = surface.bounds;
+                            let matches_click = surface_matches_click_anchor(&surface, click_hint);
+                            focused_resolved_composer = true;
+                            candidates.push((
+                                (retained, surface, ime),
+                                super::InputCandidateSignals {
+                                    source_kind: super::CandidateSourceKind::FocusedElement,
+                                    has_keyboard_focus: true,
+                                    is_writable_composer: true,
+                                    caret,
+                                    has_active_physical_click: has_click,
+                                    matches_physical_click_anchor: matches_click,
+                                    bounds_logical: Some((b.origin.x, b.origin.y, b.right(), b.bottom())),
+                                    window_size_logical,
+                                    ..Default::default()
+                                },
+                            ));
                         }
                     } else if let Some((host, rect)) =
                         climb_to_visible_composer_host(focused.0, win_rect)
@@ -2797,66 +3505,154 @@ mod macos_ax {
                         // 以及富文本编辑器（ProseMirror / 飞书 / Notion / 微信）内部窄行文本节点：沿 AXParent 向上回溯至可见宿主
                         let ime = read_ax_marked_ime_composing(focused.0)
                             || read_ax_marked_ime_composing(host.0);
+                        let f_caret = probe_macos_ax_caret_signal(focused.0, true);
+                        let caret = if f_caret != super::CaretSignal::None {
+                            f_caret
+                        } else {
+                            probe_macos_ax_caret_signal(host.0, true)
+                        };
                         if let Some(surface) = snap_to_outer_composer_card(host.0, rect, win_rect) {
-                            if surface_matches_click_hint(&surface, click_hint) {
-                                activated_ax_pids.insert(pid);
-                                store_cached_composer(pid, window_id, host.0);
-                                return (Some(surface), false, ime);
-                            }
-                            focused_fallback = Some((host, surface, ime));
+                            let b = surface.bounds;
+                            let matches_click = surface_matches_click_anchor(&surface, click_hint);
+                            focused_resolved_composer = true;
+                            candidates.push((
+                                (host, surface, ime),
+                                super::InputCandidateSignals {
+                                    source_kind: super::CandidateSourceKind::FocusedElement,
+                                    has_keyboard_focus: true,
+                                    is_writable_composer: true,
+                                    promoted_from_collapsed_proxy: true,
+                                    caret,
+                                    has_active_physical_click: has_click,
+                                    matches_physical_click_anchor: matches_click,
+                                    bounds_logical: Some((b.origin.x, b.origin.y, b.right(), b.bottom())),
+                                    window_size_logical,
+                                    ..Default::default()
+                                },
+                            ));
                         }
                     }
                 }
             }
 
-            // 坐标命中直通路径优先于 720 节点全树搜索：当鼠标点击刚发生但 AXFocusedUIElement 停留在 AXWebArea / 旧分栏时，
-            // 仅需 1 次 IPC (~1ms) 即可精准命中当前点击的输入框，避免子树遍历耗尽时间片或误选分栏顶部搜索框！
+            // 坐标命中直通路径：当真实物理点击刚发生（或焦点卡在 AXWebArea/AXWindow 容器未下发到子控件）时，
+            // 通过 Z 序穿透 + `AXUIElementCopyElementAtPosition` 采样候选并交由置信度引擎与陈旧焦点仲裁。
             if !focused_in_overlay {
-                if let Some(click_pt) = click_hint {
+                let probe_pt = if let Some(pt) = click_hint {
+                    Some((pt, super::CandidateSourceKind::PhysicalClickPoint))
+                } else if !focused_resolved_composer {
+                    current_cursor_position()
+                        .filter(|&(cx, cy)| {
+                            (win_rect.origin.x..=win_rect.right()).contains(&cx)
+                                && (win_rect.origin.y..=win_rect.bottom()).contains(&cy)
+                        })
+                        .map(|pt| (pt, super::CandidateSourceKind::LiveCursorPoint))
+                } else {
+                    None
+                };
+                if let Some((pt, src_kind)) = probe_pt {
                     if let Some((node, rect, ime)) =
-                        query_composer_at_click_point(app_el, pid, click_pt, win_rect)
+                        query_composer_at_click_point(app_el, pid, pt, win_rect)
                     {
+                        let n_role = read_ax_string(node.0, "AXRole").unwrap_or_default();
+                        if n_role == "AXSecureTextField" {
+                            return (None, false, false, true);
+                        }
+                        let n_focused = read_ax_bool(node.0, "AXFocused") == Some(true);
+                        let caret = probe_macos_ax_caret_signal(node.0, n_focused);
                         if let Some(surface) = snap_to_outer_composer_card(node.0, rect, win_rect) {
-                            activated_ax_pids.insert(pid);
-                            store_cached_composer(pid, window_id, node.0);
-                            return (Some(surface), false, ime);
+                            let b = surface.bounds;
+                            let matches_click =
+                                src_kind == super::CandidateSourceKind::PhysicalClickPoint
+                                    || surface_matches_click_anchor(&surface, click_hint);
+                            candidates.push((
+                                (node, surface, ime),
+                                super::InputCandidateSignals {
+                                    source_kind: src_kind,
+                                    has_keyboard_focus: n_focused,
+                                    is_writable_composer: true,
+                                    caret,
+                                    has_active_physical_click: has_click,
+                                    matches_physical_click_anchor: matches_click,
+                                    bounds_logical: Some((b.origin.x, b.origin.y, b.right(), b.bottom())),
+                                    window_size_logical,
+                                    ..Default::default()
+                                },
+                            ));
                         }
                     }
                 }
             }
 
-            if let Some((guard, surface, ime)) = focused_fallback {
-                activated_ax_pids.insert(pid);
-                store_cached_composer(pid, window_id, guard.0);
-                return (Some(surface), false, ime);
-            }
-
-            if !focused_in_overlay {
-                if let Some(focused) = focused_opt {
+            if candidates.is_empty() && !focused_in_overlay {
+                if let Some(ref focused) = focused_opt {
                     if let Some((node, rect)) = search_composer_in_subtree(focused.0, win_rect) {
                         let ime = read_ax_marked_ime_composing(node.0)
                             || read_ax_marked_ime_composing(focused.0);
+                        let n_focused = read_ax_bool(node.0, "AXFocused") == Some(true);
+                        let caret = probe_macos_ax_caret_signal(node.0, n_focused);
                         if let Some(surface) = snap_to_outer_composer_card(node.0, rect, win_rect) {
-                            activated_ax_pids.insert(pid);
-                            store_cached_composer(pid, window_id, node.0);
-                            return (Some(surface), false, ime);
+                            let b = surface.bounds;
+                            let matches_click = surface_matches_click_anchor(&surface, click_hint);
+                            candidates.push((
+                                (node, surface, ime),
+                                super::InputCandidateSignals {
+                                    source_kind: super::CandidateSourceKind::SubtreeFallback,
+                                    has_keyboard_focus: n_focused,
+                                    is_writable_composer: true,
+                                    caret,
+                                    has_active_physical_click: has_click,
+                                    matches_physical_click_anchor: matches_click,
+                                    bounds_logical: Some((b.origin.x, b.origin.y, b.right(), b.bottom())),
+                                    window_size_logical,
+                                    ..Default::default()
+                                },
+                            ));
                         }
                     }
                 }
             }
 
-            for win_el in resolve_ax_target_windows(app_el, win_rect) {
-                if let Some((node, rect)) = search_composer_in_subtree(win_el.0, win_rect) {
-                    let ime = read_ax_marked_ime_composing(node.0);
-                    if let Some(surface) = snap_to_outer_composer_card(node.0, rect, win_rect) {
-                        activated_ax_pids.insert(pid);
-                        store_cached_composer(pid, window_id, node.0);
-                        return (Some(surface), focused_in_overlay, ime);
+            if candidates.is_empty() {
+                for win_el in resolve_ax_target_windows(app_el, win_rect) {
+                    if let Some((node, rect)) = search_composer_in_subtree(win_el.0, win_rect) {
+                        let ime = read_ax_marked_ime_composing(node.0);
+                        let n_focused = read_ax_bool(node.0, "AXFocused") == Some(true);
+                        let caret = probe_macos_ax_caret_signal(node.0, n_focused);
+                        if let Some(surface) = snap_to_outer_composer_card(node.0, rect, win_rect) {
+                            let b = surface.bounds;
+                            let matches_click = surface_matches_click_anchor(&surface, click_hint);
+                            candidates.push((
+                                (node, surface, ime),
+                                super::InputCandidateSignals {
+                                    source_kind: super::CandidateSourceKind::SubtreeFallback,
+                                    has_keyboard_focus: n_focused,
+                                    is_writable_composer: true,
+                                    caret,
+                                    has_active_physical_click: has_click,
+                                    matches_physical_click_anchor: matches_click,
+                                    bounds_logical: Some((b.origin.x, b.origin.y, b.right(), b.bottom())),
+                                    window_size_logical,
+                                    ..Default::default()
+                                },
+                            ));
+                            break;
+                        }
                     }
                 }
             }
 
-            (None, focused_in_overlay, false)
+            let (winner, veto) = super::select_best_input_candidate(candidates);
+            if veto == Some(super::VetoReason::PasswordOrSecure) {
+                return (None, false, false, true);
+            }
+            if let Some(((guard, surface, ime), dec)) = winner {
+                activated_ax_pids.insert(pid);
+                store_cached_composer(pid, window_id, guard.0);
+                return (Some((surface, dec.score)), focused_in_overlay, ime, false);
+            }
+
+            (None, focused_in_overlay, false, false)
         }
     }
 
@@ -3457,9 +4253,9 @@ mod macos_ax {
         prev_composer: Option<ComposerBounds>,
         click_hint: Option<(f64, f64)>,
         force_ax_wake: bool,
-    ) -> PerchProbeOutcome {
+    ) -> (PerchProbeOutcome, Option<u8>) {
         if !may_probe() {
-            return PerchProbeOutcome::default();
+            return (PerchProbeOutcome::default(), None);
         }
         static TIMEOUT: std::sync::Once = std::sync::Once::new();
         TIMEOUT.call_once(|| unsafe {
@@ -3470,32 +4266,54 @@ mod macos_ax {
             }
         });
         let Some(pid) = foreground.pid else {
-            return PerchProbeOutcome::default();
+            return (PerchProbeOutcome::default(), None);
         };
         let Some((window_id, owner_name, win_rect)) = foreground.window.as_ref() else {
-            return PerchProbeOutcome::default();
+            return (PerchProbeOutcome::default(), None);
         };
         let (window_id, win_rect) = (*window_id, *win_rect);
         // 安全红线：终端宿主（Claude Code CLI / Antigravity CLI TUI 等）不开启自动贴框与合成快捷键回写，杜绝 PTY 误执命令与风控风险
-        if super::is_terminal_host_app_name(owner_name)
-            || (idle_watch && (!is_ai_or_chat_companion_app(owner_name) || !is_accessibility_trusted()))
-        {
-            return PerchProbeOutcome {
-                target: None,
-                focused_in_overlay: false,
-                window_id: Some(window_id),
-            };
+        if super::is_terminal_host_app_name(owner_name) {
+            return (
+                PerchProbeOutcome {
+                    target: None,
+                    focused_in_overlay: false,
+                    window_id: Some(window_id),
+                },
+                Some(0),
+            );
+        }
+        if idle_watch && (!is_ai_or_chat_companion_app(owner_name) || !is_accessibility_trusted()) {
+            return (
+                PerchProbeOutcome {
+                    target: None,
+                    focused_in_overlay: false,
+                    window_id: Some(window_id),
+                },
+                None,
+            );
         }
 
-        let (surface_opt, focused_in_overlay, is_ime_composing) = query_focused_input_box(
-            pid,
-            window_id,
-            win_rect,
-            click_hint,
-            force_ax_wake,
-            activated_ax_pids,
-        );
-        if let Some(surface) = surface_opt {
+        let (surface_opt, focused_in_overlay, is_ime_composing, vetoed_secure) =
+            query_focused_input_box(
+                pid,
+                window_id,
+                win_rect,
+                click_hint,
+                force_ax_wake,
+                activated_ax_pids,
+            );
+        if vetoed_secure {
+            return (
+                PerchProbeOutcome {
+                    target: None,
+                    focused_in_overlay: false,
+                    window_id: Some(window_id),
+                },
+                Some(0),
+            );
+        }
+        if let Some((surface, score)) = surface_opt {
             let target = build_surface_target(
                 surface,
                 window_id,
@@ -3505,18 +4323,24 @@ mod macos_ax {
                 is_ime_composing,
                 prev_composer,
             );
-            return PerchProbeOutcome {
-                target,
-                focused_in_overlay,
-                window_id: Some(window_id),
-            };
+            return (
+                PerchProbeOutcome {
+                    target,
+                    focused_in_overlay,
+                    window_id: Some(window_id),
+                },
+                Some(score),
+            );
         }
 
-        PerchProbeOutcome {
-            target: None,
-            focused_in_overlay,
-            window_id: Some(window_id),
-        }
+        (
+            PerchProbeOutcome {
+                target: None,
+                focused_in_overlay,
+                window_id: Some(window_id),
+            },
+            None,
+        )
     }
 }
 
@@ -3538,6 +4362,7 @@ pub(crate) fn current_cursor_logical_position() -> Option<(f64, f64)> {
 }
 
 /// 跨模块暴露：零权限开销读取全局逻辑光标与左右键/Option 状态 `(x, y, left_down, right_down, alt_down)`。
+#[allow(dead_code)]
 pub(crate) fn current_pointer_snapshot() -> Option<(f64, f64, bool, bool, bool)> {
     #[cfg(target_os = "macos")]
     {
@@ -3550,6 +4375,39 @@ pub(crate) fn current_pointer_snapshot() -> Option<(f64, f64, bool, bool, bool)>
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         None
+    }
+}
+
+/// 跨模块暴露：读取全局逻辑光标与区分物理/合成来源的鼠标状态 `(x, y, left_down, physical_left_down, right_down, alt_down)`。
+pub(crate) fn current_pointer_snapshot_with_provenance(
+) -> Option<(f64, f64, bool, bool, bool, bool)> {
+    #[cfg(target_os = "macos")]
+    {
+        macos_ax::current_pointer_snapshot_with_provenance()
+    }
+    #[cfg(target_os = "windows")]
+    {
+        crate::windows_native::current_pointer_snapshot_with_provenance()
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        None
+    }
+}
+
+/// 跨模块暴露：读取本轮观测周期内 `(真实物理输入脉冲增量, 合成注入脉冲增量)`。
+pub(crate) fn poll_input_provenance_deltas() -> (u32, u32) {
+    #[cfg(target_os = "macos")]
+    {
+        macos_ax::poll_input_provenance_deltas()
+    }
+    #[cfg(target_os = "windows")]
+    {
+        crate::windows_native::poll_input_provenance_deltas()
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        (0, 0)
     }
 }
 
@@ -3820,6 +4678,7 @@ fn filter_ime_candidate_top_jitter(
 
 /// 二三阶边界纯函数 2：当长高输入框顶到菜单栏/刘海净空阈值 (206pt) 时，
 /// 优先切换至外侧留白「侧缘悬停 (`side_rim`)」或已贴框窗口顶部软夹紧，避免断崖式放弃贴框退回右下角！
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn resolve_perch_rim_or_side_fallback(
     input_left: f64,
@@ -3968,9 +4827,13 @@ pub struct PerchController {
     last_click_count: Option<u32>,
     last_probe_at: Option<Instant>,
     last_fast_probe_at: Option<Instant>,
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     last_ax_wake_at: Option<(i32, Instant)>,
     manual_drag_ended_at: Option<Instant>,
     manual_drag_pause_until: Option<Instant>,
+    agent_coexistence: AgentCoexistenceGuard,
+    soft_memory_target: Option<(DetectedRimTarget, u32, Instant)>,
+    last_key_pressed_at: Option<Instant>,
     pub(crate) dragging: bool,
     pub(crate) rail_sliding: bool,
     #[cfg(target_os = "macos")]
@@ -4012,6 +4875,9 @@ impl PerchController {
             last_ax_wake_at: None,
             manual_drag_ended_at: None,
             manual_drag_pause_until: None,
+            agent_coexistence: AgentCoexistenceGuard::default(),
+            soft_memory_target: None,
+            last_key_pressed_at: None,
             dragging: false,
             rail_sliding: false,
             #[cfg(target_os = "macos")]
@@ -4056,6 +4922,7 @@ impl PerchController {
     pub fn set_home_logical_pos(&mut self, x: f64, y: f64) {
         self.observed_composer = None;
         self.recent_released_target = None;
+        self.soft_memory_target = None;
         self.drag_detached_target = None;
         self.rail_sliding = false;
         self.target_lost_since = None;
@@ -4078,6 +4945,7 @@ impl PerchController {
         self.drag_detached_target = None;
         self.observed_composer = None;
         self.recent_released_target = None;
+        self.soft_memory_target = None;
         self.target_lost_since = None;
         self.overlay_hold_until = None;
         self.interaction_lock_until = None;
@@ -4099,6 +4967,7 @@ impl PerchController {
         self.rail_sliding = false;
         self.observed_composer = None;
         self.recent_released_target = None;
+        self.soft_memory_target = None;
         self.target_lost_since = None;
         self.overlay_hold_until = None;
         self.interaction_lock_until = None;
@@ -4363,6 +5232,8 @@ impl PerchController {
         let now = Instant::now();
         self.observed_composer = None;
         self.recent_released_target = None;
+        self.soft_memory_target = None;
+        self.last_key_pressed_at = None;
         self.target_lost_since = None;
         self.overlay_hold_until = None;
         self.interaction_lock_until = None;
@@ -4638,6 +5509,118 @@ impl PerchController {
         )
     }
 
+    pub(crate) fn note_physical_user_activity(&mut self, now: Instant) {
+        self.agent_coexistence.note_physical_activity(now);
+    }
+
+    pub(crate) fn note_synthetic_agent_pulses(&mut self, pulses: u32, now: Instant) -> bool {
+        self.agent_coexistence.note_synthetic_pulses(pulses, now)
+    }
+
+    #[inline]
+    pub(crate) fn is_agent_yielding(&self, now: Instant) -> bool {
+        self.agent_coexistence.is_yielding(now)
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn has_soft_target_memory(&self, now: Instant) -> bool {
+        self.soft_memory_target
+            .as_ref()
+            .is_some_and(|(_, _, saved_at)| {
+                now.saturating_duration_since(*saved_at) <= SOFT_TARGET_MEMORY_TTL
+            })
+    }
+
+    /// 带多信号置信度分值、Computer Use 智能体礼让门控与 4.5s 软目标记忆桥接的观测入口。
+    pub(crate) fn observe_probe_outcome_scored(
+        &mut self,
+        mut outcome: PerchProbeOutcome,
+        confidence_score: Option<u8>,
+        now: Instant,
+        key_pressed: bool,
+        click: Option<(f64, f64)>,
+    ) {
+        if key_pressed {
+            self.last_key_pressed_at = Some(now);
+        }
+
+        // 1) 硬性一票否决（密码框 / 终端 / 只读框 score == 0）：立即清空软目标记忆并在同窗口立即撤离
+        if confidence_score == Some(0) && !outcome.focused_in_overlay {
+            self.soft_memory_target = None;
+            outcome.target = None;
+            if self.is_perched() && !self.is_interaction_locked(now) {
+                let same_win = self
+                    .active_target
+                    .as_ref()
+                    .and_then(|t| t.composer)
+                    .zip(outcome.window_id)
+                    .is_none_or(|(c, wid)| c.window_id == wid);
+                if same_win {
+                    self.release_to_home();
+                    return;
+                }
+            }
+        }
+
+        // 2) Computer Use / 合成事件流活跃期礼让门控：冻结现有贴墙不跨窗乱跳，未贴墙时拒绝被动唤醒
+        if self.is_agent_yielding(now) {
+            if self.is_perched() {
+                self.target_lost_since = None;
+            }
+            return;
+        }
+
+        // 3) 置信度分层门控：High (>=70) 全通；GrayZone (45..=69) 仅在真实交互或已贴墙同窗时放行，冷观察静默丢弃
+        if let Some(score) = confidence_score {
+            if score < 45 {
+                outcome.target = None;
+            } else if score < 70 {
+                let allow_gray = self.is_perched()
+                    || key_pressed
+                    || click.is_some()
+                    || outcome
+                        .target
+                        .as_ref()
+                        .and_then(|t| t.composer)
+                        .zip(self.observed_composer)
+                        .is_some_and(|(cur, old)| cur.grew_above(old));
+                if !allow_gray {
+                    outcome.target = None;
+                }
+            }
+        }
+
+        // 4) 软目标记忆写入与 React / ProseMirror / Lexical 输入框重挂载瞬态掉帧桥接
+        if let Some(ref target) = outcome.target {
+            if target.source == "input_box" && confidence_score.unwrap_or(80) >= 65 {
+                let wid = target
+                    .composer
+                    .map(|c| c.window_id)
+                    .or(outcome.window_id)
+                    .unwrap_or(0);
+                self.soft_memory_target = Some((target.clone(), wid, now));
+            }
+        } else if !outcome.focused_in_overlay && confidence_score != Some(0) {
+            let typing_recently = key_pressed
+                || self.last_key_pressed_at.is_some_and(|kt| {
+                    now.saturating_duration_since(kt) <= SOFT_MEMORY_RECENT_KEY_WINDOW
+                });
+            if typing_recently {
+                if let Some((mem_target, mem_wid, saved_at)) = self.soft_memory_target.as_ref() {
+                    let fresh = now.saturating_duration_since(*saved_at) <= SOFT_TARGET_MEMORY_TTL;
+                    let wid_ok = outcome
+                        .window_id
+                        .is_none_or(|w| mem_wid == &0 || w == *mem_wid);
+                    if fresh && wid_ok {
+                        outcome.target = Some(mem_target.clone());
+                    }
+                }
+            }
+        }
+
+        self.observe_probe_outcome(outcome, now, key_pressed, click);
+    }
+
     pub(crate) fn observe_probe_outcome(
         &mut self,
         outcome: PerchProbeOutcome,
@@ -4829,11 +5812,12 @@ impl PerchController {
                 same_win,
                 self.observed_composer,
             ) {
-                self.observe_probe_outcome(outcome, now, key_pressed, None);
+                let score = outcome.target.as_ref().map(|_| 85u8);
+                self.observe_probe_outcome_scored(outcome, score, now, key_pressed, None);
                 return;
             }
             if ax_dirty {
-                let outcome = macos_ax::detect_best_perch_target(
+                let (outcome, score) = macos_ax::detect_best_perch_target(
                     foreground,
                     &mut self.activated_ax_pids,
                     false,
@@ -4842,7 +5826,7 @@ impl PerchController {
                     None,
                     false,
                 );
-                self.observe_probe_outcome(outcome, now, key_pressed, None);
+                self.observe_probe_outcome_scored(outcome, score, now, key_pressed, None);
             }
         }
         #[cfg(target_os = "windows")]
@@ -4854,14 +5838,14 @@ impl PerchController {
                     .as_ref()
                     .and_then(|t| t.composer)
                     .is_some_and(|c| c.window_id == win.window_id);
-                let outcome = detect_windows_uia_perch_target(
+                let (outcome, score) = detect_windows_uia_perch_target(
                     win,
                     same_win,
                     self.observed_composer,
                     None,
                     42,
                 );
-                self.observe_probe_outcome(outcome, now, key_pressed, None);
+                self.observe_probe_outcome_scored(outcome, score, now, key_pressed, None);
             }
         }
         #[cfg(not(any(target_os = "macos", target_os = "windows")))]
@@ -4887,6 +5871,12 @@ impl PerchController {
             #[cfg(target_os = "macos")]
             {
                 self.last_click_count = None;
+            }
+            return;
+        }
+        if self.is_agent_yielding(now) {
+            if self.is_perched() {
+                self.target_lost_since = None;
             }
             return;
         }
@@ -4921,14 +5911,14 @@ impl PerchController {
                     .as_ref()
                     .and_then(|t| t.composer)
                     .is_some_and(|c| c.window_id == win.window_id);
-                let outcome = detect_windows_uia_perch_target(
+                let (outcome, score) = detect_windows_uia_perch_target(
                     win,
                     same_win,
                     self.observed_composer,
                     click,
                     120,
                 );
-                self.observe_probe_outcome(outcome, now, key_pressed, click);
+                self.observe_probe_outcome_scored(outcome, score, now, key_pressed, click);
             }
         }
         #[cfg(target_os = "macos")]
@@ -4987,7 +5977,7 @@ impl PerchController {
                 .and_then(|t| t.composer)
                 .zip(cur_wid)
                 .is_some_and(|(c, wid)| c.window_id == wid);
-            let outcome = macos_ax::detect_best_perch_target(
+            let (outcome, score) = macos_ax::detect_best_perch_target(
                 foreground,
                 &mut self.activated_ax_pids,
                 cold_watch,
@@ -4997,6 +5987,7 @@ impl PerchController {
                 force_ax_wake,
             );
             if outcome.target.is_some()
+                || score == Some(0)
                 || outcome.focused_in_overlay
                 || batch_due
                 || legacy_due
@@ -5004,7 +5995,7 @@ impl PerchController {
                 || key_acquisition
                 || click_acquisition
             {
-                self.observe_probe_outcome(outcome, now, key_pressed, click);
+                self.observe_probe_outcome_scored(outcome, score, now, key_pressed, click);
             }
         }
     }
@@ -5125,13 +6116,26 @@ fn detect_windows_uia_perch_target(
     prev_composer: Option<ComposerBounds>,
     recent_click_logical: Option<(f64, f64)>,
     timeout_ms: u64,
-) -> PerchProbeOutcome {
-    if !may_probe() || is_terminal_host_app_name(&win.app_name) {
-        return PerchProbeOutcome {
-            target: None,
-            focused_in_overlay: false,
-            window_id: Some(win.window_id),
-        };
+) -> (PerchProbeOutcome, Option<u8>) {
+    if !may_probe() {
+        return (
+            PerchProbeOutcome {
+                target: None,
+                focused_in_overlay: false,
+                window_id: Some(win.window_id),
+            },
+            None,
+        );
+    }
+    if is_terminal_host_app_name(&win.app_name) {
+        return (
+            PerchProbeOutcome {
+                target: None,
+                focused_in_overlay: false,
+                window_id: Some(win.window_id),
+            },
+            Some(0),
+        );
     }
     let uia = crate::windows_native::query_uia_hybrid_input(
         win.pid,
@@ -5141,25 +6145,44 @@ fn detect_windows_uia_perch_target(
         timeout_ms,
     );
     if uia.focused_in_overlay {
-        return PerchProbeOutcome {
-            target: None,
-            focused_in_overlay: true,
-            window_id: Some(win.window_id),
-        };
+        return (
+            PerchProbeOutcome {
+                target: None,
+                focused_in_overlay: true,
+                window_id: Some(win.window_id),
+            },
+            Some(0),
+        );
     }
-    if !uia.is_editable || uia.is_password {
-        return PerchProbeOutcome {
-            target: None,
-            focused_in_overlay: false,
-            window_id: Some(win.window_id),
-        };
+    if uia.is_password {
+        return (
+            PerchProbeOutcome {
+                target: None,
+                focused_in_overlay: false,
+                window_id: Some(win.window_id),
+            },
+            Some(0),
+        );
+    }
+    if !uia.is_editable {
+        return (
+            PerchProbeOutcome {
+                target: None,
+                focused_in_overlay: false,
+                window_id: Some(win.window_id),
+            },
+            uia.confidence_score,
+        );
     }
     let Some((left, top, right, bottom)) = uia.bounds_logical else {
-        return PerchProbeOutcome {
-            target: None,
-            focused_in_overlay: false,
-            window_id: Some(win.window_id),
-        };
+        return (
+            PerchProbeOutcome {
+                target: None,
+                focused_in_overlay: false,
+                window_id: Some(win.window_id),
+            },
+            None,
+        );
     };
     let raw_bounds = ComposerBounds {
         window_id: win.window_id,
@@ -5181,24 +6204,30 @@ fn detect_windows_uia_perch_target(
         win.win_right,
         win.display_top_y,
     ) else {
-        return PerchProbeOutcome {
-            target: None,
-            focused_in_overlay: false,
-            window_id: Some(win.window_id),
-        };
+        return (
+            PerchProbeOutcome {
+                target: None,
+                focused_in_overlay: false,
+                window_id: Some(win.window_id),
+            },
+            None,
+        );
     };
 
-    PerchProbeOutcome {
-        target: Some(DetectedRimTarget {
-            win_logical_x: win_x,
-            win_logical_y: win_y,
-            app_name: win.app_name.clone(),
-            source,
-            composer: Some(bounds),
-        }),
-        focused_in_overlay: false,
-        window_id: Some(win.window_id),
-    }
+    (
+        PerchProbeOutcome {
+            target: Some(DetectedRimTarget {
+                win_logical_x: win_x,
+                win_logical_y: win_y,
+                app_name: win.app_name.clone(),
+                source,
+                composer: Some(bounds),
+            }),
+            focused_in_overlay: false,
+            window_id: Some(win.window_id),
+        },
+        uia.confidence_score.or(Some(80)),
+    )
 }
 
 pub fn request_macos_accessibility_prompt() -> bool {
@@ -5862,5 +6891,275 @@ mod follow_tests {
         )
         .expect("top bar with right margin uses side_rim");
         assert_eq!(top_bar_side.2, "side_rim");
+    }
+
+    #[test]
+    fn z_order_penetration_bypasses_virtual_cursors_and_glass_huds_while_preserving_real_popups() {
+        const WS_EX_TOPMOST: u32 = 0x0000_0008;
+        const WS_EX_TRANSPARENT: u32 = 0x0000_0020;
+        const WS_EX_TOOLWINDOW: u32 = 0x0000_0080;
+        const WS_EX_LAYERED: u32 = 0x0008_0000;
+        const WS_EX_NOACTIVATE: u32 = 0x0800_0000;
+
+        // 1) Click-through WS_EX_LAYERED | WS_EX_TRANSPARENT screen overlay -> penetrated
+        assert!(is_virtual_cursor_or_overlay_window(&WindowLayerSample {
+            pid: 4100,
+            own_pid: 999,
+            target_pid: Some(2200),
+            owner_name: "ScreenOverlay",
+            class_name: "Chrome_WidgetWin_1",
+            win32_ex_style: WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TRANSPARENT,
+            alpha_u8: Some(255),
+            macos_layer: 0,
+            width: 1920.0,
+            height: 1080.0,
+            screen_width: 1920.0,
+            screen_height: 1080.0,
+        }));
+
+        // 2) Non-click-through Computer Use / UI-TARS virtual cursor sprite (48x48 topmost noactivate) -> penetrated
+        assert!(is_virtual_cursor_or_overlay_window(&WindowLayerSample {
+            pid: 4200,
+            own_pid: 999,
+            target_pid: Some(2200),
+            owner_name: "UI-TARS Helper",
+            class_name: "Qt650QWindowToolSaveBits",
+            win32_ex_style: WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+            alpha_u8: Some(255),
+            macos_layer: 28,
+            width: 48.0,
+            height: 48.0,
+            screen_width: 1728.0,
+            screen_height: 1117.0,
+        }));
+
+        // 3) Target host app's own real window -> MUST NOT be skipped!
+        assert!(!is_virtual_cursor_or_overlay_window(&WindowLayerSample {
+            pid: 2200,
+            own_pid: 999,
+            target_pid: Some(2200),
+            owner_name: "Cursor",
+            class_name: "Chrome_WidgetWin_1",
+            win32_ex_style: 0,
+            alpha_u8: Some(255),
+            macos_layer: 0,
+            width: 1440.0,
+            height: 900.0,
+            screen_width: 1728.0,
+            screen_height: 1117.0,
+        }));
+
+        // 4) Genuine opaque Spotlight / Win32 context menu (#32768) -> MUST NOT be penetrated!
+        assert!(!is_virtual_cursor_or_overlay_window(&WindowLayerSample {
+            pid: 510,
+            own_pid: 999,
+            target_pid: None,
+            owner_name: "Spotlight",
+            class_name: "",
+            win32_ex_style: 0,
+            alpha_u8: Some(255),
+            macos_layer: 27,
+            width: 680.0,
+            height: 430.0,
+            screen_width: 1728.0,
+            screen_height: 1117.0,
+        }));
+        assert!(!is_virtual_cursor_or_overlay_window(&WindowLayerSample {
+            pid: 2200,
+            own_pid: 999,
+            target_pid: None,
+            owner_name: "explorer",
+            class_name: "#32768",
+            win32_ex_style: WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+            alpha_u8: Some(255),
+            macos_layer: 0,
+            width: 240.0,
+            height: 310.0,
+            screen_width: 1920.0,
+            screen_height: 1080.0,
+        }));
+    }
+
+    #[test]
+    fn confidence_engine_enforces_hard_vetoes_and_resolves_click_vs_stale_focus_conflict() {
+        // 1) Password candidate short-circuits all other candidates globally
+        let pwd_sig = InputCandidateSignals {
+            source_kind: CandidateSourceKind::FocusedElement,
+            has_keyboard_focus: true,
+            is_writable_composer: true,
+            is_password: true,
+            bounds_logical: Some((400.0, 500.0, 800.0, 548.0)),
+            window_size_logical: (1280.0, 800.0),
+            ..Default::default()
+        };
+        let fallback_search = InputCandidateSignals {
+            source_kind: CandidateSourceKind::SubtreeFallback,
+            is_writable_composer: true,
+            caret: CaretSignal::TextPatternPassive,
+            bounds_logical: Some((100.0, 80.0, 360.0, 120.0)),
+            window_size_logical: (1280.0, 800.0),
+            ..Default::default()
+        };
+        let (winner, veto) =
+            select_best_input_candidate(vec![("pwd", pwd_sig), ("search", fallback_search)]);
+        assert!(winner.is_none());
+        assert_eq!(veto, Some(VetoReason::PasswordOrSecure));
+
+        // 2) Split-pane conflict: stale focused top search bar (even with ActiveTextCaret) vs fresh physical click on bottom AI composer
+        let stale_top_focus = InputCandidateSignals {
+            source_kind: CandidateSourceKind::FocusedElement,
+            has_keyboard_focus: true,
+            is_writable_composer: true,
+            caret: CaretSignal::ActiveTextCaret,
+            has_active_physical_click: true,
+            matches_physical_click_anchor: false,
+            bounds_logical: Some((80.0, 72.0, 340.0, 110.0)),
+            window_size_logical: (1440.0, 900.0),
+            ..Default::default()
+        };
+        let clicked_chat_composer = InputCandidateSignals {
+            source_kind: CandidateSourceKind::PhysicalClickPoint,
+            has_keyboard_focus: false,
+            is_writable_composer: true,
+            caret: CaretSignal::TextPatternPassive,
+            has_active_physical_click: true,
+            matches_physical_click_anchor: true,
+            bounds_logical: Some((420.0, 760.0, 1180.0, 848.0)),
+            window_size_logical: (1440.0, 900.0),
+            ..Default::default()
+        };
+        let (chosen, veto2) = select_best_input_candidate(vec![
+            ("stale_search", stale_top_focus),
+            ("chat_composer", clicked_chat_composer),
+        ]);
+        assert!(veto2.is_none());
+        let (label, dec) = chosen.expect("click-matched composer must win");
+        assert_eq!(label, "chat_composer");
+        assert_eq!(dec.tier, ConfidenceTier::High);
+        assert!(dec.score >= 70);
+
+        // 3) Whole-window RootWebArea shell without caret is heavily penalized out of High tier
+        let root_shell = score_input_candidate(&InputCandidateSignals {
+            source_kind: CandidateSourceKind::SubtreeFallback,
+            is_writable_composer: true,
+            caret: CaretSignal::None,
+            bounds_logical: Some((0.0, 40.0, 1420.0, 890.0)),
+            window_size_logical: (1440.0, 900.0),
+            ..Default::default()
+        });
+        assert_eq!(root_shell.tier, ConfidenceTier::Rejected);
+    }
+
+    #[test]
+    fn agent_coexistence_yields_on_synthetic_burst_and_recovers_in_0ms_on_physical_input() {
+        let t0 = Instant::now();
+        let mut perch = PerchController::new();
+        perch.set_home_logical_pos(960.0, 620.0);
+
+        // 4 synthetic Computer Use pulses within 1.2s -> enters AgentYielding
+        assert!(!perch.note_synthetic_agent_pulses(2, t0));
+        assert!(perch.note_synthetic_agent_pulses(2, t0 + Duration::from_millis(180)));
+        assert!(perch.is_agent_yielding(t0 + Duration::from_millis(200)));
+
+        // While yielding, unperched probe outcomes from synthetic focus changes are ignored
+        perch.observe_probe_outcome_scored(
+            PerchProbeOutcome {
+                target: Some(composer(77, 520.0, 590.0)),
+                focused_in_overlay: false,
+                window_id: Some(77),
+            },
+            Some(92),
+            t0 + Duration::from_millis(240),
+            true,
+            Some((520.0, 550.0)),
+        );
+        assert!(!perch.is_perched());
+
+        // Real physical user input clears AgentYielding in 0ms!
+        let t_phys = t0 + Duration::from_millis(300);
+        perch.note_physical_user_activity(t_phys);
+        assert!(!perch.is_agent_yielding(t_phys));
+
+        perch.observe_probe_outcome_scored(
+            PerchProbeOutcome {
+                target: Some(composer(77, 520.0, 590.0)),
+                focused_in_overlay: false,
+                window_id: Some(77),
+            },
+            Some(88),
+            t_phys,
+            true,
+            None,
+        );
+        assert!(perch.is_perched());
+    }
+
+    #[test]
+    fn soft_target_memory_bridges_dom_remount_dropout_and_purges_instantly_on_password_veto() {
+        let t0 = Instant::now();
+        let mut perch = PerchController::new();
+        perch.set_home_logical_pos(960.0, 620.0);
+
+        // 1) High-confidence input_box locks perch and populates soft_memory_target
+        perch.observe_probe_outcome_scored(
+            PerchProbeOutcome {
+                target: Some(composer(88, 600.0, 668.0)),
+                focused_in_overlay: false,
+                window_id: Some(88),
+            },
+            Some(86),
+            t0,
+            true,
+            None,
+        );
+        assert!(perch.is_perched());
+        assert!(perch.has_soft_target_memory(t0));
+
+        // 2) Simulated React/ProseMirror DOM remount returns None for 500ms (> 320ms FOCUS_HANDOFF_GRACE)
+        //    while user is actively typing -> soft_memory_target bridges smoothly without dropping!
+        let t_drop1 = t0 + Duration::from_millis(220);
+        perch.observe_probe_outcome_scored(
+            PerchProbeOutcome {
+                target: None,
+                focused_in_overlay: false,
+                window_id: Some(88),
+            },
+            None,
+            t_drop1,
+            true,
+            None,
+        );
+        let t_drop2 = t0 + Duration::from_millis(620);
+        perch.observe_probe_outcome_scored(
+            PerchProbeOutcome {
+                target: None,
+                focused_in_overlay: false,
+                window_id: Some(88),
+            },
+            None,
+            t_drop2,
+            false,
+            None,
+        );
+        assert!(
+            perch.is_perched(),
+            "soft target memory must bridge transient DOM remount while typing"
+        );
+
+        // 3) User tabs into a password field (score == Some(0)) -> purges soft memory and retreats immediately!
+        let t_pwd = t0 + Duration::from_millis(700);
+        perch.observe_probe_outcome_scored(
+            PerchProbeOutcome {
+                target: None,
+                focused_in_overlay: false,
+                window_id: Some(88),
+            },
+            Some(0),
+            t_pwd,
+            true,
+            None,
+        );
+        assert!(!perch.has_soft_target_memory(t_pwd));
+        assert!(!perch.is_perched(), "password veto must release perch immediately");
     }
 }

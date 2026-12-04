@@ -32,11 +32,12 @@ use windows::Win32::Graphics::Dwm::{
 };
 use windows::Win32::Graphics::Gdi::{
     ClientToScreen, CreateRectRgn, DeleteObject, EnumDisplayMonitors, GetMonitorInfoW,
-    MonitorFromPoint, MonitorFromWindow, HDC, HMONITOR, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    MonitorFromPoint, MonitorFromWindow, ScreenToClient, HDC, HMONITOR, MONITORINFO,
+    MONITOR_DEFAULTTONEAREST,
 };
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED,
-    COINIT_MULTITHREADED,
+    COINIT_MULTITHREADED, SAFEARRAY,
 };
 use windows::Win32::System::DataExchange::GetClipboardSequenceNumber;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -47,17 +48,18 @@ use windows::Win32::System::Threading::{
 use windows::Win32::UI::Accessibility::{
     AccessibleObjectFromWindow, CUIAutomation, IAccessible, IUIAutomation,
     IUIAutomationCacheRequest, IUIAutomationElement, IUIAutomationTextPattern,
-    IUIAutomationTreeWalker, IUIAutomationValuePattern, SetWinEventHook, HWINEVENTHOOK,
-    UIA_AriaRolePropertyId, UIA_AutomationIdPropertyId, UIA_BoundingRectanglePropertyId,
-    UIA_ClassNamePropertyId, UIA_ComboBoxControlTypeId, UIA_ControlTypePropertyId,
-    UIA_CustomControlTypeId, UIA_DocumentControlTypeId, UIA_EditControlTypeId,
-    UIA_GroupControlTypeId, UIA_HasKeyboardFocusPropertyId, UIA_IsEnabledPropertyId,
-    UIA_IsKeyboardFocusablePropertyId, UIA_IsPasswordPropertyId, UIA_ListControlTypeId,
-    UIA_ListItemControlTypeId, UIA_MenuBarControlTypeId, UIA_MenuControlTypeId,
-    UIA_MenuItemControlTypeId, UIA_NamePropertyId, UIA_NativeWindowHandlePropertyId,
-    UIA_PaneControlTypeId, UIA_ProcessIdPropertyId, UIA_TextControlTypeId, UIA_TextEditPatternId,
-    UIA_TextPattern2Id, UIA_TextPatternId, UIA_ToolTipControlTypeId,
-    UIA_ValueIsReadOnlyPropertyId, UIA_ValuePatternId,
+    IUIAutomationTextPattern2, IUIAutomationTreeWalker, IUIAutomationValuePattern,
+    SetWinEventHook, HWINEVENTHOOK, UIA_AriaRolePropertyId, UIA_AutomationIdPropertyId,
+    UIA_BoundingRectanglePropertyId, UIA_ClassNamePropertyId, UIA_ComboBoxControlTypeId,
+    UIA_ControlTypePropertyId, UIA_CustomControlTypeId, UIA_DocumentControlTypeId,
+    UIA_EditControlTypeId, UIA_GroupControlTypeId, UIA_HasKeyboardFocusPropertyId,
+    UIA_IsEnabledPropertyId, UIA_IsKeyboardFocusablePropertyId, UIA_IsOffscreenPropertyId,
+    UIA_IsPasswordPropertyId, UIA_ListControlTypeId, UIA_ListItemControlTypeId,
+    UIA_MenuBarControlTypeId, UIA_MenuControlTypeId, UIA_MenuItemControlTypeId,
+    UIA_NamePropertyId, UIA_NativeWindowHandlePropertyId, UIA_PaneControlTypeId,
+    UIA_ProcessIdPropertyId, UIA_TextControlTypeId, UIA_TextEditPatternId, UIA_TextPattern2Id,
+    UIA_TextPatternId, UIA_ToolTipControlTypeId, UIA_ValueIsReadOnlyPropertyId,
+    UIA_ValuePatternId,
 };
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -67,27 +69,36 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::Input::{
     GetRawInputData, GetRegisteredRawInputDevices, RegisterRawInputDevices, HRAWINPUT, RAWINPUT,
     RAWINPUTDEVICE, RAWINPUTHEADER, RIDEV_DEVNOTIFY, RIDEV_INPUTSINK, RID_INPUT, RIM_TYPEKEYBOARD,
+    RIM_TYPEMOUSE,
 };
 use windows::Win32::UI::Shell::{
     DefSubclassProc, SHQueryUserNotificationState, SetWindowSubclass, QUNS_PRESENTATION_MODE,
     QUNS_RUNNING_D3D_FULL_SCREEN,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DispatchMessageW, EnumChildWindows, GetAncestor,
-    GetClassNameW, GetCursorPos, GetForegroundWindow, GetGUIThreadInfo, GetMessageW,
-    GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
-    RegisterClassW, SendMessageTimeoutW, SetForegroundWindow, SetTimer, SetWindowLongPtrW,
-    SetWindowPos, TranslateMessage, WindowFromPoint, EVENT_OBJECT_FOCUS,
-    EVENT_OBJECT_LOCATIONCHANGE, EVENT_SYSTEM_FOREGROUND, GA_ROOT, GUITHREADINFO, GWL_EXSTYLE,
-    GWL_STYLE, HWND_MESSAGE, MA_NOACTIVATE, MSG, OBJID_CLIENT, RI_KEY_BREAK, SMTO_ABORTIFHUNG,
-    STYLESTRUCT, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
-    WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_ERASEBKGND, WM_GETOBJECT, WM_INPUT,
-    WM_MOUSEACTIVATE, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCPAINT, WM_STYLECHANGED, WM_STYLECHANGING,
-    WM_TIMER, WNDCLASSW, WS_BORDER, WS_CAPTION, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_DLGFRAME,
-    WS_EX_APPWINDOW, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-    WS_EX_STATICEDGE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_EX_WINDOWEDGE, WS_MAXIMIZEBOX,
-    WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
+    ChildWindowFromPointEx, CreateWindowExW, DefWindowProcW, DispatchMessageW, EnumChildWindows,
+    GetAncestor, GetClassNameW, GetCursorPos, GetForegroundWindow, GetGUIThreadInfo,
+    GetLayeredWindowAttributes, GetMessageW, GetTopWindow, GetWindow, GetWindowLongPtrW,
+    GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible, RegisterClassW,
+    SendMessageTimeoutW, SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos,
+    TranslateMessage, WindowFromPoint, CWP_SKIPINVISIBLE, CWP_SKIPTRANSPARENT,
+    EVENT_OBJECT_FOCUS, EVENT_OBJECT_LOCATIONCHANGE, EVENT_SYSTEM_FOREGROUND, GA_ROOT,
+    GUITHREADINFO, GWL_EXSTYLE, GWL_STYLE, GW_HWNDNEXT, HWND_MESSAGE, LAYERED_WINDOW_ATTRIBUTES_FLAGS,
+    LWA_ALPHA, MA_NOACTIVATE, MSG, OBJID_CLIENT, RI_KEY_BREAK, RI_MOUSE_LEFT_BUTTON_DOWN,
+    SMTO_ABORTIFHUNG, STYLESTRUCT, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SWP_NOZORDER, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_ERASEBKGND, WM_GETOBJECT,
+    WM_INPUT, WM_MOUSEACTIVATE, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCPAINT, WM_STYLECHANGED,
+    WM_STYLECHANGING, WM_TIMER, WNDCLASSW, WS_BORDER, WS_CAPTION, WS_CLIPCHILDREN,
+    WS_CLIPSIBLINGS, WS_DLGFRAME, WS_EX_APPWINDOW, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME,
+    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_STATICEDGE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_EX_TRANSPARENT, WS_EX_WINDOWEDGE, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU,
+    WS_THICKFRAME,
 };
+
+#[link(name = "oleaut32")]
+extern "system" {
+    fn SafeArrayDestroy(psa: *const SAFEARRAY) -> i32;
+}
 
 /// `DWMWA_COLOR_NONE` (`0xFFFFFFFE`) suppresses the 1px active/inactive DWM frame border on Windows 11+.
 const DWM_COLOR_NONE: u32 = 0xFFFF_FFFE;
@@ -100,6 +111,7 @@ const ES_PASSWORD_STYLE_BIT: u32 = 0x0020;
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy)]
+#[allow(dead_code)]
 pub struct WinMonitorMetrics {
     pub mon_x: i32,
     pub mon_y: i32,
@@ -456,15 +468,22 @@ pub fn current_cursor_logical_position() -> Option<(f64, f64)> {
 }
 
 pub fn current_pointer_snapshot() -> Option<(f64, f64, bool, bool, bool)> {
+    let (lx, ly, left_down, _, right_down, alt_down) = current_pointer_snapshot_with_provenance()?;
+    Some((lx, ly, left_down, right_down, alt_down))
+}
+
+pub fn current_pointer_snapshot_with_provenance() -> Option<(f64, f64, bool, bool, bool, bool)> {
     unsafe {
         let mut pt = POINT::default();
         GetCursorPos(&mut pt).ok()?;
         let metrics = monitor_metrics_at_phys(pt.x, pt.y);
         let (lx, ly) = metrics.phys_to_logical(pt.x, pt.y);
         let left_down = (GetKeyState(i32::from(VK_LBUTTON.0)) as u16 & 0x8000) != 0;
+        let physical_left_down =
+            left_down && !LAST_LEFT_PRESS_SYNTHETIC.load(Ordering::Acquire);
         let right_down = (GetKeyState(i32::from(VK_RBUTTON.0)) as u16 & 0x8000) != 0;
         let alt_down = (GetKeyState(i32::from(VK_MENU.0)) as u16 & 0x8000) != 0;
-        Some((lx, ly, left_down, right_down, alt_down))
+        Some((lx, ly, left_down, physical_left_down, right_down, alt_down))
     }
 }
 
@@ -472,23 +491,212 @@ pub fn drag_button_released() -> bool {
     unsafe { (GetKeyState(i32::from(VK_LBUTTON.0)) as u16 & 0x8000) == 0 }
 }
 
+unsafe fn query_hwnd_layered_alpha(hwnd: HWND, ex_style: u32) -> Option<u8> {
+    if (ex_style & WS_EX_LAYERED.0) == 0 {
+        return None;
+    }
+    let mut alpha: u8 = 255;
+    let mut flags = LAYERED_WINDOW_ATTRIBUTES_FLAGS(0);
+    if GetLayeredWindowAttributes(hwnd, None, Some(&mut alpha), Some(&mut flags)).is_ok()
+        && (flags.0 & LWA_ALPHA.0) != 0
+    {
+        Some(alpha)
+    } else {
+        None
+    }
+}
+
+/// 自顶向下遍历 Win32 顶层 Z 序链 (`GetTopWindow` -> `GetWindow(GW_HWNDNEXT)`)，
+/// 自动穿透虚拟光标精灵、`Computer Use` 透明覆盖层及本进程悬浮窗，定位底层真实目标根窗口与最深可见子控件 `HWND`。
+unsafe fn penetrate_hwnd_at_physical_point(
+    pt: POINT,
+    own_pid: u32,
+    expected_pid: Option<u32>,
+) -> (Option<HWND>, Option<HWND>, bool) {
+    let metrics = monitor_metrics_at_phys(pt.x, pt.y);
+    let screen_w = metrics.mon_w.max(1) as f64;
+    let screen_h = metrics.mon_h.max(1) as f64;
+    let mut penetrated_foreign_overlay = false;
+    let mut cur_opt = GetTopWindow(None).ok();
+    let mut target_root: Option<HWND> = None;
+
+    for _ in 0..96 {
+        let Some(cur) = cur_opt else {
+            break;
+        };
+        if cur.0.is_null() {
+            break;
+        }
+        let next_opt = GetWindow(cur, GW_HWNDNEXT).ok();
+        if !IsWindowVisible(cur).as_bool() || IsIconic(cur).as_bool() {
+            cur_opt = next_opt;
+            continue;
+        }
+        let mut rc = RECT::default();
+        if GetWindowRect(cur, &mut rc).is_err()
+            || pt.x < rc.left
+            || pt.x >= rc.right
+            || pt.y < rc.top
+            || pt.y >= rc.bottom
+        {
+            cur_opt = next_opt;
+            continue;
+        }
+
+        let mut pid: u32 = 0;
+        GetWindowThreadProcessId(cur, Some(&mut pid));
+        let ex = GetWindowLongPtrW(cur, GWL_EXSTYLE) as u32;
+        let alpha_u8 = query_hwnd_layered_alpha(cur, ex);
+        let mut cls_buf = [0u16; 96];
+        let cls_len = GetClassNameW(cur, &mut cls_buf) as usize;
+        let cls_name = if cls_len > 0 {
+            String::from_utf16_lossy(&cls_buf[..cls_len])
+        } else {
+            String::new()
+        };
+        let suspect_foreign = pid != 0
+            && pid != own_pid
+            && expected_pid != Some(pid)
+            && (ex & (WS_EX_TOPMOST.0 | WS_EX_LAYERED.0 | WS_EX_NOACTIVATE.0 | WS_EX_TOOLWINDOW.0))
+                != 0;
+        let owner_name = if suspect_foreign {
+            process_display_name(pid)
+        } else {
+            String::new()
+        };
+
+        let sample = crate::window_perch::WindowLayerSample {
+            pid,
+            own_pid,
+            target_pid: expected_pid,
+            owner_name: &owner_name,
+            class_name: &cls_name,
+            win32_ex_style: ex,
+            alpha_u8,
+            macos_layer: 0,
+            width: (rc.right - rc.left) as f64,
+            height: (rc.bottom - rc.top) as f64,
+            screen_width: screen_w,
+            screen_height: screen_h,
+        };
+
+        if crate::window_perch::is_virtual_cursor_or_overlay_window(&sample) {
+            if pid != 0 && pid != own_pid {
+                penetrated_foreign_overlay = true;
+            }
+            cur_opt = next_opt;
+            continue;
+        }
+
+        target_root = Some(cur);
+        break;
+    }
+
+    let Some(root_hwnd) = target_root.or_else(|| {
+        let fallback = WindowFromPoint(pt);
+        (!fallback.0.is_null()).then(|| {
+            let r = GetAncestor(fallback, GA_ROOT);
+            if r.0.is_null() { fallback } else { r }
+        })
+    }) else {
+        return (None, None, penetrated_foreign_overlay);
+    };
+
+    let mut deepest = root_hwnd;
+    for _ in 0..12 {
+        let mut client_pt = pt;
+        if !ScreenToClient(deepest, &mut client_pt).as_bool() {
+            break;
+        }
+        let child = ChildWindowFromPointEx(
+            deepest,
+            client_pt,
+            CWP_SKIPINVISIBLE | CWP_SKIPTRANSPARENT,
+        );
+        if child.0.is_null() || child == deepest {
+            break;
+        }
+        deepest = child;
+    }
+
+    (Some(root_hwnd), Some(deepest), penetrated_foreign_overlay)
+}
+
 pub fn is_pet_unoccluded_at_point(lx: f64, ly: f64, own_pid: u32) -> bool {
     unsafe {
         let (px, py) = logical_to_phys_global(lx, ly);
-        let hit_hwnd = WindowFromPoint(POINT { x: px, y: py });
-        if hit_hwnd.0.is_null() {
-            return true;
+        let pt = POINT { x: px, y: py };
+        let metrics = monitor_metrics_at_phys(px, py);
+        let screen_w = metrics.mon_w.max(1) as f64;
+        let screen_h = metrics.mon_h.max(1) as f64;
+        let mut cur_opt = GetTopWindow(None).ok();
+
+        for _ in 0..96 {
+            let Some(cur) = cur_opt else {
+                break;
+            };
+            if cur.0.is_null() {
+                break;
+            }
+            let next_opt = GetWindow(cur, GW_HWNDNEXT).ok();
+            if !IsWindowVisible(cur).as_bool() || IsIconic(cur).as_bool() {
+                cur_opt = next_opt;
+                continue;
+            }
+            let mut rc = RECT::default();
+            if GetWindowRect(cur, &mut rc).is_err()
+                || px < rc.left
+                || px >= rc.right
+                || py < rc.top
+                || py >= rc.bottom
+            {
+                cur_opt = next_opt;
+                continue;
+            }
+            let mut pid: u32 = 0;
+            GetWindowThreadProcessId(cur, Some(&mut pid));
+            if pid == own_pid {
+                let w_logical = ((rc.right - rc.left) as f64) / metrics.scale;
+                let h_logical = ((rc.bottom - rc.top) as f64) / metrics.scale;
+                let is_pet_size = (w_logical - 180.0).abs() <= 16.0 && (h_logical - 220.0).abs() <= 16.0;
+                return is_pet_size;
+            }
+            let ex = GetWindowLongPtrW(cur, GWL_EXSTYLE) as u32;
+            if (ex & WS_EX_TOPMOST.0) == 0 {
+                // Reached normal non-topmost windows without hitting an occluding topmost window
+                return true;
+            }
+            let alpha_u8 = query_hwnd_layered_alpha(cur, ex);
+            let mut cls_buf = [0u16; 96];
+            let cls_len = GetClassNameW(cur, &mut cls_buf) as usize;
+            let cls_name = if cls_len > 0 {
+                String::from_utf16_lossy(&cls_buf[..cls_len])
+            } else {
+                String::new()
+            };
+            let owner_name = process_display_name(pid);
+            let sample = crate::window_perch::WindowLayerSample {
+                pid,
+                own_pid,
+                target_pid: None,
+                owner_name: &owner_name,
+                class_name: &cls_name,
+                win32_ex_style: ex,
+                alpha_u8,
+                macos_layer: 0,
+                width: (rc.right - rc.left) as f64,
+                height: (rc.bottom - rc.top) as f64,
+                screen_width: screen_w,
+                screen_height: screen_h,
+            };
+            if crate::window_perch::is_virtual_cursor_or_overlay_window(&sample) {
+                cur_opt = next_opt;
+                continue;
+            }
+            return false;
         }
-        let root = GetAncestor(hit_hwnd, GA_ROOT);
-        let check = if root.0.is_null() { hit_hwnd } else { root };
-        let mut pid: u32 = 0;
-        GetWindowThreadProcessId(check, Some(&mut pid));
-        if pid == own_pid {
-            return true;
-        }
-        let ex = GetWindowLongPtrW(check, GWL_EXSTYLE) as u32;
-        const WS_EX_TOPMOST_BIT: u32 = 0x0000_0008;
-        (ex & WS_EX_TOPMOST_BIT) == 0
+        let _ = pt;
+        true
     }
 }
 
@@ -631,6 +839,26 @@ static RAW_INPUT_ACTIVE: AtomicBool = AtomicBool::new(false);
 static RAW_KEYDOWN_PULSES: AtomicU32 = AtomicU32::new(0);
 static LAST_RAW_EVENT_TICK: AtomicU32 = AtomicU32::new(0);
 static UIPI_FALLBACK_PULSES: AtomicU32 = AtomicU32::new(0);
+static PHYSICAL_RAW_PULSES: AtomicU32 = AtomicU32::new(0);
+static SYNTHETIC_AGENT_PULSES: AtomicU32 = AtomicU32::new(0);
+static LAST_LEFT_PRESS_SYNTHETIC: AtomicBool = AtomicBool::new(false);
+static WIN_AGENT_YIELDING: AtomicBool = AtomicBool::new(false);
+
+pub fn poll_input_provenance_deltas() -> (u32, u32) {
+    (
+        PHYSICAL_RAW_PULSES.swap(0, Ordering::AcqRel),
+        SYNTHETIC_AGENT_PULSES.swap(0, Ordering::AcqRel),
+    )
+}
+
+pub fn set_agent_coexistence_yielding(yielding: bool) {
+    WIN_AGENT_YIELDING.store(yielding, Ordering::Release);
+}
+
+#[inline]
+pub fn is_agent_coexistence_yielding() -> bool {
+    WIN_AGENT_YIELDING.load(Ordering::Acquire)
+}
 
 struct RawKeyHoldState {
     held_since_tick: [u32; 256],
@@ -641,18 +869,25 @@ static RAW_HOLD_STATE: Mutex<RawKeyHoldState> = Mutex::new(RawKeyHoldState {
 });
 
 unsafe fn register_keyboard_raw_input_sink(hwnd: HWND) -> bool {
-    let rid = RAWINPUTDEVICE {
-        usUsagePage: 0x01,
-        usUsage: 0x06,
-        dwFlags: RIDEV_INPUTSINK | RIDEV_DEVNOTIFY,
-        hwndTarget: hwnd,
-    };
-    RegisterRawInputDevices(&[rid], std::mem::size_of::<RAWINPUTDEVICE>() as u32).is_ok()
+    let rids = [
+        RAWINPUTDEVICE {
+            usUsagePage: 0x01,
+            usUsage: 0x06,
+            dwFlags: RIDEV_INPUTSINK | RIDEV_DEVNOTIFY,
+            hwndTarget: hwnd,
+        },
+        RAWINPUTDEVICE {
+            usUsagePage: 0x01,
+            usUsage: 0x02,
+            dwFlags: RIDEV_INPUTSINK | RIDEV_DEVNOTIFY,
+            hwndTarget: hwnd,
+        },
+    ];
+    RegisterRawInputDevices(&rids, std::mem::size_of::<RAWINPUTDEVICE>() as u32).is_ok()
 }
 
-/// Verify that our `SenaRawInputSink` still owns `(0x01, 0x06)` with `RIDEV_INPUTSINK`.
-/// `tao::EventLoop` registers `(0x01, 0x06)` with `RIDEV_DEVNOTIFY` (no `RIDEV_INPUTSINK`),
-/// which would silently drop background keystrokes if called after us!
+/// Verify that our `SenaRawInputSink` still owns BOTH `(0x01, 0x06)` (keyboard) AND `(0x01, 0x02)` (mouse)
+/// with `RIDEV_INPUTSINK`, preventing `tao::EventLoop` from stripping background HID visibility.
 unsafe fn ensure_keyboard_raw_input_ownership(hwnd: HWND) {
     let cb_size = std::mem::size_of::<RAWINPUTDEVICE>() as u32;
     let mut count: u32 = 0;
@@ -662,13 +897,20 @@ unsafe fn ensure_keyboard_raw_input_ownership(hwnd: HWND) {
         let mut cap = list.len() as u32;
         let fetched = GetRegisteredRawInputDevices(Some(list.as_mut_ptr()), &mut cap, cb_size);
         if fetched != u32::MAX {
-            let owned = list[..(fetched as usize).min(list.len())].iter().any(|d| {
+            let slice = &list[..(fetched as usize).min(list.len())];
+            let kb_owned = slice.iter().any(|d| {
                 d.usUsagePage == 0x01
                     && d.usUsage == 0x06
                     && d.hwndTarget == hwnd
                     && (d.dwFlags.0 & RIDEV_INPUTSINK.0) != 0
             });
-            if owned {
+            let mouse_owned = slice.iter().any(|d| {
+                d.usUsagePage == 0x01
+                    && d.usUsage == 0x02
+                    && d.hwndTarget == hwnd
+                    && (d.dwFlags.0 & RIDEV_INPUTSINK.0) != 0
+            });
+            if kb_owned && mouse_owned {
                 return;
             }
         }
@@ -678,7 +920,7 @@ unsafe fn ensure_keyboard_raw_input_ownership(hwnd: HWND) {
     }
 }
 
-unsafe fn decode_and_count_raw_keyboard(hraw: HRAWINPUT) {
+unsafe fn decode_and_count_raw_input(hraw: HRAWINPUT) {
     let header_size = std::mem::size_of::<RAWINPUTHEADER>() as u32;
     let mut stack_buf = [0u64; 32]; // 256-byte 8-byte-aligned fast buffer for composite/WOW64 HID packets
     let mut size = std::mem::size_of_val(&stack_buf) as u32;
@@ -718,6 +960,25 @@ unsafe fn decode_and_count_raw_keyboard(hraw: HRAWINPUT) {
     };
 
     let raw = &*raw_ptr;
+    let is_hardware_device = !raw.header.hDevice.0.is_null();
+
+    if raw.header.dwType == RIM_TYPEMOUSE.0 {
+        let btn_flags = u32::from(raw.data.mouse.Anonymous.Anonymous.usButtonFlags);
+        if (btn_flags & RI_MOUSE_LEFT_BUTTON_DOWN) != 0 {
+            let now_tick = GetTickCount().max(1);
+            LAST_RAW_EVENT_TICK.store(now_tick, Ordering::Release);
+            if is_hardware_device {
+                LAST_LEFT_PRESS_SYNTHETIC.store(false, Ordering::Release);
+                PHYSICAL_RAW_PULSES.fetch_add(1, Ordering::Release);
+            } else {
+                // SendInput / mouse_event from Computer Use has hDevice == NULL!
+                LAST_LEFT_PRESS_SYNTHETIC.store(true, Ordering::Release);
+                SYNTHETIC_AGENT_PULSES.fetch_add(1, Ordering::Release);
+            }
+        }
+        return;
+    }
+
     if raw.header.dwType != RIM_TYPEKEYBOARD.0 {
         return;
     }
@@ -737,6 +998,12 @@ unsafe fn decode_and_count_raw_keyboard(hraw: HRAWINPUT) {
     if is_modifier_only {
         return;
     }
+    if !is_hardware_device {
+        if !is_key_up {
+            SYNTHETIC_AGENT_PULSES.fetch_add(1, Ordering::Release);
+        }
+        return;
+    }
     if let Ok(mut hold) = RAW_HOLD_STATE.lock() {
         if is_key_up {
             hold.held_since_tick[vkey] = 0;
@@ -747,8 +1014,9 @@ unsafe fn decode_and_count_raw_keyboard(hraw: HRAWINPUT) {
             let is_fresh_press = prev_tick == 0 || now_tick.wrapping_sub(prev_tick) > 1200;
             hold.held_since_tick[vkey] = now_tick;
             if is_fresh_press {
-                // Privacy guarantee: only increment an anonymous counter; no keycode leaves this scope.
+                // Privacy guarantee: only increment anonymous counters; no keycode leaves this scope.
                 RAW_KEYDOWN_PULSES.fetch_add(1, Ordering::Release);
+                PHYSICAL_RAW_PULSES.fetch_add(1, Ordering::Release);
             }
         }
     }
@@ -762,7 +1030,7 @@ unsafe extern "system" fn raw_input_sink_wnd_proc(
 ) -> LRESULT {
     match msg {
         WM_INPUT => {
-            decode_and_count_raw_keyboard(HRAWINPUT(lparam.0 as *mut core::ffi::c_void));
+            decode_and_count_raw_input(HRAWINPUT(lparam.0 as *mut core::ffi::c_void));
             return LRESULT(0);
         }
         WM_TIMER if wparam.0 == RAWINPUT_WATCHDOG_TIMER_ID => {
@@ -1104,6 +1372,7 @@ pub fn prewarm_foreground_pid(expected_pid: i32) {
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone)]
+#[allow(dead_code)]
 pub struct WinForegroundWindow {
     pub pid: i32,
     pub window_id: u32,
@@ -1123,6 +1392,7 @@ pub struct UiaFocusedInputInfo {
     pub focused_in_overlay: bool,
     pub bounds_logical: Option<(f64, f64, f64, f64)>,
     pub text_value: Option<String>,
+    pub confidence_score: Option<u8>,
 }
 
 enum UiaRequest {
@@ -1154,6 +1424,7 @@ unsafe fn build_uia_cache_request(
         UIA_IsKeyboardFocusablePropertyId,
         UIA_HasKeyboardFocusPropertyId,
         UIA_IsEnabledPropertyId,
+        UIA_IsOffscreenPropertyId,
         UIA_BoundingRectanglePropertyId,
         UIA_AriaRolePropertyId,
         UIA_ClassNamePropertyId,
@@ -1560,50 +1831,192 @@ unsafe fn extract_cached_text_value(elem: &IUIAutomationElement) -> Option<Strin
     None
 }
 
+/// 提取 UIA `ITextPattern2::GetCaretRange` 真实文本插入符几何信号（安全释放 `SAFEARRAY`），
+/// 依次回退 `GetGUIThreadInfo.rcCaret` 与静态 `TextPattern`。
+unsafe fn probe_uia_caret_signal(
+    elem: &IUIAutomationElement,
+    has_gti_caret: bool,
+) -> crate::window_perch::CaretSignal {
+    let tp2_opt = elem
+        .GetCachedPatternAs::<IUIAutomationTextPattern2>(UIA_TextPattern2Id)
+        .ok()
+        .or_else(|| {
+            elem.GetCurrentPatternAs::<IUIAutomationTextPattern2>(UIA_TextPattern2Id)
+                .ok()
+        });
+    if let Some(tp2) = tp2_opt {
+        let mut is_active = BOOL::default();
+        if let Ok(caret_range) = tp2.GetCaretRange(&mut is_active) {
+            let mut has_valid_rect = false;
+            if let Ok(psa) = caret_range.GetBoundingRectangles() {
+                if !psa.is_null() {
+                    let sa = &*psa;
+                    if sa.cDims == 1 && sa.cbElements == 8 && !sa.pvData.is_null() {
+                        let total_f64 = sa.rgsabound[0].cElements as usize;
+                        if total_f64 >= 4 {
+                            let slice =
+                                std::slice::from_raw_parts(sa.pvData as *const f64, total_f64);
+                            // UIA bounding rectangles are [left, top, width, height]
+                            if slice[3].is_finite() && slice[3] >= 2.0 {
+                                has_valid_rect = true;
+                            }
+                        }
+                    }
+                    let _ = SafeArrayDestroy(psa);
+                }
+            }
+            if is_active.as_bool() || has_valid_rect {
+                return crate::window_perch::CaretSignal::ActiveTextCaret;
+            }
+        }
+    }
+    if has_gti_caret {
+        return crate::window_perch::CaretSignal::Win32GuiCaret;
+    }
+    if elem.GetCachedPattern(UIA_TextPatternId).is_ok()
+        || elem.GetCachedPattern(UIA_TextPattern2Id).is_ok()
+    {
+        return crate::window_perch::CaretSignal::TextPatternPassive;
+    }
+    crate::window_perch::CaretSignal::None
+}
+
+#[inline]
+fn bounds_match_click_logical(
+    bounds: (f64, f64, f64, f64),
+    click_opt: Option<(f64, f64)>,
+) -> bool {
+    let Some((cx, cy)) = click_opt else {
+        return false;
+    };
+    ((bounds.0 - 36.0)..=(bounds.2 + 36.0)).contains(&cx)
+        && ((bounds.1 - 36.0)..=(bounds.3 + 36.0)).contains(&cy)
+}
+
+#[allow(clippy::too_many_arguments)]
 unsafe fn evaluate_candidate_with_ancestors(
     start_elem: &IUIAutomationElement,
     walker: Option<&IUIAutomationTreeWalker>,
     creq: &IUIAutomationCacheRequest,
     win_phys_h: i32,
+    win_size_logical: (f64, f64),
+    source_kind: crate::window_perch::CandidateSourceKind,
+    has_gti_caret: bool,
+    recent_click_logical: Option<(f64, f64)>,
     include_value: bool,
     max_hops: usize,
-) -> Option<UiaFocusedInputInfo> {
+) -> Option<(UiaFocusedInputInfo, crate::window_perch::InputCandidateSignals)> {
     if is_cached_overlay_element(start_elem) {
-        return Some(UiaFocusedInputInfo {
-            focused_in_overlay: true,
-            ..Default::default()
-        });
+        return Some((
+            UiaFocusedInputInfo {
+                focused_in_overlay: true,
+                ..Default::default()
+            },
+            crate::window_perch::InputCandidateSignals {
+                source_kind,
+                is_overlay_or_virtual_cursor: true,
+                ..Default::default()
+            },
+        ));
     }
+
+    let start_collapsed = start_elem
+        .CachedBoundingRectangle()
+        .map(|rc| (rc.right - rc.left) <= 4 || (rc.bottom - rc.top) <= 4)
+        .unwrap_or(true)
+        || start_elem
+            .CachedIsOffscreen()
+            .map(|b| b.as_bool())
+            .unwrap_or(false);
+    let effective_hops = if start_collapsed {
+        max_hops.max(6)
+    } else {
+        max_hops
+    };
+    let start_caret = probe_uia_caret_signal(start_elem, has_gti_caret);
+    let start_focus = start_elem
+        .CachedHasKeyboardFocus()
+        .map(|b| b.as_bool())
+        .unwrap_or(false);
+
     let mut cur = start_elem.clone();
-    for hop in 0..=max_hops {
+    for hop in 0..=effective_hops {
         if hop > 0 && is_cached_overlay_element(&cur) {
             break;
         }
         let (is_edit, is_pwd) = is_editable_cached_element(&cur, walker, creq);
         if is_pwd {
-            return Some(UiaFocusedInputInfo {
-                is_password: true,
-                ..Default::default()
-            });
+            return Some((
+                UiaFocusedInputInfo {
+                    is_password: true,
+                    ..Default::default()
+                },
+                crate::window_perch::InputCandidateSignals {
+                    source_kind,
+                    has_keyboard_focus: start_focus
+                        || matches!(
+                            source_kind,
+                            crate::window_perch::CandidateSourceKind::FocusedElement
+                                | crate::window_perch::CandidateSourceKind::GuiThreadFocusHwnd
+                        ),
+                    is_password: true,
+                    ..Default::default()
+                },
+            ));
         }
         if is_edit {
             let bounds_logical =
                 snap_to_outer_composer_bounds(&cur, walker, creq, win_phys_h).map(phys_rect_to_logical);
-            if bounds_logical.is_some() {
+            if let Some(bounds) = bounds_logical {
                 let text_value = if include_value {
-                    extract_cached_text_value(&cur)
+                    extract_cached_text_value(&cur).or_else(|| extract_cached_text_value(start_elem))
                 } else {
                     None
                 };
-                return Some(UiaFocusedInputInfo {
-                    is_editable: true,
-                    bounds_logical,
-                    text_value,
-                    ..Default::default()
-                });
+                let cur_caret = probe_uia_caret_signal(&cur, has_gti_caret);
+                let caret = if start_caret != crate::window_perch::CaretSignal::None {
+                    start_caret
+                } else {
+                    cur_caret
+                };
+                let has_focus = start_focus
+                    || cur
+                        .CachedHasKeyboardFocus()
+                        .map(|b| b.as_bool())
+                        .unwrap_or(false);
+                let is_offscreen = cur
+                    .CachedIsOffscreen()
+                    .map(|b| b.as_bool())
+                    .unwrap_or(false);
+                let promoted = hop > 0 && start_collapsed;
+                return Some((
+                    UiaFocusedInputInfo {
+                        is_editable: true,
+                        bounds_logical: Some(bounds),
+                        text_value,
+                        ..Default::default()
+                    },
+                    crate::window_perch::InputCandidateSignals {
+                        source_kind,
+                        has_keyboard_focus: has_focus,
+                        is_writable_composer: true,
+                        has_text_edit_pattern: cur.GetCachedPattern(UIA_TextEditPatternId).is_ok(),
+                        is_offscreen,
+                        promoted_from_collapsed_proxy: promoted,
+                        caret,
+                        has_active_physical_click: recent_click_logical.is_some(),
+                        matches_physical_click_anchor: bounds_match_click_logical(
+                            bounds,
+                            recent_click_logical,
+                        ),
+                        bounds_logical: Some(bounds),
+                        window_size_logical: win_size_logical,
+                        ..Default::default()
+                    },
+                ));
             }
         }
-        if hop == max_hops {
+        if hop == effective_hops {
             break;
         }
         let Some(w) = walker else { break };
@@ -1615,7 +2028,12 @@ unsafe fn evaluate_candidate_with_ancestors(
     None
 }
 
-unsafe fn inspect_native_win32_focus_hwnd(focus_hwnd: HWND) -> Option<UiaFocusedInputInfo> {
+unsafe fn inspect_native_win32_focus_hwnd(
+    focus_hwnd: HWND,
+    has_gti_caret: bool,
+    recent_click_logical: Option<(f64, f64)>,
+    win_size_logical: (f64, f64),
+) -> Option<(UiaFocusedInputInfo, crate::window_perch::InputCandidateSignals)> {
     if focus_hwnd.0.is_null() || !IsWindowVisible(focus_hwnd).as_bool() {
         return None;
     }
@@ -1637,10 +2055,18 @@ unsafe fn inspect_native_win32_focus_hwnd(focus_hwnd: HWND) -> Option<UiaFocused
     if cls_lower == "edit" || cls_lower.contains("richedit") {
         let style = GetWindowLongPtrW(focus_hwnd, GWL_STYLE) as u32;
         if (style & ES_PASSWORD_STYLE_BIT) != 0 {
-            return Some(UiaFocusedInputInfo {
-                is_password: true,
-                ..Default::default()
-            });
+            return Some((
+                UiaFocusedInputInfo {
+                    is_password: true,
+                    ..Default::default()
+                },
+                crate::window_perch::InputCandidateSignals {
+                    source_kind: crate::window_perch::CandidateSourceKind::GuiThreadFocusHwnd,
+                    has_keyboard_focus: true,
+                    is_password: true,
+                    ..Default::default()
+                },
+            ));
         }
     }
     let mut rc = RECT::default();
@@ -1650,11 +2076,29 @@ unsafe fn inspect_native_win32_focus_hwnd(focus_hwnd: HWND) -> Option<UiaFocused
     if rc.right - rc.left < 40 || rc.bottom - rc.top < 14 {
         return None;
     }
-    Some(UiaFocusedInputInfo {
-        is_editable: true,
-        bounds_logical: Some(phys_rect_to_logical(rc)),
-        ..Default::default()
-    })
+    let bounds = phys_rect_to_logical(rc);
+    Some((
+        UiaFocusedInputInfo {
+            is_editable: true,
+            bounds_logical: Some(bounds),
+            ..Default::default()
+        },
+        crate::window_perch::InputCandidateSignals {
+            source_kind: crate::window_perch::CandidateSourceKind::GuiThreadFocusHwnd,
+            has_keyboard_focus: true,
+            is_writable_composer: true,
+            caret: if has_gti_caret {
+                crate::window_perch::CaretSignal::Win32GuiCaret
+            } else {
+                crate::window_perch::CaretSignal::TextPatternPassive
+            },
+            has_active_physical_click: recent_click_logical.is_some(),
+            matches_physical_click_anchor: bounds_match_click_logical(bounds, recent_click_logical),
+            bounds_logical: Some(bounds),
+            window_size_logical: win_size_logical,
+            ..Default::default()
+        },
+    ))
 }
 
 unsafe fn inspect_hybrid_input_target(
@@ -1674,6 +2118,8 @@ unsafe fn inspect_hybrid_input_target(
     let mut win_rc = RECT::default();
     let _ = GetWindowRect(host_hwnd, &mut win_rc);
     let win_phys_h = (win_rc.bottom - win_rc.top).max(200);
+    let (wl, wt, wr, wb) = phys_rect_to_logical(win_rc);
+    let win_size_logical = ((wr - wl).max(200.0), (wb - wt).max(200.0));
 
     // Layer 1: Read target GUI thread state (hwndFocus & rcCaret)
     let mut fg_pid: u32 = 0;
@@ -1689,8 +2135,15 @@ unsafe fn inspect_hybrid_input_target(
     let has_gti = fg_tid != 0
         && (expected_pid <= 0 || fg_pid as i32 == expected_pid)
         && GetGUIThreadInfo(fg_tid, &mut gti).is_ok();
+    let has_gti_caret = has_gti
+        && !gti.hwndCaret.0.is_null()
+        && (4..=110).contains(&(gti.rcCaret.bottom - gti.rcCaret.top));
 
-    // Layer 2A: Batched UIA Focused Element + Ancestor Card Snapping
+    let mut candidates: Vec<(UiaFocusedInputInfo, crate::window_perch::InputCandidateSignals)> =
+        Vec::with_capacity(4);
+    let mut saw_focused_overlay = false;
+
+    // Layer 2A: Batched UIA Focused Element + 1x1 Proxy Promotion + Ancestor Card Snapping
     if let Ok(elem) = automation.GetFocusedElementBuildCache(creq) {
         let pid_matches = elem
             .CachedProcessId()
@@ -1698,32 +2151,33 @@ unsafe fn inspect_hybrid_input_target(
             .unwrap_or(true);
         if pid_matches {
             let (_, cls_raw, _) = cached_strings(&elem);
-            if cls_raw.contains("Chrome_RenderWidgetHostHWND")
+            let resolved_elem = if cls_raw.contains("Chrome_RenderWidgetHostHWND")
                 || cls_raw.contains("MozillaWindowClass")
                 || cls_raw.contains("CefBrowserWindow")
             {
                 wakeup_browser_accessibility_on_hwnd(host_hwnd, Some((automation, creq)));
-                if let Ok(re_elem) = automation.GetFocusedElementBuildCache(creq) {
-                    if let Some(hit) = evaluate_candidate_with_ancestors(
-                        &re_elem,
-                        walker,
-                        creq,
-                        win_phys_h,
-                        include_value,
-                        3,
-                    ) {
-                        return hit;
+                automation.GetFocusedElementBuildCache(creq).ok()
+            } else {
+                Some(elem)
+            };
+            if let Some(foc_el) = resolved_elem {
+                if let Some((hit, sig)) = evaluate_candidate_with_ancestors(
+                    &foc_el,
+                    walker,
+                    creq,
+                    win_phys_h,
+                    win_size_logical,
+                    crate::window_perch::CandidateSourceKind::FocusedElement,
+                    has_gti_caret,
+                    recent_click_logical,
+                    include_value,
+                    3,
+                ) {
+                    if hit.focused_in_overlay {
+                        saw_focused_overlay = true;
                     }
+                    candidates.push((hit, sig));
                 }
-            } else if let Some(hit) = evaluate_candidate_with_ancestors(
-                &elem,
-                walker,
-                creq,
-                win_phys_h,
-                include_value,
-                3,
-            ) {
-                return hit;
             }
         }
     }
@@ -1731,75 +2185,128 @@ unsafe fn inspect_hybrid_input_target(
     // Layer 2B: Inspect GetGUIThreadInfo::hwndFocus via UIA & direct Win32 Edit/RichEdit/Scintilla class
     if has_gti && !gti.hwndFocus.0.is_null() {
         if let Ok(focus_el) = automation.ElementFromHandleBuildCache(gti.hwndFocus, creq) {
-            if let Some(hit) = evaluate_candidate_with_ancestors(
+            if let Some((hit, sig)) = evaluate_candidate_with_ancestors(
                 &focus_el,
                 walker,
                 creq,
                 win_phys_h,
+                win_size_logical,
+                crate::window_perch::CandidateSourceKind::GuiThreadFocusHwnd,
+                has_gti_caret,
+                recent_click_logical,
                 include_value,
                 2,
             ) {
-                return hit;
+                if hit.focused_in_overlay {
+                    saw_focused_overlay = true;
+                }
+                candidates.push((hit, sig));
             }
         }
         if !include_value {
-            if let Some(win32_hit) = inspect_native_win32_focus_hwnd(gti.hwndFocus) {
-                return win32_hit;
+            if let Some(win32_pair) = inspect_native_win32_focus_hwnd(
+                gti.hwndFocus,
+                has_gti_caret,
+                recent_click_logical,
+                win_size_logical,
+            ) {
+                candidates.push(win32_pair);
             }
         }
     }
 
-    // Layer 3: Click-Point OR Live-Cursor ElementFromPointBuildCache Supplement
-    // Uses explicit click latch first; falls back to live cursor point when inside the foreground window
-    // (safe because PerchController only engages on click_hit or hardware keystroke!).
-    let probe_phys_pt: Option<POINT> = if let Some((clx, cly)) = recent_click_logical {
-        let (cpx, cpy) = logical_to_phys_global(clx, cly);
-        Some(POINT { x: cpx, y: cpy })
-    } else if !include_value {
-        let mut cur_pt = POINT::default();
-        if GetCursorPos(&mut cur_pt).is_ok()
-            && cur_pt.x >= win_rc.left
-            && cur_pt.x <= win_rc.right
-            && cur_pt.y >= win_rc.top
-            && cur_pt.y <= win_rc.bottom
-        {
-            Some(cur_pt)
+    // Layer 3: Z-Order Virtual-Cursor Penetrated Click-Point / Live-Cursor Hit-Test
+    // Evaluated even when Layer 2A found a candidate so fresh physical clicks beat stale focus!
+    let probe_phys_pt: Option<(POINT, crate::window_perch::CandidateSourceKind)> =
+        if let Some((clx, cly)) = recent_click_logical {
+            let (cpx, cpy) = logical_to_phys_global(clx, cly);
+            Some((
+                POINT { x: cpx, y: cpy },
+                crate::window_perch::CandidateSourceKind::PhysicalClickPoint,
+            ))
+        } else if !include_value && !is_agent_coexistence_yielding() {
+            let mut cur_pt = POINT::default();
+            if GetCursorPos(&mut cur_pt).is_ok()
+                && cur_pt.x >= win_rc.left
+                && cur_pt.x <= win_rc.right
+                && cur_pt.y >= win_rc.top
+                && cur_pt.y <= win_rc.bottom
+            {
+                Some((
+                    cur_pt,
+                    crate::window_perch::CandidateSourceKind::LiveCursorPoint,
+                ))
+            } else {
+                None
+            }
         } else {
             None
-        }
-    } else {
-        None
-    };
+        };
 
-    if let Some(pt) = probe_phys_pt {
-        let hit_hwnd = WindowFromPoint(pt);
-        if !hit_hwnd.0.is_null() {
-            let root = GetAncestor(hit_hwnd, GA_ROOT);
-            let check = if root.0.is_null() { hit_hwnd } else { root };
+    if let Some((pt, pt_source)) = probe_phys_pt {
+        let own_pid = std::process::id();
+        let exp_u32 = (expected_pid > 0).then_some(expected_pid as u32);
+        let (root_opt, deepest_opt, penetrated_overlay) =
+            penetrate_hwnd_at_physical_point(pt, own_pid, exp_u32);
+        if let Some(check) = root_opt {
             let mut hit_pid: u32 = 0;
             GetWindowThreadProcessId(check, Some(&mut hit_pid));
-            if hit_pid != std::process::id() && (expected_pid <= 0 || hit_pid as i32 == expected_pid)
-            {
+            if hit_pid != own_pid && (expected_pid <= 0 || hit_pid as i32 == expected_pid) {
                 if recent_click_logical.is_some() {
                     wakeup_browser_accessibility_on_hwnd(check, Some((automation, creq)));
                 }
-                if let Ok(hit_el) = automation.ElementFromPointBuildCache(pt, creq) {
-                    if let Some(hit) = evaluate_candidate_with_ancestors(
+                let mut hit_elem_opt = automation
+                    .ElementFromPointBuildCache(pt, creq)
+                    .ok()
+                    .filter(|el| {
+                        // If a topmost non-WS_EX_TRANSPARENT virtual cursor overlay intercepted UIA ElementFromPoint,
+                        // reject the foreign overlay PID and fall back to deepest_child HWND below!
+                        if !penetrated_overlay {
+                            return true;
+                        }
+                        el.CachedProcessId()
+                            .map(|epid| epid == hit_pid as i32)
+                            .unwrap_or(false)
+                    });
+                if hit_elem_opt.is_none() {
+                    if let Some(deep_hwnd) = deepest_opt {
+                        hit_elem_opt = automation
+                            .ElementFromHandleBuildCache(deep_hwnd, creq)
+                            .ok();
+                    }
+                }
+                if let Some(hit_el) = hit_elem_opt {
+                    if let Some((hit, sig)) = evaluate_candidate_with_ancestors(
                         &hit_el,
                         walker,
                         creq,
                         win_phys_h,
+                        win_size_logical,
+                        pt_source,
+                        has_gti_caret,
+                        recent_click_logical,
                         include_value,
                         4,
                     ) {
-                        // If probed from passive cursor (no click), require either keyboard focus
-                        // on the element or an explicit click latch so hovering un-focused inputs won't hijack.
-                        let has_focus = hit_el
-                            .CachedHasKeyboardFocus()
-                            .map(|b| b.as_bool())
-                            .unwrap_or(false);
-                        if recent_click_logical.is_some() || has_focus || hit.is_password {
-                            return hit;
+                        if recent_click_logical.is_some() {
+                            saw_focused_overlay = false;
+                            candidates.push((hit, sig));
+                        } else if sig.has_keyboard_focus || hit.is_password {
+                            candidates.push((hit, sig));
+                        }
+                    }
+                } else if !include_value && recent_click_logical.is_some() {
+                    if let Some(deep_hwnd) = deepest_opt {
+                        if let Some(mut win32_pair) = inspect_native_win32_focus_hwnd(
+                            deep_hwnd,
+                            has_gti_caret,
+                            recent_click_logical,
+                            win_size_logical,
+                        ) {
+                            win32_pair.1.source_kind =
+                                crate::window_perch::CandidateSourceKind::PhysicalClickPoint;
+                            win32_pair.1.matches_physical_click_anchor = true;
+                            candidates.push(win32_pair);
                         }
                     }
                 }
@@ -1808,48 +2315,82 @@ unsafe fn inspect_hybrid_input_target(
     }
 
     // Layer 4: Win32 Caret Fallback for custom-drawn editors (Duilib / Qt / WeChat / WPS / legacy Win32)
-    if !include_value && has_gti && !gti.hwndCaret.0.is_null() {
-        let caret_h = gti.rcCaret.bottom - gti.rcCaret.top;
-        if (4..=110).contains(&caret_h) {
-            let mut tl = POINT {
-                x: gti.rcCaret.left,
-                y: gti.rcCaret.top,
-            };
-            let mut br = POINT {
-                x: gti.rcCaret.right,
-                y: gti.rcCaret.bottom,
-            };
-            if ClientToScreen(gti.hwndCaret, &mut tl).as_bool()
-                && ClientToScreen(gti.hwndCaret, &mut br).as_bool()
+    if !include_value && has_gti_caret {
+        let mut tl = POINT {
+            x: gti.rcCaret.left,
+            y: gti.rcCaret.top,
+        };
+        let mut br = POINT {
+            x: gti.rcCaret.right,
+            y: gti.rcCaret.bottom,
+        };
+        if ClientToScreen(gti.hwndCaret, &mut tl).as_bool()
+            && ClientToScreen(gti.hwndCaret, &mut br).as_bool()
+        {
+            let mut caret_win_rc = RECT::default();
+            let synth_rc = if GetWindowRect(gti.hwndCaret, &mut caret_win_rc).is_ok()
+                && (caret_win_rc.right - caret_win_rc.left) >= 64
+                && (caret_win_rc.bottom - caret_win_rc.top) <= 360
             {
-                let mut caret_win_rc = RECT::default();
-                let synth_rc = if GetWindowRect(gti.hwndCaret, &mut caret_win_rc).is_ok()
-                    && (caret_win_rc.right - caret_win_rc.left) >= 64
-                    && (caret_win_rc.bottom - caret_win_rc.top) <= 360
-                {
-                    caret_win_rc
-                } else {
-                    let win_w = (win_rc.right - win_rc.left).max(160);
-                    let pad_l = (win_w / 5).clamp(64, 180);
-                    let pad_r = (win_w / 4).clamp(96, 240);
-                    RECT {
-                        left: (tl.x - pad_l).max(win_rc.left + 12),
-                        top: (tl.y - 12).max(win_rc.top + 24),
-                        right: (br.x + pad_r).min(win_rc.right - 12),
-                        bottom: (br.y + 12).min(win_rc.bottom - 8),
-                    }
-                };
-                if synth_rc.right - synth_rc.left >= 64 && synth_rc.bottom - synth_rc.top >= 16 {
-                    return UiaFocusedInputInfo {
-                        is_editable: true,
-                        bounds_logical: Some(phys_rect_to_logical(synth_rc)),
-                        ..Default::default()
-                    };
+                caret_win_rc
+            } else {
+                let win_w = (win_rc.right - win_rc.left).max(160);
+                let pad_l = (win_w / 5).clamp(64, 180);
+                let pad_r = (win_w / 4).clamp(96, 240);
+                RECT {
+                    left: (tl.x - pad_l).max(win_rc.left + 12),
+                    top: (tl.y - 12).max(win_rc.top + 24),
+                    right: (br.x + pad_r).min(win_rc.right - 12),
+                    bottom: (br.y + 12).min(win_rc.bottom - 8),
                 }
+            };
+            if synth_rc.right - synth_rc.left >= 64 && synth_rc.bottom - synth_rc.top >= 16 {
+                let bounds = phys_rect_to_logical(synth_rc);
+                let caret_focused = gti.hwndCaret == gti.hwndFocus;
+                candidates.push((
+                    UiaFocusedInputInfo {
+                        is_editable: true,
+                        bounds_logical: Some(bounds),
+                        ..Default::default()
+                    },
+                    crate::window_perch::InputCandidateSignals {
+                        source_kind: crate::window_perch::CandidateSourceKind::Win32CaretFallback,
+                        has_keyboard_focus: caret_focused,
+                        is_writable_composer: true,
+                        caret: crate::window_perch::CaretSignal::Win32GuiCaret,
+                        has_active_physical_click: recent_click_logical.is_some(),
+                        matches_physical_click_anchor: bounds_match_click_logical(
+                            bounds,
+                            recent_click_logical,
+                        ),
+                        bounds_logical: Some(bounds),
+                        window_size_logical: win_size_logical,
+                        ..Default::default()
+                    },
+                ));
             }
         }
     }
 
+    let (winner, veto) = crate::window_perch::select_best_input_candidate(candidates);
+    if veto == Some(crate::window_perch::VetoReason::PasswordOrSecure) {
+        return UiaFocusedInputInfo {
+            is_password: true,
+            confidence_score: Some(0),
+            ..Default::default()
+        };
+    }
+    if let Some((mut chosen, dec)) = winner {
+        chosen.confidence_score = Some(dec.score);
+        return chosen;
+    }
+    if saw_focused_overlay {
+        return UiaFocusedInputInfo {
+            focused_in_overlay: true,
+            confidence_score: Some(0),
+            ..Default::default()
+        };
+    }
     UiaFocusedInputInfo::default()
 }
 
@@ -2048,5 +2589,15 @@ mod tests {
         let (lx, ly) = neg_hidpi.phys_to_logical(-1440, -810);
         assert!(neg_hidpi.contains_logical(lx, ly));
         assert_eq!(neg_hidpi.logical_to_phys(lx, ly), (-1440, -810));
+    }
+
+    #[test]
+    fn win32_click_anchor_and_agent_yield_atomic_bridge_stay_consistent() {
+        assert!(bounds_match_click_logical((200.0, 760.0, 860.0, 880.0), Some((210.0, 800.0))));
+        assert!(!bounds_match_click_logical((200.0, 760.0, 860.0, 880.0), Some((400.0, 300.0))));
+        set_agent_coexistence_yielding(true);
+        assert!(is_agent_coexistence_yielding());
+        set_agent_coexistence_yielding(false);
+        assert!(!is_agent_coexistence_yielding());
     }
 }

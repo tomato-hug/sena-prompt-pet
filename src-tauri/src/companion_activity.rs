@@ -963,6 +963,7 @@ impl CompanionActivity {
         }
     }
 
+    #[allow(dead_code)]
     pub fn mark_self_synthetic_keys(&self, duration: Duration) {
         self.sensor.mark_self_synthetic_keys(duration);
     }
@@ -1271,9 +1272,26 @@ pub(crate) async fn run_loop(app: AppHandle, events: Arc<PetOutbox>) {
             .and_then(|g| *g)
             .or(pet_pos_snapshot);
 
+        let (phys_pulses, synth_pulses) = crate::window_perch::poll_input_provenance_deltas();
+        if phys_pulses > 0 || synth_pulses > 0 {
+            let self_paste_active = state.optimizer_visible_atomic.load(Ordering::Acquire)
+                || state
+                    .magic
+                    .lock()
+                    .map(|m| m.is_perch_lock_needed())
+                    .unwrap_or(false);
+            if let Ok(mut activity) = state.activity.lock() {
+                if phys_pulses > 0 {
+                    activity.perch.note_physical_user_activity(now);
+                } else if synth_pulses > 0 && !self_paste_active {
+                    activity.perch.note_synthetic_agent_pulses(synth_pulses, now);
+                }
+            }
+        }
+
         // 原生 8ms 光标穿透恢复 + 硬件级点击/拖拽仲裁器（零延迟响应贴墙点击，100% 免疫 WebView 吞点击）
-        if let (Some((cx, cy, left_down, right_down, alt_down)), Some((px, py))) = (
-            crate::window_perch::current_pointer_snapshot(),
+        if let (Some((cx, cy, left_down, physical_left_down, right_down, alt_down)), Some((px, py))) = (
+            crate::window_perch::current_pointer_snapshot_with_provenance(),
             effective_pet_pos,
         ) {
             let mode = if perched_snapshot {
@@ -1320,14 +1338,15 @@ pub(crate) async fn run_loop(app: AppHandle, events: Arc<PetOutbox>) {
                 },
             );
 
-            // 跟踪非桌宠区域的外部应用鼠标左键点击：在松手瞬间精准锁存点击落点并启动阶梯重探
+            // 跟踪非桌宠区域的外部应用真实物理 HID 左键点击：仅物理点击才可锁存锚点，100% 过滤 Computer Use 合成虚拟点击！
             if cursor_over_pet || ptr_action != NativePointerAction::None || any_dragging {
                 ext_left_press = None;
             } else if left_down {
                 match ext_left_press.as_mut() {
-                    None => {
+                    None if physical_left_down => {
                         ext_left_press = Some((cx, cy, now, 0.0));
                     }
+                    None => {}
                     Some((dx, dy, _, max_travel)) => {
                         let travel = (cx - *dx).hypot(cy - *dy);
                         if travel > *max_travel {
