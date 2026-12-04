@@ -132,6 +132,17 @@ const STACK_LOG_MARKERS: &[&str] = &[
     "cargo error",
 ];
 
+const PAIRED_GEN_FLAGS: &[&str] = &[
+    "ar", "aspect", "v", "version", "niji", "s", "stylize", "c", "chaos", "w", "weird", "iw", "cw",
+    "sw", "q", "quality", "seed", "sref", "cref", "oref", "p", "profile", "style", "stop",
+    "repeat", "r", "fps", "motion", "cfg", "gs", "steps", "duration", "dur", "camera", "zoom",
+    "pan",
+];
+
+const SHORT_GEN_BOOL_FLAGS: &[&str] = &[
+    "tile", "raw", "turbo", "relax", "fast", "draft", "hd", "video", "loop",
+];
+
 fn is_disallowed_control_char(ch: char) -> bool {
     let code = ch as u32;
     if code == 0x09 || code == 0x0A {
@@ -334,7 +345,12 @@ fn is_code_line_likely(line: &str) -> bool {
     }
     let sym_count = t
         .chars()
-        .filter(|c| matches!(c, '{' | '}' | ';' | '(' | ')' | '=' | '<' | '>' | '[' | ']' | '|' | '&' | '\\'))
+        .filter(|c| {
+            matches!(
+                c,
+                '{' | '}' | ';' | '(' | ')' | '=' | '<' | '>' | '[' | ']' | '|' | '&' | '\\'
+            )
+        })
         .count();
     let cjk_count = t.chars().filter(|&c| is_cjk(c)).count();
     sym_count >= 3 && cjk_count < 4
@@ -432,7 +448,6 @@ fn has_mixed_identifier_shape(token: &str) -> bool {
     let has_lower = token.chars().any(|c| c.is_ascii_lowercase());
     let has_upper = token.chars().any(|c| c.is_ascii_uppercase());
     if has_lower && has_upper {
-        // Reject ordinary capitalized English words like "Please" or "Python"
         let upper_after_first = token.chars().skip(1).any(|c| c.is_ascii_uppercase());
         if upper_after_first {
             return true;
@@ -441,7 +456,48 @@ fn has_mixed_identifier_shape(token: &str) -> bool {
     false
 }
 
+fn is_optics_or_aspect_or_resolution(tok: &str) -> bool {
+    let low = tok.to_ascii_lowercase();
+    if let Some(rest) = low.strip_prefix("f/") {
+        if !rest.is_empty()
+            && rest.chars().any(|c| c.is_ascii_digit())
+            && rest.chars().all(|c| c.is_ascii_digit() || c == '.')
+        {
+            return true;
+        }
+    }
+    if matches!(
+        low.as_str(),
+        "16:9"
+            | "9:16"
+            | "21:9"
+            | "4:3"
+            | "3:4"
+            | "3:2"
+            | "2:3"
+            | "1:1"
+            | "4:5"
+            | "5:4"
+            | "2.35:1"
+            | "2.39:1"
+            | "1.85:1"
+            | "4k"
+            | "8k"
+            | "2k"
+            | "2160p"
+            | "1440p"
+            | "1080p"
+            | "720p"
+    ) {
+        return true;
+    }
+    false
+}
+
 fn looks_like_file_or_flag_or_metric(tok: &str) -> bool {
+    if is_optics_or_aspect_or_resolution(tok) {
+        return true;
+    }
     if tok.starts_with("--")
         && tok.len() >= 4
         && tok[2..]
@@ -487,7 +543,6 @@ fn looks_like_file_or_flag_or_metric(tok: &str) -> bool {
         }
     }
 
-    // Version tags like v1.4.0 or error codes E0382 or HTTP 402/404/429/500
     if let Some(rest) = tok.strip_prefix('v') {
         if rest.contains('.') && rest.chars().all(|c| c.is_ascii_digit() || c == '.') {
             return true;
@@ -505,10 +560,10 @@ fn looks_like_file_or_flag_or_metric(tok: &str) -> bool {
         return true;
     }
 
-    // Numbers with units (e.g. 224ms, 60fps, 100MB, 10秒)
+    // Numbers with units (e.g. 85mm, 224ms, 60fps, 100MB, 10秒)
     for unit in [
-        "ms", "sec", "fps", "kHz", "Hz", "MB", "GB", "KB", "TB", "px", "pt", "vw", "vh", "%", "s",
-        "毫秒", "分钟", "小时", "秒", "帧",
+        "mm", "ms", "sec", "fps", "kHz", "Hz", "MB", "GB", "KB", "TB", "px", "pt", "vw", "vh", "%",
+        "s", "毫秒", "分钟", "小时", "秒", "帧",
     ] {
         if let Some(num_part) = tok.strip_suffix(unit) {
             if !num_part.is_empty()
@@ -576,6 +631,91 @@ fn push_unique_must_keep(
     found.push(trimmed.to_string());
 }
 
+fn extract_generative_flags(
+    lossless_text: &str,
+    found: &mut Vec<String>,
+    seen_lower: &mut HashSet<String>,
+) -> Vec<(usize, usize)> {
+    let mut paired_char_spans: Vec<(usize, usize)> = Vec::new();
+    let chars: Vec<char> = lossless_text.chars().collect();
+    let len = chars.len();
+    let mut i = 0usize;
+
+    while i + 2 < len {
+        let at_word_start = i == 0 || chars[i - 1].is_whitespace();
+        if at_word_start && chars[i] == '-' && chars[i + 1] == '-' && chars[i + 2].is_ascii_alphabetic() {
+            let flag_start = i;
+            let mut flag_end = i + 2;
+            while flag_end < len
+                && (chars[flag_end].is_ascii_alphanumeric()
+                    || chars[flag_end] == '-'
+                    || chars[flag_end] == '_')
+            {
+                flag_end += 1;
+            }
+            let flag_raw: String = chars[flag_start..flag_end].iter().collect();
+            let flag_key = flag_raw[2..].to_ascii_lowercase();
+
+            if PAIRED_GEN_FLAGS.contains(&flag_key.as_str()) {
+                let mut sep_idx = flag_end;
+                let has_sep = if sep_idx < len && chars[sep_idx] == '=' {
+                    sep_idx += 1;
+                    true
+                } else {
+                    let ws_start = sep_idx;
+                    while sep_idx < len && (chars[sep_idx] == ' ' || chars[sep_idx] == '\t') {
+                        sep_idx += 1;
+                    }
+                    sep_idx > ws_start
+                };
+
+                if has_sep && sep_idx < len && chars[sep_idx] != '-' {
+                    let val_start = sep_idx;
+                    let mut val_end = val_start;
+                    while val_end < len
+                        && (chars[val_end].is_ascii_alphanumeric()
+                            || matches!(chars[val_end], '_' | '.' | ':' | '/' | '-'))
+                    {
+                        val_end += 1;
+                    }
+                    let val_raw: String = chars[val_start..val_end].iter().collect();
+                    let val_clean = val_raw
+                        .trim_end_matches(|c: char| matches!(c, ',' | '.' | ';' | ':' | '!' | '?' | ')'));
+                    if !val_clean.is_empty() && val_clean.chars().count() <= 32 {
+                        let combined = format!("{flag_raw} {val_clean}");
+                        push_unique_must_keep(found, seen_lower, &combined);
+                        paired_char_spans.push((flag_start, val_end));
+                        if found.len() >= MAX_MUST_KEEP_TOKENS {
+                            return paired_char_spans;
+                        }
+                        i = val_end;
+                        continue;
+                    }
+                }
+            } else if SHORT_GEN_BOOL_FLAGS.contains(&flag_key.as_str()) {
+                let next_ok = flag_end == len
+                    || chars[flag_end].is_whitespace()
+                    || matches!(
+                        chars[flag_end],
+                        ',' | ';' | '!' | '?' | ')' | '，' | '。' | '！' | '？' | '；' | '、'
+                    );
+                if next_ok {
+                    push_unique_must_keep(found, seen_lower, &flag_raw);
+                    paired_char_spans.push((flag_start, flag_end));
+                    if found.len() >= MAX_MUST_KEEP_TOKENS {
+                        return paired_char_spans;
+                    }
+                    i = flag_end;
+                    continue;
+                }
+            }
+        }
+        i += 1;
+    }
+
+    paired_char_spans
+}
+
 /// 提取不可漂移硬约束词指纹（上限 16 项）
 pub fn extract_must_keep_tokens(lossless_text: &str) -> Vec<String> {
     let mut found: Vec<String> = Vec::new();
@@ -603,13 +743,30 @@ pub fn extract_must_keep_tokens(lossless_text: &str) -> Vec<String> {
         }
     }
 
-    // 2) Tokenize on whitespace & CJK punctuation/prose boundaries to capture flags, paths, metrics, and code identifiers
+    // 1.5) Paired generative media CLI flags (--ar 16:9, --v 6.1, --s 250, --style raw) & short flags (--tile, --raw)
+    let paired_char_spans = extract_generative_flags(lossless_text, &mut found, &mut seen_lower);
+    if found.len() >= MAX_MUST_KEEP_TOKENS {
+        return found;
+    }
+    let is_inside_paired = |char_idx: usize| -> bool {
+        paired_char_spans
+            .iter()
+            .any(|&(s, e)| char_idx >= s && char_idx < e)
+    };
+
+    // 2) Tokenize on whitespace & CJK punctuation/prose boundaries to capture flags, paths, optics, aspect ratios, metrics, and code identifiers
     let mut ascii_span = String::new();
+    let mut span_start_idx = 0usize;
     let flush_span = |span: &mut String,
+                      start_idx: usize,
                       next_cjk_unit: Option<&str>,
                       found_out: &mut Vec<String>,
                       seen_out: &mut HashSet<String>| {
         if span.is_empty() {
+            return;
+        }
+        if is_inside_paired(start_idx) {
+            span.clear();
             return;
         }
         let candidate = if let Some(unit) = next_cjk_unit {
@@ -632,7 +789,21 @@ pub fn extract_must_keep_tokens(lossless_text: &str) -> Vec<String> {
     let mut i = 0usize;
     while i < chars.len() {
         let ch = chars[i];
-        if ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '/' | '.' | '%') {
+        let allow_aspect_colon = ch == ':'
+            && !ascii_span.is_empty()
+            && ascii_span
+                .chars()
+                .all(|c| c.is_ascii_digit() || c == '.')
+            && i + 1 < chars.len()
+            && chars[i + 1].is_ascii_digit();
+
+        if ch.is_ascii_alphanumeric()
+            || matches!(ch, '_' | '-' | '/' | '.' | '%')
+            || allow_aspect_colon
+        {
+            if ascii_span.is_empty() {
+                span_start_idx = i;
+            }
             ascii_span.push(ch);
             i += 1;
             continue;
@@ -651,13 +822,19 @@ pub fn extract_must_keep_tokens(lossless_text: &str) -> Vec<String> {
                 }
             }
         }
-        flush_span(&mut ascii_span, cjk_unit, &mut found, &mut seen_lower);
+        flush_span(
+            &mut ascii_span,
+            span_start_idx,
+            cjk_unit,
+            &mut found,
+            &mut seen_lower,
+        );
         if found.len() >= MAX_MUST_KEEP_TOKENS {
             return found;
         }
         i += 1;
     }
-    flush_span(&mut ascii_span, None, &mut found, &mut seen_lower);
+    flush_span(&mut ascii_span, span_start_idx, None, &mut found, &mut seen_lower);
 
     found
 }
@@ -774,6 +951,37 @@ pub fn append_missing_hard_constraints(
         return optimized_prompt.to_string();
     }
     let base = optimized_prompt.trim_end();
+    let has_structured_headings = base.starts_with("# ") || base.contains("\n# ");
+    if !has_structured_headings {
+        let flag_tokens: Vec<&str> = missing_tokens
+            .iter()
+            .map(String::as_str)
+            .filter(|t| t.starts_with("--"))
+            .collect();
+        let spec_tokens: Vec<&str> = missing_tokens
+            .iter()
+            .map(String::as_str)
+            .filter(|t| !t.starts_with("--"))
+            .collect();
+        let mut out = base.to_string();
+        if !spec_tokens.is_empty() {
+            let sep = if out.ends_with([
+                '.', ',', ';', '!', '?', '，', '。', '；', '！', '？', '\n',
+            ]) {
+                " "
+            } else {
+                ", "
+            };
+            out.push_str(sep);
+            out.push_str(&spec_tokens.join(", "));
+        }
+        if !flag_tokens.is_empty() {
+            out.push(' ');
+            out.push_str(&flag_tokens.join(" "));
+        }
+        return out;
+    }
+
     let sep = if is_en { ", " } else { "、" };
     let formatted = missing_tokens
         .iter()
@@ -858,6 +1066,35 @@ mod tests {
         assert!(!missing.contains(&"224ms".to_string()));
 
         let patched = append_missing_hard_constraints(drifted, &missing, false);
+        assert!(patched.contains("# 补充硬性约束（源自原始输入）"));
+        assert!(audit_hard_token_fidelity(&tokens, &patched).is_empty());
+    }
+
+    #[test]
+    fn generative_media_flags_optics_and_aspect_ratios_are_preserved_without_markdown_pollution() {
+        let raw = "赛博朋克雨夜霓虹少女半身像，85mm f/1.8 浅景深，4K 电影质感 --ar 16:9 --v 6.1 --s 250 --style raw --tile";
+        let tokens = extract_must_keep_tokens(raw);
+        assert!(tokens.contains(&"--ar 16:9".to_string()));
+        assert!(tokens.contains(&"--v 6.1".to_string()));
+        assert!(tokens.contains(&"--s 250".to_string()));
+        assert!(tokens.contains(&"--style raw".to_string()));
+        assert!(tokens.contains(&"--tile".to_string()));
+        assert!(tokens.contains(&"85mm".to_string()));
+        assert!(tokens.contains(&"f/1.8".to_string()));
+        assert!(tokens.contains(&"4K".to_string()));
+
+        // Heading-free generative output missing `--v 6.1`, `--tile`, and `f/1.8`
+        let gen_body = "Cyberpunk girl half-body portrait in neon rain alley, 85mm lens, shallow depth of field, 4K cinematic --ar 16:9 --s 250 --style raw";
+        let missing = audit_hard_token_fidelity(&tokens, gen_body);
+        assert!(missing.contains(&"--v 6.1".to_string()));
+        assert!(missing.contains(&"--tile".to_string()));
+        assert!(missing.contains(&"f/1.8".to_string()));
+
+        let patched = append_missing_hard_constraints(gen_body, &missing, true);
+        assert!(!patched.contains("# Preserved Hard Constraints"));
+        assert!(!patched.contains("# 补充硬性约束"));
+        assert!(patched.ends_with("--v 6.1 --tile"));
+        assert!(patched.contains("f/1.8"));
         assert!(audit_hard_token_fidelity(&tokens, &patched).is_empty());
     }
 

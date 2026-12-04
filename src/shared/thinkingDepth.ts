@@ -10,6 +10,11 @@ const DIRECT_DEFAULT_ROLE_BUCKETS = new Set<string>([
   'visual_director',
 ]);
 
+export function isGenerativeMediaRole(roleId?: string | null): boolean {
+  const clean = (roleId || '').trim();
+  return clean === 'image_generator' || clean === 'video_generator';
+}
+
 export function isLightweightPersonaId(roleId: ExpertId): boolean {
   return DIRECT_DEFAULT_ROLE_BUCKETS.has(roleId);
 }
@@ -114,8 +119,10 @@ export const EN_DEEP_PROTOCOL_APPENDIX = `
 
 export function buildDeepProtocolAppendix(
   rawInput: string,
-  currentBody: string
+  currentBody: string,
+  roleId?: string | null
 ): string {
+  if (isGenerativeMediaRole(roleId)) return '';
   const trimmed = currentBody.trimEnd();
   if (!trimmed) return '';
   if (

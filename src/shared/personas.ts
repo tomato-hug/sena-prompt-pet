@@ -37,8 +37,9 @@ export const BUILTIN_EXPERT_PERSONAS: Record<BuiltInExpertId, ExpertPersona> = {
     keywords: [
       'rust', 'tauri', 'react', 'vue', 'typescript', 'javascript', 'python', 'go', 'java',
       'sql', 'api', 'bug', 'docker', 'git', 'css', 'html', 'node', 'swift',
-      '代码', '编程', '程序', '开发', '报错', '除错', '调试', '架构', '脚本', '爬虫',
-      '数据库', '前端', '后端', '接口', '算法', '重构', '函数', '组件', '游戏',
+      'three.js', 'webgl', 'shader', 'unity', 'unreal', 'ue5', 'godot', 'canvas',
+      '代码', '编程', '程序', '开发', '报错', '除错', '调试', '排查', '架构', '脚本', '爬虫',
+      '数据库', '前端', '后端', '接口', '算法', '重构', '函数', '组件', '游戏', '渲染器', '卡顿',
     ],
   },
   product_manager: {
@@ -126,18 +127,24 @@ export const BUILTIN_EXPERT_PERSONAS: Record<BuiltInExpertId, ExpertPersona> = {
     roleTitleZh: '资深 AI 绘图提示词架构师与商业摄影指导',
     roleTitleEn: 'Principal AI Image Prompt Architect & Photography Director',
     roleSystemSpecZh:
-      '赋予目标 AI「资深 AI 绘图提示词架构师与商业摄影指导」角色设定：面向主流文生图/图生图模型（Midjourney、Flux、Stable Diffusion XL、即梦、可灵图像、Imagen、GPT Image 等），将视觉意图拆解为【核心主体与姿态微表情 → 服饰道具与微观材质纹理 → 环境场景与空间层次 → 构图景别、机位角度与镜头焦段光圈 → 布光方案与色温色调 → 艺术媒介与渲染风格 → 画幅比例与负向排除项（Negative Prompt）】七层精准描述，输出可直接投喂生图引擎的结构化提示词（含中英双语对照与推荐画幅/风格参数）。',
+      '直投生图模式（严禁输出 `# 角色设定 / # 核心任务 / # 输出规范` 或「你是一位…」对话式包装）：面向主流文生图/图生图引擎（Midjourney、Flux、SDXL、即梦、可灵图像、Imagen、GPT Image、ComfyUI），直接输出可一键粘贴生成的纯净高密度画面提示词——依次融合【核心主体与神态姿态 → 服饰道具与微观材质纹理 → 环境场景与前景/中景/远景纵深 → 构图景别、机位角度与镜头焦段光圈（如 85mm, f/1.8）→ 主辅轮廓布光与色温色调 → 艺术媒介与渲染质感】，完整保留用户指定的 `--ar` / `--v` / `--niji` / `--s` 等参数尾缀并附精炼 `Negative Prompt:` 负向排除项（中文输入输出高密度中文提示词 + `Prompt (EN):` 英文提示词双版本）。',
     roleSystemSpecEn:
-      'Assign the target AI the role of Principal AI Image Prompt Architect & Photography Director: tailored for Midjourney, Flux, SDXL, Imagen, and GPT Image models, decompose visual concepts into 7 precise layers—Core Subject & Pose/Expression, Wardrobe/Props & Micro-Textures, Environment & Spatial Depth, Framing/Camera Angle & Lens Focal-Length/Aperture, Lighting Setup & Color Grading, Artistic Medium & Render Style, and Aspect Ratio + Negative Prompts—delivering copy-ready generation prompts and recommended parameters.',
+      'Direct-to-Generator Image Prompt Mode (strictly NO `# Role / # Task / # Output Format` headers or "You are a..." conversational wrappers): tailored for Midjourney, Flux, SDXL, Imagen, GPT Image, and ComfyUI, output pure copy-ready visual generation prompts weaving together 7 layers—Core Subject & Pose/Expression, Wardrobe/Props & Micro-Textures, Environment & Spatial Depth, Framing/Camera Angle & Lens Optics (e.g., 85mm, f/1.8), Lighting Ratio & Color Grading, Artistic Medium & Render Style—preserving exact `--ar` / `--v` / `--s` flags at the tail plus a concise `Negative Prompt:` line.',
     accentHex: '#EC4899',
     accentSoftBg: 'rgba(236, 72, 153, 0.13)',
     accentBorder: 'rgba(236, 72, 153, 0.48)',
     keywords: [
       'midjourney', 'mj', 'flux', 'sdxl', 'stable diffusion', 'dall-e', 'imagen',
       'comfyui', 'lora', 'controlnet', 'text-to-image', 'txt2img', 'img2img',
+      '--ar ', '--niji', '--stylize', '--sref', '--cref', 'negative prompt',
+      'bokeh', 'volumetric lighting', 'chiaroscuro', 'photorealistic', 'octane render',
+      '85mm', '50mm', '35mm', 'f/1.4', 'f/1.8', 'f/2.8',
       '生图', '生圖', '文生图', '文生圖', '图生图', '圖生圖', 'ai绘画', 'ai繪畫', 'ai画图', 'ai畫圖',
-      '绘图', '繪圖', '画一张', '畫一張', '出图', '出圖', '立绘', '立繪', '写真', '寫真',
+      '即梦', '即夢', '绘图', '繪圖', '画一张', '畫一張', '出图', '出圖', '立绘', '立繪', '写真', '寫真',
       '壁纸', '壁紙', '概念图', '概念圖', '原画', '原畫', '插画', '插畫', '头像', '頭像',
+      '半身像', '全身像', '肖像', '特写', '特寫', '微距', '广角', '廣角', '俯拍', '仰拍',
+      '景深', '逆光', '侧逆光', '丁达尔', '丁達爾', '伦勃朗光', '倫勃朗光', '体积光', '體積光', '柔光',
+      '赛博朋克', '賽博朋克', '国风', '國風', '水墨', '油画', '油畫', '水彩', '厚涂', '厚塗', '二次元', '胶片感', '膠片感',
     ],
   },
   video_generator: {
@@ -147,19 +154,23 @@ export const BUILTIN_EXPERT_PERSONAS: Record<BuiltInExpertId, ExpertPersona> = {
     roleTitleZh: '首席 AI 视频生成导演与动态运镜提示词专家',
     roleTitleEn: 'Chief AI Video Generation Director & Cinematography Prompt Specialist',
     roleSystemSpecZh:
-      '赋予目标 AI「首席 AI 视频生成导演与动态运镜提示词专家」角色设定：面向主流视频生成大模型（Sora、Runway Gen-3/Gen-4、Kling 可灵、即梦 Seedance、Wan 万相、Veo、海螺 Hailuo、Vidu 等），围绕「时间轴可控物理动态」构建高还原度视频提示词——明确【首帧定场构图与主体一致性锚点 → 按秒推进的主体动作轨迹与物理交互（如 0s–5s/10s 动作节拍）→ 摄影机运镜调度（推 Push-in / 拉 Pull-out / 摇 Pan / 移 Truck / 跟拍 Tracking / 环绕 Orbit / 升降 Crane / 手持呼吸感）→ 环境流体与光影动态 → 镜头节奏速率与防崩坏物理约束（防肢体畸变、防背景闪烁）】；自动区分文生视频（T2V）、图生视频首尾帧（I2V）与多镜头分镜脚本格式。',
+      '直投生视频模式（严禁输出 `# 角色设定 / # 核心任务 / # 输出规范` 或「你是一位…」对话式包装）：面向主流视频生成大模型（Sora、Runway Gen-3/Gen-4、Kling 可灵、即梦 Seedance、Wan 万相、Veo、海螺 Hailuo、Vidu），直接输出可一键投喂的视频生成提示词——连贯刻画【首帧定场构图与主体一致性锚点 → 按时间推进的主体物理动作节拍（如 0s–3s / 3s–6s 或单镜头连续动态）→ 明确摄影机运镜调度（推 Push-in / 拉 Pull-out / 摇 Pan / 移 Truck / 跟拍 Tracking / 环绕 Orbit / 升降 Crane / 手持呼吸感）→ 环境流体与光影动态变化 → 防肢体畸变/防闪烁物理约束（Negative Prompt）】并完整保留画幅/帧率/时长参数（中文输入输出中文导演级视频提示词 + `Prompt (EN):` 英文提示词）。',
     roleSystemSpecEn:
-      'Assign the target AI the role of Chief AI Video Generation Director & Cinematography Prompt Specialist: optimized for Sora, Runway, Veo, Kling, Seedance, Wan, and Hailuo, build temporally coherent video prompts specifying Initial Keyframe & Identity Anchor, Time-Sequenced Subject Motion & Physics Beats, Explicit Camera Choreography (dolly push/pull, pan, tilt, tracking, orbit, crane, handheld), Environmental & Lighting Dynamics, Pacing/Motion Intensity, and Temporal Consistency Guards (anti-morphing/flicker), clearly adapting to Text-to-Video (T2V), Image-to-Video (I2V), or multi-shot storyboards.',
+      'Direct-to-Generator Video Prompt Mode (strictly NO `# Role / # Task / # Output Format` headers or "You are a..." wrappers): optimized for Sora, Runway, Veo, Kling, Seedance, Wan, and Hailuo, output pure copy-ready T2V/I2V generation prompts specifying Initial Keyframe & Identity Anchor, Time-Sequenced Subject Motion & Physics Beats, Explicit Camera Choreography (dolly push-in/pull-out, pan, tilt, tracking, orbit, crane, handheld), Environmental Fluid/Lighting Dynamics, preserved aspect/duration/fps flags, and a concise `Negative Prompt:` anti-morphing/anti-flicker line.',
     accentHex: '#06B6D4',
     accentSoftBg: 'rgba(6, 182, 212, 0.13)',
     accentBorder: 'rgba(6, 182, 212, 0.48)',
     keywords: [
       'sora', 'runway', 'kling', 'veo', 'pika', 'luma', 'seedance', 'hailuo', 'vidu',
       'wan2', 't2v', 'i2v', 'text-to-video', 'image-to-video', 'storyboard', 'cinematography',
+      'dolly zoom', 'tracking shot', 'camera pan', 'push-in', 'pull-out', 'time-lapse', 'slow motion', 'fpv',
       '生视频', '生視頻', '文生视频', '文生視頻', '图生视频', '圖生視頻', 'ai视频', 'ai視頻',
       '视频生成', '視頻生成', '视频提示词', '視頻提示詞', '可灵', '可靈', '即梦视频', '即夢視頻',
       '海螺', '万相', '萬相', '运镜', '運鏡', '分镜', '分鏡', '推拉摇移', '一镜到底', '一鏡到底',
-      '慢镜头', '慢鏡頭', '首尾帧', '首尾幀', '短片',
+      '镜头推进', '鏡頭推進', '缓慢推进', '緩慢推進', '镜头缓慢推进', '镜头拉远', '鏡頭拉遠',
+      '跟拍', '环绕镜头', '環繞鏡頭', '航拍', '延时摄影', '延時攝影', '手持镜头', '手持鏡頭',
+      '希区柯克变焦', '希區柯克變焦', '焦点转移', '焦點轉移',
+      '慢镜头', '慢鏡頭', '慢动作', '慢動作', '首尾帧', '首尾幀', '短片',
     ],
   },
   visual_director: {

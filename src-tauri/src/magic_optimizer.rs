@@ -694,7 +694,7 @@ const BUILTIN_ROLES: &[BuiltinRoleDef] = &[
         en_name: "AI Image",
         zh_title: "资深 AI 绘图提示词架构师与商业摄影指导",
         en_title: "Principal AI Image Prompt Architect & Photography Director",
-        system_spec: "赋予目标 AI 顶尖文生图/图生图提示词工程与摄影布光能力（适配 Midjourney、Flux、SDXL、即梦、可灵图像、Imagen、GPT Image 等）。在重构提示词时，按主体神态动作、服饰道具微观材质、环境空间景深、景别机位与焦段光圈、布光色温、艺术渲染风格、画幅比例及负向排除项（Negative Prompt）分层精准定义。",
+        system_spec: "直投生图模式（严禁输出 # 角色设定 / # 核心任务 / # 输出规范 等对话标题或「你是一位…」导语）：面向 Midjourney、Flux、SDXL、即梦、可灵图像、Imagen、GPT Image、ComfyUI，按核心主体神态动作、服饰道具微观材质、环境空间景深、景别机位与焦段光圈（如 85mm, f/1.8）、主辅轮廓布光色温、艺术渲染质感串联输出可直接投喂生图引擎的高密度提示词，100% 保留 --ar / --v / --s 等参数尾缀并附 Negative Prompt（中文输入输出中文版 + Prompt (EN): 英文版）。",
     },
     BuiltinRoleDef {
         id: "video_generator",
@@ -702,7 +702,7 @@ const BUILTIN_ROLES: &[BuiltinRoleDef] = &[
         en_name: "AI Video",
         zh_title: "首席 AI 视频生成导演与动态运镜提示词专家",
         en_title: "Chief AI Video Generation Director & Cinematography Prompt Specialist",
-        system_spec: "赋予目标 AI 电影级动态运镜与时间轴物理一致性掌控力（适配 Sora、Runway、Kling 可灵、即梦 Seedance、Wan 万相、Veo、海螺等）。在重构提示词时，明确首帧定场锚点、按秒推进的主体物理动作节拍、专业摄影机运镜调度（推拉摇移跟环绕手持）、环境光影动态及防肢体畸变/闪烁约束，自动区分文生视频（T2V）、图生视频首尾帧（I2V）与多镜头分镜脚本。",
+        system_spec: "直投生视频模式（严禁输出 # 角色设定 / # 核心任务 / # 输出规范 等对话标题或「你是一位…」导语）：面向 Sora、Runway、Kling 可灵、即梦 Seedance、Wan 万相、Veo、海螺、Vidu，连贯输出首帧定场与身份一致性锚点、按时间推进的主体物理动作节拍、明确摄影机运镜调度（推拉摇移跟环绕手持）、环境流体光影动态及 Negative Prompt 防畸变/防闪烁物理约束，100% 保留画幅、帧率与时长参数（中文输入输出中文版 + Prompt (EN): 英文版）。",
     },
     BuiltinRoleDef {
         id: "visual_director",
@@ -725,9 +725,10 @@ const BUILTIN_ROLES: &[BuiltinRoleDef] = &[
 pub fn infer_smart_role_preview(raw_input: &str, is_en: bool) -> (&'static str, String) {
     let lower = raw_input.to_lowercase();
     let id = if [
-        "rust", "react", "typescript", "python", "golang", "bug", "代码", "代碼", "报错", "報錯",
+        "rust", "react", "typescript", "python", "golang", "three.js", "webgl", "shader",
+        "unity", "unreal", "ue5", "godot", "bug", "代码", "代碼", "报错", "報錯", "排查",
         "编译", "編譯", "函数", "函數", "接口", "数据库", "數據庫", "架构", "架構", "重构", "重構",
-        "算法", "性能", "内存", "线程", "api", "sql", "css",
+        "算法", "性能", "内存", "线程", "渲染器", "卡顿", "api", "sql", "css",
     ]
     .iter()
     .any(|kw| lower.contains(kw))
@@ -744,10 +745,15 @@ pub fn infer_smart_role_preview(raw_input: &str, is_en: bool) -> (&'static str, 
     {
         "official_document"
     } else if [
-        "sora", "runway", "kling", "veo", "seedance", "hailuo", "vidu", "t2v", "i2v",
+        "sora", "runway", "kling", "veo", "pika", "luma", "seedance", "hailuo", "vidu",
+        "wan2", "t2v", "i2v", "text-to-video", "image-to-video", "storyboard", "cinematography",
+        "dolly zoom", "tracking shot", "camera pan", "push-in", "pull-out", "time-lapse", "slow motion",
         "生视频", "生視頻", "文生视频", "文生視頻", "图生视频", "圖生視頻", "视频生成", "視頻生成",
-        "ai视频", "ai視頻", "可灵", "可靈", "海螺", "万相", "萬相", "运镜", "運鏡", "分镜", "分鏡",
-        "推拉摇移", "一镜到底", "一鏡到底", "首尾帧", "首尾幀", "storyboard",
+        "ai视频", "ai視頻", "可灵", "可靈", "即梦视频", "即夢視頻", "海螺", "万相", "萬相",
+        "运镜", "運鏡", "分镜", "分鏡", "推拉摇移", "一镜到底", "一鏡到底", "首尾帧", "首尾幀",
+        "镜头推进", "鏡頭推進", "缓慢推进", "緩慢推進", "镜头拉远", "鏡頭拉遠", "跟拍",
+        "环绕镜头", "環繞鏡頭", "航拍", "延时摄影", "延時攝影", "手持镜头", "手持鏡頭",
+        "希区柯克变焦", "希區柯克變焦", "焦点转移", "焦點轉移", "慢镜头", "慢鏡頭", "慢动作", "慢動作",
     ]
     .iter()
     .any(|kw| lower.contains(kw))
@@ -755,8 +761,14 @@ pub fn infer_smart_role_preview(raw_input: &str, is_en: bool) -> (&'static str, 
         "video_generator"
     } else if [
         "midjourney", "flux", "sdxl", "stable diffusion", "comfyui", "lora", "controlnet",
+        "text-to-image", "txt2img", "img2img", "--ar ", "--niji", "--stylize", "--sref", "--cref",
+        "negative prompt", "bokeh", "volumetric lighting", "photorealistic", "octane render",
+        "85mm", "50mm", "35mm", "f/1.4", "f/1.8", "f/2.8",
         "生图", "生圖", "文生图", "文生圖", "图生图", "圖生圖", "ai绘画", "ai繪畫", "ai画图", "ai畫圖",
-        "绘图", "繪圖", "出图", "出圖", "立绘", "立繪", "插画", "插畫", "概念图", "概念圖", "写真", "寫真",
+        "即梦", "即夢", "绘图", "繪圖", "画一张", "畫一張", "出图", "出圖", "立绘", "立繪",
+        "插画", "插畫", "概念图", "概念圖", "写真", "寫真", "原画", "原畫", "壁纸", "壁紙",
+        "半身像", "全身像", "肖像", "特写", "特寫", "微距", "景深", "逆光", "丁达尔", "丁達爾",
+        "伦勃朗光", "倫勃朗光", "体积光", "體積光", "赛博朋克", "賽博朋克", "水墨", "厚涂", "厚塗", "胶片感", "膠片感",
     ]
     .iter()
     .any(|kw| lower.contains(kw))
@@ -953,6 +965,7 @@ fn build_optimize_request_from_prefs(
         OptimizeRequest {
             raw_input,
             is_auto_role,
+            role_id: role_id_for_depth,
             thinking_mode,
             triage_mode: prefs.magic_optimize.triage_mode.clone(),
             role_title,
@@ -1793,12 +1806,19 @@ async fn run_magic_cast_pipeline(app: AppHandle) {
 
     // 3) 执行流式 LLM 优化（实时更新 @role 角色徽章，支持按 Option+E 中途取消）
     let mut accumulated = String::new();
+    let mut effective_role_id = opt_req.role_id.clone();
+    let mut missing_hard_tokens: Vec<String> = Vec::new();
     let mut final_role_badge = initial_role_badge;
     let app_for_stream = app.clone();
 
     let stream_res = prompt_engine::execute_streaming_optimization(opt_req, |chunk: OptimizeStreamChunk| {
         if CAST_GENERATION.load(Ordering::Acquire) != my_gen {
             return;
+        }
+        if let Some(rid) = chunk.matched_role_id.as_ref() {
+            if !rid.trim().is_empty() {
+                effective_role_id = rid.trim().to_string();
+            }
         }
         if let Some(rtitle) = chunk.matched_role_title.as_ref() {
             let short_badge: String = rtitle.chars().take(12).collect();
@@ -1823,6 +1843,11 @@ async fn run_magic_cast_pipeline(app: AppHandle) {
         if !chunk.delta.is_empty() {
             accumulated.push_str(&chunk.delta);
         }
+        if chunk.done {
+            if let Some(missing) = chunk.missing_hard_tokens {
+                missing_hard_tokens = missing;
+            }
+        }
     })
     .await;
 
@@ -1836,7 +1861,7 @@ async fn run_magic_cast_pipeline(app: AppHandle) {
         return;
     }
 
-    let optimized = accumulated.trim().to_string();
+    let mut optimized = accumulated.trim().to_string();
     if optimized.is_empty() {
         show_transient_failure(
             &app,
@@ -1847,6 +1872,24 @@ async fn run_magic_cast_pipeline(app: AppHandle) {
             },
         );
         return;
+    }
+    if prompt_engine::is_generative_media_role(&effective_role_id) && !missing_hard_tokens.is_empty() {
+        let gen_flags_and_optics: Vec<String> = missing_hard_tokens
+            .into_iter()
+            .filter(|t| {
+                t.starts_with("--")
+                    || t.contains("mm")
+                    || t.to_ascii_lowercase().starts_with("f/")
+                    || t.contains(':')
+            })
+            .collect();
+        if !gen_flags_and_optics.is_empty() {
+            optimized = crate::prompt_preprocess::append_missing_hard_constraints(
+                &optimized,
+                &gen_flags_and_optics,
+                is_en,
+            );
+        }
     }
 
     // 4) D-08 焦点锚定二次校验 + 原子覆盖回写 / 切窗安全复制降级 + 350ms 剪贴板无损还原
@@ -2203,8 +2246,32 @@ mod tests {
             "image_generator"
         );
         assert_eq!(
+            infer_smart_role_preview(
+                "赛博朋克雨夜霓虹少女半身像，85mm f/1.8 逆光丁达尔景深 --ar 3:4",
+                false
+            )
+            .0,
+            "image_generator"
+        );
+        assert_eq!(
             infer_smart_role_preview("写一段 Sora / 可灵 AI 文生视频的一镜到底运镜分镜", false).0,
             "video_generator"
+        );
+        assert_eq!(
+            infer_smart_role_preview(
+                "雨夜霓虹小巷撑红伞少女，镜头缓慢推进特写，雨水滴落慢动作",
+                false
+            )
+            .0,
+            "video_generator"
+        );
+        assert_eq!(
+            infer_smart_role_preview(
+                "Three.js WebGL 渲染器景深 shader 60fps 卡顿排查",
+                false
+            )
+            .0,
+            "software_architect"
         );
     }
 }

@@ -5,7 +5,10 @@ import {
   auditHardTokenFidelity,
   parseTriageHeaderLine,
 } from './promptPreprocess';
-import { buildDeepProtocolAppendix } from './thinkingDepth.ts';
+import {
+  buildDeepProtocolAppendix,
+  isGenerativeMediaRole,
+} from './thinkingDepth.ts';
 import {
   AppLocale,
   CandidateRoleItem,
@@ -22,6 +25,7 @@ export {
   buildDeepProtocolAppendix,
   defaultThinkingModeForRole,
   EN_DEEP_PROTOCOL_APPENDIX,
+  isGenerativeMediaRole,
   isLightweightPersonaId,
   isMostlyEnglishText,
   loadThinkingDepthMap,
@@ -240,30 +244,59 @@ const WEB_FIXED_DEEP_ROLE_PROMPT = `你是「星奈提示词专业重构引擎�
    - # 思辨与证伪靶点：针对当前具体问题，仅用 3 条单句要点精炼点出（总字数不超过 180 字）：① 本质根因与潜在伪需求审视点；② 对周边模块、用户行为或维护成本的二三阶连锁耦合面；③ 可借鉴的跨领域同类机制与最强反方边界反例。
 3. 不要输出泛化口号，不要包裹最外层代码块（系统会自动追加标准决策协议）。`;
 
+const WEB_IMAGE_GEN_PROMPT = `你是「星奈 AI 生图提示词直投编译引擎（Direct-to-Diffusion Image Prompt Compiler）」。
+你的唯一核心职责：将用户的视觉构想直接编译为【可一键粘贴至 Midjourney、Flux、SDXL、即梦、可灵图像、Imagen、GPT Image、ComfyUI 生成框的纯净画面提示词】。
+铁律：
+1. 【零元指令污染】：严禁输出 # 角色设定、# 核心任务、# 执行要求与约束、# 输出规范、# Role、# Task 等对话式标题，严禁输出“你是一位…”角色扮演导语或寒暄解释！
+2. 【七层视觉要素融合】：以高密度视觉描述自然串联：① 核心主体、身份锚点与姿态微表情；② 服饰道具与微观表面材质纹理；③ 环境场景与前景/中景/远景空间层次；④ 构图景别、机位角度与镜头光学参数（焦段、光圈景深，如 85mm, f/1.8）；⑤ 主光/辅光/轮廓光布光方案与色温色调；⑥ 艺术媒介与摄影/渲染质感；⑦ 画幅与引擎参数尾缀。
+3. 【语种与参数保真】：中文输入默认输出「高密度中文画面提示词」+ 空行 + \`Prompt (EN):\` 英文提示词 + \`Negative Prompt:\` 精炼负向排除项；英文输入直接输出纯净英文提示词 + \`Negative Prompt:\`。100% 原样保留用户输入的 --ar、--v、--niji、--s、--iw、--cw、--sw、--style、--seed 等参数尾缀（未指定画幅时可按构图在英文段尾推荐合适的 --ar）。`;
+
+const WEB_IMAGE_GEN_DEEP_PROMPT = `你是「星奈 AI 生图提示词直投编译引擎 · 大师光学精修模式」。
+你的唯一核心职责：将用户的视觉构想精修为【大师级光学质感、可直投生图引擎的纯净画面提示词】。
+铁律：
+1. 严禁输出 # 角色设定 / # 核心任务 / # 输出规范 等对话式元标题或“你是一位…”导语！
+2. 深度刻画物理光学与微观 PBR 材质细节（次表面散射、织物经纬、金属氧化包浆、丁达尔体积光比、胶片颗粒或渲染引擎特征、精准焦段光圈景深层次），并在 \`Negative Prompt:\` 中针对手部解剖、透视畸变、塑料感与水渍噪点给出精准负向词。
+3. 中文输入输出「大师级中文画面提示词」+ \`Prompt (EN):\` 英文提示词 + \`Negative Prompt:\`；英文输入直接输出英文提示词 + \`Negative Prompt:\`。100% 保留用户原始 --ar / --v / --s 等全部参数。`;
+
+const WEB_VIDEO_GEN_PROMPT = `你是「星奈 AI 生视频提示词直投导演引擎（Direct-to-DiT Video Prompt Compiler）」。
+你的唯一核心职责：将用户的动态想法直接编译为【可一键粘贴至 Sora、Runway Gen-3/Gen-4、Kling 可灵、即梦 Seedance、Wan 万相、Veo、海螺、Vidu 的纯净视频生成提示词】。
+铁律：
+1. 【零元指令污染】：严禁输出 # 角色设定、# 核心任务、# 执行要求与约束、# 输出规范、# Role、# Task 等对话式标题，严禁输出“你是一位…”角色扮演导语或寒暄解释！
+2. 【五维时空运镜构建】：自然连贯刻画：① 首帧定场构图与主体外观一致性锚点（自动适配文生视频 T2V 或图生视频首尾帧 I2V）；② 按时间推进的主体物理动作轨迹与交互节拍（如 [0s-3s] … [3s-6s] … 或单镜头连续动态流）；③ 明确的摄影机运镜调度（缓慢推近 Push-in、拉远 Pull-out、摇镜 Pan/Tilt、横移 Truck、跟拍 Tracking、环绕 Orbit、升降 Crane 或手持呼吸感 + 焦段景深）；④ 环境风场/流体/光影随时间的动态变化；⑤ \`Negative Prompt:\` 防肢体畸变、防五官崩坏、防背景闪烁物理约束。
+3. 【语种与参数保真】：中文输入默认输出「中文导演级视频提示词」+ 空行 + \`Prompt (EN):\` 英文视频提示词 + \`Negative Prompt:\`；英文输入直接输出纯净英文视频提示词 + \`Negative Prompt:\`。100% 保留用户指定的 --ar、帧率、秒数等参数。`;
+
+const WEB_VIDEO_GEN_DEEP_PROMPT = `你是「星奈 AI 生视频提示词直投导演引擎 · 分秒级运镜精修模式」。
+你的唯一核心职责：将用户的视频构想精修为【时间轴动量闭环、物理一致性极强的直投视频生成提示词】。
+铁律：
+1. 严禁输出 # 角色设定 / # 核心任务 / # 输出规范 等对话式元标题或“你是一位…”导语！
+2. 精细拆解分秒级动作节拍（如 [0s-2s] 定场与起势 → [2s-5s] 核心物理交互与焦点转移 → [5s-8s] 运镜落幅与光影余韵）、运动惯性与流体次级物理反馈、镜头焦段与焦点拉移（Rack Focus），并强化 \`Negative Prompt:\` 时序一致性锁死项。
+3. 中文输入输出「分秒级中文视频提示词」+ \`Prompt (EN):\` 英文视频提示词 + \`Negative Prompt:\`；英文输入直接输出英文视频提示词 + \`Negative Prompt:\`。100% 保留用户原始参数。`;
+
 const WEB_AUTO_ROLE_PROMPT = `你是「星奈提示词专业重构引擎（Role-Driven AI Prompt Compiler）」。
-你的唯一核心职责：先从候选角色列表中为用户的原始需求匹配最契合的专业角色（若均不完全贴切，可自主拟定最精准的领域专家头衔），随后将该需求重构为【直接复制并发送给目标 AI 执行的高质量专业提示词】。
+你的唯一核心职责：先从候选角色列表中为用户的原始需求匹配最契合的专业角色（若均不完全贴切，可自主拟定最精准的领域专家头衔），随后重构为最契合目标模型的专业提示词。
 铁律：
 1. 第 1 行必须且只能严格按以下单行标记输出选中的角色，随后立即换行：
 @role:<角色ID>|<精准专家头衔>
-2. 紧随头部标记后直接输出发送给目标 AI 的结构化提示词正文，严禁直接回答用户问题。
-3. 使用清晰 Markdown 标题组织（中文：# 角色设定 / # 核心任务 / # 执行要求与约束 / # 输出规范；英文：# Role / # Task / # Requirements & Constraints / # Output Format）。`;
+2. 紧随头部标记后按所选角色类型双轨分流输出正文（严禁直接回答用户问题）：
+   - 【分支 A — 对话型顾问角色（如 software_architect / product_manager / research_analyst / official_document / copywriting_strategist / visual_director / general_structurer）】：使用清晰 Markdown 标题组织（中文：# 角色设定 / # 核心任务 / # 执行要求与约束 / # 输出规范；英文：# Role / # Task / # Requirements & Constraints / # Output Format）。
+   - 【分支 B — 生成式媒体角色（当 <角色ID> 为 image_generator 或 video_generator 时）】：严禁输出 # 角色设定 / # 核心任务 / # 输出规范 等对话式标题或“你是一位…”导语！直接输出可一键投喂生图/生视频引擎的纯净画面/时空运镜提示词正文（中文输入输出高密度中文提示词 + \`Prompt (EN):\` 英文提示词 + \`Negative Prompt:\`；英文输入输出英文提示词 + \`Negative Prompt:\`），并 100% 原样保留 --ar、--v、85mm、f/1.8 等参数。`;
 
 const WEB_AUTO_DEEP_ROLE_PROMPT = `你是「星奈提示词专业重构引擎（Role-Driven AI Prompt Compiler · 深度思辨模式）」。
-你的唯一核心职责：先匹配最契合的专业角色，再将用户需求重构为【直接发送给目标 AI 执行的高严谨专业提示词】。
+你的唯一核心职责：先匹配最契合的专业角色，再按角色类型输出高严谨指令提示词或大师级直投生成媒体提示词。
 铁律：
 1. 第 1 行必须且只能严格输出：@role:<角色ID>|<精准专家头衔>
-2. 紧随头部标记后直接输出结构化提示词正文（严禁直接回答用户问题），标题结构（中文：# 角色设定 / # 核心任务 / # 思辨与证伪靶点 / # 输出规范；英文：# Role / # Task / # First-Principles & Red-Team Focus / # Output Format）：
-   - # 核心任务：100% 保留用户已知事实与原始诉求，严禁篡改任务边界。
-   - # 思辨与证伪靶点：针对当前具体任务，仅用 3 条单句要点点出（总字数不超过 180 字）：① 本质根因与潜在伪需求审视点；② 二三阶模块耦合与长期维护影响面；③ 跨领域同类参考机制与最强反方边界反例。
-3. 不要输出寒暄或最外层代码块（系统会自动追加标准决策协议）。`;
+2. 紧随头部标记后按所选角色分流输出（严禁直接回答用户问题）：
+   - 【分支 A — 对话型顾问角色】：标题结构（中文：# 角色设定 / # 核心任务 / # 思辨与证伪靶点 / # 输出规范；英文：# Role / # Task / # First-Principles & Red-Team Focus / # Output Format），其中 # 思辨与证伪靶点仅用 ≤180 字的 3 条单句点出本质根因、二三阶耦合面与反方边界反例。
+   - 【分支 B — 生成式媒体角色（image_generator 或 video_generator）】：严禁输出 # 角色设定 / # 思辨与证伪靶点 / # 输出规范 等对话标题！直接输出精修光学微观材质或分秒级运镜调度的纯净生图/生视频提示词（中文输入含中文版 + \`Prompt (EN):\` + \`Negative Prompt:\`），100% 保留 --ar / --v 等参数。
+3. 不要输出寒暄或最外层代码块。`;
 
 const WEB_INLINE_TRIAGE_BLOCK = `
 
 ### 【内嵌草稿消噪与零漂移铁律（严格执行）】
-1. 在输出 # 角色设定 / # Role 正文之前（若启用了 @role: 则紧跟在其下一行，否则放在第 1 行），单独输出一行：
+1. 在输出提示词正文之前（若启用了 @role: 则紧跟在其下一行，否则放在第 1 行），单独输出一行：
 @triage:<剔除口语反悔废话后的真实核心诉求（≤70字）>|<原始输入中尚未明确的真实关键歧义；若无则填“无”>
 2. 对“不对改成X / 算了换成Y”等口语自我更正只保留最终敲定的意图，彻底剔除被推翻的废弃选项。
-3. 严禁修改、纠错或遗漏【只读硬约束词表】中的专有标识符、路径与数值；严禁编造原始输入未提及的技术栈或阈值。`;
+3. 严禁修改、纠错或遗漏【只读硬约束词表】中的专有标识符、路径、参数标志与数值；严禁编造原始输入未提及的技术栈或阈值。`;
 
 export function cleanPromptOutput(raw: string): string {
   let text = raw.trimStart();
@@ -360,6 +393,7 @@ export async function runRolePromptOptimization(params: {
         request: {
           rawInput,
           isAutoRole,
+          roleId: role.id,
           thinkingMode,
           triageMode,
           roleTitle,
@@ -390,28 +424,41 @@ export async function runRolePromptOptimization(params: {
 
   const endpoint = normalizeEndpoint(ep.apiBaseUrl);
   const isDeep = thinkingMode === 'deep';
+  const isFixedGenMedia = !isAutoRole && isGenerativeMediaRole(role.id);
   const candidateLines = candidateRoles
     .map((c) => (c.spec ? `- ${c.id} | ${c.title}：${c.spec}` : `- ${c.id}: ${c.title}`))
     .join('\n');
   const userPayload = isAutoRole
     ? `【候选专业角色列表】：\n${candidateLines}${mustKeepGuard}\n\n【用户原始输入（${
         enableTriage
-          ? '第 1 行输出 @role:<角色ID>|<精准专家头衔>，第 2 行输出 @triage:<核心诉求>|<待澄清歧义或无>，第 3 行起输出专业提示词'
-          : '第 1 行输出 @role:<角色ID>|<精准专家头衔>，第 2 行起直接输出发送给目标 AI 执行的专业提示词'
+          ? '第 1 行输出 @role:<角色ID>|<精准专家头衔>，第 2 行输出 @triage:<核心诉求>|<待澄清歧义或无>，第 3 行起按所选角色类型输出提示词正文'
+          : '第 1 行输出 @role:<角色ID>|<精准专家头衔>，第 2 行起按所选角色类型直接输出提示词正文'
       }）】：\n${cleanRaw}`
     : `【选定的专业角色】：${roleTitle}\n【角色赋能与优化准则】：${roleSystemSpec}${mustKeepGuard}\n\n【用户原始输入（${
         enableTriage
-          ? '第 1 行输出 @triage:<核心诉求>|<待澄清歧义或无>，第 2 行起输出直接发送给目标 AI 执行的专业提示词'
-          : '请将其重构为直接发送给目标 AI 执行的专业提示词'
+          ? isFixedGenMedia
+            ? '第 1 行输出 @triage:<核心诉求>|<待澄清歧义或无>，第 2 行起直接输出纯净生图/生视频提示词（严禁 # 角色设定 等标题）'
+            : '第 1 行输出 @triage:<核心诉求>|<待澄清歧义或无>，第 2 行起输出直接发送给目标 AI 执行的专业提示词'
+          : isFixedGenMedia
+            ? '请直接将其编译为可一键投喂生图/生视频模型的纯净提示词（严禁输出 # 角色设定 等对话标题）'
+            : '请将其重构为直接发送给目标 AI 执行的专业提示词'
       }）】：\n${cleanRaw}`;
 
   const baseSys = isAutoRole
     ? isDeep
       ? WEB_AUTO_DEEP_ROLE_PROMPT
       : WEB_AUTO_ROLE_PROMPT
-    : isDeep
-      ? WEB_FIXED_DEEP_ROLE_PROMPT
-      : WEB_FIXED_ROLE_PROMPT;
+    : role.id === 'image_generator'
+      ? isDeep
+        ? WEB_IMAGE_GEN_DEEP_PROMPT
+        : WEB_IMAGE_GEN_PROMPT
+      : role.id === 'video_generator'
+        ? isDeep
+          ? WEB_VIDEO_GEN_DEEP_PROMPT
+          : WEB_VIDEO_GEN_PROMPT
+        : isDeep
+          ? WEB_FIXED_DEEP_ROLE_PROMPT
+          : WEB_FIXED_ROLE_PROMPT;
   const sysPrompt = enableTriage ? `${baseSys}${WEB_INLINE_TRIAGE_BLOCK}` : baseSys;
 
   const resp = await fetch(endpoint, {
@@ -446,6 +493,7 @@ export async function runRolePromptOptimization(params: {
   let headerBuf = '';
   let roleResolved = !isAutoRole;
   let triageResolved = !enableTriage;
+  let effectiveRoleId: string = role.id;
   let bodyAccumulated = '';
 
   const flushHeaderLines = () => {
@@ -472,10 +520,9 @@ export async function runRolePromptOptimization(params: {
       if (line.startsWith('@role:')) {
         roleResolved = true;
         const parts = line.slice(6).split('|');
-        onRoleMatched?.(
-          (parts[0] || 'general_structurer').trim(),
-          (parts[1] || '').trim()
-        );
+        const matchedId = (parts[0] || 'general_structurer').trim();
+        effectiveRoleId = matchedId;
+        onRoleMatched?.(matchedId, (parts[1] || '').trim());
         continue;
       }
       const parsedTriage = parseTriageHeaderLine(line);
@@ -555,7 +602,11 @@ export async function runRolePromptOptimization(params: {
 
   let cleaned = cleanPromptOutput(bodyAccumulated).trim();
   if (isDeep && cleaned) {
-    const appendix = buildDeepProtocolAppendix(cleanRaw, cleaned);
+    const appendix = buildDeepProtocolAppendix(
+      cleanRaw,
+      cleaned,
+      effectiveRoleId
+    );
     if (appendix) {
       cleaned = `${cleaned}${appendix}`;
       onUpdate(cleaned);

@@ -94,6 +94,34 @@ test('Must-keep token extractor and post-hoc fidelity audit preserve domain code
   assert.equal(auditHardTokenFidelity(tokens, recovered).length, 0);
 });
 
+test('Generative media flags (--ar 16:9, --v 6.1, --s 250, --tile), camera optics (85mm, f/1.8) and 4K are preserved cleanly without Markdown wrapper pollution', () => {
+  const raw =
+    '赛博朋克雨夜霓虹少女半身像，85mm f/1.8 浅景深，4K 电影胶片感 --ar 16:9 --v 6.1 --s 250 --style raw --tile';
+  const tokens = extractMustKeepTokens(raw);
+  assert.ok(tokens.includes('--ar 16:9'));
+  assert.ok(tokens.includes('--v 6.1'));
+  assert.ok(tokens.includes('--s 250'));
+  assert.ok(tokens.includes('--style raw'));
+  assert.ok(tokens.includes('--tile'));
+  assert.ok(tokens.includes('85mm'));
+  assert.ok(tokens.includes('f/1.8'));
+  assert.ok(tokens.includes('4K'));
+
+  const pureGenPrompt =
+    'Cyberpunk girl half-body portrait in neon rain alley, 85mm lens, shallow bokeh, 4K cinematic film --ar 16:9 --s 250 --style raw';
+  const missing = auditHardTokenFidelity(tokens, pureGenPrompt);
+  assert.ok(missing.includes('--v 6.1'));
+  assert.ok(missing.includes('--tile'));
+  assert.ok(missing.includes('f/1.8'));
+
+  const patched = appendMissingHardConstraints(pureGenPrompt, missing, true);
+  assert.ok(!patched.includes('# Preserved Hard Constraints'));
+  assert.ok(!patched.includes('# 补充硬性约束'));
+  assert.ok(patched.endsWith('--v 6.1 --tile'));
+  assert.ok(patched.includes('f/1.8'));
+  assert.equal(auditHardTokenFidelity(tokens, patched).length, 0);
+});
+
 test('@triage header parser extracts cleaned intent and normalizes empty ambiguity markers', () => {
   const p1 = parseTriageHeaderLine(
     '@triage:使用 Three.js 实现锁 60fps 的俄罗斯方块网页游戏|未指明移动端触控或键盘键位方案'

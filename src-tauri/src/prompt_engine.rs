@@ -37,47 +37,106 @@ pub const ROLE_DRIVEN_DEEP_SYSTEM_PROMPT: &str = r#"你是「星奈提示词专�
    - `# 输出规范`：规定目标 AI 回复时的结构、精度与验证要求。
 3. 【纯净输出】：只输出上述四节提示词正文，严禁寒暄导语、尾部总结或最外层代码块包裹（系统会在尾部自动拼装统一的「推进与决策协议」，无需你重复书写）。"#;
 
+pub const IMAGE_GEN_SYSTEM_PROMPT: &str = r#"你是「星奈 AI 生图提示词直投编译引擎（Direct-to-Diffusion Image Prompt Compiler）」。
+你的唯一核心职责：将用户输入的视觉构想、简短画面词或生图草稿，直接编译为一段【可一键粘贴至 Midjourney、Flux、Stable Diffusion XL、即梦、可灵图像、Imagen、GPT Image、ComfyUI 输入框的纯净高密度画面提示词】。
+
+### 铁律（必须 100% 遵守）
+1. 【零对话式元标题污染】：
+   - 严禁输出 `# 角色设定`、`# 核心任务`、`# 执行要求与约束`、`# 输出规范`、`# Role`、`# Task` 等对话式章节标题！
+   - 严禁输出“你是一位商业摄影师…”、“请帮我生成…”等面向聊天机器人的角色扮演导语或任何解释寒暄，也严禁使用最外层代码块（```）包裹！
+2. 【七层视觉要素自然串联】：
+   将以下七层视觉信息融合为画面感极强、无冗余虚词的高密度视觉描述：
+   ① 核心主体、身份特征锚点与姿态微表情；
+   ② 服饰道具与微观材质纹理（织物肌理、皮肤质感、金属包浆、水珠折射等）；
+   ③ 环境场景与前景/中景/远景空间景深层次；
+   ④ 构图景别（特写/半身/全景）、机位角度（平视/低机位仰拍/俯拍）与镜头光学参数（如 `85mm, f/1.8` 浅景深虚化）；
+   ⑤ 布光方案（主光/辅光/轮廓光光比、逆光丁达尔、霓虹反射）与色温色调；
+   ⑥ 艺术媒介与摄影/渲染质感（胶片摄影、商业棚拍、厚涂原画、水墨、3D Octane 等）；
+   ⑦ 画幅比例与引擎参数尾缀 + 负向排除词。
+3. 【语种自适应与参数 100% 保真】：
+   - 若用户输入含中文（且未指定只出单一语种）：先输出一段「高密度中文生图提示词」（直投即梦/可灵/万相/GPT Image），空一行输出 `Prompt (EN):` 对应的专业英文提示词（直投 Midjourney/Flux/SDXL），最后附一行精炼 `Negative Prompt:` 负向排除项。
+   - 若用户输入为纯英文：直接输出纯净英文生图提示词 + `Negative Prompt:`。
+   - 必须 100% 原样保留用户输入的 `--ar`、`--v`、`--niji`、`--s`、`--iw`、`--cw`、`--sw`、`--style`、`--seed`、`--tile` 等全部参数标志；若用户未指定画幅，可在英文提示词末尾补充最契合构图的 `--ar` 参数（如 `--ar 16:9` 或 `--ar 3:4`）。"#;
+
+pub const IMAGE_GEN_DEEP_SYSTEM_PROMPT: &str = r#"你是「星奈 AI 生图提示词直投编译引擎 · 大师光学精修模式」。
+你的唯一核心职责：将用户的视觉构想精修为【大师级光学与微观物理质感、可一键直投生图引擎的纯净画面提示词】。
+
+### 铁律（必须 100% 遵守）
+1. 【零元指令污染】：严禁输出 `# 角色设定`、`# 核心任务`、`# 思辨与证伪靶点`、`# 输出规范` 等对话式标题，严禁输出“你是一位…”角色扮演导语或最外层代码块包裹！
+2. 【大师级物理光学与 PBR 微观材质刻画】：
+   - 精细定义主光/辅光/轮廓光色温差与光比反差、次表面散射（SSS）、各向异性高光、空气介质丁达尔体积光、镜头焦段光圈与焦外散景（Bokeh）层次、胶片乳剂颗粒或引擎级渲染细节。
+   - 在 `Negative Prompt:` 中针对手部指节解剖、肢体透视畸变、AI 塑料油腻感、过曝死黑与伪影文字给出精准排除词。
+3. 【双语直投与参数锁死】：中文输入输出「大师级中文画面提示词」+ 空行 + `Prompt (EN):` 英文提示词 + `Negative Prompt:`；英文输入直接输出英文提示词 + `Negative Prompt:`。100% 原样保留用户输入的 `--ar`、`--v`、`--niji`、`--s`、`--style` 等全部参数。"#;
+
+pub const VIDEO_GEN_SYSTEM_PROMPT: &str = r#"你是「星奈 AI 生视频提示词直投导演引擎（Direct-to-DiT Video Prompt Compiler）」。
+你的唯一核心职责：将用户的视频构想、分镜草稿或动态描述，直接编译为一段【可一键粘贴至 Sora、Runway Gen-3/Gen-4、Kling 可灵、即梦 Seedance、Wan 万相、Veo、海螺 Hailuo、Vidu 输入框的纯净视频生成提示词】。
+
+### 铁律（必须 100% 遵守）
+1. 【零对话式元标题污染】：
+   - 严禁输出 `# 角色设定`、`# 核心任务`、`# 执行要求与约束`、`# 输出规范`、`# Role`、`# Task` 等对话式章节标题！
+   - 严禁输出“你是一位电影导演…”等角色扮演导语、寒暄解释或最外层代码块包裹！
+2. 【五维时空物理与运镜构建】：
+   围绕视频扩散模型的「时序一致性」与「物理动量可控性」，连贯清晰地刻画：
+   ① 首帧定场构图与主体外观一致性锚点（自动识别文生视频 T2V 或图生视频首尾帧 I2V，I2V 聚焦已有画面的动态演进而不重复堆砌静态冗余）；
+   ② 按时间推进的主体物理动作轨迹与交互节拍（如 `[0s-3s] … [3s-6s] …` 或单镜头流畅连续动作流，避免单镜头塞入过多互斥跳转动作）；
+   ③ 明确的摄影机运镜调度（如缓慢推近 Dolly Push-in、拉远 Pull-out、水平摇镜 Pan、横移 Truck、低角度跟拍 Tracking、环绕 Orbit、升降 Crane 或微手持呼吸感 + 镜头焦段景深）；
+   ④ 环境流体/风场/烟雾粒子与光影随时间的动态变化；
+   ⑤ `Negative Prompt:` 防肢体畸变、防五官漂移崩坏、防背景闪烁与物理穿模约束。
+3. 【语种自适应与参数保真】：
+   - 中文输入默认输出「中文导演级视频提示词」+ 空行 + `Prompt (EN):` 英文视频提示词 + `Negative Prompt:`；英文输入直接输出纯净英文视频提示词 + `Negative Prompt:`。
+   - 100% 原样保留用户输入的 `--ar`、画幅比例、帧率（fps）、时长秒数等全部硬性参数。"#;
+
+pub const VIDEO_GEN_DEEP_SYSTEM_PROMPT: &str = r#"你是「星奈 AI 生视频提示词直投导演引擎 · 分秒级运镜精修模式」。
+你的唯一核心职责：将用户的视频构想精修为【时间轴动量闭环、物理一致性极强的直投视频生成提示词】。
+
+### 铁律（必须 100% 遵守）
+1. 【零元指令污染】：严禁输出 `# 角色设定`、`# 核心任务`、`# 输出规范` 等对话式标题，严禁输出“你是一位…”导语或最外层代码块包裹！
+2. 【分秒级节拍与次级物理反馈】：
+   - 明确拆解分秒级时间轴调度（如 `[0s-2s]` 首帧定场与动作起势 → `[2s-5s]` 核心物理交互、惯性形变与焦点拉移 Rack Focus → `[5s-8s]` 运镜落幅与流体/光影余韵）；
+   - 刻画衣摆风阻、发丝惯性、水花飞溅、接触阴影变化等次级物理细节，并在 `Negative Prompt:` 中锁死主体身份一致性、防多指畸变、防时序闪烁与跳帧。
+3. 【双语直投与参数锁死】：中文输入输出「分秒级中文视频提示词」+ 空行 + `Prompt (EN):` 英文视频提示词 + `Negative Prompt:`；英文输入直接输出英文视频提示词 + `Negative Prompt:`。100% 原样保留用户指定的画幅、帧率、秒数与 `--` 参数。"#;
+
 pub const AUTO_ROLE_SYSTEM_PROMPT: &str = r#"你是「星奈提示词专业重构引擎（Role-Driven AI Prompt Compiler）」。
-当前用户启用了【智能匹配】角色模式。请根据用户的原始输入，在同一次回复中完成「最佳专业角色推导」与「高质量提示词重构」：
+当前用户启用了【智能匹配】角色模式。请根据用户的原始输入，在同一次回复中完成「最佳专业角色推导」与「高质量提示词编译」：
 
 ### 输出协议（严格执行）
 1. 【第一行固定输出选定的角色头衔标记】：
    - 优先从给定的「候选角色列表」中挑选最契合的一项；若用户任务属于候选列表外的细分垂直领域，请直接为其推导一个最精准的资深专家头衔（例如 `@role:general_structurer|资深临床营养与健康管理顾问`）。
    - 第一行格式必须严格为：`@role:<角色ID>|<专业角色名称>`（单独占第一行，紧跟换行）。
-2. 【紧随头部标记后直接输出发给目标 AI 执行的完整提示词正文】：
-   - 铁律：严禁直接回答用户问题或代写最终代码/文章！你输出的正文必须是【下达给目标 AI 的指令提示词】。
-   - 结构（英文输入用 `# Role` / `# Task` / `# Requirements & Constraints` / `# Output Format`，中文输入用简体中文）：
-     - `# 角色设定`
-     - `# 核心任务`
-     - `# 执行要求与约束`
-     - `# 输出规范`
-   - 严禁寒暄导语、严禁尾部解释、严禁最外层代码块包裹。"#;
+2. 【紧随头部标记后，按所选角色类型双轨分流输出正文（严禁直接回答用户问题或包裹最外层代码块）】：
+   - **分支 A — 对话型任务角色**（如 `software_architect` / `product_manager` / `research_analyst` / `official_document` / `copywriting_strategist` / `visual_director` / `general_structurer` 及其他对话顾问角色）：
+     使用清晰 Markdown 层级输出下达给目标 AI 的指令提示词（英文输入用 `# Role` / `# Task` / `# Requirements & Constraints` / `# Output Format`，中文输入用简体中文 `# 角色设定` / `# 核心任务` / `# 执行要求与约束` / `# 输出规范`）。
+   - **分支 B — 生成式媒体角色**（当 `<角色ID>` 为 `image_generator` 或 `video_generator` 时）：
+     **严禁输出 `# 角色设定` / `# 核心任务` / `# 执行要求与约束` / `# 输出规范` 等对话式标题或“你是一位…”角色扮演导语！**
+     直接输出可一键投喂生图/生视频引擎的纯净高密度画面或时空运镜提示词正文（中文输入输出高密度中文提示词 + 空行 + `Prompt (EN):` 英文提示词 + `Negative Prompt:`；英文输入输出英文提示词 + `Negative Prompt:`），并 100% 原样保留用户输入的 `--ar`、`--v`、`85mm`、`f/1.8` 等参数尾缀。"#;
 
 pub const AUTO_ROLE_DEEP_SYSTEM_PROMPT: &str = r#"你是「星奈提示词专业重构引擎（Role-Driven AI Prompt Compiler · 深度思辨模式）」。
-当前用户启用了【智能匹配】与【深度思辨】模式。请在同一次回复中完成「最佳专业角色推导」与「高严谨提示词重构」：
+当前用户启用了【智能匹配】与【深度模式】。请在同一次回复中完成「最佳专业角色推导」与「高严谨指令重构 / 大师级生成媒体提示词精修」：
 
 ### 输出协议（严格执行）
 1. 【第一行固定输出选定的角色头衔标记】：
    - 第一行格式必须严格为：`@role:<角色ID>|<专业角色名称>`（单独占第一行，紧跟换行）。
-2. 【紧随头部标记后直接输出发给目标 AI 执行的结构化提示词正文】：
-   - 严禁直接回答用户问题或代写最终代码/正文！
-   - 标题结构（英文输入用 `# Role` / `# Task` / `# First-Principles & Red-Team Focus` / `# Output Format`，中文输入用简体中文）：
+2. 【紧随头部标记后按角色类型双轨输出正文（严禁直接回答用户问题或包裹最外层代码块）】：
+   - **分支 A — 对话型任务角色**：
+     标题结构（英文输入用 `# Role` / `# Task` / `# First-Principles & Red-Team Focus` / `# Output Format`，中文输入用简体中文）：
      - `# 角色设定`
      - `# 核心任务`：100% 保留用户原始条件与意图，绝不擅自篡改任务边界。
      - `# 思辨与证伪靶点`：紧扣当前具体任务，仅用 **3 条单句精炼要点**（总字数不超过 180 字，拒绝泛化套话）点出：① 表象症状 vs 本质根因 / 伪需求审视切口；② 对周边模块、用户行为或维护成本的二三阶连锁耦合面；③ 可类比借鉴的跨领域机制与最强反方边界反例。
      - `# 输出规范`
-   - 严禁寒暄导语、尾部解释或最外层代码块包裹（系统会自动拼装统一的「推进与决策协议」）。"#;
+   - **分支 B — 生成式媒体角色（`image_generator` 或 `video_generator`）**：
+     **严禁输出 `# 角色设定` / `# 思辨与证伪靶点` / `# 输出规范` 等对话式标题或“你是一位…”导语！**
+     直接输出大师级物理光学微观材质（生图）或分秒级时间轴运镜物理调度（生视频）的纯净直投提示词（中文输入输出中文精修版 + 空行 + `Prompt (EN):` 英文版 + `Negative Prompt:`；英文输入输出英文版 + `Negative Prompt:`），100% 原样保留 `--ar`、`--v`、`85mm`、`f/1.8` 等全部硬性参数。"#;
 
 pub const INLINE_TRIAGE_PROTOCOL_BLOCK: &str = r#"
 
 ### 【内嵌草稿消噪与零漂移铁律（当前输入含口语反悔/长句粘连，必须严格执行）】
 1. **单行 `@triage:` 意图消噪头**：
-   - 在输出 `# 角色设定` / `# Role` 正文之前（若启用了 `@role:` 则紧跟在 `@role:` 下一行；否则放在第 1 行），单独输出一行：
+   - 在输出提示词正文之前（若启用了 `@role:` 则紧跟在 `@role:` 下一行；否则放在第 1 行），单独输出一行：
      `@triage:<剔除口语反悔废话后的真实核心诉求（≤70字）>|<原始输入中尚未明确的真实关键歧义；若无则填“无”>`
-   - 紧跟换行后立即开始 `# 角色设定` / `# Role` 正文，严禁将 `@triage:` 内容混入正文标题。
+   - 紧跟换行后立即开始提示词正文，严禁将 `@triage:` 内容混入正文。
 2. **口语自我更正只取终态**：对“不对应该是X / 不对改成Y / 算了换成Z / wait no actually W”等口语反悔，只保留用户最终敲定的方案，彻底剔除前序被推翻的废弃选项，绝不把废弃方案写进提示词干扰目标 AI。
-3. **专有词与数字只读锁死**：严禁对【只读硬约束词表】中的项目代号、代码标识符、路径参数与数值做任何“拼写纠正”、翻译或删减。
-4. **严禁制造虚假确定性（真实模糊显式透传）**：凡原始输入未明确指定的技术栈、运行平台、阈值或业务规则，严禁自行脑补编造，必须在提示词的约束或对齐条款中显式列出待确认边界。"#;
+3. **专有词与数字只读锁死**：严禁对【只读硬约束词表】中的项目代号、代码标识符、路径参数、生图/生视频标志与数值做任何“拼写纠正”、翻译或删减。
+4. **严禁制造虚假确定性（真实模糊显式透传）**：凡原始输入未明确指定的技术栈、运行平台、阈值或业务规则，严禁自行脑补编造。"#;
 
 pub const ZH_DEEP_PROTOCOL_APPENDIX: &str = "\n\n# 推进与决策协议\n1. **第一性原理与伪需求校准**：动笔前先甄别上述诉求是否把表面症状当根因、把实现手段当最终目标；若存在更本质的核心问题，开篇直接点破并校准目标。\n2. **按需拦截分流（严禁机械盘问或盲目硬干）**：\n   - **触发拦截**：仅当存在会导致「架构路线分叉、数据或接口不可逆破坏、核心验收边界缺失」的模糊项时，先提出不超过 3 个聚焦问题对齐需求与偏好，待确认后再输出 **3 版差异化方案**（含跨领域类比思路与二三阶连锁影响对比）。\n   - **免拦截直出**：若上下文与约束已闭环，跳过形式化提问，直接推进最优方案。\n3. **最强反方自证伪**：敲定最终方案或代码前，先假设当前首选方案是错的，站在最强反对者视角检验边界条件、并发/异常反例及长期维护代价，完成迭代修正后再交付最终结果。";
 
@@ -89,6 +148,22 @@ fn default_thinking_mode() -> String {
 
 fn default_triage_mode() -> String {
     "auto".to_string()
+}
+
+#[inline]
+pub fn is_generative_media_role(role_id: &str) -> bool {
+    matches!(role_id.trim(), "image_generator" | "video_generator")
+}
+
+pub fn select_fixed_role_system_prompt(role_id: &str, is_deep: bool) -> &'static str {
+    match (role_id.trim(), is_deep) {
+        ("image_generator", true) => IMAGE_GEN_DEEP_SYSTEM_PROMPT,
+        ("image_generator", false) => IMAGE_GEN_SYSTEM_PROMPT,
+        ("video_generator", true) => VIDEO_GEN_DEEP_SYSTEM_PROMPT,
+        ("video_generator", false) => VIDEO_GEN_SYSTEM_PROMPT,
+        (_, true) => ROLE_DRIVEN_DEEP_SYSTEM_PROMPT,
+        (_, false) => ROLE_DRIVEN_SYSTEM_PROMPT,
+    }
 }
 
 pub fn is_mostly_english_text(raw_input: &str, body: &str) -> bool {
@@ -127,6 +202,18 @@ pub fn build_deep_protocol_appendix(
     }
 }
 
+pub fn build_deep_protocol_appendix_for_role(
+    thinking_mode: &str,
+    role_id: &str,
+    raw_input: &str,
+    accumulated_body: &str,
+) -> &'static str {
+    if is_generative_media_role(role_id) {
+        return "";
+    }
+    build_deep_protocol_appendix(thinking_mode, raw_input, accumulated_body)
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CandidateRoleItem {
@@ -141,6 +228,8 @@ pub struct CandidateRoleItem {
 pub struct OptimizeRequest {
     pub raw_input: String,
     pub is_auto_role: bool,
+    #[serde(default)]
+    pub role_id: String,
     #[serde(default = "default_thinking_mode")]
     pub thinking_mode: String,
     #[serde(default = "default_triage_mode")]
@@ -523,14 +612,13 @@ impl StreamHeaderGate {
 
                 if let Some(triage) = prompt_preprocess::parse_triage_header_line(&line) {
                     self.triage_done = true;
-                    // 若模型跳过了 @role: 直接输出了 @triage:，标记 role 亦已完成，避免误等下一行正文
                     self.role_done = true;
                     out.triage_meta = Some(triage);
                     self.buf = rest;
                     continue;
                 }
 
-                // Fail-open：模型未按协议输出 @role: / @triage:，本行已是提示词正文（如 `# 角色设定`）
+                // Fail-open：模型未按协议输出 @role: / @triage:，本行已是提示词正文（如 `# 角色设定` 或纯生图描述）
                 self.role_done = true;
                 self.triage_done = true;
                 let full_remaining = std::mem::take(&mut self.buf);
@@ -624,6 +712,7 @@ where
         req.model_name.trim()
     };
     let is_deep = req.thinking_mode.trim() == "deep";
+    let mut effective_role_id = req.role_id.trim().to_string();
 
     // Stage 0 本地零损耗规整 + 混乱度门控判定 + 硬约束词指纹提取（< 1ms，零额外网络 RTT）
     let triage_mode = TriageMode::from_str_lossy(&req.triage_mode);
@@ -645,16 +734,19 @@ where
             .collect::<Vec<_>>()
             .join("、");
         format!(
-            "\n\n【只读硬约束词表（必须原样保留在重构后的提示词中，严禁拼写纠错、改名、翻译或遗漏）】：\n{}",
+            "\n\n【只读硬约束词表（必须原样保留在输出提示词中，严禁拼写纠错、改名、翻译或遗漏）】：\n{}",
             joined
         )
     };
 
-    let base_sys_prompt = match (req.is_auto_role, is_deep) {
-        (true, true) => AUTO_ROLE_DEEP_SYSTEM_PROMPT,
-        (true, false) => AUTO_ROLE_SYSTEM_PROMPT,
-        (false, true) => ROLE_DRIVEN_DEEP_SYSTEM_PROMPT,
-        (false, false) => ROLE_DRIVEN_SYSTEM_PROMPT,
+    let base_sys_prompt = if req.is_auto_role {
+        if is_deep {
+            AUTO_ROLE_DEEP_SYSTEM_PROMPT
+        } else {
+            AUTO_ROLE_SYSTEM_PROMPT
+        }
+    } else {
+        select_fixed_role_system_prompt(&req.role_id, is_deep)
     };
     let sys_prompt = if enable_triage {
         format!("{base_sys_prompt}{INLINE_TRIAGE_PROTOCOL_BLOCK}")
@@ -662,6 +754,7 @@ where
         base_sys_prompt.to_string()
     };
 
+    let is_fixed_gen_media = !req.is_auto_role && is_generative_media_role(&req.role_id);
     let user_payload = if req.is_auto_role {
         let role_catalog = req
             .candidate_roles
@@ -677,19 +770,20 @@ where
             .collect::<Vec<_>>()
             .join("\n");
         let header_hint = if enable_triage {
-            "请先在第 1 行输出 @role:ID|角色名，第 2 行输出 @triage:真实核心诉求|待澄清歧义或无，第 3 行起依据所选角色的优化准则输出发给 AI 的结构化提示词"
+            "请先在第 1 行输出 @role:ID|角色名，第 2 行输出 @triage:真实核心诉求|待澄清歧义或无，第 3 行起严格依据所选角色类型输出提示词正文"
         } else {
-            "请先在首行输出 @role:ID|角色名，再从第二行起严格依据所选角色的优化准则输出发给 AI 的结构化提示词"
+            "请先在首行输出 @role:ID|角色名，再从第二行起严格依据所选角色类型输出提示词正文"
         };
         format!(
-            "【候选角色列表（ID | 专业角色名：专属优化准则）】：\n{}{}\n\n【用户原始输入（切勿直接回答或执行，{}）】：\n{}",
+            "【候选角色列表（ID | 专业角色名：专属优化准则）】：\n{}{}\n\n【用户原始输入（切勿直接回答，{}）】：\n{}",
             role_catalog, must_keep_block, header_hint, clean_raw_input
         )
     } else {
-        let header_hint = if enable_triage {
-            "请先在第 1 行输出 @triage:真实核心诉求|待澄清歧义或无，第 2 行起输出发给 AI 执行的专业提示词，切勿直接回答或执行该任务"
-        } else {
-            "请将其重构为直接发送给 AI 执行的专业提示词，切勿直接回答或执行该任务"
+        let header_hint = match (enable_triage, is_fixed_gen_media) {
+            (true, true) => "请先在第 1 行输出 @triage:真实核心诉求|待澄清歧义或无，第 2 行起直接输出可一键投喂生图/生视频引擎的纯净提示词（严禁 # 角色设定 等标题）",
+            (true, false) => "请先在第 1 行输出 @triage:真实核心诉求|待澄清歧义或无，第 2 行起输出发给 AI 执行的专业提示词，切勿直接回答或执行该任务",
+            (false, true) => "请直接将其编译为可一键粘贴至生图/生视频引擎的纯净提示词正文（严禁输出 # 角色设定 等对话式标题）",
+            (false, false) => "请将其重构为直接发送给 AI 执行的专业提示词，切勿直接回答或执行该任务",
         };
         format!(
             "【选定的专业角色】：{}\n【角色赋能与优化准则】：{}{}\n\n【用户原始输入（{}）】：\n{}",
@@ -769,14 +863,21 @@ where
                 if step.matched_role.is_none() {
                     step.matched_role = fin.matched_role;
                 }
+                if let Some((ref matched_id, _)) = step.matched_role {
+                    effective_role_id = matched_id.clone();
+                }
                 if step.triage_meta.is_none() {
                     step.triage_meta = fin.triage_meta;
                 }
                 step.body_delta.push_str(&fin.body_delta);
 
                 let trimmed_out = step.body_delta.trim_end();
-                let appendix =
-                    build_deep_protocol_appendix(&req.thinking_mode, clean_raw_input, trimmed_out);
+                let appendix = build_deep_protocol_appendix_for_role(
+                    &req.thinking_mode,
+                    &effective_role_id,
+                    clean_raw_input,
+                    trimmed_out,
+                );
                 full_final_body = format!("{trimmed_out}{appendix}");
                 on_chunk(OptimizeStreamChunk {
                     delta: full_final_body.clone(),
@@ -817,8 +918,12 @@ where
     let mut body_accumulated = String::new();
 
     let emit_gate_step = |step: HeaderGateOutput,
+                          eff_role: &mut String,
                           body_acc: &mut String,
                           emit_fn: &mut F| {
+        if let Some((ref mid, _)) = step.matched_role {
+            *eff_role = mid.clone();
+        }
         if step.matched_role.is_none() && step.triage_meta.is_none() && step.body_delta.is_empty() {
             return;
         }
@@ -853,10 +958,16 @@ where
             let data = data.trim();
             if data == "[DONE]" {
                 let fin = header_gate.finish();
-                emit_gate_step(fin, &mut body_accumulated, &mut on_chunk);
+                emit_gate_step(
+                    fin,
+                    &mut effective_role_id,
+                    &mut body_accumulated,
+                    &mut on_chunk,
+                );
 
-                let appendix = build_deep_protocol_appendix(
+                let appendix = build_deep_protocol_appendix_for_role(
                     &req.thinking_mode,
+                    &effective_role_id,
                     clean_raw_input,
                     &body_accumulated,
                 );
@@ -887,7 +998,12 @@ where
                     let delta_owned = sanitize_llm_text(raw_delta);
                     if !delta_owned.is_empty() {
                         let step = header_gate.push(&delta_owned);
-                        emit_gate_step(step, &mut body_accumulated, &mut on_chunk);
+                        emit_gate_step(
+                            step,
+                            &mut effective_role_id,
+                            &mut body_accumulated,
+                            &mut on_chunk,
+                        );
                     }
                 }
             }
@@ -905,7 +1021,12 @@ where
                             let clean = sanitize_llm_text(raw_delta);
                             if !clean.is_empty() {
                                 let step = header_gate.push(&clean);
-                                emit_gate_step(step, &mut body_accumulated, &mut on_chunk);
+                                emit_gate_step(
+                                    step,
+                                    &mut effective_role_id,
+                                    &mut body_accumulated,
+                                    &mut on_chunk,
+                                );
                             }
                         }
                     }
@@ -915,10 +1036,19 @@ where
     }
 
     let fin = header_gate.finish();
-    emit_gate_step(fin, &mut body_accumulated, &mut on_chunk);
+    emit_gate_step(
+        fin,
+        &mut effective_role_id,
+        &mut body_accumulated,
+        &mut on_chunk,
+    );
 
-    let appendix =
-        build_deep_protocol_appendix(&req.thinking_mode, clean_raw_input, &body_accumulated);
+    let appendix = build_deep_protocol_appendix_for_role(
+        &req.thinking_mode,
+        &effective_role_id,
+        clean_raw_input,
+        &body_accumulated,
+    );
     if !appendix.is_empty() {
         body_accumulated.push_str(appendix);
         on_chunk(OptimizeStreamChunk::body_delta(appendix.to_string()));
@@ -980,6 +1110,59 @@ mod tests {
     }
 
     #[test]
+    fn generative_media_roles_select_direct_prompts_and_suppress_deep_conversational_appendix() {
+        assert!(is_generative_media_role("image_generator"));
+        assert!(is_generative_media_role("video_generator"));
+        assert!(!is_generative_media_role("visual_director"));
+        assert!(!is_generative_media_role("software_architect"));
+
+        assert_eq!(
+            select_fixed_role_system_prompt("image_generator", false),
+            IMAGE_GEN_SYSTEM_PROMPT
+        );
+        assert_eq!(
+            select_fixed_role_system_prompt("image_generator", true),
+            IMAGE_GEN_DEEP_SYSTEM_PROMPT
+        );
+        assert_eq!(
+            select_fixed_role_system_prompt("video_generator", false),
+            VIDEO_GEN_SYSTEM_PROMPT
+        );
+        assert_eq!(
+            select_fixed_role_system_prompt("video_generator", true),
+            VIDEO_GEN_DEEP_SYSTEM_PROMPT
+        );
+
+        assert_eq!(
+            build_deep_protocol_appendix_for_role(
+                "deep",
+                "image_generator",
+                "赛博朋克雨夜少女 --ar 3:4",
+                "雨夜霓虹小巷中的赛博少女半身肖像 --ar 3:4"
+            ),
+            ""
+        );
+        assert_eq!(
+            build_deep_protocol_appendix_for_role(
+                "deep",
+                "video_generator",
+                "Sora 雨夜小巷推镜",
+                "[0s-4s] 镜头缓慢推近少女侧脸"
+            ),
+            ""
+        );
+        assert!(
+            build_deep_protocol_appendix_for_role(
+                "deep",
+                "software_architect",
+                "排查 Rust 线程池死锁",
+                "# 角色设定\n首席软件架构师"
+            )
+            .contains("# 推进与决策协议")
+        );
+    }
+
+    #[test]
     fn parse_auto_role_header_handles_id_and_custom_title() {
         assert_eq!(
             parse_auto_role_header("@role:software_architect|首席分布式存储专家"),
@@ -992,7 +1175,7 @@ mod tests {
 
     #[test]
     fn stream_header_gate_parses_both_role_and_triage_across_1char_chunks_without_leaking() {
-        let full = "@role:software_architect|首席游戏架构师\n@triage:使用 Three.js 实现锁 60fps 的俄罗斯方块|未指定移动端触控方案\n\n# 角色设定\n你是一位资深 WebGL 游戏架构师。";
+        let full = "@role:image_generator|资深 AI 绘图提示词架构师\n@triage:赛博朋克雨夜少女半身像|无\n\n雨夜霓虹小巷，撑透明伞的赛博少女，85mm, f/1.8 --ar 3:4";
         let mut gate = StreamHeaderGate::new(true, true);
         let mut role: Option<(String, String)> = None;
         let mut triage: Option<ParsedTriageMeta> = None;
@@ -1015,20 +1198,24 @@ mod tests {
         assert_eq!(
             role,
             Some((
-                "software_architect".to_string(),
-                "首席游戏架构师".to_string()
+                "image_generator".to_string(),
+                "资深 AI 绘图提示词架构师".to_string()
             ))
         );
         assert_eq!(
             triage,
             Some(ParsedTriageMeta {
-                intent: "使用 Three.js 实现锁 60fps 的俄罗斯方块".to_string(),
-                ambiguities: Some("未指定移动端触控方案".to_string()),
+                intent: "赛博朋克雨夜少女半身像".to_string(),
+                ambiguities: None,
             })
         );
-        assert_eq!(body, "# 角色设定\n你是一位资深 WebGL 游戏架构师。");
+        assert_eq!(
+            body,
+            "雨夜霓虹小巷，撑透明伞的赛博少女，85mm, f/1.8 --ar 3:4"
+        );
         assert!(!body.contains("@role:"));
         assert!(!body.contains("@triage:"));
+        assert!(!body.contains("# 角色设定"));
     }
 
     #[test]

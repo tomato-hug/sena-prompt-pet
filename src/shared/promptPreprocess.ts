@@ -339,7 +339,7 @@ export function detectExemptionReason(losslessText: string): ExemptReason | null
 }
 
 /**
- * 提取不可漂移硬约束词指纹（标识符、路径、CLI 参数、版本号、带单位数值，上限 16 个）
+ * 提取不可漂移硬约束词指纹（标识符、路径、CLI/生图/生视频参数、焦段光圈、画幅分辨率、版本号、带单位数值，上限 16 个）
  */
 export function extractMustKeepTokens(losslessText: string): string[] {
   const found: string[] = [];
@@ -367,19 +367,61 @@ export function extractMustKeepTokens(losslessText: string): string[] {
     if (found.length >= MAX_MUST_KEEP_TOKENS) return found;
   }
 
+  // 1.5) Paired generative media flags (Midjourney / Flux / Runway / Kling / SDXL, e.g. --ar 16:9, --v 6.1, --s 250, --style raw)
+  const pairedGenFlagSpans: Array<[number, number]> = [];
+  const pairedGenFlagRe =
+    /(?:^|(?<=\s))(--(?:ar|aspect|v|version|niji|s|stylize|c|chaos|w|weird|iw|cw|sw|q|quality|seed|sref|cref|oref|p|profile|style|stop|repeat|r|fps|motion|cfg|gs|steps|duration|dur|camera|zoom|pan))(?:[ \t]+|=)(?!-)([a-zA-Z0-9_.:/-]{1,32})(?=\s|$|[，。！？；、,;!?)])/gi;
+  for (const m of losslessText.matchAll(pairedGenFlagRe)) {
+    const flag = m[1];
+    const val = m[2].replace(/[,.;:!?)]+$/g, '');
+    if (flag && val) {
+      pushCandidate(`${flag} ${val}`);
+      const start = m.index ?? 0;
+      pairedGenFlagSpans.push([start, start + m[0].length]);
+    }
+    if (found.length >= MAX_MUST_KEEP_TOKENS) return found;
+  }
+
+  const isInsidePairedFlag = (idx: number): boolean =>
+    pairedGenFlagSpans.some(([s, e]) => idx >= s && idx < e);
+
+  // Standalone short generative boolean flags (--tile, --raw, --turbo, --relax, --fast, --loop, --hd)
+  const shortGenBoolRe =
+    /(?:^|(?<=\s))(--(?:tile|raw|turbo|relax|fast|draft|hd|video|loop))(?=\s|$|[，。！？；、,;!?)])/gi;
+  for (const m of losslessText.matchAll(shortGenBoolRe)) {
+    if (!isInsidePairedFlag(m.index ?? 0)) {
+      pushCandidate(m[1]);
+    }
+    if (found.length >= MAX_MUST_KEEP_TOKENS) return found;
+  }
+
   // 2) CLI flags, file paths, filenames with code/doc extensions
   const pathAndFlagRe =
     /(?:--[a-zA-Z0-9][a-zA-Z0-9_-]{1,30}|(?:\/[\w.-]+){2,}|(?:[\w.-]+\/)*[\w.-]+\.(?:rs|ts|tsx|js|mjs|py|go|json|toml|yaml|yml|md|sql|sh|css|html|swift|kt|cpp|h))\b/g;
   for (const m of losslessText.matchAll(pathAndFlagRe)) {
-    pushCandidate(m[0]);
+    if (!isInsidePairedFlag(m.index ?? 0)) {
+      pushCandidate(m[0]);
+    }
     if (found.length >= MAX_MUST_KEEP_TOKENS) return found;
   }
 
-  // 3) Versions, error codes, HTTP status codes & numbers with units
+  // 2.5) Camera optics (f/1.8), aspect ratios (16:9, 2.39:1), and resolutions (4K, 8K, 1080p)
+  const opticsAndAspectRe =
+    /(?:(?<![a-zA-Z0-9])f\/\d+(?:\.\d+)?|\b(?:16:9|9:16|21:9|4:3|3:4|3:2|2:3|1:1|4:5|5:4|2\.35:1|2\.39:1|1\.85:1|4K|8K|2K|2160p|1440p|1080p|720p))(?![a-zA-Z0-9])/gi;
+  for (const m of losslessText.matchAll(opticsAndAspectRe)) {
+    if (!isInsidePairedFlag(m.index ?? 0)) {
+      pushCandidate(m[0]);
+    }
+    if (found.length >= MAX_MUST_KEEP_TOKENS) return found;
+  }
+
+  // 3) Versions, error codes, HTTP status codes & numbers with units (including mm focal lengths)
   const versionAndMetricRe =
-    /\b(?:v\d+\.\d+(?:\.\d+)?|E\d{4}|(?:401|402|403|404|409|422|429|500|502|503|504)|\d+(?:\.\d+)?(?:ms|s|sec|fps|Hz|kHz|MB|GB|KB|TB|px|pt|vw|vh|%))(?![a-zA-Z])/g;
+    /\b(?:v\d+\.\d+(?:\.\d+)?|E\d{4}|(?:401|402|403|404|409|422|429|500|502|503|504)|\d+(?:\.\d+)?(?:mm|ms|s|sec|fps|Hz|kHz|MB|GB|KB|TB|px|pt|vw|vh|%))(?![a-zA-Z])/g;
   for (const m of losslessText.matchAll(versionAndMetricRe)) {
-    pushCandidate(m[0]);
+    if (!isInsidePairedFlag(m.index ?? 0)) {
+      pushCandidate(m[0]);
+    }
     if (found.length >= MAX_MUST_KEEP_TOKENS) return found;
   }
   for (const m of losslessText.matchAll(
@@ -393,7 +435,9 @@ export function extractMustKeepTokens(losslessText: string): string[] {
   const identifierRe =
     /\b(?:[a-zA-Z][a-zA-Z0-9]*_[a-zA-Z0-9_]+|[a-zA-Z][a-zA-Z0-9]*-[a-zA-Z0-9-]+|[a-z]+[A-Z][a-zA-Z0-9]*|[A-Z]{2,}[a-z][a-zA-Z0-9]*|[A-Z][a-z0-9]+[A-Z][a-zA-Z0-9]*)\b/g;
   for (const m of losslessText.matchAll(identifierRe)) {
-    pushCandidate(m[0]);
+    if (!isInsidePairedFlag(m.index ?? 0)) {
+      pushCandidate(m[0]);
+    }
     if (found.length >= MAX_MUST_KEEP_TOKENS) return found;
   }
 
@@ -519,6 +563,22 @@ export function appendMissingHardConstraints(
 ): string {
   if (!missingTokens.length) return optimizedPrompt;
   const base = optimizedPrompt.trimEnd();
+  const hasStructuredHeadings =
+    base.startsWith('# ') || base.includes('\n# ');
+  if (!hasStructuredHeadings) {
+    const flagTokens = missingTokens.filter((t) => t.startsWith('--'));
+    const specTokens = missingTokens.filter((t) => !t.startsWith('--'));
+    let out = base;
+    if (specTokens.length) {
+      const sep = /[.,;!?，。；！？\n]$/.test(out) ? ' ' : ', ';
+      out = `${out}${sep}${specTokens.join(', ')}`;
+    }
+    if (flagTokens.length) {
+      out = `${out} ${flagTokens.join(' ')}`;
+    }
+    return out;
+  }
+
   const formatted = missingTokens.map((t) => `\`${t}\``).join(isEn ? ', ' : '、');
   const sectionTitle = isEn
     ? '# Preserved Hard Constraints'

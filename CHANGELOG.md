@@ -4,6 +4,12 @@
 
 ---
 
+## [2.1.3] — AI 生图与生视频「零元指令污染」直投协议、参数光学保真与纯画面运镜路由升级（Windows / macOS 双端同步）
+
+- **生图/生视频「纯画面与时空运镜直投输出协议」（`prompt_engine.rs` / `promptService.ts`）**：针对 `image_generator`（Midjourney、Flux、SDXL、即梦、可灵图像、Imagen、GPT Image、ComfyUI）与 `video_generator`（Sora、Runway、Kling 可灵、即梦 Seedance、Wan 万相、Veo、海螺、Vidu）实装专属直投编译协议与智能匹配双轨分流规则，彻底剔除 `# 角色设定 / # 核心任务 / # 输出规范` 对话型标题与 `# 推进与决策协议` 尾缀对 Diffusion / DiT 文本编码器词权重的污染；中文输入默认输出高密度中文提示词 + `Prompt (EN):` 英文提示词 + `Negative Prompt:` 负向排除项。
+- **生成式媒体成对参数与光学硬约束零漂移保真（`prompt_preprocess.rs` / `promptPreprocess.ts`）**：硬约束指纹提取器新增识别 `--ar 16:9`、`--v 6.1`、`--niji 6`、`--s 250`、`--style raw`、`--iw`、`--cw`、`--sw`、`--fps`、`--cfg` 等成对标志、`--tile` / `--raw` 短开关、镜头焦段光圈（`85mm`、`f/1.8`）与画幅分辨率（`16:9`、`2.39:1`、`4K`、`8K`）；无标题纯画面/视频提示词在补齐遗落参数时直接以纯净尾缀拼接，并在快捷键 `⌥E / Alt+E` 原位施法回写前自动补回遗落参数。
+- **纯画面摄影词与摄影机运镜词本地智能预路由（`personas.ts` / `magic_optimizer.rs`）**：扩充景别焦段布光（`85mm`、`f/1.8`、`逆光`、`丁达尔`、`景深`、`半身像`、`特写`、`--ar`）与镜头运动词汇（`镜头推进`、`缓慢推进`、`跟拍`、`环绕镜头`、`慢动作`、`延时摄影`、`希区柯克变焦`、`dolly zoom`、`tracking shot`），无需显式写出工具名即可精准路由至生图/生视频角色，同时保持 `Three.js / WebGL / shader` 工程排障优先归属 `software_architect`。
+
 ## [2.1.2] — 跨平台五层输入框置信度引擎、虚拟光标 Z 序穿透与 Computer Use 智能体共存（Windows / macOS 双端同步）
 
 - **Z 序虚拟光标与透明覆盖层穿透（`WindowLayerSample` / `is_virtual_cursor_or_overlay_window`）**：Windows 端沿 `GW_HWNDNEXT` 顶层链、macOS 端沿 `CGWindowListCopyWindowInfo` 自动穿透 `WS_EX_LAYERED | WS_EX_TRANSPARENT`、`WS_EX_TOPMOST + WS_EX_NOACTIVATE` 虚拟光标精灵（`Computer Use`、`UI-TARS`、`OmniParser`、`KeyCastr`、`ZoomIt`、`SysShadow`、`MSCTFIME UI`）、`alpha <= 28` 透明防窥层及 `>= 85%` 全屏玻璃高亮层，同时严格保留 `Spotlight`、原生右键菜单 `#32768` 与星奈优化面板的真实遮挡判定。
