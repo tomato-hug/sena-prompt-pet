@@ -53,23 +53,11 @@ jobs:
           npm run build
           cargo test --manifest-path src-tauri/Cargo.toml
 
-      - name: Build Tauri macOS release bundle with embedded dual-source endpoints
+      - name: Build Tauri macOS executable with embedded dual-source endpoints
         env:
-          CFG_SIGN_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          CFG_APPLE_ID: ${{ secrets.APPLE_ID }}
-          CFG_APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          CFG_APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           CN_CDN_BASE_URL: ${{ vars.SENA_CN_CDN_BASE_URL }}
           CUSTOM_PUBKEY: ${{ vars.SENA_UPDATER_PUBKEY }}
         run: |
-          if [ -n "${CFG_SIGN_IDENTITY:-}" ]; then
-            export APPLE_SIGNING_IDENTITY="$CFG_SIGN_IDENTITY"
-          fi
-          if [ -n "${CFG_APPLE_ID:-}" ] && [ -n "${CFG_APPLE_PASSWORD:-}" ] && [ -n "${CFG_APPLE_TEAM_ID:-}" ]; then
-            export APPLE_ID="$CFG_APPLE_ID"
-            export APPLE_PASSWORD="$CFG_APPLE_PASSWORD"
-            export APPLE_TEAM_ID="$CFG_APPLE_TEAM_ID"
-          fi
           if [ -n "${CN_CDN_BASE_URL:-}" ]; then
             CLEAN_CN="${CN_CDN_BASE_URL%/}"
             export SENA_BUILD_PRIMARY_UPDATE_ENDPOINT="${CLEAN_CN}/updates/latest-{{channel}}.json"
@@ -77,11 +65,20 @@ jobs:
           if [ -n "${CUSTOM_PUBKEY:-}" ]; then
             export SENA_BUILD_UPDATER_PUBKEY="$CUSTOM_PUBKEY"
           fi
-          npm run tauri -- build --target aarch64-apple-darwin
-          MACOS_BUNDLE_DIR="src-tauri/target/aarch64-apple-darwin/release/bundle/macos"
-          if [ -d "${MACOS_BUNDLE_DIR}/SenaPromptPet.app" ]; then
-            COPYFILE_DISABLE=1 tar -czf "${MACOS_BUNDLE_DIR}/SenaPromptPet.app.tar.gz" -C "${MACOS_BUNDLE_DIR}" SenaPromptPet.app
-          fi
+          npm run tauri -- build --no-bundle --target aarch64-apple-darwin
+
+      - name: Sign, notarize and verify the macOS installer and updater
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+        run: bash scripts/notarize_macos_release.sh
 
       - name: Sign macOS updater archive with Ed25519 Minisign
         env:
@@ -90,28 +87,26 @@ jobs:
           REF_NAME: ${{ github.ref_name }}
           REPO: ${{ github.repository }}
         run: |
-          mkdir -p dist-release/macos
-          find src-tauri/target/aarch64-apple-darwin/release/bundle -type f \( -name "*.dmg" -o -name "*.app.tar.gz" \) -exec cp -f {} dist-release/macos/ \;
           if [ -z "${SENA_UPDATER_KEY:-}" ]; then
             echo "::warning::SENA_UPDATER_PRIVATE_KEY_JSON secret is not configured; skipping Minisign signature generation."
             exit 0
           fi
           TAG_NAME="${INPUT_TAG:-$REF_NAME}"
           VERSION="${TAG_NAME#v}"
-          ARCHIVE_PATH=$(find dist-release/macos -name "*.app.tar.gz" | head -n 1)
-          printf '%s' "$SENA_UPDATER_KEY" > /tmp/sena_updater_key.json
-          chmod 600 /tmp/sena_updater_key.json
+          ARCHIVE_PATH=dist-release/macos/SenaPromptPet.app.tar.gz
+          KEY_FILE=$(mktemp)
+          trap 'rm -f "$KEY_FILE"' EXIT
+          printf '%s' "$SENA_UPDATER_KEY" > "$KEY_FILE"
           DOWNLOAD_URL="https://github.com/${REPO}/releases/download/${TAG_NAME}/$(basename "$ARCHIVE_PATH")"
           node scripts/generate_update_manifest.mjs \
             --sign \
             --platform darwin-aarch64 \
             --file "$ARCHIVE_PATH" \
-            --key /tmp/sena_updater_key.json \
+            --key "$KEY_FILE" \
             --version "$VERSION" \
             --url "$DOWNLOAD_URL" \
             --notes "SenaPromptPet ${TAG_NAME}" \
             --out dist-release/macos/latest-macos.json
-          rm -f /tmp/sena_updater_key.json
 
       - name: Stage macOS release artifacts for unified publishing
         uses: actions/upload-artifact@v4
@@ -208,7 +203,8 @@ jobs:
     name: Compose Dual Manifests & Publish (GitHub + Mainland Object Storage)
     if: >-
       !cancelled() &&
-      (needs.release-macos-updater.result == 'success' || needs.release-windows-installer.result == 'success')
+      needs.release-macos-updater.result == 'success' &&
+      (startsWith(github.ref, 'refs/tags/v') || github.event.inputs.target_tag != '')
     needs:
       - release-macos-updater
       - release-windows-installer
