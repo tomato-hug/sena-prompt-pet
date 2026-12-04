@@ -4,6 +4,12 @@
 
 ---
 
+## [2.1.2] — 跨平台五层输入框置信度引擎、虚拟光标 Z 序穿透与 Computer Use 智能体共存（Windows / macOS 双端同步）
+
+- **Z 序虚拟光标与透明覆盖层穿透（`WindowLayerSample` / `is_virtual_cursor_or_overlay_window`）**：Windows 端沿 `GW_HWNDNEXT` 顶层链、macOS 端沿 `CGWindowListCopyWindowInfo` 自动穿透 `WS_EX_LAYERED | WS_EX_TRANSPARENT`、`WS_EX_TOPMOST + WS_EX_NOACTIVATE` 虚拟光标精灵（`Computer Use`、`UI-TARS`、`OmniParser`、`KeyCastr`、`ZoomIt`、`SysShadow`、`MSCTFIME UI`）、`alpha <= 28` 透明防窥层及 `>= 85%` 全屏玻璃高亮层，同时严格保留 `Spotlight`、原生右键菜单 `#32768` 与星奈优化面板的真实遮挡判定。
+- **物理 HID 与合成注入事件鉴别及智能体礼让守卫（`AgentCoexistenceGuard`）**：Windows 端基于 `RAWINPUT.header.hDevice` 硬件设备句柄鉴别真实物理键鼠与 `SendInput` 合成注入，macOS 端对比 `HIDSystemState (1)` 与 `CombinedSessionState (0)` 脉冲增量；`1.2s` 内捕获 `>= 4` 次合成脉冲自动进入 `AgentYielding`（`2.2s` 礼让保持），防止智能体驱动桌面时桌宠跨窗口乱飞，并在检测到任意真实物理键鼠输入时 `0ms` 即时恢复跟随。
+- **多信号置信度打分引擎、真实 Caret 提取与软目标记忆（`score_input_candidate` / `soft_memory_target`）**：Windows 接入 `ITextPattern2::GetCaretRange` 与 `GetGUIThreadInfo::rcCaret`（含微信/WPS/Duilib 自绘编辑框 `Win32CaretFallback`），macOS 提取 `AXSelectedTextRange` / `AXInsertionPointLineNumber`；执行密码框全局短路等 5 类硬性一票否决、`0..=100` 置信度分层与物理点击压制分栏陈旧焦点仲裁，并引入 `4.5s` 软目标记忆桥接 React / ProseMirror / Lexical 输入框重挂载瞬态掉焦。
+
 ## [2.1.1] — Windows 10/11 无边框透明渲染、硬件按键音自愈与四层混合 UIA 贴框专项修复
 
 - **双窗口纯 `WS_POPUP` 无边框与 DWM 合成修复**：根除 `tao` 内部 32 位 `SetWindowLongW` 绕过子类化重置窗口边框及 `DWMNCRP_ENABLED` 强制绘制非客户区框线的问题；`pet` 与 `optimizer` 统一采用纯 `WS_POPUP` + `DWMNCRP_USEWINDOWSTYLE` + 空区域 `DwmEnableBlurBehindWindow`，面板缩放切换至跨平台指针捕获通道，彻底消除 Windows 10/11 点击后的系统边框残影与抢焦点现象。

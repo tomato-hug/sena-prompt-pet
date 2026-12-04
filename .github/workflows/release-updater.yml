@@ -279,7 +279,7 @@ jobs:
               --tag "$TAG_NAME" \
               --repo "$REPO" \
               --rollout "$ROLLOUT_PCT" \
-              "${EXTRA_ARGS[@]}" \
+              ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"} \
               --out-dir dist-manifests
             echo "manifests_ready=true" >> "$GITHUB_OUTPUT"
           else
@@ -306,14 +306,15 @@ jobs:
             done < <(find dist-manifests/github -maxdepth 1 -type f -name "*.json" -print0)
           fi
 
-          PRERELEASE_FLAG=()
-          if [ "$CHANNEL" = "beta" ]; then
-            PRERELEASE_FLAG+=(--prerelease)
-          fi
-
           if [ "${#UPLOAD_FILES[@]}" -gt 0 ]; then
-            gh release view "$TAG_NAME" >/dev/null 2>&1 || \
-              gh release create "$TAG_NAME" --title "$TAG_NAME" --generate-notes "${PRERELEASE_FLAG[@]}"
+            if [ "$CHANNEL" = "beta" ]; then
+              gh release view "$TAG_NAME" >/dev/null 2>&1 || \
+                gh release create "$TAG_NAME" --title "$TAG_NAME" --generate-notes --prerelease
+            else
+              gh release view "$TAG_NAME" >/dev/null 2>&1 || \
+                gh release create "$TAG_NAME" --title "$TAG_NAME" --generate-notes --latest
+              gh release edit "$TAG_NAME" --latest --prerelease=false >/dev/null 2>&1 || true
+            fi
             gh release upload "$TAG_NAME" "${UPLOAD_FILES[@]}" --clobber
           fi
 
