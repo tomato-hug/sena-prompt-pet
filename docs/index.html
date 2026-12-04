@@ -45,6 +45,20 @@
     font-size:12.5px;font-weight:700;cursor:pointer;transition:all .15s}
   .routebtn:hover{color:var(--text)}
   .routebtn.active{background:rgba(255,180,84,.16);color:var(--accent);box-shadow:inset 0 0 0 1px rgba(255,180,84,.45)}
+  .rdot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#4b5563;margin-left:6px;vertical-align:2px}
+  .rdot.ok{background:#3fb950}
+  .rdot.bad{background:#f85149}
+  .robenote{margin-top:8px;font-size:12.5px;color:var(--muted)}
+  .aicard{margin-top:20px;background:var(--bg2);border:1px dashed rgba(255,180,84,.5);border-radius:14px;padding:18px;text-align:center}
+  .aicard h3{font-size:16px;margin-bottom:6px;color:var(--accent)}
+  .aicard p{font-size:13.5px;color:var(--muted)}
+  .copybtn{margin-top:12px;background:var(--accent);color:#3a2c00;border:none;border-radius:10px;padding:11px 22px;
+    font-size:15px;font-weight:800;cursor:pointer;box-shadow:0 4px 16px rgba(255,180,84,.3)}
+  .copybtn:hover{filter:brightness(1.07)}
+  .promptbox{margin-top:12px;text-align:left}
+  .promptbox summary{cursor:pointer;font-size:12.5px;color:var(--muted);text-align:center}
+  .promptbox pre{margin-top:8px;background:#0b1220;border:1px solid var(--line);border-radius:10px;padding:12px;
+    font-size:12px;line-height:1.55;color:var(--text);white-space:pre-wrap;word-break:break-all;max-height:240px;overflow:auto}
   .dlbtn{display:inline-flex;flex-direction:column;align-items:center;gap:2px;min-width:210px;
     background:#238636;color:#fff;padding:13px 22px;border-radius:12px;text-decoration:none;font-weight:700;font-size:16px;
     box-shadow:0 6px 20px rgba(35,134,54,.3);transition:transform .15s}
@@ -108,16 +122,25 @@
     <a class="starbtn" href="https://github.com/tomato-hug/sena-prompt-pet" target="_blank" rel="noopener">⭐ Star on GitHub <span class="starnum" id="starnum"></span></a>
     <div>
       <div class="routebar" role="tablist" aria-label="下载线路选择">
-        <button class="routebtn active" type="button" data-prefix="https://ghfast.top/">🚀 国内高速直连 1（免代理）</button>
-        <button class="routebtn" type="button" data-prefix="https://gh-proxy.com/">⚡ 国内高速直连 2</button>
-        <button class="routebtn" type="button" data-prefix="">🌍 GitHub 官方源</button>
+        <button class="routebtn active" type="button" data-prefix="https://gh-proxy.com/">🚀 国内直连 1<span class="rdot" data-dot></span></button>
+        <button class="routebtn" type="button" data-prefix="https://ghfast.top/">⚡ 国内直连 2<span class="rdot" data-dot></span></button>
+        <button class="routebtn" type="button" data-prefix="https://gh-proxy.org/">国内直连 3<span class="rdot" data-dot></span></button>
+        <button class="routebtn" type="button" data-prefix="https://gh.noki.icu/">国内直连 4<span class="rdot" data-dot></span></button>
+        <button class="routebtn" type="button" data-prefix="">🌍 GitHub 官方源<span class="rdot" data-dot></span></button>
       </div>
+      <p class="robenote" id="robenote">正在为你测速，自动选最快线路…</p>
     </div>
     <div class="dlrow">
-      <a class="dlbtn" id="dl-mac" href="https://ghfast.top/https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.1.6/SenaPromptPet_2.1.6_aarch64.dmg" target="_blank" rel="noopener">🍎 下载 macOS 版<small id="dl-mac-sub">Apple Silicon · .dmg · 国内加速直连</small></a>
-      <a class="dlbtn" id="dl-win" href="https://ghfast.top/https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.1.6/SenaPromptPet_2.1.6_x64-setup.exe" target="_blank" rel="noopener">🪟 下载 Windows 版<small id="dl-win-sub">x64 · 安装包 .exe · 国内加速直连</small></a>
+      <a class="dlbtn" id="dl-mac" href="https://gh-proxy.com/https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.1.6/SenaPromptPet_2.1.6_aarch64.dmg" target="_blank" rel="noopener">🍎 下载 macOS 版<small id="dl-mac-sub">Apple Silicon · .dmg · 国内加速直连</small></a>
+      <a class="dlbtn" id="dl-win" href="https://gh-proxy.com/https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.1.6/SenaPromptPet_2.1.6_x64-setup.exe" target="_blank" rel="noopener">🪟 下载 Windows 版<small id="dl-win-sub">x64 · 安装包 .exe · 国内加速直连</small></a>
     </div>
-    <p class="vernote" id="vernote">最新版本 <span id="ver">v2.1.6</span> · 若个别地区加速满载可切换上方线路 · <a href="https://github.com/tomato-hug/sena-prompt-pet/releases" target="_blank" rel="noopener">查看全部版本</a></p>
+    <p class="vernote" id="vernote">最新版本 <span id="ver">v2.1.6</span> · 线路会自动测速优选，也可手动切换 · <a href="https://github.com/tomato-hug/sena-prompt-pet/releases" target="_blank" rel="noopener">查看全部版本</a></p>
+    <div class="aicard">
+      <h3>🤖 不想手动下载？让 AI 助手帮你装</h3>
+      <p>点下面按钮复制一段提示词，粘贴发给 <b>WorkBuddy、豆包</b> 等 AI 助手，它会自己挑最快的线路把星奈下载并装好，你只需跟着它的提示点几下。</p>
+      <button class="copybtn" id="copyPrompt" type="button">📋 一键复制安装提示词</button>
+      <details class="promptbox"><summary>看看提示词长什么样</summary><pre id="promptPreview"></pre></details>
+    </div>
   </section>
 
   <div class="grid">
@@ -146,7 +169,7 @@
 (function(){
   var API='https://api.github.com/repos/tomato-hug/sena-prompt-pet';
   var GH_DL='https://github.com/tomato-hug/sena-prompt-pet/releases/download';
-  var curPrefix='https://ghfast.top/';
+  var curPrefix='https://gh-proxy.com/';
   var rawMacUrl=GH_DL+'/v2.1.6/SenaPromptPet_2.1.6_aarch64.dmg';
   var rawWinUrl=GH_DL+'/v2.1.6/SenaPromptPet_2.1.6_x64-setup.exe';
   function applyLinks(){
@@ -159,7 +182,79 @@
       btn.classList.add('active');
       curPrefix=btn.getAttribute('data-prefix')||'';
       applyLinks();
+      var note=document.getElementById('robenote');
+      if(note) note.textContent='已手动切换线路，下载慢可再换一条试试';
     });
+  });
+  // 线路测速：从访客自己的网络逐条探活，自动选最快的一条
+  var probed=false;
+  function probeRoutes(){
+    if(probed) return; probed=true;
+    var btns=Array.prototype.slice.call(document.querySelectorAll('.routebtn'));
+    if(!btns.length) return;
+    var results=btns.map(function(){return null});
+    var pending=btns.length;
+    function done(){
+      if(--pending>0) return;
+      var best=-1,bestT=Infinity;
+      results.forEach(function(t,i){ if(t!==null && t<bestT){bestT=t;best=i;} });
+      var note=document.getElementById('robenote');
+      if(best>=0 && bestT!==Infinity){
+        btns.forEach(function(b){b.classList.remove('active')});
+        btns[best].classList.add('active');
+        curPrefix=btns[best].getAttribute('data-prefix')||'';
+        applyLinks();
+        if(note) note.textContent='已为你选好最快线路（响应约 '+(bestT/1000).toFixed(1)+' 秒），下载慢可手动换一条';
+      } else if(note){ note.textContent='自动测速没跑通，可手动逐条试，或用下方「AI 助手提示词」让助手帮你装'; }
+    }
+    btns.forEach(function(btn,i){
+      var prefix=btn.getAttribute('data-prefix')||'';
+      var url=prefix+rawWinUrl;
+      var t0=Date.now();
+      var ctrl=('AbortController' in window)?new AbortController():null;
+      var timer=ctrl?setTimeout(function(){ctrl.abort()},7000):null;
+      fetch(url,{headers:{'Range':'bytes=0-1023'},mode:'no-cors',cache:'no-store',signal:ctrl?ctrl.signal:undefined}).then(function(){
+        if(timer)clearTimeout(timer);
+        results[i]=Date.now()-t0;
+        var d=btn.querySelector('[data-dot]'); if(d)d.className='rdot ok';
+        done();
+      }).catch(function(){
+        if(timer)clearTimeout(timer);
+        results[i]=Infinity;
+        var d=btn.querySelector('[data-dot]'); if(d)d.className='rdot bad';
+        done();
+      });
+    });
+  }
+  setTimeout(probeRoutes,2600);
+  // 一键复制安装提示词（发给 WorkBuddy / 豆包等 AI 助手）
+  function buildPrompt(){
+    var v=(document.getElementById('ver').textContent||'v2.1.6').trim();
+    var vn=v.replace(/^v/i,'');
+    var mac='SenaPromptPet_'+vn+'_aarch64.dmg';
+    var win='SenaPromptPet_'+vn+'_x64-setup.exe';
+    var base='https://github.com/tomato-hug/sena-prompt-pet/releases/download/'+v+'/';
+    var mirrors=['https://gh-proxy.com/','https://ghfast.top/','https://gh-proxy.org/','https://gh.noki.icu/',''];
+    function urls(f){ return mirrors.map(function(m,i){ return '  '+(i+1)+'. '+(m?m+base+f:base+f+'（GitHub 官方源）'); }).join('\n'); }
+    return '请帮我下载并安装「星奈 Sena Prompt Pet」'+v+'（一款开源的提示词优化 + 音乐桌宠工具，Apache-2.0，官网 https://tomato-hug.github.io/sena-prompt-pet/ ）。\n\n'
+      +'第一步：判断我的操作系统，按对应地址下载（每个系统给了 5 条线路）：\n'
+      +'· macOS（Apple Silicon）下载 '+mac+'：\n'+urls(mac)+'\n'
+      +'· Windows 10/11（x64）下载 '+win+'：\n'+urls(win)+'\n\n'
+      +'第二步：按顺序逐个尝试上面的地址，哪个能下就用哪个；下完确认文件大小正常（几 MB 以上，不是几 KB 的错误页）。\n\n'
+      +'第三步：指导我安装。\n'
+      +'· macOS：打开 .dmg，把应用拖进「应用程序」文件夹后启动；首次用贴附输入框功能时，按提示在「系统设置 → 隐私与安全性 → 辅助功能」里允许它。\n'
+      +'· Windows：双击 .exe 安装（单用户安装，不需要管理员权限）；若弹出 SmartScreen 提示，点「更多信息 → 仍要运行」。\n\n'
+      +'第四步：装好后告诉我怎么用：在任意输入框打一句口语草稿，按 ⌥E（Windows 按 Alt+E）就能原地优化成专业提示词；打字时小宠物会弹钢琴。\n\n'
+      +'如果所有地址都下载失败，请告诉我卡在哪一步、报什么错，我再去官网换线路，或到 QQ 群 512365124 求助。';
+  }
+  function refreshPrompt(){ var p=document.getElementById('promptPreview'); if(p) p.textContent=buildPrompt(); }
+  refreshPrompt();
+  var cpBtn=document.getElementById('copyPrompt');
+  if(cpBtn) cpBtn.addEventListener('click',function(){
+    var text=buildPrompt();
+    function done(){ cpBtn.textContent='已复制 ✓ 粘贴发给 AI 助手吧'; setTimeout(function(){cpBtn.textContent='📋 一键复制安装提示词'},2200); }
+    if(navigator.clipboard && navigator.clipboard.writeText){ navigator.clipboard.writeText(text).then(done).catch(done); }
+    else{ var t=document.createElement('textarea'); t.value=text; document.body.appendChild(t); t.select(); try{document.execCommand('copy')}catch(e){} document.body.removeChild(t); done(); }
   });
   // 优先读取同源 updates/latest-stable.json（国内免翻墙零限流毫秒级返回）
   fetch('./updates/latest-stable.json?t='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null}).then(function(m){
@@ -170,6 +265,8 @@
     rawMacUrl=GH_DL+'/'+tag+'/SenaPromptPet_'+v+'_aarch64.dmg';
     rawWinUrl=GH_DL+'/'+tag+'/SenaPromptPet_'+v+'_x64-setup.exe';
     applyLinks();
+    refreshPrompt();
+    probeRoutes();
   }).catch(function(){});
   fetch(API).then(function(r){return r.json()}).then(function(d){
     if(d && typeof d.stargazers_count==='number'){
@@ -184,6 +281,7 @@
       if(/\.exe$/i.test(a.name)) rawWinUrl=a.browser_download_url;
     });
     applyLinks();
+    refreshPrompt();
     return fetch(API+'/releases?per_page=100');
   }).then(function(r){ return r ? r.json() : null; }).then(function(rels){
     if(!rels || !rels.length) return;
