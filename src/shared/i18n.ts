@@ -175,6 +175,8 @@ export interface UiDictionary {
   onboardingRailTip: string;
 
   updaterSectionTitle: string;
+  updaterCurrentVersionBadge: (ver: string) => string;
+  settingsFooterBrand: (ver: string, channelLabel: string) => string;
   updaterChannelLabel: string;
   updaterChannelStable: string;
   updaterChannelBeta: string;
@@ -407,6 +409,9 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
     onboardingRailTip: '✦ 交互小贴士：趴墙时左右拖动可沿对话线顺滑移动并自动记忆位置；Option + Space 随时唤出面板。',
 
     updaterSectionTitle: '版本更新与发布通道',
+    updaterCurrentVersionBadge: (ver) => `当前 v${ver}`,
+    settingsFooterBrand: (ver, channelLabel) =>
+      `星奈 Sena Prompt Pet · v${ver} (${channelLabel})`,
     updaterChannelLabel: '更新通道',
     updaterChannelStable: '稳定版 (Stable)',
     updaterChannelBeta: '抢先版 (Beta)',
@@ -667,6 +672,9 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
     onboardingRailTip: '✦ Pro tip: Slide Sena horizontally along any input rim to adjust position; press Option + Space anytime.',
 
     updaterSectionTitle: 'Software Updates & Channel',
+    updaterCurrentVersionBadge: (ver) => `Current v${ver}`,
+    settingsFooterBrand: (ver, channelLabel) =>
+      `Sena Prompt Pet · v${ver} (${channelLabel})`,
     updaterChannelLabel: 'Release Channel',
     updaterChannelStable: 'Stable',
     updaterChannelBeta: 'Beta',

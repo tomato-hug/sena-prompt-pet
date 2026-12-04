@@ -90,6 +90,8 @@ import {
   checkAppUpdate,
   dismissOptionalUpdateVersion,
   downloadAndInstallAppUpdate,
+  getAppUpdateConfig,
+  getBundledAppVersion,
   isOptionalUpdateDismissed,
   openUpdateFallbackUrl,
   setAppReleaseChannel,
@@ -177,6 +179,9 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
   const [showSettings, setShowSettings] = useState(false);
   const [showOnboarding, setShowOnboarding] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTabId>('all');
+  const [appVersion, setAppVersion] = useState<string>(() =>
+    getBundledAppVersion()
+  );
   const [pendingUpdate, setPendingUpdate] = useState<AppUpdateInfo | null>(null);
   const [isCheckingUpdate, setIsCheckingUpdate] = useState(false);
   const [updateStatusTip, setUpdateStatusTip] = useState<string | null>(null);
@@ -346,6 +351,11 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
     let unlistenUpdateProg: (() => void) | undefined;
     let unlistenCompanionSettings: (() => void) | undefined;
     if (isTauriRuntime()) {
+      void getAppUpdateConfig().then((cfg) => {
+        if (alive && cfg?.currentVersion) {
+          setAppVersion(cfg.currentVersion.replace(/^v/i, ''));
+        }
+      });
       void import('@tauri-apps/api/event')
         .then(async ({ listen }) => {
           const u1 = await listen('sena://open-onboarding', () => {
@@ -1188,6 +1198,7 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
                 <span>{t.settingsBackBtn}</span>
               </button>
               <span className="sena-title">{t.settingsHubTitle}</span>
+              <span className="sena-version-pill">v{appVersion}</span>
             </>
           ) : showOnboarding ? (
             <>
@@ -1292,6 +1303,24 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
           </nav>
 
           <div className="sena-settings-scroll">
+            {pendingUpdate && (
+              <UpdateBanner
+                t={t}
+                locale={locale}
+                update={pendingUpdate}
+                isInstalling={isInstallingUpdate}
+                progress={updateProgress}
+                installResult={updateInstallResult}
+                onInstall={() => void handleInstallPendingUpdate()}
+                onDismissOptional={() => {
+                  dismissOptionalUpdateVersion(pendingUpdate.version);
+                  setPendingUpdate(null);
+                  setUpdateInstallResult(null);
+                }}
+                onOpenManualDownload={(url) => void openUpdateFallbackUrl(url)}
+              />
+            )}
+
             {/* 分区 A：🎵 敲击音效与 17 首世界名曲曲库 */}
             {showSection('sound') && (
               <section className="sena-settings-card">
@@ -2083,8 +2112,14 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
 
                   <div className="sena-integration-block">
                     <div className="sena-perch-row">
-                      <span className="sena-switch-title">
-                        {t.updaterSectionTitle}
+                      <span
+                        className="sena-switch-title"
+                        style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                      >
+                        <span>{t.updaterSectionTitle}</span>
+                        <span className="sena-version-pill is-subtle">
+                          {t.updaterCurrentVersionBadge(appVersion)}
+                        </span>
                       </span>
                       <button
                         type="button"
@@ -2153,6 +2188,32 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
               </section>
             )}
           </div>
+
+          <footer
+            className="sena-settings-footer"
+            data-testid="settings-version-footer"
+          >
+            <span className="sena-settings-footer-meta">
+              {t.settingsFooterBrand(
+                appVersion,
+                (userPrefs.releaseChannel ?? 'stable') === 'beta'
+                  ? t.updaterChannelBeta
+                  : t.updaterChannelStable
+              )}
+            </span>
+            <button
+              type="button"
+              disabled={isCheckingUpdate}
+              className="sena-settings-footer-link"
+              onClick={() => void handleManualCheckUpdate()}
+            >
+              {pendingUpdate
+                ? t.updaterNewVersionTitle(pendingUpdate.version)
+                : isCheckingUpdate
+                  ? t.updaterCheckingBtn
+                  : updateStatusTip || t.updaterCheckBtn}
+            </button>
+          </footer>
         </div>
       ) : (
         /* 3. 主界面：提示词优化工作流 */

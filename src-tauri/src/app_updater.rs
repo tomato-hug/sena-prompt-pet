@@ -11,7 +11,7 @@ use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
 
 pub const DEFAULT_UPDATER_PUBKEY: &str =
-    "untrusted comment: minisign public key 235B026178970B5A\nRWRbC5d4YQJbI9EizCce0QPdYSXYTa5SY8zNybq6q9JDCeTXJUQwulgk";
+    "untrusted comment: minisign public key 7F73D092BADE46D8\nRWTYRt66ktBzf1sJ+n1zQlLiBUHwPEknAfp4RyQVmwe9ezHd+JCCzm2N";
 
 pub const DEFAULT_REPO_RELEASES_LATEST: &str =
     "https://github.com/tomato-hug/sena-prompt-pet/releases/latest";
@@ -1224,6 +1224,8 @@ pub async fn execute_update_install(
 mod tests {
     use super::*;
 
+    const TEST_FIXTURE_PUBKEY: &str =
+        "untrusted comment: minisign public key 235B026178970B5A\nRWRbC5d4YQJbI9EizCce0QPdYSXYTa5SY8zNybq6q9JDCeTXJUQwulgk";
     const TEST_SIG_TEXT: &str = concat!(
         "untrusted comment: signature from SenaPromptPet release signer\n",
         "RURbC5d4YQJbIyMe7/ddWQOSZ2yV0VlwufOFWVq2EFD9JnJVmM0L818/g+pNU3+Q8NWaP/Y7MQDbvaLJ1rUXxj7iTX6+1un3VwU=\n",
@@ -1231,18 +1233,29 @@ mod tests {
         "e6WhTJxeM4z1+orw5Eok1y6K9EFU7PUhwtVFVmmJGdzPFaH6g1zwnNd6ho0hicd6ayUrFrktlHZuYDy+WvtmCg==\n"
     );
     const NODE_SIGNED_PAYLOAD: &[u8] = b"SenaPromptPet-v1.8.0-test-bundle";
+    const PROD_PUBKEY_SELFCHECK_SIG_B64: &str =
+        "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIFNlbmFQcm9tcHRQZXQgcmVsZWFzZSBzaWduZXIKUlVUWVJ0NjZrdEJ6ZjBqSmw2L1dOQ0NPUnlNYmQydzNDdGovckkrcWt6a0xXYlFSWkpCYWxrb2M3dDM0UmtmK2NQM1hxTVYwZHd1bFpKNTRUREozMFA5dlYxZ0xyMnFZZlFzPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MzU5NDU0CWZpbGU6U2VuYVByb21wdFBldC5hcHAudGFyLmd6CmhhMnh1eHo4bUJpaTl5OHpZUHJkYjVNKzNLazNyQWo0L2dpWm9kSzVXbk9UYW5ScXdwcUNTRGhBbVV2T08xNzJxSktEM1R2WFZFUUlNdDVrN0txaURBPT0K";
+    const PROD_PUBKEY_SELFCHECK_PAYLOAD: &[u8] = b"SenaPromptPet-v2.1.5-prod-key-selfcheck";
 
     #[test]
     fn nodejs_generated_minisign_ed_blake2b_signature_verifies_and_rejects_1bit_tamper() {
         assert_eq!(
-            verify_tauri_minisign(DEFAULT_UPDATER_PUBKEY, TEST_SIG_TEXT, NODE_SIGNED_PAYLOAD),
+            verify_tauri_minisign(TEST_FIXTURE_PUBKEY, TEST_SIG_TEXT, NODE_SIGNED_PAYLOAD),
+            Ok(())
+        );
+        assert_eq!(
+            verify_tauri_minisign(
+                DEFAULT_UPDATER_PUBKEY,
+                PROD_PUBKEY_SELFCHECK_SIG_B64,
+                PROD_PUBKEY_SELFCHECK_PAYLOAD
+            ),
             Ok(())
         );
 
         let mut tampered = NODE_SIGNED_PAYLOAD.to_vec();
         tampered[5] ^= 0x01;
         assert!(
-            verify_tauri_minisign(DEFAULT_UPDATER_PUBKEY, TEST_SIG_TEXT, &tampered).is_err(),
+            verify_tauri_minisign(TEST_FIXTURE_PUBKEY, TEST_SIG_TEXT, &tampered).is_err(),
             "1-bit payload tamper must be rejected by Ed25519+BLAKE2b verifier"
         );
     }
@@ -1438,7 +1451,7 @@ mod tests {
         let staged = verify_and_stage_bytes(
             NODE_SIGNED_PAYLOAD,
             &info.signature,
-            DEFAULT_UPDATER_PUBKEY,
+            TEST_FIXTURE_PUBKEY,
             &tmp_stage,
             |prog| {
                 if prog.phase == "verifying" {
@@ -1456,7 +1469,7 @@ mod tests {
         let rejected = verify_and_stage_bytes(
             &bad_bytes,
             &info.signature,
-            DEFAULT_UPDATER_PUBKEY,
+            TEST_FIXTURE_PUBKEY,
             &tmp_stage,
             |_| {},
         );

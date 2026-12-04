@@ -7,6 +7,15 @@ import type {
   ReleaseChannel,
 } from './types.ts';
 
+declare const __APP_VERSION__: string | undefined;
+
+export function getBundledAppVersion(): string {
+  if (typeof __APP_VERSION__ === 'string' && __APP_VERSION__.trim().length > 0) {
+    return __APP_VERSION__.trim().replace(/^v/i, '');
+  }
+  return '2.1.5';
+}
+
 function inTauri(): boolean {
   return (
     typeof window !== 'undefined' &&
