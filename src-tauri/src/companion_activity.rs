@@ -3,9 +3,10 @@ use crate::input_sensor::{
 };
 use crate::magic_optimizer::{IdleTickOutcome, MagicStatePayload};
 use crate::window_manager::{
-    classify_pet_touch_zone_logical, pet_magic_bubble_pill_hit_logical,
-    pet_star_bubble_hit_logical, pet_window_opaque_hit_logical,
-    should_capture_pet_cursor_with_bubbles, PetSpatialMode, PetTouchZone,
+    classify_pet_touch_zone_logical, pet_dormant_star_hit_logical,
+    pet_magic_bubble_pill_hit_logical, pet_star_bubble_hit_logical,
+    pet_window_opaque_hit_logical, should_capture_pet_cursor_with_state, PetSpatialMode,
+    PetTouchZone,
 };
 use crate::window_perch::{ForegroundTarget, ObservationPermit, PerchController};
 use crate::SharedAppState;
@@ -35,6 +36,7 @@ pub(crate) enum NativePointerAction {
     MagicBubbleClick,
     StarBubbleClick(f64, f64),
     TouchZone(PetTouchZone),
+    ToggleDormantMode,
     OpenQuickMenu,
 }
 
@@ -416,6 +418,7 @@ struct ActivePetPress {
 pub(crate) struct NativePetPointerArbiter {
     prev_any_down: bool,
     active_press: Option<ActivePetPress>,
+    last_right_tap: Option<(Instant, f64, f64)>,
 }
 
 impl NativePetPointerArbiter {
@@ -434,7 +437,7 @@ impl NativePetPointerArbiter {
         pet_visible: bool,
         unoccluded_fn: impl FnOnce(f64, f64) -> bool,
     ) -> NativePointerAction {
-        self.step_with_bubbles(
+        self.step_with_state(
             now,
             cursor,
             left_down,
@@ -446,10 +449,12 @@ impl NativePetPointerArbiter {
             pet_visible,
             false,
             0,
+            false,
             unoccluded_fn,
         )
     }
 
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub fn step_with_bubbles(
         &mut self,
@@ -464,6 +469,40 @@ impl NativePetPointerArbiter {
         pet_visible: bool,
         magic_bubble_interactive: bool,
         star_bubble_height: u32,
+        unoccluded_fn: impl FnOnce(f64, f64) -> bool,
+    ) -> NativePointerAction {
+        self.step_with_state(
+            now,
+            cursor,
+            left_down,
+            right_down,
+            alt_down,
+            pet_pos,
+            perched,
+            external_dragging,
+            pet_visible,
+            magic_bubble_interactive,
+            star_bubble_height,
+            false,
+            unoccluded_fn,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn step_with_state(
+        &mut self,
+        now: Instant,
+        cursor: (f64, f64),
+        left_down: bool,
+        right_down: bool,
+        alt_down: bool,
+        pet_pos: (f64, f64),
+        perched: bool,
+        external_dragging: bool,
+        pet_visible: bool,
+        magic_bubble_interactive: bool,
+        star_bubble_height: u32,
+        pet_dormant: bool,
         unoccluded_fn: impl FnOnce(f64, f64) -> bool,
     ) -> NativePointerAction {
         let any_down = left_down || right_down;
@@ -485,12 +524,18 @@ impl NativePetPointerArbiter {
         };
         let rel_x = cursor.0 - pet_pos.0;
         let rel_y = cursor.1 - pet_pos.1;
-        let star_hit =
-            star_bubble_height > 0 && pet_star_bubble_hit_logical(rel_x, rel_y, star_bubble_height);
-        let bubble_hit = !star_hit
+        let star_hit = !pet_dormant
+            && star_bubble_height > 0
+            && pet_star_bubble_hit_logical(rel_x, rel_y, star_bubble_height);
+        let bubble_hit = !pet_dormant
+            && !star_hit
             && magic_bubble_interactive
             && pet_magic_bubble_pill_hit_logical(rel_x, rel_y, mode);
-        let opaque_hit = star_hit || bubble_hit || pet_window_opaque_hit_logical(rel_x, rel_y, mode);
+        let opaque_hit = if pet_dormant {
+            pet_dormant_star_hit_logical(rel_x, rel_y, mode)
+        } else {
+            star_hit || bubble_hit || pet_window_opaque_hit_logical(rel_x, rel_y, mode)
+        };
 
         if !self.prev_any_down && any_down {
             self.prev_any_down = true;
@@ -531,6 +576,7 @@ impl NativePetPointerArbiter {
                     && now.saturating_duration_since(press.started_at) >= Duration::from_millis(340)
                 {
                     press.yielded_to_os_drag = true;
+                    self.last_right_tap = None;
                     return NativePointerAction::OpenQuickMenu;
                 }
                 if !press.right_button
@@ -561,8 +607,8 @@ impl NativePetPointerArbiter {
                         cursor.1 - press.grab_dy,
                     );
                 }
-                let valid_duration =
-                    now.saturating_duration_since(press.started_at) <= Duration::from_millis(1600);
+                let press_dur = now.saturating_duration_since(press.started_at);
+                let valid_duration = press_dur <= Duration::from_millis(1600);
                 let near_window =
                     (-24.0..=204.0).contains(&rel_x) && (-24.0..=244.0).contains(&rel_y);
                 if valid_duration && near_window {
@@ -573,6 +619,28 @@ impl NativePetPointerArbiter {
                         return NativePointerAction::MagicBubbleClick;
                     }
                     if press.right_button || press.alt_down {
+                        if press.right_button
+                            && !press.alt_down
+                            && press_dur <= Duration::from_millis(320)
+                        {
+                            if let Some((prev_at, prev_rx, prev_ry)) = self.last_right_tap {
+                                let gap = now.saturating_duration_since(prev_at);
+                                let dist = (rel_x - prev_rx).hypot(rel_y - prev_ry);
+                                if gap >= Duration::from_millis(45)
+                                    && gap <= Duration::from_millis(420)
+                                    && dist <= 24.0
+                                {
+                                    self.last_right_tap = None;
+                                    return NativePointerAction::ToggleDormantMode;
+                                }
+                            }
+                            self.last_right_tap = Some((now, rel_x, rel_y));
+                        } else {
+                            self.last_right_tap = None;
+                        }
+                        if pet_dormant {
+                            return NativePointerAction::HoverGuard;
+                        }
                         let press_mode = if press.was_perched {
                             PetSpatialMode::WallPerched
                         } else {
@@ -582,6 +650,7 @@ impl NativePetPointerArbiter {
                             classify_pet_touch_zone_logical(press.grab_dx, press.grab_dy, press_mode);
                         return NativePointerAction::TouchZone(zone);
                     }
+                    self.last_right_tap = None;
                     return NativePointerAction::OpenOptimizer;
                 }
             }
@@ -705,6 +774,7 @@ struct PendingEvents {
     native_magic_bubble: bool,
     native_star_bubble_click: Option<(f64, f64)>,
     native_touch_zone: Option<PetTouchZone>,
+    native_toggle_dormant: bool,
     native_open_quick_menu: bool,
     magic_state: Option<MagicStatePayload>,
 }
@@ -802,6 +872,7 @@ impl PetOutbox {
             let native_magic_bubble = pending.native_magic_bubble;
             let native_star_bubble_click = pending.native_star_bubble_click;
             let native_touch_zone = pending.native_touch_zone;
+            let native_toggle_dormant = pending.native_toggle_dormant;
             let native_open_quick_menu = pending.native_open_quick_menu;
             let magic_state = pending.magic_state.clone();
             *pending = PendingEvents {
@@ -821,6 +892,7 @@ impl PetOutbox {
                 native_magic_bubble,
                 native_star_bubble_click,
                 native_touch_zone,
+                native_toggle_dormant,
                 native_open_quick_menu,
                 magic_state,
                 ..Default::default()
@@ -870,6 +942,9 @@ async fn forward_events(app: AppHandle, outbox: Arc<PetOutbox>) {
                 }
                 if events.native_open_optimizer {
                     crate::dispatch_deduped_pet_click_open_optimizer(&handle);
+                }
+                if events.native_toggle_dormant {
+                    crate::dispatch_toggle_pet_dormant(&handle);
                 }
                 if let Some(zone) = events.native_touch_zone {
                     crate::dispatch_deduped_pet_touch(&handle, zone);
@@ -1331,8 +1406,9 @@ pub(crate) async fn run_loop(app: AppHandle, events: Arc<PetOutbox>) {
                 .map(|m| m.is_bubble_interactive())
                 .unwrap_or(false);
             let star_bubble_height = state.star_bubble_height_px.load(Ordering::Acquire);
+            let pet_dormant = state.pet_dormant_atomic.load(Ordering::Acquire);
             let any_dragging = dragging || pointer_arbiter.is_native_dragging();
-            let should_ignore = !should_capture_pet_cursor_with_bubbles(
+            let should_ignore = !should_capture_pet_cursor_with_state(
                 cx,
                 cy,
                 px,
@@ -1341,6 +1417,7 @@ pub(crate) async fn run_loop(app: AppHandle, events: Arc<PetOutbox>) {
                 any_dragging,
                 magic_bubble_interactive,
                 star_bubble_height,
+                pet_dormant,
             );
             cursor_over_pet = !should_ignore;
             if last_applied_cursor_ignore != Some(should_ignore) {
@@ -1349,7 +1426,7 @@ pub(crate) async fn run_loop(app: AppHandle, events: Arc<PetOutbox>) {
             }
 
             let pet_visible = state.pet_visible_atomic.load(Ordering::Acquire);
-            let ptr_action = pointer_arbiter.step_with_bubbles(
+            let ptr_action = pointer_arbiter.step_with_state(
                 now,
                 (cx, cy),
                 left_down,
@@ -1361,6 +1438,7 @@ pub(crate) async fn run_loop(app: AppHandle, events: Arc<PetOutbox>) {
                 pet_visible,
                 magic_bubble_interactive,
                 star_bubble_height,
+                pet_dormant,
                 |hit_x, hit_y| {
                     !crate::is_optimizer_covering_logical_point(&app, hit_x, hit_y)
                         && crate::window_perch::is_pet_unoccluded_at_point(hit_x, hit_y)
@@ -1497,6 +1575,12 @@ pub(crate) async fn run_loop(app: AppHandle, events: Arc<PetOutbox>) {
                     }
                     events.update(|pending| pending.native_open_optimizer = true);
                 }
+                NativePointerAction::ToggleDormantMode => {
+                    if let Ok(mut activity) = state.activity.lock() {
+                        activity.perch.arm_pet_hover_guard(now);
+                    }
+                    events.update(|pending| pending.native_toggle_dormant = true);
+                }
                 NativePointerAction::TouchZone(zone) => {
                     if let Ok(mut activity) = state.activity.lock() {
                         activity.perch.arm_pet_hover_guard(now);
@@ -1513,6 +1597,7 @@ pub(crate) async fn run_loop(app: AppHandle, events: Arc<PetOutbox>) {
 
             let suppress_shake = state.optimizer_visible_atomic.load(Ordering::Acquire)
                 || star_bubble_height > 0
+                || pet_dormant
                 || state
                     .magic
                     .lock()
@@ -1959,11 +2044,14 @@ pub(crate) async fn run_loop(app: AppHandle, events: Arc<PetOutbox>) {
                         payload,
                         record_exposure,
                     } => {
-                        state.audio.trigger(crate::audio_engine::SfxCue::MagicSuggest);
+                        let is_dormant = state.pet_dormant_atomic.load(Ordering::Acquire);
+                        if !is_dormant {
+                            state.audio.trigger(crate::audio_engine::SfxCue::MagicSuggest);
+                        }
                         activity
                             .events
                             .update(|pending| pending.magic_state = Some(payload));
-                        if record_exposure {
+                        if record_exposure && !is_dormant {
                             let app_clone = app.clone();
                             tauri::async_runtime::spawn(async move {
                                 crate::magic_optimizer::update_stats_and_persist(
@@ -2009,6 +2097,7 @@ pub(crate) async fn run_loop(app: AppHandle, events: Arc<PetOutbox>) {
                 };
                 let opt_open_now = state.optimizer_visible_atomic.load(Ordering::Acquire);
                 let magic_busy_now = state.star_bubble_height_px.load(Ordering::Acquire) > 0
+                    || state.pet_dormant_atomic.load(Ordering::Acquire)
                     || state
                         .magic
                         .lock()
@@ -2599,5 +2688,36 @@ mod tests {
             |_, _| true,
         );
         assert_eq!(a3, NativePointerAction::StarBubbleClick(142.0, 66.0));
+    }
+
+    #[test]
+    fn native_pointer_arbiter_detects_double_right_click_dormant_toggle_and_suppresses_dormant_single_pat() {
+        let mut arb = NativePetPointerArbiter::default();
+        let t0 = Instant::now();
+        let pet_pos = (400.0, 300.0);
+
+        // 第 1 次右键敲击星奈躯干 (rel_x=94, rel_y=80) -> 单击触摸反馈
+        let _ = arb.step_with_state(t0, (494.0, 380.0), false, true, false, pet_pos, false, false, true, false, 0, false, |_, _| true);
+        let r1 = arb.step_with_state(t0 + Duration::from_millis(60), (494.0, 380.0), false, false, false, pet_pos, false, false, true, false, 0, false, |_, _| true);
+        assert_eq!(r1, NativePointerAction::TouchZone(PetTouchZone::Head));
+
+        // 180ms 后第 2 次右键敲击同一区域 -> 触发 ToggleDormantMode 进入休眠
+        let _ = arb.step_with_state(t0 + Duration::from_millis(210), (496.0, 382.0), false, true, false, pet_pos, false, false, true, false, 0, false, |_, _| true);
+        let r2 = arb.step_with_state(t0 + Duration::from_millis(260), (496.0, 382.0), false, false, false, pet_pos, false, false, true, false, 0, false, |_, _| true);
+        assert_eq!(r2, NativePointerAction::ToggleDormantMode);
+
+        // 休眠态下点击原躯干空白区 (rel_x=94, rel_y=130) -> 完全穿透返回 None，松开后重置按压基线
+        let empty_hit = arb.step_with_state(t0 + Duration::from_millis(600), (494.0, 430.0), false, true, false, pet_pos, false, false, true, false, 0, true, |_, _| true);
+        assert_eq!(empty_hit, NativePointerAction::None);
+        let _ = arb.step_with_state(t0 + Duration::from_millis(640), (494.0, 430.0), false, false, false, pet_pos, false, false, true, false, 0, true, |_, _| true);
+
+        // 休眠态下在头顶星星 (rel_x=94, rel_y=20) 单次右键不触发摸头音效，连续两次右键触发唤醒 ToggleDormantMode
+        let _ = arb.step_with_state(t0 + Duration::from_millis(800), (494.0, 320.0), false, true, false, pet_pos, false, false, true, false, 0, true, |_, _| true);
+        let w1 = arb.step_with_state(t0 + Duration::from_millis(850), (494.0, 320.0), false, false, false, pet_pos, false, false, true, false, 0, true, |_, _| true);
+        assert_eq!(w1, NativePointerAction::HoverGuard);
+
+        let _ = arb.step_with_state(t0 + Duration::from_millis(1010), (495.0, 321.0), false, true, false, pet_pos, false, false, true, false, 0, true, |_, _| true);
+        let w2 = arb.step_with_state(t0 + Duration::from_millis(1060), (495.0, 321.0), false, false, false, pet_pos, false, false, true, false, 0, true, |_, _| true);
+        assert_eq!(w2, NativePointerAction::ToggleDormantMode);
     }
 }

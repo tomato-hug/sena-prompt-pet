@@ -1,4 +1,5 @@
 import rig from './senaFaceRig.json' with { type: 'json' };
+import type { DormantStarModulation } from '../shared/senaDormantMode.ts';
 import type { BuiltInExpertId, ExpertId } from '../shared/types.ts';
 
 const LOGICAL_W = 180;
@@ -771,6 +772,7 @@ export interface StarCursorSample {
   glowRgba: string;
   flashRingProgress: number;
   emberProgress: number;
+  twinkleIntensity?: number;
 }
 
 export const STAR_SPAWN_MS = 460;
@@ -906,6 +908,7 @@ export class StarCursorController {
     accentHex: string;
     farewell?: boolean;
     reducedMotion?: boolean;
+    dormantModulation?: DormantStarModulation | null;
   }): StarCursorSample {
     const {
       nowMs,
@@ -919,13 +922,23 @@ export class StarCursorController {
       accentHex,
       farewell = false,
       reducedMotion = false,
+      dormantModulation = null,
     } = params;
 
-    const rawHeadX = mirrorWalk ? LOGICAL_W - head.x : head.x;
+    const forceDormantStar = Boolean(dormantModulation?.forceVisible && !farewell);
+    const rawHeadX = forceDormantStar
+      ? 94
+      : mirrorWalk
+        ? LOGICAL_W - head.x
+        : head.x;
     const targetX = Math.max(34, Math.min(146, rawHeadX));
-    const targetBaseY = perched
-      ? Math.max(44, head.y - 83)
-      : Math.max(15, head.y - 72);
+    const targetBaseY = forceDormantStar
+      ? perched
+        ? 56
+        : 21
+      : perched
+        ? Math.max(44, head.y - 83)
+        : Math.max(15, head.y - 72);
 
     if (!this.initializedAnchor || reducedMotion) {
       this.x = targetX;
@@ -948,8 +961,12 @@ export class StarCursorController {
       this.baseY += (targetBaseY - this.baseY) * yAlpha;
     }
 
-    const wantHide = shouldHideOverheadStar({ clipName, motionState, farewell });
-    if (wantHide) {
+    const wantHide =
+      !forceDormantStar && shouldHideOverheadStar({ clipName, motionState, farewell });
+    if (forceDormantStar) {
+      this.phase = 'visible';
+      this.phaseStartMs = nowMs;
+    } else if (wantHide) {
       if (this.phase === 'boot_wait') {
         this.phase = 'hidden';
         this.phaseStartMs = nowMs;
@@ -1153,19 +1170,35 @@ export class StarCursorController {
       }
     }
 
+    const dormantScale = dormantModulation ? dormantModulation.extraScale : 1;
+    const dormantRot = dormantModulation ? dormantModulation.rotOffsetDeg : 0;
+    const twinkle = dormantModulation ? dormantModulation.twinkleIntensity : 0;
+    if (dormantModulation && dormantModulation.shockwaveProgress >= 0) {
+      flashRingProgress = dormantModulation.shockwaveProgress;
+    }
+    if (twinkle > 0.05) {
+      const goldBeat = Math.sin(nowMs * 0.022) > 0;
+      strokeHex = goldBeat ? '#FDE047' : accentHex;
+      const [ar, ag, ab] = hexToRgbTuple(accentHex);
+      glowRgba = goldBeat
+        ? 'rgba(250, 204, 21, 0.84)'
+        : `rgba(${ar}, ${ag}, ${ab}, 0.80)`;
+    }
+
     return {
       phase: this.phase,
-      visible: alpha > 0.01 && (envScaleX > 0.02 || emberProgress >= 0),
+      visible: alpha > 0.01 && (envScaleX * dormantScale > 0.02 || emberProgress >= 0),
       x: this.x,
       y: this.baseY + sceneDy + envDy,
-      scaleX: sceneScaleX * envScaleX,
-      scaleY: sceneScaleY * envScaleY,
-      rotDeg: sceneRot + envRot + this.vx * 0.08,
+      scaleX: sceneScaleX * envScaleX * dormantScale,
+      scaleY: sceneScaleY * envScaleY * dormantScale,
+      rotDeg: sceneRot + envRot + dormantRot + this.vx * 0.08,
       alpha,
       strokeHex,
       glowRgba,
       flashRingProgress,
       emberProgress,
+      twinkleIntensity: twinkle,
     };
   }
 }
@@ -1256,6 +1289,28 @@ export function drawStarCursorLayer(
   ctx.beginPath();
   ctx.arc(0, 0, 1.35, 0, Math.PI * 2);
   ctx.fill();
+
+  // 休眠模式下提示词优化触发的十字星芒闪耀与环绕星屑
+  const twinkle = sample.twinkleIntensity ?? 0;
+  if (twinkle > 0.06) {
+    const flareLen = 11.5 + twinkle * 5.5;
+    ctx.save();
+    ctx.globalAlpha *= Math.min(1, twinkle * 0.92);
+    ctx.strokeStyle = '#FEF08A';
+    ctx.lineWidth = 1.15;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-flareLen, 0);
+    ctx.lineTo(flareLen, 0);
+    ctx.moveTo(0, -flareLen);
+    ctx.lineTo(0, flareLen);
+    ctx.stroke();
+
+    drawTinyStar(ctx, -9.5, -7.5, 1.8 * twinkle, '#FDE047');
+    drawTinyStar(ctx, 10.2, -6.2, 1.5 * twinkle, '#7DD3FC');
+    drawTinyStar(ctx, 6.8, 8.8, 1.6 * twinkle, '#FDE047');
+    ctx.restore();
+  }
 
   ctx.restore();
   ctx.restore();

@@ -52,6 +52,16 @@ import {
   shouldShowExpertOverlay,
   StarCursorController,
 } from './expertOverlay';
+import {
+  DEFAULT_FOX_SISTERS_CONFIG,
+  drawFoxSistersLayer,
+  FoxSistersConfig,
+  FoxSistersController,
+} from './foxSistersEasterEgg';
+import {
+  SenaDormantController,
+  SenaDormantPhase,
+} from '../shared/senaDormantMode';
 import { createCharacterPainter } from './senaExpression';
 
 export interface SenaStagePointerEvent {
@@ -90,6 +100,12 @@ export interface SenaCharacterProps {
   gazeOffset?: { x: number; y: number } | null;
   particleBurst?: PetParticleBurst | null;
   magicCasting?: boolean;
+  isOptimizing?: boolean;
+  dormantRequested?: boolean;
+  dormantCompletionTwinkleSeq?: number;
+  onDormantPhaseChange?: (phase: SenaDormantPhase) => void;
+  foxSistersConfig?: FoxSistersConfig;
+  liveTypingKpm?: number;
   farewell?: boolean;
   magicBubbleInteractive?: boolean;
   onMagicBubbleClick?: () => void;
@@ -298,6 +314,12 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
   gazeOffset = null,
   particleBurst = null,
   magicCasting = false,
+  isOptimizing = false,
+  dormantRequested = false,
+  dormantCompletionTwinkleSeq = 0,
+  onDormantPhaseChange,
+  foxSistersConfig = DEFAULT_FOX_SISTERS_CONFIG,
+  liveTypingKpm = 0,
   farewell = false,
   magicBubbleInteractive = false,
   onMagicBubbleClick,
@@ -312,9 +334,93 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
   onTouchZone,
 }) => {
   const starCardRef = useRef<HTMLDivElement | null>(null);
+  const dormantControllerRef = useRef<SenaDormantController>(
+    new SenaDormantController()
+  );
+  const foxSistersRef = useRef<FoxSistersController>(
+    new FoxSistersController(foxSistersConfig)
+  );
+  const dormantRequestedRef = useRef<boolean>(dormantRequested);
+  dormantRequestedRef.current = dormantRequested;
+  const isOptimizingRef = useRef<boolean>(isOptimizing);
+  isOptimizingRef.current = isOptimizing;
+  const liveKpmRef = useRef<number>(liveTypingKpm);
+  liveKpmRef.current = liveTypingKpm;
+  const onDormantPhaseChangeRef = useRef(onDormantPhaseChange);
+  onDormantPhaseChangeRef.current = onDormantPhaseChange;
+  const lastReportedDormantPhaseRef = useRef<SenaDormantPhase>('normal');
+  const prevDormantRequestedRef = useRef<boolean>(dormantRequested);
+  const lastDormantTwinkleSeqRef = useRef<number>(0);
 
   useEffect(() => {
-    if (!starPromptBubble) {
+    foxSistersRef.current.updateConfig(foxSistersConfig);
+  }, [foxSistersConfig]);
+
+  useEffect(() => {
+    if (prevDormantRequestedRef.current === dormantRequested) return;
+    prevDormantRequestedRef.current = dormantRequested;
+    const nowPerf = performance.now();
+    const curPhase = dormantControllerRef.current.currentPhase;
+    const isPeek =
+      logicalStateRef.current === 'peeking' ||
+      activeClipRef.current.clip.startsWith('peeking');
+    const starTargetY = isPeek ? 56 : 21;
+    if (dormantRequested) {
+      if (curPhase === 'normal' || curPhase === 'emerging') {
+        dormantControllerRef.current.toggle(nowPerf);
+      }
+      foxSistersRef.current.forceRetreatAll(nowPerf, false);
+      for (let i = 0; i < 8; i++) {
+        const ang = (i / 8) * Math.PI * 2;
+        const sx = 94 + Math.cos(ang) * 28;
+        const sy = (isPeek ? 118 : 96) + Math.sin(ang) * 24;
+        sparklesRef.current.push({
+          x: sx,
+          y: sy,
+          vx: (94 - sx) * 2.4,
+          vy: (starTargetY - sy) * 2.4,
+          size: 1.9 + (i % 2) * 0.7,
+          life: 0,
+          maxLife: 0.42,
+          color: i % 2 === 0 ? '#FDE047' : '#7DD3FC',
+          star: true,
+        });
+      }
+    } else {
+      if (curPhase === 'dormant' || curPhase === 'retracting') {
+        dormantControllerRef.current.toggle(nowPerf);
+      }
+      for (let i = 0; i < 8; i++) {
+        const ang = (i / 8) * Math.PI * 2;
+        const spd = 24 + (i % 3) * 10;
+        sparklesRef.current.push({
+          x: 94,
+          y: starTargetY + 4,
+          vx: Math.cos(ang) * spd,
+          vy: Math.sin(ang) * spd + 10,
+          size: 2.0 + (i % 2) * 0.6,
+          life: 0,
+          maxLife: 0.52,
+          color: i % 2 === 0 ? '#FDE047' : '#6EE0FC',
+          star: true,
+        });
+      }
+    }
+  }, [dormantRequested]);
+
+  useEffect(() => {
+    if (
+      !dormantCompletionTwinkleSeq ||
+      dormantCompletionTwinkleSeq === lastDormantTwinkleSeqRef.current
+    ) {
+      return;
+    }
+    lastDormantTwinkleSeqRef.current = dormantCompletionTwinkleSeq;
+    dormantControllerRef.current.triggerCompletionTwinkle(performance.now());
+  }, [dormantCompletionTwinkleSeq]);
+
+  useEffect(() => {
+    if (!starPromptBubble || dormantRequested) {
       onStarBubbleHeightChange?.(0);
       return;
     }
@@ -668,8 +774,12 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
   useEffect(() => {
     if (!keyStrike || keyStrike.seq === lastStrikeSeqRef.current) return;
     lastStrikeSeqRef.current = keyStrike.seq;
-    if (magicCastingRef.current) return;
-    starCursorRef.current.notifyKeyStrike(performance.now());
+    const nowStrike = performance.now();
+    if (!dormantRequestedRef.current) {
+      foxSistersRef.current.notifyKeyStrike(nowStrike, keyStrike.kpm, 1);
+    }
+    if (magicCastingRef.current || dormantRequestedRef.current) return;
+    starCursorRef.current.notifyKeyStrike(nowStrike);
 
     const isPeek =
       logicalStateRef.current === 'peeking' ||
@@ -842,6 +952,11 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
       const overlayFading =
         Math.abs((wantExpertOverlay ? 1 : 0) - expertOverlayAlphaRef.current) > 0.01 ||
         expertOverlayAlphaRef.current > 0.02;
+      const dormantAnimating = dormantControllerRef.current.isAnimatingContinuously(
+        now,
+        isOptimizingRef.current || isSummonCircleActive
+      );
+      const foxAnimating = foxSistersRef.current.isAnimatingOrVisible();
       const starAnimating = starCursorRef.current.isAnimatingContinuously({
         nowMs: now,
         clipName: activeClipName,
@@ -859,6 +974,8 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
         gestureActive ||
         overlayFading ||
         starAnimating ||
+        dormantAnimating ||
+        foxAnimating ||
         hasCopyGlowNow;
       const isQuietLowFpsClip =
         !isSummonCircleActive &&
@@ -1223,6 +1340,31 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
       const pendDeg = pendulumAngleRef.current;
       const sqVal = landSquashRef.current;
       const overlayAlpha = expertOverlayAlphaRef.current;
+      const dormantEnv = dormantControllerRef.current.step(
+        now,
+        isOptimizingRef.current || summonCircleNow,
+        reduced
+      );
+      if (dormantEnv.phase !== lastReportedDormantPhaseRef.current) {
+        lastReportedDormantPhaseRef.current = dormantEnv.phase;
+        onDormantPhaseChangeRef.current?.(dormantEnv.phase);
+      }
+
+      const sheetPerched = sheetName.startsWith('peeking');
+      const foxSamples = foxSistersRef.current.step({
+        nowMs: now,
+        dt,
+        blocked:
+          dormantEnv.hideCompanionsAndProps ||
+          isLiftedNow ||
+          farewellRef.current ||
+          logicalStateRef.current === 'sleepy' ||
+          logicalStateRef.current === 'dizzy',
+        liveKpm: liveKpmRef.current,
+        reducedMotion: reduced,
+      });
+      const anyFoxVisible = foxSamples.some((s) => s.visible);
+
       const hasPhysicsTransform =
         Math.abs(pendDeg) > 0.03 ||
         Math.abs(sqVal) > 0.0006 ||
@@ -1235,6 +1377,9 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
         !hasAmbientGlow &&
         !hasPhysicsTransform &&
         !starAnimating &&
+        !dormantAnimating &&
+        !anyFoxVisible &&
+        dormantEnv.phase === 'normal' &&
         overlayAlpha <= 0.01 &&
         b === 0 &&
         amount === 0
@@ -1256,104 +1401,14 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
       ctx.imageSmoothingEnabled = true;
       ctx.imageSmoothingQuality = 'high';
 
-      const sheetPerched = sheetName.startsWith('peeking');
-
-      if (summonCircleNow) {
-        drawThemedArcaneMagicCircle(
-          ctx,
-          now,
-          sheetPerched,
-          persona.accentHex,
-          castingNow ? 1.0 : 0.85
-        );
-      } else if (hasAmbientGlow) {
-        const grad = ctx.createRadialGradient(94, 132, 8, 94, 132, 66);
-        const tint = hasCopyGlow
-          ? 'rgba(16, 185, 129, 0.22)'
-          : 'rgba(56, 189, 248, 0.18)';
-        grad.addColorStop(0, tint);
-        grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
-        ctx.fillStyle = grad;
-        ctx.beginPath();
-        ctx.arc(94, 132, 66, 0, Math.PI * 2);
-        ctx.fill();
-      }
-
-      ctx.save();
-      if (sheetPerched) {
-        ctx.beginPath();
-        ctx.rect(0, 0, LOGICAL_W, 178);
-        ctx.clip();
-      }
       const mirrorWalk =
         facingDirRef.current === -1 &&
         (sheetName.startsWith('walk_') || sheetName === 'edge_peek_single');
-      if (mirrorWalk) {
-        ctx.translate(LOGICAL_W * 0.5, 0);
-        ctx.scale(-1, 1);
-        ctx.translate(-LOGICAL_W * 0.5, 0);
-      }
-      if (Math.abs(pendDeg) > 0.03) {
-        const pivotY = sheetPerched ? 178 : 48;
-        ctx.translate(94, pivotY);
-        ctx.rotate((pendDeg * Math.PI) / 180);
-        ctx.translate(-94, -pivotY);
-      }
-      // 放开贴墙态 `y = 178` 框沿锚点的微压回弹，使摸头、滑轨回吸与复制脉冲在贴墙态同样饱满鲜活
-      const totalBounce = b + sqVal;
-      if (Math.abs(totalBounce) > 0.0005) {
-        const sx = 1.0 + totalBounce;
-        const sy = 1.0 - totalBounce * 0.85;
-        ctx.translate(94, anchorY);
-        ctx.scale(sx, sy);
-        ctx.translate(-94, -anchorY);
-      }
-      if ((Math.abs(gxNow) > 0.012 || Math.abs(gyNow) > 0.012) && !isLiftedNow) {
-        const collarY = sheetPerched ? 162 : 146;
-        ctx.translate(94 + gxNow * 1.15, collarY + gyNow * 0.65);
-        ctx.rotate((gxNow * 1.35 * Math.PI) / 180);
-        ctx.translate(-94, -collarY);
-      }
-
       const headAnchor = resolveClipHeadAnchor(
         customSheet ? null : sheetName,
         frame,
         sheetPerched
       );
-
-      if (sheet) {
-        paintCharacter(ctx, {
-          sheet,
-          frame,
-          clip: customSheet ? null : sheetName,
-          perched: sheetPerched,
-          expression: effectiveExpression,
-          faces: faceImg,
-          gesture: castingNow ? undefined : cue?.gesture,
-          amount: castingNow ? 0 : amount,
-          steady: degraded,
-          gazeX: gxNow,
-          gazeY: gyNow,
-        });
-
-        if (!customSheet && overlayAlpha > 0.02) {
-          drawExpertPropOverlay(ctx, {
-            expertId: activeExpertRef.current,
-            accentHex: persona.accentHex,
-            head: headAnchor,
-            perched: sheetPerched,
-            nowMs: now,
-            alpha: overlayAlpha,
-            gazeX: gxNow,
-            gazeY: gyNow,
-          });
-        }
-      } else {
-        ctx.font = '28px system-ui';
-        ctx.fillStyle = persona.accentHex;
-        ctx.fillText('✦', 83, anchorY - 14);
-      }
-      ctx.restore();
 
       const starSample = starCursorRef.current.step({
         nowMs: now,
@@ -1367,9 +1422,131 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
         accentHex: persona.accentHex,
         farewell: farewellRef.current,
         reducedMotion: reduced,
+        dormantModulation: dormantEnv.starModulation,
       });
 
-      if (hasCopyGlow) {
+      const showBodyLayer =
+        dormantEnv.bodyAlpha > 0.01 &&
+        dormantEnv.bodyScaleX > 0.01 &&
+        dormantEnv.bodyScaleY > 0.01;
+
+      if (showBodyLayer && !dormantEnv.hideCompanionsAndProps) {
+        if (summonCircleNow) {
+          drawThemedArcaneMagicCircle(
+            ctx,
+            now,
+            sheetPerched,
+            persona.accentHex,
+            castingNow ? 1.0 : 0.85
+          );
+        } else if (hasAmbientGlow) {
+          const grad = ctx.createRadialGradient(94, 132, 8, 94, 132, 66);
+          const tint = hasCopyGlow
+            ? 'rgba(16, 185, 129, 0.22)'
+            : 'rgba(56, 189, 248, 0.18)';
+          grad.addColorStop(0, tint);
+          grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.arc(94, 132, 66, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      if (showBodyLayer) {
+        ctx.save();
+        if (sheetPerched && dormantEnv.pullToStarProgress < 0.02) {
+          ctx.beginPath();
+          ctx.rect(0, 0, LOGICAL_W, 178);
+          ctx.clip();
+        }
+        if (
+          dormantEnv.pullToStarProgress > 0.001 ||
+          Math.abs(dormantEnv.bodyScaleX - 1) > 0.001 ||
+          Math.abs(dormantEnv.bodyScaleY - 1) > 0.001
+        ) {
+          const bodyOriginY = sheetPerched ? 132 : 118;
+          const tx = (starSample.x - 94) * dormantEnv.pullToStarProgress;
+          const ty = (starSample.y - bodyOriginY) * dormantEnv.pullToStarProgress;
+          ctx.translate(94 + tx, bodyOriginY + ty);
+          if (Math.abs(dormantEnv.bodySpinDeg) > 0.05) {
+            ctx.rotate((dormantEnv.bodySpinDeg * Math.PI) / 180);
+          }
+          ctx.scale(dormantEnv.bodyScaleX, dormantEnv.bodyScaleY);
+          ctx.translate(-94, -bodyOriginY);
+        }
+        ctx.globalAlpha *= dormantEnv.bodyAlpha;
+
+        if (mirrorWalk) {
+          ctx.translate(LOGICAL_W * 0.5, 0);
+          ctx.scale(-1, 1);
+          ctx.translate(-LOGICAL_W * 0.5, 0);
+        }
+        if (Math.abs(pendDeg) > 0.03) {
+          const pivotY = sheetPerched ? 178 : 48;
+          ctx.translate(94, pivotY);
+          ctx.rotate((pendDeg * Math.PI) / 180);
+          ctx.translate(-94, -pivotY);
+        }
+        // 放开贴墙态 `y = 178` 框沿锚点的微压回弹，使摸头、滑轨回吸与复制脉冲在贴墙态同样饱满鲜活
+        const totalBounce = b + sqVal;
+        if (Math.abs(totalBounce) > 0.0005) {
+          const sx = 1.0 + totalBounce;
+          const sy = 1.0 - totalBounce * 0.85;
+          ctx.translate(94, anchorY);
+          ctx.scale(sx, sy);
+          ctx.translate(-94, -anchorY);
+        }
+        if ((Math.abs(gxNow) > 0.012 || Math.abs(gyNow) > 0.012) && !isLiftedNow) {
+          const collarY = sheetPerched ? 162 : 146;
+          ctx.translate(94 + gxNow * 1.15, collarY + gyNow * 0.65);
+          ctx.rotate((gxNow * 1.35 * Math.PI) / 180);
+          ctx.translate(-94, -collarY);
+        }
+
+        if (sheet) {
+          paintCharacter(ctx, {
+            sheet,
+            frame,
+            clip: customSheet ? null : sheetName,
+            perched: sheetPerched,
+            expression: effectiveExpression,
+            faces: faceImg,
+            gesture: castingNow ? undefined : cue?.gesture,
+            amount: castingNow ? 0 : amount,
+            steady: degraded,
+            gazeX: gxNow,
+            gazeY: gyNow,
+          });
+
+          if (!customSheet && overlayAlpha > 0.02 && !dormantEnv.hideCompanionsAndProps) {
+            drawExpertPropOverlay(ctx, {
+              expertId: activeExpertRef.current,
+              accentHex: persona.accentHex,
+              head: headAnchor,
+              perched: sheetPerched,
+              nowMs: now,
+              alpha: overlayAlpha,
+              gazeX: gxNow,
+              gazeY: gyNow,
+            });
+          }
+        } else {
+          ctx.font = '28px system-ui';
+          ctx.fillStyle = persona.accentHex;
+          ctx.fillText('✦', 83, anchorY - 14);
+        }
+        ctx.restore();
+      }
+
+      if (anyFoxVisible && !dormantEnv.hideCompanionsAndProps) {
+        drawFoxSistersLayer(ctx, foxSamples, {
+          perched: sheetPerched,
+          rimY: sheetPerched ? 177.5 : 187.5,
+        });
+      }
+
+      if (hasCopyGlow && dormantEnv.phase === 'normal') {
         const remain = (copiedGlowUntilRef.current - now) / 2600;
         drawDeliveryCheckmarkBadge(
           ctx,
@@ -1379,7 +1556,7 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
           starSample.x,
           starSample.y
         );
-      } else if (!customSheet) {
+      } else if (!customSheet || dormantEnv.phase !== 'normal') {
         drawStarCursorLayer(ctx, starSample, sheetPerched);
       }
 
@@ -1535,8 +1712,9 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
             }
           : undefined
       }
+      data-dormant={dormantRequested ? 'true' : 'false'}
     >
-      {starPromptBubble && (
+      {!dormantRequested && starPromptBubble && (
         <div
           style={{
             position: 'absolute',
@@ -1602,7 +1780,7 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
         </div>
       )}
 
-      {!starPromptBubble && bubbleText && (
+      {!dormantRequested && !starPromptBubble && bubbleText && (
         <div
           style={{
             position: 'absolute',
