@@ -1737,10 +1737,20 @@ async fn run_magic_cast_pipeline(app: AppHandle) {
         }
         #[cfg(target_os = "windows")]
         if text.is_none() {
-            use tauri_plugin_clipboard_manager::ClipboardExt;
-            if let Ok(clip_txt) = app_for_capture.clipboard().read_text() {
-                if clip_txt.trim().chars().count() >= MIN_MANUAL_CAST_CHARS {
-                    text = Some(clip_txt);
+            // 通道 B（与 macOS 对齐）：在输入框内 Ctrl+A / Ctrl+C 取当前文字，随后无损还原剪贴板。
+            // 绝不直接读取剪贴板里的旧内容——那可能是刚复制的密码，与当前输入框无关。
+            let st = app_for_capture.state::<SharedAppState>();
+            if let Ok(act) = st.activity.lock() {
+                act.mark_self_copy();
+                act.mark_self_synthetic_keys(Duration::from_millis(700));
+            }
+            match crate::windows_native::capture_focused_text_via_copy() {
+                Ok(captured) => text = captured,
+                Err(crate::windows_native::CopyCaptureError::ModifierHeld) => {
+                    return Err("modifier_held")
+                }
+                Err(crate::windows_native::CopyCaptureError::ClipboardBusy) => {
+                    return Err("clipboard_busy")
                 }
             }
         }
@@ -1774,6 +1784,28 @@ async fn run_magic_cast_pipeline(app: AppHandle) {
                     "✦ Magic is disabled in terminals & password fields for safety".to_string()
                 } else {
                     "✦ 为保护安全，终端与密码框内不执行魔法替换哦".to_string()
+                },
+            );
+            return;
+        }
+        Ok(Err("modifier_held")) => {
+            show_transient_failure(
+                &app,
+                if is_en {
+                    "✦ Release the shortcut keys, then try again".to_string()
+                } else {
+                    "✦ 请先松开快捷键，再按一次施法".to_string()
+                },
+            );
+            return;
+        }
+        Ok(Err("clipboard_busy")) => {
+            show_transient_failure(
+                &app,
+                if is_en {
+                    "✦ Clipboard is busy—input not read, please retry".to_string()
+                } else {
+                    "✦ 剪贴板正被其他程序占用，未读取输入框，请稍后重试".to_string()
                 },
             );
             return;
