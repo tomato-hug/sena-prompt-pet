@@ -83,6 +83,7 @@ import {
   PointerSide,
   ReleaseChannel,
   RepertoireCategory,
+  StarPromptAction,
   StoredUserPreferences,
   ThinkingDepthMode,
   TriageMode,
@@ -103,14 +104,22 @@ import { webStreamAudio } from '../shared/streamAudio';
 import {
   buildAgentHookSnippet,
   buildOnboardingChecklist,
+  canTriggerStarPrompt,
   computeOpenSessionReset,
+  DEFAULT_STAR_PROMPT_STATE,
+  dispatchNativeStarPromptAction,
+  fetchStarPromptRuntimeStatus,
   hasConfiguredApiKey,
   hydrateOrMigrateNativePreferences,
   loadLocalUserPrefsMirror,
   markNativeOnboardingMilestone,
+  markNativeStarPromptShown,
   persistNativePreferences,
+  recordNativeStarOptimizeSuccess,
   sanitizeOnboardingState,
+  sanitizeStarPromptState,
   shouldAutoOpenOnboarding,
+  shouldRenderStarPromptSurface,
   triggerInteractionSfx,
   triggerTypingModePreview,
   updateNativeOnboardingStatus,
@@ -276,6 +285,14 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
       });
   }, []);
 
+  const [petBubbleAvailable, setPetBubbleAvailable] = useState<boolean>(() =>
+    isTauriRuntime()
+  );
+  const [starSessionActive, setStarSessionActive] = useState<boolean>(false);
+  const [starIdleClock, setStarIdleClock] = useState<number>(() => Date.now());
+  const lastLocalInputAtRef = useRef<number>(Date.now());
+  const starBannerShownReportedRef = useRef<boolean>(false);
+
   const syncAllToDisk = useCallback(
     (overrides?: {
       locale?: AppLocale;
@@ -301,6 +318,7 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
         audio: overrides?.audio ?? cur.userPrefs.audio,
         magicOptimize: resolvedMagic,
         onboarding: cur.userPrefs.onboarding,
+        star_prompt: cur.userPrefs.star_prompt,
         releaseChannel: cur.userPrefs.releaseChannel ?? 'stable',
         customUpdateEndpoint:
           overrides?.customUpdateEndpoint ?? cur.userPrefs.customUpdateEndpoint ?? '',
@@ -588,16 +606,142 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
   }, [pendingUpdate]);
 
   useEffect(() => {
+    let alive = true;
+    let unlistenNativePrefs: (() => void) | null = null;
+    void fetchStarPromptRuntimeStatus().then((st) => {
+      if (!alive) return;
+      setPetBubbleAvailable(st.petBubbleAvailable);
+      setUserPrefs((prev) => ({ ...prev, star_prompt: st.starPrompt }));
+      if (st.sessionCounted && st.starPrompt.state === 'pending') {
+        setStarSessionActive(true);
+        starBannerShownReportedRef.current = true;
+      }
+    });
+    const unsubBus = petBridge.subscribe((msg) => {
+      if (msg.type === 'STAR_PROMPT_UPDATED' && msg.starPrompt) {
+        const nextStar = sanitizeStarPromptState(msg.starPrompt);
+        setUserPrefs((prev) => ({ ...prev, star_prompt: nextStar }));
+        if (nextStar.state !== 'pending') {
+          setStarSessionActive(false);
+          starBannerShownReportedRef.current = false;
+        }
+      } else if (msg.type === 'COMPANION_OVERLAY_UPDATED') {
+        void fetchStarPromptRuntimeStatus().then((st) => {
+          if (alive) setPetBubbleAvailable(st.petBubbleAvailable);
+        });
+      }
+    });
+    if (isTauriRuntime()) {
+      void import('@tauri-apps/api/event')
+        .then(({ listen }) =>
+          listen<StoredUserPreferences>('sena://user-preferences-updated', (ev) => {
+            if (!alive || !ev.payload) return;
+            const nextStar = sanitizeStarPromptState(ev.payload.star_prompt);
+            setUserPrefs((prev) => ({
+              ...prev,
+              magicOptimize: ev.payload.magicOptimize ?? prev.magicOptimize,
+              star_prompt: nextStar,
+            }));
+            if (nextStar.state !== 'pending') {
+              setStarSessionActive(false);
+              starBannerShownReportedRef.current = false;
+            }
+            void fetchStarPromptRuntimeStatus(ev.payload).then((st) => {
+              if (alive) setPetBubbleAvailable(st.petBubbleAvailable);
+            });
+          })
+        )
+        .then((fn) => {
+          if (alive) unlistenNativePrefs = fn;
+          else fn();
+        })
+        .catch(() => {});
+    }
+    return () => {
+      alive = false;
+      unsubBus();
+      unlistenNativePrefs?.();
+    };
+  }, []);
+
+  const activeStarPrompt = useMemo(
+    () =>
+      sanitizeStarPromptState(
+        userPrefs.star_prompt ?? DEFAULT_STAR_PROMPT_STATE
+      ),
+    [userPrefs.star_prompt]
+  );
+  const nowSecsForStarBanner = Math.floor(starIdleClock / 1000);
+  const starBannerEligible =
+    showSettings &&
+    !petBubbleAvailable &&
+    activeStarPrompt.state === 'pending' &&
+    (starSessionActive ||
+      canTriggerStarPrompt(activeStarPrompt, nowSecsForStarBanner));
+
+  useEffect(() => {
+    if (!starBannerEligible) return;
+    const timer = window.setInterval(() => {
+      setStarIdleClock(Date.now());
+    }, 500);
+    return () => window.clearInterval(timer);
+  }, [starBannerEligible]);
+
+  const showStarSettingsBanner =
+    showSettings &&
+    !petBubbleAvailable &&
+    shouldRenderStarPromptSurface({
+      starPrompt: activeStarPrompt,
+      sessionActive: starSessionActive,
+      nowSecs: nowSecsForStarBanner,
+      idleMs: Math.max(0, starIdleClock - lastLocalInputAtRef.current),
+      isBusy: isGenerating,
+    });
+
+  useEffect(() => {
+    if (!showStarSettingsBanner || starBannerShownReportedRef.current) return;
+    starBannerShownReportedRef.current = true;
+    setStarSessionActive(true);
+    void markNativeStarPromptShown(latestMirrorRef.current.userPrefs).then(
+      (nextStar) => {
+        setUserPrefs((prev) => ({ ...prev, star_prompt: nextStar }));
+        petBridge.emit({ type: 'STAR_PROMPT_UPDATED', starPrompt: nextStar });
+      }
+    );
+  }, [showStarSettingsBanner]);
+
+  const handleStarPromptUiAction = useCallback((action: StarPromptAction) => {
+    if (action !== 'support_about') {
+      setStarSessionActive(false);
+      starBannerShownReportedRef.current = false;
+    }
+    void dispatchNativeStarPromptAction(
+      action,
+      latestMirrorRef.current.userPrefs,
+      action !== 'support_about'
+    ).then((nextStar) => {
+      setUserPrefs((prev) => ({ ...prev, star_prompt: nextStar }));
+      setStarSessionActive(false);
+      starBannerShownReportedRef.current = false;
+      petBridge.emit({ type: 'STAR_PROMPT_UPDATED', starPrompt: nextStar });
+    });
+  }, []);
+
+  useEffect(() => {
     if ((!showSettings && !showOnboarding) || !isTauriRuntime()) return;
     let open = true;
     const refresh = async () => {
       if (document.hidden) return;
       const { invoke } = await import('@tauri-apps/api/core');
-      const [status, diskPrefs] = await Promise.all([
+      const [status, diskPrefs, starRuntime] = await Promise.all([
         invoke<PerchSettingsStatus>('get_perch_settings').catch(() => null),
         invoke<LoadedUserPreferences>('get_user_preferences').catch(() => null),
+        fetchStarPromptRuntimeStatus().catch(() => null),
       ]);
       if (open && status) setPerchStatus(status);
+      if (open && starRuntime) {
+        setPetBubbleAvailable(starRuntime.petBubbleAvailable);
+      }
       if (open && diskPrefs?.preferences?.magicOptimize) {
         setUserPrefs((prev) => ({
           ...prev,
@@ -605,6 +749,9 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
           onboarding: diskPrefs.preferences.onboarding
             ? sanitizeOnboardingState(diskPrefs.preferences.onboarding)
             : prev.onboarding,
+          star_prompt: diskPrefs.preferences.star_prompt
+            ? sanitizeStarPromptState(diskPrefs.preferences.star_prompt)
+            : prev.star_prompt,
         }));
         if (diskPrefs.preferences.magicOptimize.shortcut) {
           setMagicShortcutInput(diskPrefs.preferences.magicOptimize.shortcut);
@@ -994,6 +1141,15 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
       setOptimizedPrompt(finalPrompt);
       triggerInteractionSfx('optimize_done');
       onOptimizeDone?.(finalExpertId);
+      lastLocalInputAtRef.current = Date.now();
+      void recordNativeStarOptimizeSuccess(latestMirrorRef.current.userPrefs)
+        .then((nextStar) => {
+          setUserPrefs((prev) => ({ ...prev, star_prompt: nextStar }));
+          petBridge.emit({ type: 'STAR_PROMPT_UPDATED', starPrompt: nextStar });
+        })
+        .catch((err) => {
+          console.warn('[star] failed to record optimize count:', err);
+        });
       if (!latestMirrorRef.current.userPrefs.onboarding?.firstOptimizeAtMs) {
         recordOnboardingMilestone('first_optimize');
       }
@@ -1418,6 +1574,46 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
           </nav>
 
           <div className="sena-settings-scroll">
+            {showStarSettingsBanner && (
+              <div
+                className="sena-star-settings-banner"
+                role="region"
+                data-testid="settings-star-prompt-banner"
+              >
+                <div className="sena-star-settings-banner-row">
+                  <div className="sena-star-settings-banner-text">
+                    {t.starPromptCopy(activeStarPrompt.optimize_count)}
+                  </div>
+                  <button
+                    type="button"
+                    className="sena-star-bubble-close"
+                    style={{ position: 'static', flexShrink: 0 }}
+                    aria-label={t.starPromptLaterTip}
+                    title={t.starPromptLaterTip}
+                    onClick={() => handleStarPromptUiAction('dismiss_later')}
+                  >
+                    ×
+                  </button>
+                </div>
+                <div className="sena-star-settings-banner-actions">
+                  <button
+                    type="button"
+                    className="sena-star-btn-secondary"
+                    onClick={() => handleStarPromptUiAction('dismiss_forever')}
+                  >
+                    {t.starPromptNeverBtn}
+                  </button>
+                  <button
+                    type="button"
+                    className="sena-star-btn-primary"
+                    style={{ flex: '0 0 auto', padding: '4px 10px' }}
+                    onClick={() => handleStarPromptUiAction('open_star')}
+                  >
+                    {t.starPromptGoBtn}
+                  </button>
+                </div>
+              </div>
+            )}
             {pendingUpdate && (
               <UpdateBanner
                 t={t}
@@ -2343,18 +2539,28 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
                   : t.updaterChannelStable
               )}
             </span>
-            <button
-              type="button"
-              disabled={isCheckingUpdate}
-              className="sena-settings-footer-link"
-              onClick={() => void handleManualCheckUpdate()}
-            >
-              {pendingUpdate
-                ? t.updaterNewVersionTitle(pendingUpdate.version)
-                : isCheckingUpdate
-                  ? t.updaterCheckingBtn
-                  : updateStatusTip || t.updaterCheckBtn}
-            </button>
+            <div className="sena-settings-footer-actions">
+              <button
+                type="button"
+                className="sena-settings-footer-link is-muted-star"
+                data-testid="settings-about-star-link"
+                onClick={() => handleStarPromptUiAction('support_about')}
+              >
+                {t.settingsAboutStarLink}
+              </button>
+              <button
+                type="button"
+                disabled={isCheckingUpdate}
+                className="sena-settings-footer-link"
+                onClick={() => void handleManualCheckUpdate()}
+              >
+                {pendingUpdate
+                  ? t.updaterNewVersionTitle(pendingUpdate.version)
+                  : isCheckingUpdate
+                    ? t.updaterCheckingBtn
+                    : updateStatusTip || t.updaterCheckBtn}
+              </button>
+            </div>
           </footer>
         </div>
       ) : (
@@ -2584,6 +2790,8 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
                   isComposingRef.current = false;
                 }}
                 onChange={(e) => {
+                  lastLocalInputAtRef.current = Date.now();
+                  petBridge.emit({ type: 'OPTIMIZER_KEYSTROKE' });
                   setRawInput(e.target.value);
                   if (restorableDraft) setRestorableDraft(null);
                   if (errorMsg) setErrorMsg(null);

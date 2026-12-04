@@ -2116,7 +2116,7 @@ async fn run_magic_cast_pipeline(app: AppHandle) {
     emit_magic_state(&app);
 
     if pasted_in_place {
-        update_stats_and_persist(&app, |s| s.succeeded = s.succeeded.saturating_add(1));
+        crate::record_magic_in_place_success_and_star_count(&app);
     } else {
         update_stats_and_persist(&app, |s| {
             s.fallback_copied = s.fallback_copied.saturating_add(1)

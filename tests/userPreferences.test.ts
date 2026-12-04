@@ -288,3 +288,142 @@ test('onboarding activation, reminder throttling, milestones and checklist', asy
     ['first_magic', false],
   ]);
 });
+
+test('in-app Star prompt enforces 10-optimize primary & 7d+3 fallback thresholds, >=3s idle & busy deferral, 7d cooldown, 3-show cap, permanent dismissals, and 0-count legacy upgrade', async () => {
+  const {
+    SENA_GITHUB_REPO_URL,
+    STAR_PROMPT_SEVEN_DAYS_SECS,
+    applyStarPromptActionLocal,
+    canTriggerStarPrompt,
+    mergeStarPromptMonotonic,
+    recordStarOptimizeSuccessLocal,
+    recordStarPromptShownLocal,
+    sanitizeStarPromptState,
+    shouldRenderStarPromptSurface,
+  } = await import('../src/shared/userPreferences.ts');
+  const { I18N_DICT } = await import('../src/shared/i18n.ts');
+
+  assert.equal(SENA_GITHUB_REPO_URL, 'https://github.com/tomato-hug/sena-prompt-pet');
+
+  // 1) Legacy <= v2.1.8 config with existing magicOptimize.stats.succeeded must start star_prompt.optimize_count at 0 (never mis-trigger)
+  const upgradedLegacy = sanitizeUserPreferences({
+    schemaVersion: 2,
+    magicOptimize: {
+      enabled: true,
+      consentGranted: true,
+      idleThresholdSecs: 10,
+      shortcut: 'Alt+E',
+      defaultRole: 'auto',
+      thinkingMode: 'auto',
+      triageMode: 'auto',
+      stats: {
+        exposures: 42,
+        triggered: 25,
+        succeeded: 22,
+        fallbackCopied: 3,
+        undone: 2,
+        autoMuted: 0,
+      },
+    },
+  });
+  assert.equal(upgradedLegacy.star_prompt?.optimize_count, 0);
+  assert.equal(upgradedLegacy.star_prompt?.state, 'pending');
+  assert.equal(canTriggerStarPrompt(upgradedLegacy.star_prompt, 1_800_000_000), false);
+
+  // 2) Fresh user reaches 10 optimizations: triggers only when idle >= 3000ms and not busy; copy dynamically embeds {n}
+  const t0 = 1_800_000_000;
+  let state = sanitizeStarPromptState({ first_launch_at: t0 });
+  for (let i = 1; i <= 9; i++) {
+    state = recordStarOptimizeSuccessLocal(state, t0 + i * 10);
+    assert.equal(canTriggerStarPrompt(state, t0 + 100), false);
+  }
+  state = recordStarOptimizeSuccessLocal(state, t0 + 100);
+  assert.equal(state.optimize_count, 10);
+  assert.equal(canTriggerStarPrompt(state, t0 + 105), true);
+  assert.equal(
+    I18N_DICT['zh-CN'].starPromptCopy(state.optimize_count),
+    '星奈已经帮你优化了 10 次啦 ⭐ 去 GitHub 点个 Star，能帮我被更多人看到（在冲 50 Star 上 Product Hunt）'
+  );
+
+  // Deferral during streaming/write-back or typing (< 3s idle)
+  assert.equal(
+    shouldRenderStarPromptSurface({
+      starPrompt: state,
+      sessionActive: false,
+      nowSecs: t0 + 105,
+      idleMs: 1800,
+      isBusy: false,
+    }),
+    false
+  );
+  assert.equal(
+    shouldRenderStarPromptSurface({
+      starPrompt: state,
+      sessionActive: false,
+      nowSecs: t0 + 105,
+      idleMs: 5000,
+      isBusy: true,
+    }),
+    false
+  );
+  assert.equal(
+    shouldRenderStarPromptSurface({
+      starPrompt: state,
+      sessionActive: false,
+      nowSecs: t0 + 105,
+      idleMs: 3000,
+      isBusy: false,
+    }),
+    true
+  );
+
+  // 3) Fallback condition: 7 days after first_launch_at AND optimize_count >= 3
+  let lowFreq = sanitizeStarPromptState({ first_launch_at: t0 });
+  lowFreq = recordStarOptimizeSuccessLocal(lowFreq, t0 + 60);
+  lowFreq = recordStarOptimizeSuccessLocal(lowFreq, t0 + 120);
+  lowFreq = recordStarOptimizeSuccessLocal(lowFreq, t0 + 180);
+  assert.equal(lowFreq.optimize_count, 3);
+  assert.equal(canTriggerStarPrompt(lowFreq, t0 + STAR_PROMPT_SEVEN_DAYS_SECS - 1), false);
+  assert.equal(canTriggerStarPrompt(lowFreq, t0 + STAR_PROMPT_SEVEN_DAYS_SECS), true);
+
+  // 4) Clicking × (dismiss_later): 7-day cooldown, max 3 total appearances, 4th appearance permanently blocked
+  const s1 = recordStarPromptShownLocal(state, t0 + 200);
+  const afterClose1 = applyStarPromptActionLocal(s1, 'dismiss_later', t0 + 205, true);
+  assert.equal(afterClose1.shown_count, 1);
+  assert.equal(afterClose1.state, 'pending');
+  assert.equal(canTriggerStarPrompt(afterClose1, t0 + 205 + STAR_PROMPT_SEVEN_DAYS_SECS - 1), false);
+
+  const day8 = t0 + 205 + STAR_PROMPT_SEVEN_DAYS_SECS;
+  assert.equal(canTriggerStarPrompt(afterClose1, day8), true);
+  const s2 = recordStarPromptShownLocal(afterClose1, day8);
+  const afterClose2 = applyStarPromptActionLocal(s2, 'dismiss_later', day8 + 5, true);
+  assert.equal(afterClose2.shown_count, 2);
+  assert.equal(afterClose2.state, 'pending');
+
+  const day15 = day8 + 5 + STAR_PROMPT_SEVEN_DAYS_SECS;
+  assert.equal(canTriggerStarPrompt(afterClose2, day15), true);
+  const s3 = recordStarPromptShownLocal(afterClose2, day15);
+  const afterClose3 = applyStarPromptActionLocal(s3, 'dismiss_later', day15 + 5, true);
+  assert.equal(afterClose3.shown_count, 3);
+  assert.equal(afterClose3.state, 'dismissed_forever');
+  assert.equal(canTriggerStarPrompt(afterClose3, day15 + 10 * STAR_PROMPT_SEVEN_DAYS_SECS), false);
+
+  // 5) "去 Star" -> done (permanent), "不再提醒" -> dismissed_forever (survives reload & monotonic merge)
+  const starred = applyStarPromptActionLocal(state, 'open_star', t0 + 300, true);
+  assert.equal(starred.state, 'done');
+  assert.equal(canTriggerStarPrompt(starred, t0 + 99 * STAR_PROMPT_SEVEN_DAYS_SECS), false);
+
+  const neverAgain = applyStarPromptActionLocal(state, 'dismiss_forever', t0 + 300, true);
+  assert.equal(neverAgain.state, 'dismissed_forever');
+  const merged = mergeStarPromptMonotonic(neverAgain, {
+    optimize_count: 25,
+    first_launch_at: t0,
+    state: 'pending',
+    shown_count: 0,
+    last_shown_at: 0,
+  });
+  assert.equal(merged.state, 'dismissed_forever');
+  assert.equal(merged.optimize_count, 25);
+  assert.equal(canTriggerStarPrompt(merged, t0 + 99 * STAR_PROMPT_SEVEN_DAYS_SECS), false);
+});
+

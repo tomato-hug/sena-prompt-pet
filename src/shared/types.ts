@@ -250,6 +250,28 @@ export type OnboardingMilestone = 'key_verified' | 'first_optimize' | 'reminder_
 
 export type ReleaseChannel = 'stable' | 'beta';
 
+export type StarPromptStatus = 'pending' | 'done' | 'dismissed_forever';
+
+export type StarPromptAction =
+  | 'open_star'
+  | 'support_about'
+  | 'dismiss_forever'
+  | 'dismiss_later';
+
+export interface StarPromptState {
+  optimize_count: number;
+  first_launch_at: number;
+  state: StarPromptStatus;
+  shown_count: number;
+  last_shown_at: number;
+}
+
+export interface StarPromptRuntimeStatus {
+  starPrompt: StarPromptState;
+  petBubbleAvailable: boolean;
+  sessionCounted: boolean;
+}
+
 export interface StoredUserPreferences {
   schemaVersion?: number;
   autoClearOnOpen: boolean;
@@ -258,6 +280,7 @@ export interface StoredUserPreferences {
   audio: AudioSettings;
   magicOptimize: MagicOptimizeSettings;
   onboarding?: OnboardingState;
+  star_prompt?: StarPromptState;
   releaseChannel?: ReleaseChannel;
   customUpdateEndpoint?: string;
   installClientId?: string;
@@ -343,6 +366,7 @@ export interface SharedPetBusMessage {
     | 'OPTIMIZER_THINKING_START'
     | 'OPTIMIZER_DONE'
     | 'OPTIMIZER_COPIED'
+    | 'OPTIMIZER_KEYSTROKE'
     | 'OPTIMIZER_TOGGLE'
     | 'OPTIMIZER_ROLE_CHANGED'
     | 'OPTIMIZER_CLOSED'
@@ -352,10 +376,12 @@ export interface SharedPetBusMessage {
     | 'COMPANION_OVERLAY_UPDATED'
     | 'COMPANION_GREET_FLASH'
     | 'OPEN_COMPANION_SETTINGS'
+    | 'STAR_PROMPT_UPDATED'
     | 'LOCALE_CHANGED';
   motionState?: PetMotionState;
   activeExpert?: ExpertId;
   locale?: AppLocale;
   bubbleText?: string;
   skinId?: import('./petSkin').PetSkinId;
+  starPrompt?: StarPromptState;
 }

@@ -4,8 +4,8 @@ use crate::input_sensor::{
 use crate::magic_optimizer::{IdleTickOutcome, MagicStatePayload};
 use crate::window_manager::{
     classify_pet_touch_zone_logical, pet_magic_bubble_pill_hit_logical,
-    pet_window_opaque_hit_logical, should_capture_pet_cursor_with_bubble, PetSpatialMode,
-    PetTouchZone,
+    pet_star_bubble_hit_logical, pet_window_opaque_hit_logical,
+    should_capture_pet_cursor_with_bubbles, PetSpatialMode, PetTouchZone,
 };
 use crate::window_perch::{ForegroundTarget, ObservationPermit, PerchController};
 use crate::SharedAppState;
@@ -33,6 +33,7 @@ pub(crate) enum NativePointerAction {
     DragFinished(f64, f64),
     OpenOptimizer,
     MagicBubbleClick,
+    StarBubbleClick(f64, f64),
     TouchZone(PetTouchZone),
     OpenQuickMenu,
 }
@@ -402,6 +403,7 @@ struct ActivePetPress {
     alt_down: bool,
     was_perched: bool,
     started_on_magic_bubble: bool,
+    started_on_star_bubble: bool,
     native_dragging: bool,
     yielded_to_os_drag: bool,
     started_at: Instant,
@@ -432,7 +434,7 @@ impl NativePetPointerArbiter {
         pet_visible: bool,
         unoccluded_fn: impl FnOnce(f64, f64) -> bool,
     ) -> NativePointerAction {
-        self.step_with_magic_bubble(
+        self.step_with_bubbles(
             now,
             cursor,
             left_down,
@@ -443,12 +445,13 @@ impl NativePetPointerArbiter {
             external_dragging,
             pet_visible,
             false,
+            0,
             unoccluded_fn,
         )
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn step_with_magic_bubble(
+    pub fn step_with_bubbles(
         &mut self,
         now: Instant,
         cursor: (f64, f64),
@@ -460,6 +463,7 @@ impl NativePetPointerArbiter {
         external_dragging: bool,
         pet_visible: bool,
         magic_bubble_interactive: bool,
+        star_bubble_height: u32,
         unoccluded_fn: impl FnOnce(f64, f64) -> bool,
     ) -> NativePointerAction {
         let any_down = left_down || right_down;
@@ -481,9 +485,12 @@ impl NativePetPointerArbiter {
         };
         let rel_x = cursor.0 - pet_pos.0;
         let rel_y = cursor.1 - pet_pos.1;
-        let bubble_hit =
-            magic_bubble_interactive && pet_magic_bubble_pill_hit_logical(rel_x, rel_y, mode);
-        let opaque_hit = bubble_hit || pet_window_opaque_hit_logical(rel_x, rel_y, mode);
+        let star_hit =
+            star_bubble_height > 0 && pet_star_bubble_hit_logical(rel_x, rel_y, star_bubble_height);
+        let bubble_hit = !star_hit
+            && magic_bubble_interactive
+            && pet_magic_bubble_pill_hit_logical(rel_x, rel_y, mode);
+        let opaque_hit = star_hit || bubble_hit || pet_window_opaque_hit_logical(rel_x, rel_y, mode);
 
         if !self.prev_any_down && any_down {
             self.prev_any_down = true;
@@ -498,6 +505,7 @@ impl NativePetPointerArbiter {
                     alt_down,
                     was_perched: perched,
                     started_on_magic_bubble: bubble_hit,
+                    started_on_star_bubble: star_hit,
                     native_dragging: false,
                     yielded_to_os_drag: false,
                     started_at: now,
@@ -527,6 +535,7 @@ impl NativePetPointerArbiter {
                 }
                 if !press.right_button
                     && !press.started_on_magic_bubble
+                    && !press.started_on_star_bubble
                     && press.max_travel > drag_threshold
                 {
                     press.native_dragging = true;
@@ -557,6 +566,9 @@ impl NativePetPointerArbiter {
                 let near_window =
                     (-24.0..=204.0).contains(&rel_x) && (-24.0..=244.0).contains(&rel_y);
                 if valid_duration && near_window {
+                    if press.started_on_star_bubble && !press.right_button {
+                        return NativePointerAction::StarBubbleClick(rel_x, rel_y);
+                    }
                     if press.started_on_magic_bubble && !press.right_button {
                         return NativePointerAction::MagicBubbleClick;
                     }
@@ -691,6 +703,7 @@ struct PendingEvents {
     cursor_ignore: Option<bool>,
     native_open_optimizer: bool,
     native_magic_bubble: bool,
+    native_star_bubble_click: Option<(f64, f64)>,
     native_touch_zone: Option<PetTouchZone>,
     native_open_quick_menu: bool,
     magic_state: Option<MagicStatePayload>,
@@ -787,6 +800,7 @@ impl PetOutbox {
             let pet_dizzy = pending.pet_dizzy;
             let native_open_optimizer = pending.native_open_optimizer;
             let native_magic_bubble = pending.native_magic_bubble;
+            let native_star_bubble_click = pending.native_star_bubble_click;
             let native_touch_zone = pending.native_touch_zone;
             let native_open_quick_menu = pending.native_open_quick_menu;
             let magic_state = pending.magic_state.clone();
@@ -805,6 +819,7 @@ impl PetOutbox {
                 pet_dizzy,
                 native_open_optimizer,
                 native_magic_bubble,
+                native_star_bubble_click,
                 native_touch_zone,
                 native_open_quick_menu,
                 magic_state,
@@ -838,6 +853,17 @@ async fn forward_events(app: AppHandle, outbox: Arc<PetOutbox>) {
                     if let Some(pet_win) = handle.get_webview_window("pet") {
                         let _ = crate::apply_pet_cursor_ignore(&pet_win, ignore);
                     }
+                }
+                if let Some((sx, sy)) = events.native_star_bubble_click {
+                    #[derive(Clone, Serialize)]
+                    struct StarBubbleClickPayload {
+                        x: f64,
+                        y: f64,
+                    }
+                    let _ = handle.emit(
+                        "sena://star-bubble-native-click",
+                        StarBubbleClickPayload { x: sx, y: sy },
+                    );
                 }
                 if events.native_magic_bubble {
                     crate::magic_optimizer::handle_magic_bubble_click(&handle);
@@ -1304,8 +1330,9 @@ pub(crate) async fn run_loop(app: AppHandle, events: Arc<PetOutbox>) {
                 .lock()
                 .map(|m| m.is_bubble_interactive())
                 .unwrap_or(false);
+            let star_bubble_height = state.star_bubble_height_px.load(Ordering::Acquire);
             let any_dragging = dragging || pointer_arbiter.is_native_dragging();
-            let should_ignore = !should_capture_pet_cursor_with_bubble(
+            let should_ignore = !should_capture_pet_cursor_with_bubbles(
                 cx,
                 cy,
                 px,
@@ -1313,6 +1340,7 @@ pub(crate) async fn run_loop(app: AppHandle, events: Arc<PetOutbox>) {
                 mode,
                 any_dragging,
                 magic_bubble_interactive,
+                star_bubble_height,
             );
             cursor_over_pet = !should_ignore;
             if last_applied_cursor_ignore != Some(should_ignore) {
@@ -1321,7 +1349,7 @@ pub(crate) async fn run_loop(app: AppHandle, events: Arc<PetOutbox>) {
             }
 
             let pet_visible = state.pet_visible_atomic.load(Ordering::Acquire);
-            let ptr_action = pointer_arbiter.step_with_magic_bubble(
+            let ptr_action = pointer_arbiter.step_with_bubbles(
                 now,
                 (cx, cy),
                 left_down,
@@ -1332,6 +1360,7 @@ pub(crate) async fn run_loop(app: AppHandle, events: Arc<PetOutbox>) {
                 dragging && !pointer_arbiter.is_native_dragging(),
                 pet_visible,
                 magic_bubble_interactive,
+                star_bubble_height,
                 |hit_x, hit_y| {
                     !crate::is_optimizer_covering_logical_point(&app, hit_x, hit_y)
                         && crate::window_perch::is_pet_unoccluded_at_point(hit_x, hit_y)
@@ -1450,6 +1479,12 @@ pub(crate) async fn run_loop(app: AppHandle, events: Arc<PetOutbox>) {
                         }
                     });
                 }
+                NativePointerAction::StarBubbleClick(sx, sy) => {
+                    if let Ok(mut activity) = state.activity.lock() {
+                        activity.perch.arm_pet_hover_guard(now);
+                    }
+                    events.update(|pending| pending.native_star_bubble_click = Some((sx, sy)));
+                }
                 NativePointerAction::MagicBubbleClick => {
                     if let Ok(mut activity) = state.activity.lock() {
                         activity.perch.arm_pet_hover_guard(now);
@@ -1477,6 +1512,7 @@ pub(crate) async fn run_loop(app: AppHandle, events: Arc<PetOutbox>) {
             }
 
             let suppress_shake = state.optimizer_visible_atomic.load(Ordering::Acquire)
+                || star_bubble_height > 0
                 || state
                     .magic
                     .lock()
@@ -1972,11 +2008,12 @@ pub(crate) async fn run_loop(app: AppHandle, events: Arc<PetOutbox>) {
                     0
                 };
                 let opt_open_now = state.optimizer_visible_atomic.load(Ordering::Acquire);
-                let magic_busy_now = state
-                    .magic
-                    .lock()
-                    .map(|m| m.is_perch_lock_needed() || m.is_bubble_interactive())
-                    .unwrap_or(false);
+                let magic_busy_now = state.star_bubble_height_px.load(Ordering::Acquire) > 0
+                    || state
+                        .magic
+                        .lock()
+                        .map(|m| m.is_perch_lock_needed() || m.is_bubble_interactive())
+                        .unwrap_or(false);
                 let pet_vis_now = state.pet_visible_atomic.load(Ordering::Acquire);
                 let can_stroll = activity.preference
                     && activity.sensing
@@ -2506,5 +2543,61 @@ mod tests {
             }
         }
         assert!(saw_edge_peek, "reaching screen edge must trigger edge_peek");
+    }
+
+    #[test]
+    fn native_pointer_arbiter_routes_star_bubble_clicks_without_opening_optimizer_or_dragging() {
+        let mut arb = NativePetPointerArbiter::default();
+        let t0 = Instant::now();
+        let pet_pos = (400.0, 300.0);
+
+        // Star 气泡激活（高 96px）时，点击气泡区域 (rel_x=132, rel_y=64) 必须命中 StarBubbleClick 且绝不误弹优化面板或触发拖拽
+        let a1 = arb.step_with_bubbles(
+            t0,
+            (532.0, 364.0),
+            true,
+            false,
+            false,
+            pet_pos,
+            false,
+            false,
+            true,
+            false,
+            96,
+            |_, _| true,
+        );
+        assert_eq!(a1, NativePointerAction::PressStarted);
+
+        let a2 = arb.step_with_bubbles(
+            t0 + Duration::from_millis(24),
+            (542.0, 366.0),
+            true,
+            false,
+            false,
+            pet_pos,
+            false,
+            false,
+            true,
+            false,
+            96,
+            |_, _| true,
+        );
+        assert_eq!(a2, NativePointerAction::HoverGuard);
+
+        let a3 = arb.step_with_bubbles(
+            t0 + Duration::from_millis(48),
+            (542.0, 366.0),
+            false,
+            false,
+            false,
+            pet_pos,
+            false,
+            false,
+            true,
+            false,
+            96,
+            |_, _| true,
+        );
+        assert_eq!(a3, NativePointerAction::StarBubbleClick(142.0, 66.0));
     }
 }

@@ -502,6 +502,8 @@ pub struct SharedAppState {
     pub suppress_opt_event_record: AtomicBool,
     pub suppress_pet_move_sync: AtomicBool,
     pub fullscreen_auto_hidden: AtomicBool,
+    pub star_bubble_height_px: std::sync::atomic::AtomicU32,
+    pub star_session_counted: AtomicBool,
     pub cached_monitor_work_area: Mutex<(i32, i32, i32, i32, f64)>,
     pub bounds_save_seq: std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
@@ -1953,8 +1955,13 @@ fn save_user_preferences(
         if preferences.onboarding.updated_at_ms == 0 && cur.onboarding.updated_at_ms > 0 {
             preferences.onboarding = cur.onboarding.clone();
         }
+        preferences.star_prompt =
+            user_settings::StarPromptState::merge_monotonic(&cur.star_prompt, &preferences.star_prompt);
     }
     let saved = user_settings::save_preferences(&dir, preferences).map_err(|e| e.to_string())?;
+    if let Ok(mut g) = state.user_prefs.lock() {
+        *g = saved.clone();
+    }
     state.prefs_exists_on_disk.store(true, Ordering::Release);
     state.audio.update_settings(saved.audio.clone());
     if let Ok(mut act) = state.activity.lock() {
@@ -1990,6 +1997,167 @@ fn save_user_preferences(
     magic_optimizer::emit_magic_state(&app);
     let _ = app.emit("sena://user-preferences-updated", &saved);
     Ok(saved)
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StarPromptRuntimeStatus {
+    pub star_prompt: user_settings::StarPromptState,
+    pub pet_bubble_available: bool,
+    pub session_counted: bool,
+}
+
+pub(crate) fn compute_pet_bubble_available(app: &AppHandle, state: &SharedAppState) -> bool {
+    let pet_on_screen = pet_is_on_screen(app);
+    let comp_enabled = state.activity.lock().map(|a| a.preference).unwrap_or(true);
+    let speech_muted = app
+        .path()
+        .app_config_dir()
+        .ok()
+        .and_then(|dir| companion_config::read_overlay_summary(&dir).mute_until_ms)
+        .is_some_and(|until| until > (user_settings::now_unix_ms() as i64));
+    pet_on_screen && comp_enabled && !speech_muted
+}
+
+pub(crate) fn record_magic_in_place_success_and_star_count(app: &AppHandle) {
+    let state = app.state::<SharedAppState>();
+    let now_secs = user_settings::now_unix_secs();
+    let updated = {
+        let Ok(mut prefs) = state.user_prefs.lock() else {
+            return;
+        };
+        prefs.magic_optimize.stats.succeeded =
+            prefs.magic_optimize.stats.succeeded.saturating_add(1);
+        prefs.star_prompt.record_optimize_success(now_secs);
+        prefs.clone()
+    };
+    if let Ok(dir) = app.path().app_config_dir() {
+        if let Ok(saved) = user_settings::save_preferences(&dir, updated) {
+            state.prefs_exists_on_disk.store(true, Ordering::Release);
+            if let Ok(mut g) = state.user_prefs.lock() {
+                *g = saved.clone();
+            }
+            let _ = app.emit("sena://user-preferences-updated", &saved);
+        }
+    }
+}
+
+#[tauri::command]
+fn get_star_prompt_status(
+    app: AppHandle,
+    state: State<'_, SharedAppState>,
+) -> StarPromptRuntimeStatus {
+    let star_prompt = state
+        .user_prefs
+        .lock()
+        .map(|g| g.star_prompt.clone())
+        .unwrap_or_default();
+    StarPromptRuntimeStatus {
+        star_prompt,
+        pet_bubble_available: compute_pet_bubble_available(&app, &state),
+        session_counted: state.star_session_counted.load(Ordering::Acquire),
+    }
+}
+
+#[tauri::command]
+fn record_star_optimize_success(
+    app: AppHandle,
+    state: State<'_, SharedAppState>,
+) -> Result<user_settings::StarPromptState, String> {
+    let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
+    let now_secs = user_settings::now_unix_secs();
+    let next_prefs = {
+        let mut g = state.user_prefs.lock().map_err(|e| e.to_string())?;
+        g.star_prompt.record_optimize_success(now_secs);
+        g.clone()
+    };
+    let saved = user_settings::save_preferences(&dir, next_prefs).map_err(|e| e.to_string())?;
+    state.prefs_exists_on_disk.store(true, Ordering::Release);
+    if let Ok(mut g) = state.user_prefs.lock() {
+        *g = saved.clone();
+    }
+    let _ = app.emit("sena://user-preferences-updated", &saved);
+    Ok(saved.star_prompt)
+}
+
+#[tauri::command]
+fn mark_star_prompt_shown(
+    app: AppHandle,
+    state: State<'_, SharedAppState>,
+) -> Result<user_settings::StarPromptState, String> {
+    if state.star_session_counted.swap(true, Ordering::AcqRel) {
+        return state
+            .user_prefs
+            .lock()
+            .map(|g| g.star_prompt.clone())
+            .map_err(|e| e.to_string());
+    }
+    let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
+    let now_secs = user_settings::now_unix_secs();
+    let next_prefs = {
+        let mut g = state.user_prefs.lock().map_err(|e| e.to_string())?;
+        g.star_prompt.record_shown(now_secs);
+        g.clone()
+    };
+    let saved = user_settings::save_preferences(&dir, next_prefs).map_err(|e| e.to_string())?;
+    state.prefs_exists_on_disk.store(true, Ordering::Release);
+    if let Ok(mut g) = state.user_prefs.lock() {
+        *g = saved.clone();
+    }
+    let _ = app.emit("sena://user-preferences-updated", &saved);
+    Ok(saved.star_prompt)
+}
+
+#[tauri::command]
+fn act_star_prompt(
+    app: AppHandle,
+    state: State<'_, SharedAppState>,
+    action: String,
+) -> Result<user_settings::StarPromptState, String> {
+    let trimmed = action.trim();
+    let was_counted = state.star_session_counted.swap(false, Ordering::AcqRel);
+    state.star_bubble_height_px.store(0, Ordering::Release);
+    let now_secs = user_settings::now_unix_secs();
+    let open_repo = matches!(trimmed, "open_star" | "support_about");
+
+    let next_prefs = {
+        let mut g = state.user_prefs.lock().map_err(|e| e.to_string())?;
+        match trimmed {
+            "open_star" | "support_about" => {
+                g.star_prompt.apply_open_star(now_secs);
+            }
+            "dismiss_forever" => {
+                g.star_prompt.apply_dismiss_forever(now_secs);
+            }
+            "dismiss_later" => {
+                g.star_prompt.apply_dismiss_later(now_secs, was_counted);
+            }
+            other => return Err(format!("未知的 Star 引导动作: {other}")),
+        }
+        g.clone()
+    };
+    let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
+    let saved = user_settings::save_preferences(&dir, next_prefs).map_err(|e| e.to_string())?;
+    state.prefs_exists_on_disk.store(true, Ordering::Release);
+    if let Ok(mut g) = state.user_prefs.lock() {
+        *g = saved.clone();
+    }
+    let _ = app.emit("sena://user-preferences-updated", &saved);
+    if open_repo {
+        let _ = open_external_update_url(app, user_settings::SENA_GITHUB_REPO_URL.to_string());
+    }
+    Ok(saved.star_prompt)
+}
+
+#[tauri::command]
+fn set_star_bubble_active(state: State<'_, SharedAppState>, height: u32) {
+    let clamped = height.min(160);
+    state.star_bubble_height_px.store(clamped, Ordering::Release);
+    if clamped > 0 {
+        if let Ok(mut act) = state.activity.lock() {
+            act.perch.arm_pet_hover_guard(Instant::now());
+        }
+    }
 }
 
 #[tauri::command]
@@ -2894,6 +3062,8 @@ pub fn run() {
             suppress_opt_event_record: AtomicBool::new(false),
             suppress_pet_move_sync: AtomicBool::new(false),
             fullscreen_auto_hidden: AtomicBool::new(false),
+            star_bubble_height_px: std::sync::atomic::AtomicU32::new(0),
+            star_session_counted: AtomicBool::new(false),
             cached_monitor_work_area: Mutex::new((0, 25, 1920, 1055, 2.0)),
             bounds_save_seq: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
         })
@@ -3359,6 +3529,11 @@ pub fn run() {
             check_app_update,
             download_and_install_update,
             open_external_update_url,
+            get_star_prompt_status,
+            record_star_optimize_success,
+            mark_star_prompt_shown,
+            act_star_prompt,
+            set_star_bubble_active,
         ])
         .run(tauri::generate_context!())
         .expect("启动 SenaPromptPet 时发生错误");

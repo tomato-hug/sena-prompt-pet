@@ -20,7 +20,16 @@ import {
   shouldSuppressPostDragClick,
 } from '../../shared/petInteraction';
 import {
+  canTriggerStarPrompt,
+  DEFAULT_STAR_PROMPT_STATE,
+  dispatchNativeStarPromptAction,
+  fetchStarPromptRuntimeStatus,
   formatAgentStatusBubble,
+  loadLocalUserPrefsMirror,
+  markNativeStarPromptShown,
+  notifyNativeStarBubbleHeight,
+  sanitizeStarPromptState,
+  shouldRenderStarPromptSurface,
   triggerInteractionSfx,
 } from '../../shared/userPreferences';
 import {
@@ -37,6 +46,8 @@ import {
   PetStrollPayload,
   PetTouchFeedbackPayload,
   PetTouchZone,
+  StarPromptState,
+  StoredUserPreferences,
 } from '../../shared/types';
 
 export const PetWindowApp: React.FC = () => {
@@ -65,6 +76,14 @@ export const PetWindowApp: React.FC = () => {
   const [particleBurst, setParticleBurst] = useState<PetParticleBurst | null>(null);
   const [touchEmotion, setTouchEmotion] = useState<Emotion | null>(null);
   const [farewell, setFarewell] = useState<boolean>(false);
+  const [starPrompt, setStarPrompt] = useState<StarPromptState>(
+    () =>
+      loadLocalUserPrefsMirror().star_prompt ?? DEFAULT_STAR_PROMPT_STATE
+  );
+  const [petBubbleAvailable, setPetBubbleAvailable] = useState<boolean>(true);
+  const [starSessionActive, setStarSessionActive] = useState<boolean>(false);
+  const [optimizerGenerating, setOptimizerGenerating] = useState<boolean>(false);
+  const [starIdleClock, setStarIdleClock] = useState<number>(() => Date.now());
   const { skin } = usePetSkin();
 
   const arbitratorRef = useRef<PreemptiveMotionArbitrator>(
@@ -74,9 +93,14 @@ export const PetWindowApp: React.FC = () => {
   const bubbleTimerRef = useRef<number | null>(null);
   const touchEmotionTimerRef = useRef<number | null>(null);
   const perchedCastTimerRef = useRef<number | null>(null);
+  const optGenGuardTimerRef = useRef<number | null>(null);
   const reactionSerialRef = useRef<number>(0);
   const ambientRotIdxRef = useRef<number>(0);
   const latestIdleSecsRef = useRef<number>(0);
+  const lastInputActivityAtRef = useRef<number>(Date.now());
+  const starBubbleVisibleRef = useRef<boolean>(false);
+  const starShownReportedRef = useRef<boolean>(false);
+  const lastStarActionAtRef = useRef<number>(0);
   const particleSeqRef = useRef<number>(0);
   const lastTouchVisualAtRef = useRef<number>(0);
   const fallbackComboHitsRef = useRef<number[]>([]);
@@ -99,6 +123,7 @@ export const PetWindowApp: React.FC = () => {
     () =>
       dragging.current ||
       magicActiveRef.current ||
+      starBubbleVisibleRef.current ||
       bubbleTimerRef.current !== null ||
       arbitratorRef.current.hasActiveLease(Date.now()),
     (reason) => {
@@ -331,10 +356,39 @@ export const PetWindowApp: React.FC = () => {
           triggerImpulse(0.014);
           triggerReactionCue('ear', 580);
         }
+      } else if (msg.type === 'OPTIMIZER_KEYSTROKE') {
+        lastInputActivityAtRef.current = Date.now();
+        latestIdleSecsRef.current = 0;
+      } else if (msg.type === 'STAR_PROMPT_UPDATED' && msg.starPrompt) {
+        const nextStar = sanitizeStarPromptState(msg.starPrompt);
+        setStarPrompt(nextStar);
+        if (nextStar.state !== 'pending') {
+          setStarSessionActive(false);
+          starShownReportedRef.current = false;
+          notifyNativeStarBubbleHeight(0);
+        }
+      } else if (msg.type === 'COMPANION_OVERLAY_UPDATED') {
+        void fetchStarPromptRuntimeStatus().then((st) => {
+          setPetBubbleAvailable(st.petBubbleAvailable);
+        });
       } else if (msg.type === 'OPTIMIZER_CLOSED') {
         setOptimizerShowcase(false);
+        setOptimizerGenerating(false);
+        if (optGenGuardTimerRef.current) {
+          window.clearTimeout(optGenGuardTimerRef.current);
+          optGenGuardTimerRef.current = null;
+        }
         stopPerchedSpellCast();
       } else if (msg.type === 'OPTIMIZER_THINKING_START') {
+        lastInputActivityAtRef.current = Date.now();
+        setOptimizerGenerating(true);
+        if (optGenGuardTimerRef.current) {
+          window.clearTimeout(optGenGuardTimerRef.current);
+        }
+        optGenGuardTimerRef.current = window.setTimeout(() => {
+          setOptimizerGenerating(false);
+          optGenGuardTimerRef.current = null;
+        }, 45000);
         if (msg.activeExpert) setActiveExpert(msg.activeExpert);
         setOptimizerShowcase(true);
         if (rustPerchedRef.current) {
@@ -346,6 +400,12 @@ export const PetWindowApp: React.FC = () => {
         }
         showTemporaryBubble(dict.bubbleThinking, 12000);
       } else if (msg.type === 'OPTIMIZER_DONE') {
+        setOptimizerGenerating(false);
+        if (optGenGuardTimerRef.current) {
+          window.clearTimeout(optGenGuardTimerRef.current);
+          optGenGuardTimerRef.current = null;
+        }
+        lastInputActivityAtRef.current = Date.now();
         if (msg.activeExpert) setActiveExpert(msg.activeExpert);
         stopPerchedSpellCast();
         emitParticles('confetti');
@@ -359,6 +419,7 @@ export const PetWindowApp: React.FC = () => {
         }
         showTemporaryBubble(dict.bubbleDone, 2600);
       } else if (msg.type === 'OPTIMIZER_COPIED') {
+        setOptimizerGenerating(false);
         stopPerchedSpellCast();
         emitParticles('confetti');
         setCopiedPulseSeq((n) => n + 1);
@@ -464,6 +525,16 @@ export const PetWindowApp: React.FC = () => {
       }
     };
 
+    void fetchStarPromptRuntimeStatus().then((st) => {
+      if (!alive) return;
+      setStarPrompt(st.starPrompt);
+      setPetBubbleAvailable(st.petBubbleAvailable);
+      if (st.sessionCounted && st.starPrompt.state === 'pending') {
+        setStarSessionActive(true);
+        starShownReportedRef.current = true;
+      }
+    });
+
     if (isTauriRuntime()) {
       void import('@tauri-apps/api/core')
         .then(({ invoke }) => invoke<MagicStatePayload>('get_magic_state'))
@@ -475,6 +546,33 @@ export const PetWindowApp: React.FC = () => {
       void import('@tauri-apps/api/event')
         .then(({ listen }) =>
           Promise.all([
+            listen<StoredUserPreferences>('sena://user-preferences-updated', (ev) => {
+              if (!alive || !ev.payload) return;
+              const nextStar = sanitizeStarPromptState(ev.payload.star_prompt);
+              setStarPrompt(nextStar);
+              if (nextStar.state !== 'pending') {
+                setStarSessionActive(false);
+                starShownReportedRef.current = false;
+                notifyNativeStarBubbleHeight(0);
+              }
+              void fetchStarPromptRuntimeStatus(ev.payload).then((st) => {
+                if (alive) setPetBubbleAvailable(st.petBubbleAvailable);
+              });
+            }).then(keep),
+            listen<{ x: number; y: number }>('sena://star-bubble-native-click', (ev) => {
+              if (!alive || !starBubbleVisibleRef.current) return;
+              const hit = document
+                .elementFromPoint(ev.payload.x, ev.payload.y)
+                ?.closest?.('[data-star-action]') as HTMLElement | null;
+              const act = hit?.dataset?.starAction;
+              if (
+                act === 'open_star' ||
+                act === 'dismiss_forever' ||
+                act === 'dismiss_later'
+              ) {
+                handleStarBubbleActionRef.current(act);
+              }
+            }).then(keep),
             listen('sena://optimizer-opened', () => {
               if (!alive) return;
               setOptimizerShowcase(true);
@@ -637,6 +735,7 @@ export const PetWindowApp: React.FC = () => {
               (ev) => {
                 cancelAmbientLeases();
                 latestIdleSecsRef.current = 0;
+                lastInputActivityAtRef.current = Date.now();
                 if (
                   !alive ||
                   dragging.current ||
@@ -654,7 +753,11 @@ export const PetWindowApp: React.FC = () => {
                 if (!alive || !freshNativeTime(ev.payload.observedAtMs, Date.now())) {
                   return;
                 }
-                latestIdleSecsRef.current = ev.payload.idleSecs ?? 0;
+                const idleNow = ev.payload.idleSecs ?? 0;
+                latestIdleSecsRef.current = idleNow;
+                if (idleNow < 3) {
+                  lastInputActivityAtRef.current = Date.now() - idleNow * 1000;
+                }
                 if (!['idle', 'fidget', 'cooldown'].includes(ev.payload.state)) {
                   cancelAmbientLeases();
                 }
@@ -780,6 +883,8 @@ export const PetWindowApp: React.FC = () => {
       if (bubbleTimerRef.current) window.clearTimeout(bubbleTimerRef.current);
       if (touchEmotionTimerRef.current) window.clearTimeout(touchEmotionTimerRef.current);
       if (perchedCastTimerRef.current) window.clearTimeout(perchedCastTimerRef.current);
+      if (optGenGuardTimerRef.current) window.clearTimeout(optGenGuardTimerRef.current);
+      notifyNativeStarBubbleHeight(0);
       unsubBus();
       detach.forEach((stop) => stop());
     };
@@ -949,6 +1054,37 @@ export const PetWindowApp: React.FC = () => {
       .catch((err) => console.warn('[magic] bubble action failed:', err));
   };
 
+  const handleStarBubbleAction = (
+    action: 'open_star' | 'dismiss_forever' | 'dismiss_later'
+  ) => {
+    const nowMs = Date.now();
+    if (nowMs - lastStarActionAtRef.current < 350) return;
+    lastStarActionAtRef.current = nowMs;
+    setStarSessionActive(false);
+    starShownReportedRef.current = false;
+    starBubbleVisibleRef.current = false;
+    notifyNativeStarBubbleHeight(0);
+    if (action === 'open_star') {
+      emitParticles('confetti');
+      setCopiedPulseSeq((n) => n + 1);
+      triggerImpulse(0.022);
+      triggerInteractionSfx('optimize_done');
+    } else {
+      triggerImpulse(0.012);
+    }
+    const curPrefs = loadLocalUserPrefsMirror();
+    void dispatchNativeStarPromptAction(
+      action,
+      { ...curPrefs, star_prompt: starPrompt },
+      true
+    ).then((nextStar) => {
+      setStarPrompt(nextStar);
+      petBridge.emit({ type: 'STAR_PROMPT_UPDATED', starPrompt: nextStar });
+    });
+  };
+  const handleStarBubbleActionRef = useRef(handleStarBubbleAction);
+  handleStarBubbleActionRef.current = handleStarBubbleAction;
+
   // Tauri 原生环境以 `rustPerched` 为唯一权威贴墙源，防止离墙瞬间残留的 `companion.pose` 阻断 `peeking_end` / `peeking_to_dancing`
   const isAuthoritativelyPerched = isTauriRuntime()
     ? rustPerched
@@ -970,6 +1106,70 @@ export const PetWindowApp: React.FC = () => {
         magicState.canConfirmConsent ||
         magicState.canUndo)
   );
+
+  const nowSecsForStar = Math.floor(starIdleClock / 1000);
+  const starEligibleForPolling =
+    starPrompt.state === 'pending' &&
+    (starSessionActive || canTriggerStarPrompt(starPrompt, nowSecsForStar));
+
+  useEffect(() => {
+    if (!starEligibleForPolling) return;
+    const timer = window.setInterval(() => {
+      setStarIdleClock(Date.now());
+    }, 500);
+    return () => window.clearInterval(timer);
+  }, [starEligibleForPolling]);
+
+  const localIdleMs = Math.max(
+    0,
+    starIdleClock - lastInputActivityAtRef.current
+  );
+  const effectiveIdleMs = isTauriRuntime()
+    ? Math.min(localIdleMs, latestIdleSecsRef.current * 1000)
+    : localIdleMs;
+  const isStarBusy =
+    optimizerGenerating ||
+    (magicState !== null && magicState.phase !== 'idle') ||
+    isMagicCastingNow ||
+    dragging.current ||
+    effectiveMotionState === 'typing' ||
+    effectiveMotionState === 'thinking' ||
+    effectiveMotionState === 'magic_cast';
+
+  const starBubbleVisible =
+    petBubbleAvailable &&
+    shouldRenderStarPromptSurface({
+      starPrompt,
+      sessionActive: starSessionActive,
+      nowSecs: nowSecsForStar,
+      idleMs: effectiveIdleMs,
+      isBusy: isStarBusy,
+    });
+  starBubbleVisibleRef.current = starBubbleVisible;
+
+  useEffect(() => {
+    if (!starBubbleVisible || starShownReportedRef.current) return;
+    starShownReportedRef.current = true;
+    setStarSessionActive(true);
+    const curPrefs = loadLocalUserPrefsMirror();
+    void markNativeStarPromptShown({
+      ...curPrefs,
+      star_prompt: starPrompt,
+    }).then((nextStar) => {
+      setStarPrompt(nextStar);
+      petBridge.emit({ type: 'STAR_PROMPT_UPDATED', starPrompt: nextStar });
+    });
+  }, [starBubbleVisible, starPrompt]);
+
+  const dictNow = I18N_DICT[locale];
+  const starBubbleModel = starBubbleVisible
+    ? {
+        copy: dictNow.starPromptCopy(starPrompt.optimize_count),
+        goLabel: dictNow.starPromptGoBtn,
+        neverLabel: dictNow.starPromptNeverBtn,
+        laterTip: dictNow.starPromptLaterTip,
+      }
+    : null;
 
   const handleStageActivate = (point: SenaStagePointerEvent) => {
     const nowMs = Date.now();
@@ -1095,6 +1295,9 @@ export const PetWindowApp: React.FC = () => {
         farewell={farewell}
         magicBubbleInteractive={isMagicBubbleInteractive}
         onMagicBubbleClick={invokeMagicBubbleAction}
+        starPromptBubble={starBubbleModel}
+        onStarPromptAction={handleStarBubbleAction}
+        onStarBubbleHeightChange={notifyNativeStarBubbleHeight}
         cancelSerial={companion.cancelSerial}
         expression={touchEmotion ?? companion.expression}
         ambient={companion.ambient}

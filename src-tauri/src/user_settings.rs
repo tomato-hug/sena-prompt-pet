@@ -16,6 +16,11 @@ const MAX_RIM_RATIO_APPS: usize = 64;
 
 pub const CURRENT_PREFS_SCHEMA_VERSION: u32 = 2;
 pub const DEFAULT_MAGIC_SHORTCUT: &str = "Alt+E";
+pub const SENA_GITHUB_REPO_URL: &str = "https://github.com/tomato-hug/sena-prompt-pet";
+pub const STAR_PROMPT_COUNT_THRESHOLD: i64 = 10;
+pub const STAR_PROMPT_FALLBACK_MIN_COUNT: i64 = 3;
+pub const STAR_PROMPT_SEVEN_DAYS_SECS: i64 = 7 * 24 * 60 * 60;
+pub const STAR_PROMPT_MAX_SHOWS: i64 = 3;
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 fn default_schema_version() -> u32 {
@@ -42,6 +47,13 @@ pub fn now_unix_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+pub fn now_unix_secs() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
         .unwrap_or(0)
 }
 
@@ -292,6 +304,163 @@ impl MagicOptimizeSettings {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StarPromptStatus {
+    Pending,
+    Done,
+    DismissedForever,
+}
+
+impl Default for StarPromptStatus {
+    fn default() -> Self {
+        Self::Pending
+    }
+}
+
+impl StarPromptStatus {
+    pub fn is_terminal(self) -> bool {
+        matches!(self, Self::Done | Self::DismissedForever)
+    }
+}
+
+/// 应用内零遥测本地 Star 引导状态（严格仅本机配置持久化，绝不上传任何计数）
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct StarPromptState {
+    #[serde(default, alias = "optimizeCount")]
+    pub optimize_count: i64,
+    #[serde(default, alias = "firstLaunchAt")]
+    pub first_launch_at: i64,
+    #[serde(default)]
+    pub state: StarPromptStatus,
+    #[serde(default, alias = "shownCount")]
+    pub shown_count: i64,
+    #[serde(default, alias = "lastShownAt")]
+    pub last_shown_at: i64,
+}
+
+impl Default for StarPromptState {
+    fn default() -> Self {
+        Self {
+            optimize_count: 0,
+            first_launch_at: 0,
+            state: StarPromptStatus::Pending,
+            shown_count: 0,
+            last_shown_at: 0,
+        }
+    }
+}
+
+impl StarPromptState {
+    pub fn sanitized(mut self) -> Self {
+        self.optimize_count = self.optimize_count.max(0);
+        self.first_launch_at = self.first_launch_at.max(0);
+        self.shown_count = self.shown_count.clamp(0, STAR_PROMPT_MAX_SHOWS);
+        self.last_shown_at = self.last_shown_at.max(0);
+        if self.shown_count >= STAR_PROMPT_MAX_SHOWS && self.state == StarPromptStatus::Pending {
+            self.state = StarPromptStatus::DismissedForever;
+        }
+        self
+    }
+
+    /// 单调收敛合并：防止多窗口保存偏好时回退累计优化次数或复活已关闭状态
+    pub fn merge_monotonic(existing: &Self, incoming: &Self) -> Self {
+        let first_launch_at = match (existing.first_launch_at > 0, incoming.first_launch_at > 0) {
+            (true, true) => existing.first_launch_at.min(incoming.first_launch_at),
+            (true, false) => existing.first_launch_at,
+            (false, true) => incoming.first_launch_at,
+            (false, false) => 0,
+        };
+        let state = if existing.state == StarPromptStatus::Done || incoming.state == StarPromptStatus::Done {
+            StarPromptStatus::Done
+        } else if existing.state == StarPromptStatus::DismissedForever
+            || incoming.state == StarPromptStatus::DismissedForever
+        {
+            StarPromptStatus::DismissedForever
+        } else {
+            StarPromptStatus::Pending
+        };
+        Self {
+            optimize_count: existing.optimize_count.max(incoming.optimize_count).max(0),
+            first_launch_at,
+            state,
+            shown_count: existing
+                .shown_count
+                .max(incoming.shown_count)
+                .clamp(0, STAR_PROMPT_MAX_SHOWS),
+            last_shown_at: existing.last_shown_at.max(incoming.last_shown_at).max(0),
+        }
+        .sanitized()
+    }
+
+    pub fn ensure_first_launch_at(&mut self, now_secs: i64) -> bool {
+        if self.first_launch_at <= 0 && now_secs > 0 {
+            self.first_launch_at = now_secs;
+            return true;
+        }
+        false
+    }
+
+    /// 判断是否满足开启新一轮 Star 引导展示的静态条件（不含运行时 3s 空闲与生成中门控）
+    pub fn can_trigger(&self, now_secs: i64) -> bool {
+        if self.state != StarPromptStatus::Pending || self.shown_count >= STAR_PROMPT_MAX_SHOWS {
+            return false;
+        }
+        let count_met = self.optimize_count >= STAR_PROMPT_COUNT_THRESHOLD;
+        let seven_day_fallback_met = self.first_launch_at > 0
+            && now_secs.saturating_sub(self.first_launch_at) >= STAR_PROMPT_SEVEN_DAYS_SECS
+            && self.optimize_count >= STAR_PROMPT_FALLBACK_MIN_COUNT;
+        if !count_met && !seven_day_fallback_met {
+            return false;
+        }
+        if self.shown_count > 0
+            && self.last_shown_at > 0
+            && now_secs.saturating_sub(self.last_shown_at) < STAR_PROMPT_SEVEN_DAYS_SECS
+        {
+            return false;
+        }
+        true
+    }
+
+    pub fn record_optimize_success(&mut self, now_secs: i64) {
+        let _ = self.ensure_first_launch_at(now_secs);
+        self.optimize_count = self.optimize_count.max(0).saturating_add(1);
+    }
+
+    pub fn record_shown(&mut self, now_secs: i64) {
+        if self.state != StarPromptStatus::Pending {
+            return;
+        }
+        let _ = self.ensure_first_launch_at(now_secs);
+        self.shown_count = self.shown_count.max(0).saturating_add(1).min(STAR_PROMPT_MAX_SHOWS);
+        self.last_shown_at = now_secs.max(self.last_shown_at);
+    }
+
+    pub fn apply_open_star(&mut self, now_secs: i64) {
+        let _ = self.ensure_first_launch_at(now_secs);
+        self.state = StarPromptStatus::Done;
+    }
+
+    pub fn apply_dismiss_forever(&mut self, now_secs: i64) {
+        let _ = self.ensure_first_launch_at(now_secs);
+        self.state = StarPromptStatus::DismissedForever;
+    }
+
+    pub fn apply_dismiss_later(&mut self, now_secs: i64, already_counted_in_session: bool) {
+        let _ = self.ensure_first_launch_at(now_secs);
+        if self.state.is_terminal() {
+            return;
+        }
+        if !already_counted_in_session && self.shown_count < STAR_PROMPT_MAX_SHOWS {
+            self.shown_count = self.shown_count.max(0).saturating_add(1);
+        }
+        self.last_shown_at = now_secs.max(self.last_shown_at);
+        if self.shown_count >= STAR_PROMPT_MAX_SHOWS {
+            self.state = StarPromptStatus::DismissedForever;
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StoredUserPreferences {
@@ -309,6 +478,8 @@ pub struct StoredUserPreferences {
     pub magic_optimize: MagicOptimizeSettings,
     #[serde(default)]
     pub onboarding: OnboardingState,
+    #[serde(default, rename = "star_prompt", alias = "starPrompt")]
+    pub star_prompt: StarPromptState,
     #[serde(default)]
     pub release_channel: ReleaseChannel,
     #[serde(default)]
@@ -333,6 +504,7 @@ impl Default for StoredUserPreferences {
             audio: AudioSettings::default(),
             magic_optimize: MagicOptimizeSettings::default(),
             onboarding: OnboardingState::default(),
+            star_prompt: StarPromptState::default(),
             release_channel: ReleaseChannel::Stable,
             custom_update_endpoint: String::new(),
             install_client_id: generate_install_client_id(),
@@ -347,6 +519,7 @@ impl StoredUserPreferences {
         self.schema_version = CURRENT_PREFS_SCHEMA_VERSION;
         self.audio = self.audio.sanitized();
         self.magic_optimize = self.magic_optimize.sanitized();
+        self.star_prompt = self.star_prompt.sanitized();
         let trimmed_ep = self.custom_update_endpoint.trim();
         if trimmed_ep.len() <= 512 && trimmed_ep.to_ascii_lowercase().starts_with("https://") {
             self.custom_update_endpoint = trimmed_ep.to_string();
@@ -481,6 +654,7 @@ pub fn load_preferences_internal(dir: &Path, use_os_keychain: bool) -> LoadedUse
     let path = preferences_path(dir);
     let Ok(file) = OpenOptions::new().read(true).open(&path) else {
         let mut defaults = StoredUserPreferences::default();
+        let _ = defaults.star_prompt.ensure_first_launch_at(now_unix_secs());
         let stored_creds = credential_store::load_credentials(dir, use_os_keychain);
         if stored_creds.has_any_key() {
             hydrate_profile_credentials_in_memory(&mut defaults.client_profile, &stored_creds);
@@ -528,9 +702,11 @@ pub fn load_preferences_internal(dir: &Path, use_os_keychain: bool) -> LoadedUse
         Err(_) => {
             // 损坏配置兜底：备份损坏原文件至 user_preferences.corrupt.bak 后回退内置默认配置
             let _ = fs::write(dir.join(PREFS_CORRUPT_BACKUP_FILENAME), &bytes);
+            let mut defaults = StoredUserPreferences::default();
+            let _ = defaults.star_prompt.ensure_first_launch_at(now_unix_secs());
             return LoadedUserPreferences {
                 exists_on_disk: false,
-                preferences: StoredUserPreferences::default(),
+                preferences: defaults,
             };
         }
     };
@@ -545,9 +721,11 @@ pub fn load_preferences_internal(dir: &Path, use_os_keychain: bool) -> LoadedUse
         Ok(p) => p,
         Err(_) => {
             let _ = fs::write(dir.join(PREFS_CORRUPT_BACKUP_FILENAME), &bytes);
+            let mut defaults = StoredUserPreferences::default();
+            let _ = defaults.star_prompt.ensure_first_launch_at(now_unix_secs());
             return LoadedUserPreferences {
                 exists_on_disk: false,
-                preferences: StoredUserPreferences::default(),
+                preferences: defaults,
             };
         }
     };
@@ -555,6 +733,11 @@ pub fn load_preferences_internal(dir: &Path, use_os_keychain: bool) -> LoadedUse
     let inline_creds = extract_profile_credentials(&prefs.client_profile);
     let mut active_creds = credential_store::load_credentials(dir, use_os_keychain);
     let mut needs_migration_commit = disk_schema < CURRENT_PREFS_SCHEMA_VERSION;
+
+    // 旧配置升级后计数从 0 开始、不从历史 magic_optimize.stats 回填，仅补齐首次启动时间戳防误触发
+    if prefs.star_prompt.ensure_first_launch_at(now_unix_secs()) {
+        needs_migration_commit = true;
+    }
 
     if inline_creds.has_any_key() {
         if !inline_creds.deepseek_api_key.is_empty() {
@@ -613,6 +796,7 @@ pub fn save_preferences_internal(
     use_os_keychain: bool,
 ) -> io::Result<StoredUserPreferences> {
     let mut sanitized = prefs.sanitized();
+    let _ = sanitized.star_prompt.ensure_first_launch_at(now_unix_secs());
 
     // 提取模型密钥写入安全凭据存储（若传入 profile 包含 modelSettings，同步覆盖/清空对应密钥；
     // 若未包含 modelSettings，则保留已有凭据并在内存中回填）
@@ -771,6 +955,7 @@ mod tests {
                 first_optimize_at_ms: 0,
                 last_reminder_at_ms: 222,
             },
+            star_prompt: StarPromptState::default(),
             release_channel: ReleaseChannel::Beta,
             custom_update_endpoint: "https://localhost:9443/sena".to_string(),
             install_client_id: initial.preferences.install_client_id.clone(),
@@ -904,6 +1089,99 @@ mod tests {
         assert!(recovered.preferences.audio.enabled);
         assert!(dir.join(PREFS_CORRUPT_BACKUP_FILENAME).exists());
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn star_prompt_state_machine_enforces_thresholds_cooldowns_three_show_cap_and_legacy_zero_start() {
+        let t0 = 1_765_000_000i64;
+        let mut st = StarPromptState::default();
+        assert!(st.ensure_first_launch_at(t0));
+        assert_eq!(st.optimize_count, 0);
+        assert!(!st.can_trigger(t0));
+
+        // 9 optimizations on day 1 -> not triggered yet
+        for _ in 0..9 {
+            st.record_optimize_success(t0 + 60);
+        }
+        assert_eq!(st.optimize_count, 9);
+        assert!(!st.can_trigger(t0 + 120));
+
+        // 10th optimization -> eligible immediately
+        st.record_optimize_success(t0 + 180);
+        assert_eq!(st.optimize_count, 10);
+        assert!(st.can_trigger(t0 + 180));
+
+        // Shown #1 and dismissed via 'x' -> 7-day cooldown enforced
+        st.record_shown(t0 + 200);
+        assert_eq!(st.shown_count, 1);
+        st.apply_dismiss_later(t0 + 205, true);
+        assert_eq!(st.state, StarPromptStatus::Pending);
+        assert!(!st.can_trigger(t0 + 205 + STAR_PROMPT_SEVEN_DAYS_SECS - 1));
+        let t_week1 = t0 + 205 + STAR_PROMPT_SEVEN_DAYS_SECS;
+        assert!(st.can_trigger(t_week1));
+
+        // Shown #2 and dismissed via 'x'
+        st.record_shown(t_week1);
+        assert_eq!(st.shown_count, 2);
+        st.apply_dismiss_later(t_week1 + 3, true);
+        assert_eq!(st.state, StarPromptStatus::Pending);
+        let t_week2 = t_week1 + 3 + STAR_PROMPT_SEVEN_DAYS_SECS;
+        assert!(st.can_trigger(t_week2));
+
+        // Shown #3 and dismissed via 'x' -> permanently closed, 4th appearance impossible
+        st.record_shown(t_week2);
+        assert_eq!(st.shown_count, 3);
+        st.apply_dismiss_later(t_week2 + 2, true);
+        assert_eq!(st.state, StarPromptStatus::DismissedForever);
+        assert!(!st.can_trigger(t_week2 + 10 * STAR_PROMPT_SEVEN_DAYS_SECS));
+
+        // 7-day + >=3 fallback check
+        let mut fb = StarPromptState {
+            optimize_count: 3,
+            first_launch_at: t0,
+            state: StarPromptStatus::Pending,
+            shown_count: 0,
+            last_shown_at: 0,
+        };
+        assert!(!fb.can_trigger(t0 + STAR_PROMPT_SEVEN_DAYS_SECS - 1));
+        assert!(fb.can_trigger(t0 + STAR_PROMPT_SEVEN_DAYS_SECS));
+        fb.apply_open_star(t0 + STAR_PROMPT_SEVEN_DAYS_SECS + 10);
+        assert_eq!(fb.state, StarPromptStatus::Done);
+        assert!(!fb.can_trigger(t0 + 30 * STAR_PROMPT_SEVEN_DAYS_SECS));
+
+        // Legacy v2.1.8 config with 50 prior magic optimizations starts star_prompt.optimize_count at 0
+        let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let dir =
+            std::env::temp_dir().join(format!("sena-prefs-star-leg-{}-{seq}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let legacy_v218 = serde_json::json!({
+            "schemaVersion": 2,
+            "autoClearOnOpen": true,
+            "agentBridgeEnabled": true,
+            "magicOptimize": {
+                "enabled": true,
+                "consentGranted": true,
+                "stats": { "exposures": 80, "triggered": 55, "succeeded": 50, "fallbackCopied": 2, "undone": 3, "autoMuted": 0 }
+            },
+            "onboarding": { "status": "completed", "updatedAtMs": 1000 }
+        });
+        fs::write(
+            preferences_path(&dir),
+            serde_json::to_vec_pretty(&legacy_v218).unwrap(),
+        )
+        .unwrap();
+        let loaded = load_preferences_internal(&dir, false);
+        assert_eq!(loaded.preferences.star_prompt.optimize_count, 0);
+        assert!(loaded.preferences.star_prompt.first_launch_at > 0);
+        assert!(!loaded.preferences.star_prompt.can_trigger(now_unix_secs()));
+
+        // Verify exact spec snake_case JSON keys on disk
+        let raw_disk: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(preferences_path(&dir)).unwrap()).unwrap();
+        assert_eq!(raw_disk["star_prompt"]["optimize_count"], 0);
+        assert_eq!(raw_disk["star_prompt"]["state"], "pending");
+        assert_eq!(raw_disk["star_prompt"]["shown_count"], 0);
         let _ = fs::remove_dir_all(&dir);
     }
 }

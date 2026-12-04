@@ -61,6 +61,13 @@ export interface SenaStagePointerEvent {
   rightButton?: boolean;
 }
 
+export interface StarPromptBubbleModel {
+  copy: string;
+  goLabel: string;
+  neverLabel: string;
+  laterTip: string;
+}
+
 export interface SenaCharacterProps {
   cancelSerial?: number;
   wallPose?: WallPose | null;
@@ -86,6 +93,11 @@ export interface SenaCharacterProps {
   farewell?: boolean;
   magicBubbleInteractive?: boolean;
   onMagicBubbleClick?: () => void;
+  starPromptBubble?: StarPromptBubbleModel | null;
+  onStarPromptAction?: (
+    action: 'open_star' | 'dismiss_forever' | 'dismiss_later'
+  ) => void;
+  onStarBubbleHeightChange?: (heightPx: number) => void;
   bubbleText?: string;
   showHitboxGrid?: boolean;
   onStageActivate?: (point: SenaStagePointerEvent) => void;
@@ -289,6 +301,9 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
   farewell = false,
   magicBubbleInteractive = false,
   onMagicBubbleClick,
+  starPromptBubble = null,
+  onStarPromptAction,
+  onStarBubbleHeightChange,
   bubbleText,
   showHitboxGrid = false,
   onStageActivate,
@@ -296,6 +311,28 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
   onPatHead,
   onTouchZone,
 }) => {
+  const starCardRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!starPromptBubble) {
+      onStarBubbleHeightChange?.(0);
+      return;
+    }
+    const measure = () => {
+      const el = starCardRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      const parentTop =
+        el.offsetParent?.getBoundingClientRect().top ?? rect.top;
+      const bottomInStage = Math.ceil(
+        rect.top - parentTop + rect.height + 4
+      );
+      onStarBubbleHeightChange?.(Math.min(156, Math.max(76, bottomInStage)));
+    };
+    measure();
+    const raf = requestAnimationFrame(measure);
+    return () => cancelAnimationFrame(raf);
+  }, [starPromptBubble, onStarBubbleHeightChange]);
   const persona = useMemo(() => resolvePersona(activeExpert), [activeExpert]);
   const activeExpertRef = useRef<ExpertId>(activeExpert);
   activeExpertRef.current = activeExpert;
@@ -1443,6 +1480,13 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
       onClick={
         interactive
           ? (e) => {
+              if (
+                (e.target as HTMLElement | null)?.closest?.(
+                  '.sena-star-bubble-card'
+                )
+              ) {
+                return;
+              }
               const press = pressScreenPosRef.current;
               pressScreenPosRef.current = null;
               if (
@@ -1492,7 +1536,73 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
           : undefined
       }
     >
-      {bubbleText && (
+      {starPromptBubble && (
+        <div
+          style={{
+            position: 'absolute',
+            top: 2,
+            left: 0,
+            width: '100%',
+            display: 'flex',
+            justifyContent: 'center',
+            zIndex: 15,
+            pointerEvents: 'none',
+          }}
+        >
+          <div
+            ref={starCardRef}
+            className="sena-star-bubble-card"
+            role="dialog"
+            aria-live="polite"
+            data-testid="pet-star-prompt-bubble"
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              className="sena-star-bubble-close"
+              data-star-action="dismiss_later"
+              aria-label={starPromptBubble.laterTip}
+              title={starPromptBubble.laterTip}
+              onClick={(e) => {
+                e.stopPropagation();
+                onStarPromptAction?.('dismiss_later');
+              }}
+            >
+              ×
+            </button>
+            <div className="sena-star-bubble-text">
+              {starPromptBubble.copy}
+            </div>
+            <div className="sena-star-bubble-actions">
+              <button
+                type="button"
+                className="sena-star-btn-primary"
+                data-star-action="open_star"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onStarPromptAction?.('open_star');
+                }}
+              >
+                {starPromptBubble.goLabel}
+              </button>
+              <button
+                type="button"
+                className="sena-star-btn-secondary"
+                data-star-action="dismiss_forever"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onStarPromptAction?.('dismiss_forever');
+                }}
+              >
+                {starPromptBubble.neverLabel}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {!starPromptBubble && bubbleText && (
         <div
           style={{
             position: 'absolute',

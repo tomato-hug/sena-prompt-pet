@@ -1,5 +1,5 @@
-import { AppLocale, PetMotionState } from './types';
-import type { DialogueLine, Emotion, Gesture, Scene, WallClip } from '../companion/contracts';
+import type { AppLocale, PetMotionState } from './types.ts';
+import type { DialogueLine, Emotion, Gesture, Scene, WallClip } from '../companion/contracts.ts';
 
 const LOCALE_STORAGE_KEY = 'sena_locale_v1';
 
@@ -209,6 +209,11 @@ export interface UiDictionary {
   updaterSectionTitle: string;
   updaterCurrentVersionBadge: (ver: string) => string;
   settingsFooterBrand: (ver: string, channelLabel: string) => string;
+  settingsAboutStarLink: string;
+  starPromptCopy: (n: number) => string;
+  starPromptGoBtn: string;
+  starPromptNeverBtn: string;
+  starPromptLaterTip: string;
   updaterChannelLabel: string;
   updaterChannelStable: string;
   updaterChannelBeta: string;
@@ -476,6 +481,12 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
     updaterCurrentVersionBadge: (ver) => `当前 v${ver}`,
     settingsFooterBrand: (ver, channelLabel) =>
       `星奈 Sena Prompt Pet · v${ver} (${channelLabel})`,
+    settingsAboutStarLink: '⭐ 在 GitHub 上支持星奈',
+    starPromptCopy: (n) =>
+      `星奈已经帮你优化了 ${n} 次啦 ⭐ 去 GitHub 点个 Star，能帮我被更多人看到（在冲 50 Star 上 Product Hunt）`,
+    starPromptGoBtn: '去 Star ⭐',
+    starPromptNeverBtn: '不再提醒',
+    starPromptLaterTip: '下次再说',
     updaterChannelLabel: '更新通道',
     updaterChannelStable: '稳定版 (Stable)',
     updaterChannelBeta: '抢先版 (Beta)',
@@ -771,6 +782,12 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
     updaterCurrentVersionBadge: (ver) => `Current v${ver}`,
     settingsFooterBrand: (ver, channelLabel) =>
       `Sena Prompt Pet · v${ver} (${channelLabel})`,
+    settingsAboutStarLink: '⭐ Support Sena on GitHub',
+    starPromptCopy: (n) =>
+      `Sena has optimized ${n} prompts for you ⭐ Star us on GitHub to help more people find me (aiming for 50 Stars for Product Hunt)`,
+    starPromptGoBtn: 'Star ⭐',
+    starPromptNeverBtn: "Don't ask again",
+    starPromptLaterTip: 'Maybe later',
     updaterChannelLabel: 'Release Channel',
     updaterChannelStable: 'Stable',
     updaterChannelBeta: 'Beta',

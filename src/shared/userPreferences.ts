@@ -15,6 +15,10 @@ import type {
   OnboardingStatus,
   PianoPieceId,
   ReleaseChannel,
+  StarPromptAction,
+  StarPromptRuntimeStatus,
+  StarPromptState,
+  StarPromptStatus,
   StoredUserPreferences,
   TriageMode,
   TypingToneMode,
@@ -24,6 +28,12 @@ export const CURRENT_PREFS_SCHEMA_VERSION = 2;
 export const USER_PREFS_LOCAL_KEY_V1 = 'sena_user_prefs_mirror_v1';
 export const AGENT_BRIDGE_PORT = 27431;
 export const DEFAULT_MAGIC_SHORTCUT = 'Alt+E';
+export const SENA_GITHUB_REPO_URL = 'https://github.com/tomato-hug/sena-prompt-pet';
+export const STAR_PROMPT_PRIMARY_THRESHOLD = 10;
+export const STAR_PROMPT_FALLBACK_THRESHOLD = 3;
+export const STAR_PROMPT_SEVEN_DAYS_SECS = 7 * 24 * 60 * 60;
+export const STAR_PROMPT_MAX_SHOWN_COUNT = 3;
+export const STAR_PROMPT_MIN_IDLE_MS = 3000;
 
 export const DEFAULT_AUDIO_SETTINGS: AudioSettings = {
   enabled: true,
@@ -67,6 +77,14 @@ export const DEFAULT_ONBOARDING_STATE: OnboardingState = {
 /** 跳过引导且仍没配好模型时，启动时最多每 7 天自动重新打开一次。 */
 export const ONBOARDING_REMINDER_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
 
+export const DEFAULT_STAR_PROMPT_STATE: StarPromptState = {
+  optimize_count: 0,
+  first_launch_at: 0,
+  state: 'pending',
+  shown_count: 0,
+  last_shown_at: 0,
+};
+
 export const DEFAULT_USER_PREFERENCES: StoredUserPreferences = {
   schemaVersion: CURRENT_PREFS_SCHEMA_VERSION,
   autoClearOnOpen: true,
@@ -75,6 +93,7 @@ export const DEFAULT_USER_PREFERENCES: StoredUserPreferences = {
   audio: DEFAULT_AUDIO_SETTINGS,
   magicOptimize: DEFAULT_MAGIC_OPTIMIZE_SETTINGS,
   onboarding: DEFAULT_ONBOARDING_STATE,
+  star_prompt: DEFAULT_STAR_PROMPT_STATE,
   releaseChannel: 'stable',
   installClientId: '',
   preferredRimRatios: {},
@@ -292,6 +311,13 @@ export function sanitizeUserPreferences(
     };
   }
 
+  const rawAny = raw as Record<string, unknown> | null | undefined;
+  const starPrompt = sanitizeStarPromptState(
+    (raw?.star_prompt ??
+      (rawAny?.starPrompt as Partial<StarPromptState> | undefined)) ??
+      null
+  );
+
   const releaseChannel: ReleaseChannel =
     raw?.releaseChannel === 'beta' ? 'beta' : 'stable';
   const installClientId =
@@ -310,6 +336,7 @@ export function sanitizeUserPreferences(
     audio: sanitizeAudioSettings(raw?.audio),
     magicOptimize: sanitizeMagicOptimizeSettings(raw?.magicOptimize),
     onboarding,
+    star_prompt: starPrompt,
     releaseChannel,
     installClientId,
     preferredRimRatios: sanitizePreferredRimRatios(raw?.preferredRimRatios),
@@ -489,6 +516,7 @@ export async function hydrateOrMigrateNativePreferences(
           updatedAtMs: Date.now(),
         }
       : local.onboarding,
+    star_prompt: local.star_prompt ?? DEFAULT_STAR_PROMPT_STATE,
     releaseChannel: local.releaseChannel ?? 'stable',
     clientProfile: seedProfile,
   });
@@ -613,5 +641,277 @@ export function triggerTypingModePreview(
         pianoPiece: pianoPiece ?? null,
       })
     )
+    .catch(() => {});
+}
+
+/**
+ * 应用内 Star 引导本地配置清洗：旧配置升级后 `optimize_count` 严格从 0 开始，绝不回填历史统计防误触发。
+ */
+export function sanitizeStarPromptState(
+  raw?: Partial<StarPromptState> | Record<string, unknown> | null
+): StarPromptState {
+  const r = (raw ?? {}) as Record<string, unknown>;
+  const optimizeCount = clampTimestamp(r.optimize_count ?? r.optimizeCount);
+  const firstLaunchAt = clampTimestamp(r.first_launch_at ?? r.firstLaunchAt);
+  const shownCount = clampTimestamp(r.shown_count ?? r.shownCount);
+  const lastShownAt = clampTimestamp(r.last_shown_at ?? r.lastShownAt);
+  const rawState = r.state;
+  let state: StarPromptStatus =
+    rawState === 'done' || rawState === 'dismissed_forever'
+      ? rawState
+      : 'pending';
+  if (state === 'pending' && shownCount >= STAR_PROMPT_MAX_SHOWN_COUNT) {
+    state = 'dismissed_forever';
+  }
+  return {
+    optimize_count: optimizeCount,
+    first_launch_at: firstLaunchAt,
+    state,
+    shown_count: shownCount,
+    last_shown_at: lastShownAt,
+  };
+}
+
+function starStatusRank(status: StarPromptStatus): number {
+  if (status === 'done') return 2;
+  if (status === 'dismissed_forever') return 1;
+  return 0;
+}
+
+export function mergeStarPromptMonotonic(
+  current?: StarPromptState | null,
+  incoming?: StarPromptState | null
+): StarPromptState {
+  const a = sanitizeStarPromptState(current);
+  const b = sanitizeStarPromptState(incoming);
+  let state =
+    starStatusRank(a.state) >= starStatusRank(b.state) ? a.state : b.state;
+  const shownCount = Math.max(a.shown_count, b.shown_count);
+  if (state === 'pending' && shownCount >= STAR_PROMPT_MAX_SHOWN_COUNT) {
+    state = 'dismissed_forever';
+  }
+  const firstLaunchAt =
+    a.first_launch_at > 0 && b.first_launch_at > 0
+      ? Math.min(a.first_launch_at, b.first_launch_at)
+      : Math.max(a.first_launch_at, b.first_launch_at);
+  return {
+    optimize_count: Math.max(a.optimize_count, b.optimize_count),
+    first_launch_at: firstLaunchAt,
+    state,
+    shown_count: shownCount,
+    last_shown_at: Math.max(a.last_shown_at, b.last_shown_at),
+  };
+}
+
+export function canTriggerStarPrompt(
+  raw: StarPromptState | undefined | null,
+  nowSecs: number
+): boolean {
+  const s = sanitizeStarPromptState(raw);
+  if (s.state !== 'pending' || s.shown_count >= STAR_PROMPT_MAX_SHOWN_COUNT) {
+    return false;
+  }
+  if (
+    s.last_shown_at > 0 &&
+    nowSecs - s.last_shown_at < STAR_PROMPT_SEVEN_DAYS_SECS
+  ) {
+    return false;
+  }
+  const primaryMet = s.optimize_count >= STAR_PROMPT_PRIMARY_THRESHOLD;
+  const fallbackMet =
+    s.first_launch_at > 0 &&
+    nowSecs - s.first_launch_at >= STAR_PROMPT_SEVEN_DAYS_SECS &&
+    s.optimize_count >= STAR_PROMPT_FALLBACK_THRESHOLD;
+  return primaryMet || fallbackMet;
+}
+
+export function shouldRenderStarPromptSurface(params: {
+  starPrompt?: StarPromptState | null;
+  sessionActive: boolean;
+  nowSecs: number;
+  idleMs: number;
+  isBusy: boolean;
+}): boolean {
+  const { starPrompt, sessionActive, nowSecs, idleMs, isBusy } = params;
+  if (isBusy || idleMs < STAR_PROMPT_MIN_IDLE_MS) return false;
+  const clean = sanitizeStarPromptState(starPrompt);
+  if (clean.state !== 'pending') return false;
+  return sessionActive || canTriggerStarPrompt(clean, nowSecs);
+}
+
+export function recordStarOptimizeSuccessLocal(
+  current: StarPromptState | undefined | null,
+  nowSecs: number
+): StarPromptState {
+  const next = sanitizeStarPromptState(current);
+  if (next.first_launch_at <= 0 && nowSecs > 0) {
+    next.first_launch_at = Math.floor(nowSecs);
+  }
+  next.optimize_count += 1;
+  return next;
+}
+
+export function recordStarPromptShownLocal(
+  current: StarPromptState | undefined | null,
+  nowSecs: number
+): StarPromptState {
+  const next = sanitizeStarPromptState(current);
+  if (next.first_launch_at <= 0 && nowSecs > 0) {
+    next.first_launch_at = Math.floor(nowSecs);
+  }
+  if (next.state !== 'pending') return next;
+  next.shown_count += 1;
+  if (nowSecs > 0) {
+    next.last_shown_at = Math.floor(nowSecs);
+  }
+  if (next.shown_count >= STAR_PROMPT_MAX_SHOWN_COUNT) {
+    next.state = 'dismissed_forever';
+  }
+  return next;
+}
+
+export function applyStarPromptActionLocal(
+  current: StarPromptState | undefined | null,
+  action: StarPromptAction,
+  nowSecs: number,
+  alreadyCountedInSession = true
+): StarPromptState {
+  let next = sanitizeStarPromptState(current);
+  if (next.first_launch_at <= 0 && nowSecs > 0) {
+    next.first_launch_at = Math.floor(nowSecs);
+  }
+  if (action === 'open_star' || action === 'support_about') {
+    next.state = 'done';
+    if (nowSecs > 0) next.last_shown_at = Math.floor(nowSecs);
+    return next;
+  }
+  if (action === 'dismiss_forever') {
+    if (next.state !== 'done') {
+      next.state = 'dismissed_forever';
+    }
+    if (nowSecs > 0) next.last_shown_at = Math.floor(nowSecs);
+    return next;
+  }
+  if (next.state !== 'pending') return next;
+  if (!alreadyCountedInSession) {
+    next = recordStarPromptShownLocal(next, nowSecs);
+  } else {
+    if (nowSecs > 0) next.last_shown_at = Math.floor(nowSecs);
+    if (next.shown_count >= STAR_PROMPT_MAX_SHOWN_COUNT) {
+      next.state = 'dismissed_forever';
+    }
+  }
+  return next;
+}
+
+export async function fetchStarPromptRuntimeStatus(
+  fallbackPrefs?: StoredUserPreferences
+): Promise<StarPromptRuntimeStatus> {
+  const local = fallbackPrefs ?? loadLocalUserPrefsMirror();
+  const fallbackStar = sanitizeStarPromptState(local.star_prompt);
+  if (!inTauri()) {
+    return {
+      starPrompt: fallbackStar,
+      petBubbleAvailable: false,
+      sessionCounted: false,
+    };
+  }
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    const res = await invoke<StarPromptRuntimeStatus>('get_star_prompt_status');
+    return {
+      starPrompt: sanitizeStarPromptState(res.starPrompt),
+      petBubbleAvailable: Boolean(res.petBubbleAvailable),
+      sessionCounted: Boolean(res.sessionCounted),
+    };
+  } catch {
+    return {
+      starPrompt: fallbackStar,
+      petBubbleAvailable: true,
+      sessionCounted: false,
+    };
+  }
+}
+
+export async function recordNativeStarOptimizeSuccess(
+  currentPrefs: StoredUserPreferences
+): Promise<StarPromptState> {
+  const nowSecs = Math.floor(Date.now() / 1000);
+  const fallback = recordStarOptimizeSuccessLocal(
+    currentPrefs.star_prompt,
+    nowSecs
+  );
+  saveLocalUserPrefsMirror({ ...currentPrefs, star_prompt: fallback });
+  if (!inTauri()) return fallback;
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    const saved = await invoke<StarPromptState>('record_star_optimize_success');
+    const clean = sanitizeStarPromptState(saved);
+    saveLocalUserPrefsMirror({ ...currentPrefs, star_prompt: clean });
+    return clean;
+  } catch {
+    return fallback;
+  }
+}
+
+export async function markNativeStarPromptShown(
+  currentPrefs: StoredUserPreferences
+): Promise<StarPromptState> {
+  const nowSecs = Math.floor(Date.now() / 1000);
+  const fallback = recordStarPromptShownLocal(
+    currentPrefs.star_prompt,
+    nowSecs
+  );
+  saveLocalUserPrefsMirror({ ...currentPrefs, star_prompt: fallback });
+  if (!inTauri()) return fallback;
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    const saved = await invoke<StarPromptState>('mark_star_prompt_shown');
+    const clean = sanitizeStarPromptState(saved);
+    saveLocalUserPrefsMirror({ ...currentPrefs, star_prompt: clean });
+    return clean;
+  } catch {
+    return fallback;
+  }
+}
+
+export async function dispatchNativeStarPromptAction(
+  action: StarPromptAction,
+  currentPrefs: StoredUserPreferences,
+  alreadyCountedInSession = true
+): Promise<StarPromptState> {
+  const nowSecs = Math.floor(Date.now() / 1000);
+  const fallback = applyStarPromptActionLocal(
+    currentPrefs.star_prompt,
+    action,
+    nowSecs,
+    alreadyCountedInSession
+  );
+  saveLocalUserPrefsMirror({ ...currentPrefs, star_prompt: fallback });
+  if (!inTauri()) {
+    if (
+      (action === 'open_star' || action === 'support_about') &&
+      typeof window !== 'undefined'
+    ) {
+      window.open(SENA_GITHUB_REPO_URL, '_blank', 'noopener,noreferrer');
+    }
+    return fallback;
+  }
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    const saved = await invoke<StarPromptState>('act_star_prompt', { action });
+    const clean = sanitizeStarPromptState(saved);
+    saveLocalUserPrefsMirror({ ...currentPrefs, star_prompt: clean });
+    return clean;
+  } catch {
+    return fallback;
+  }
+}
+
+export function notifyNativeStarBubbleHeight(heightPx: number): void {
+  if (!inTauri()) return;
+  const clamped = Math.max(0, Math.min(156, Math.ceil(heightPx)));
+  void import('@tauri-apps/api/core')
+    .then(({ invoke }) => invoke('set_star_bubble_active', { heightPx: clamped }))
     .catch(() => {});
 }
