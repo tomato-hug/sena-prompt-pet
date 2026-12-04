@@ -1540,11 +1540,11 @@ pub fn confirm_magic_privacy_consent_internal(
 pub fn undo_last_magic_optimization_internal(app: &AppHandle) -> Result<bool, String> {
     let state = app.state::<SharedAppState>();
     let is_en = state.ui_locale_en.load(Ordering::Relaxed);
-    let vault_opt = {
+    let (vault_opt, prev_phase) = {
         let mut ctrl = state.magic.lock().unwrap();
         let v = ctrl.vault.take();
-        ctrl.phase = MagicPhase::Idle;
-        v
+        let p = std::mem::replace(&mut ctrl.phase, MagicPhase::Idle);
+        (v, p)
     };
     let Some(vault) = vault_opt else {
         emit_magic_state(app);
@@ -1565,7 +1565,12 @@ pub fn undo_last_magic_optimization_internal(app: &AppHandle) -> Result<bool, St
         }
         if same_focus && window_perch::secure_input_clear() && !fg.secure_field {
             let pre_backup = macos_tx::snapshot_pasteboard();
-            if let Ok(written_count) = macos_tx::write_clipboard_utf8_and_count(&vault.original_text)
+            let written_count = match macos_tx::write_clipboard_utf8_and_count(&vault.original_text) {
+                Ok(count) => count,
+                Err(err) => {
+                    return restore_undo_after_clipboard_failure(app, vault, prev_phase, err, is_en)
+                }
+            };
             {
                 macos_tx::post_clean_cmd_shortcut(macos_tx::VK_ANSI_A);
                 std::thread::sleep(Duration::from_millis(28));
@@ -1580,7 +1585,9 @@ pub fn undo_last_magic_optimization_internal(app: &AppHandle) -> Result<bool, St
             }
             emit_magic_state(app);
         } else {
-            let _ = macos_tx::write_clipboard_utf8_and_count(&vault.original_text);
+            if let Err(err) = macos_tx::write_clipboard_utf8_and_count(&vault.original_text) {
+                return restore_undo_after_clipboard_failure(app, vault, prev_phase, err, is_en);
+            }
             show_transient_failure(
                 app,
                 if is_en {
@@ -1613,7 +1620,15 @@ pub fn undo_last_magic_optimization_internal(app: &AppHandle) -> Result<bool, St
         {
             emit_magic_state(app);
         } else {
-            let _ = app.clipboard().write_text(vault.original_text.clone());
+            if let Err(err) = app.clipboard().write_text(vault.original_text.clone()) {
+                return restore_undo_after_clipboard_failure(
+                    app,
+                    vault,
+                    prev_phase,
+                    err.to_string(),
+                    is_en,
+                );
+            }
             show_transient_failure(
                 app,
                 if is_en {
@@ -1625,9 +1640,36 @@ pub fn undo_last_magic_optimization_internal(app: &AppHandle) -> Result<bool, St
         }
     }
 
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let _ = prev_phase;
+
     state.audio.trigger(SfxCue::PromptCopied);
     update_stats_and_persist(app, |s| s.undone = s.undone.saturating_add(1));
     Ok(true)
+}
+
+/// 撤回时写剪贴板失败：原文既没回写也没进剪贴板，必须放回保险箱并恢复撤回前的状态，
+/// 让用户可以再次撤回，而不是丢掉原文还提示成功。
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn restore_undo_after_clipboard_failure(
+    app: &AppHandle,
+    vault: OriginalTextVault,
+    prev_phase: MagicPhase,
+    err: String,
+    is_en: bool,
+) -> Result<bool, String> {
+    let state = app.state::<SharedAppState>();
+    {
+        let mut ctrl = state.magic.lock().unwrap();
+        ctrl.vault = Some(vault);
+        ctrl.phase = prev_phase;
+    }
+    emit_magic_state(app);
+    Err(if is_en {
+        format!("Undo failed: could not write to the clipboard ({err}). The original text is kept; try undo again.")
+    } else {
+        format!("撤回失败：写入剪贴板出错（{err}），原文仍保留，可再次撤回。")
+    })
 }
 
 async fn run_magic_cast_pipeline(app: AppHandle) {

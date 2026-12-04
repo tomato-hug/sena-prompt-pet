@@ -946,7 +946,7 @@ export const PetWindowApp: React.FC = () => {
           return invoke('trigger_magic_optimize_now');
         }
       })
-      .catch(() => {});
+      .catch((err) => console.warn('[magic] bubble action failed:', err));
   };
 
   // Tauri 原生环境以 `rustPerched` 为唯一权威贴墙源，防止离墙瞬间残留的 `companion.pose` 阻断 `peeking_end` / `peeking_to_dancing`

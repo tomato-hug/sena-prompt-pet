@@ -2557,7 +2557,20 @@ fn get_global_shortcut_status(state: State<'_, SharedAppState>) -> ShortcutStatu
 
 #[tauri::command]
 fn update_global_shortcut(app: AppHandle, shortcut: String) -> Result<ShortcutStatus, String> {
-    apply_global_shortcut(&app, &shortcut)
+    let previous = app
+        .state::<SharedAppState>()
+        .active_shortcut
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_else(|_| DEFAULT_GLOBAL_SHORTCUT.to_string());
+    apply_global_shortcut(&app, &shortcut).map_err(|err| {
+        // sync_global_shortcuts 已 unregister_all：新组合注册失败时回滚到上一个可用组合，
+        // 否则旧面板快捷键会一直失效到重启。回滚结果写入 shortcut_error，可由状态查询看到。
+        if previous.trim() != shortcut.trim() {
+            let _ = apply_global_shortcut(&app, &previous);
+        }
+        err
+    })
 }
 
 #[tauri::command]
@@ -2597,7 +2610,20 @@ fn update_magic_shortcut(app: AppHandle, shortcut: String) -> Result<ShortcutSta
         .lock()
         .map(|p| p.magic_optimize.enabled)
         .unwrap_or(true);
-    let status = sync_global_shortcuts(&app, &panel_sc, &shortcut, magic_on).1?;
+    let previous_magic = state
+        .user_prefs
+        .lock()
+        .map(|p| p.magic_optimize.shortcut.clone())
+        .unwrap_or_else(|_| user_settings::DEFAULT_MAGIC_SHORTCUT.to_string());
+    let status = match sync_global_shortcuts(&app, &panel_sc, &shortcut, magic_on).1 {
+        Ok(status) => status,
+        Err(err) => {
+            // 新魔法快捷键注册失败（被占用 / 与面板键相同）时 unregister_all 已清掉旧 ⌥E，
+            // 回滚注册原组合，避免原位优化快捷键静默失效到重启。
+            let _ = sync_global_shortcuts(&app, &panel_sc, &previous_magic, magic_on);
+            return Err(err);
+        }
+    };
     let mut prefs = state.user_prefs.lock().map_err(|e| e.to_string())?.clone();
     prefs.magic_optimize.shortcut = status.shortcut.clone();
     if let Ok(dir) = app.path().app_config_dir() {
