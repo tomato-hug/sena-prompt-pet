@@ -152,6 +152,19 @@
         document.getElementById('dl-win-sub').textContent='x64 · 安装包 · 已下载 '+a.download_count+' 次';
       }
     });
+    // 累计下载量：汇总全部版本的 dmg / exe 下载数，覆盖上面的最新版数字
+    return fetch(API+'/releases?per_page=100');
+  }).then(function(r){ return r ? r.json() : null; }).then(function(rels){
+    if(!rels || !rels.length) return;
+    var dmg=0, exe=0;
+    rels.forEach(function(rel){
+      (rel.assets||[]).forEach(function(a){
+        if(/\.dmg$/i.test(a.name)) dmg+=a.download_count||0;
+        if(/\.exe$/i.test(a.name)) exe+=a.download_count||0;
+      });
+    });
+    document.getElementById('dl-mac-sub').textContent='Apple Silicon · .dmg · 累计下载 '+dmg+' 次';
+    document.getElementById('dl-win-sub').textContent='x64 · 安装包 · 累计下载 '+exe+' 次';
   }).catch(function(){});
   document.getElementById('copyqq').addEventListener('click',function(){
     var n=document.getElementById('qqnum').textContent, b=this;
