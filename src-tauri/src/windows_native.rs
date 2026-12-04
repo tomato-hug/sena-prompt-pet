@@ -2531,6 +2531,226 @@ pub fn inspect_foreground_window(own_pid: i32) -> (Option<WinForegroundWindow>, 
     }
 }
 
+// ---------------------------------------------------------------------------
+// Ctrl+A / Ctrl+C capture fallback with lossless clipboard restore
+// ---------------------------------------------------------------------------
+
+/// Format IDs whose clipboard handle is NOT an HGLOBAL (GDI objects, owner-display,
+/// private handle ranges). They cannot be byte-copied, so they are skipped in snapshots;
+/// Windows re-synthesizes CF_BITMAP from the captured CF_DIB.
+fn is_hglobal_clipboard_format(fmt: u32) -> bool {
+    !matches!(fmt, 2 | 3 | 9 | 14 | 0x80 | 0x82 | 0x83 | 0x8E | 0x200..=0x3FF)
+}
+
+const MAX_CLIPBOARD_SNAPSHOT_BYTES: usize = 64 * 1024 * 1024;
+
+pub struct ClipboardSnapshot {
+    formats: Vec<(u32, Vec<u8>)>,
+}
+
+fn open_clipboard_with_retry() -> bool {
+    use windows::Win32::System::DataExchange::OpenClipboard;
+    for _ in 0..12 {
+        if unsafe { OpenClipboard(None) }.is_ok() {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(15));
+    }
+    false
+}
+
+/// Byte-copies every HGLOBAL-backed clipboard format. `None` means the clipboard could not be
+/// opened or was too large to back up — callers must then NOT touch the clipboard at all.
+pub fn snapshot_clipboard() -> Option<ClipboardSnapshot> {
+    use windows::Win32::Foundation::HGLOBAL;
+    use windows::Win32::System::DataExchange::{CloseClipboard, EnumClipboardFormats, GetClipboardData};
+    use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
+    unsafe {
+        if !open_clipboard_with_retry() {
+            return None;
+        }
+        let mut formats = Vec::new();
+        let mut total = 0usize;
+        let mut ok = true;
+        let mut fmt = EnumClipboardFormats(0);
+        while fmt != 0 {
+            if is_hglobal_clipboard_format(fmt) {
+                if let Ok(handle) = GetClipboardData(fmt) {
+                    let hg = HGLOBAL(handle.0);
+                    let size = GlobalSize(hg);
+                    let ptr = GlobalLock(hg) as *const u8;
+                    if !ptr.is_null() {
+                        total = total.saturating_add(size);
+                        if total > MAX_CLIPBOARD_SNAPSHOT_BYTES {
+                            let _ = GlobalUnlock(hg);
+                            ok = false;
+                            break;
+                        }
+                        formats.push((fmt, std::slice::from_raw_parts(ptr, size).to_vec()));
+                        let _ = GlobalUnlock(hg);
+                    }
+                }
+            }
+            fmt = EnumClipboardFormats(fmt);
+        }
+        let _ = CloseClipboard();
+        ok.then_some(ClipboardSnapshot { formats })
+    }
+}
+
+/// Restores a snapshot only if nobody changed the clipboard since `expected_seq`.
+pub fn restore_clipboard_if_unchanged(snapshot: &ClipboardSnapshot, expected_seq: u32) -> bool {
+    use windows::Win32::Foundation::{GlobalFree, HANDLE};
+    use windows::Win32::System::DataExchange::{
+        CloseClipboard, EmptyClipboard, GetClipboardSequenceNumber, SetClipboardData,
+    };
+    use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+    unsafe {
+        if GetClipboardSequenceNumber() != expected_seq || !open_clipboard_with_retry() {
+            return false;
+        }
+        if GetClipboardSequenceNumber() != expected_seq || EmptyClipboard().is_err() {
+            let _ = CloseClipboard();
+            return false;
+        }
+        let mut all_ok = true;
+        for (fmt, bytes) in &snapshot.formats {
+            let Ok(hg) = GlobalAlloc(GMEM_MOVEABLE, bytes.len().max(1)) else {
+                all_ok = false;
+                continue;
+            };
+            let dst = GlobalLock(hg) as *mut u8;
+            if dst.is_null() {
+                let _ = GlobalFree(Some(hg));
+                all_ok = false;
+                continue;
+            }
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), dst, bytes.len());
+            let _ = GlobalUnlock(hg);
+            if SetClipboardData(*fmt, Some(HANDLE(hg.0))).is_err() {
+                // Ownership only transfers on success.
+                let _ = GlobalFree(Some(hg));
+                all_ok = false;
+            }
+        }
+        let _ = CloseClipboard();
+        all_ok
+    }
+}
+
+fn read_clipboard_unicode_text() -> Option<String> {
+    use windows::Win32::Foundation::HGLOBAL;
+    use windows::Win32::System::DataExchange::{CloseClipboard, GetClipboardData};
+    use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
+    const CF_UNICODETEXT: u32 = 13;
+    unsafe {
+        if !open_clipboard_with_retry() {
+            return None;
+        }
+        let mut out = None;
+        if let Ok(handle) = GetClipboardData(CF_UNICODETEXT) {
+            let hg = HGLOBAL(handle.0);
+            let units = GlobalSize(hg) / 2;
+            let ptr = GlobalLock(hg) as *const u16;
+            if !ptr.is_null() {
+                let wide = std::slice::from_raw_parts(ptr, units);
+                let end = wide.iter().position(|&c| c == 0).unwrap_or(units);
+                out = Some(String::from_utf16_lossy(&wide[..end]));
+                let _ = GlobalUnlock(hg);
+            }
+        }
+        let _ = CloseClipboard();
+        out
+    }
+}
+
+fn any_modifier_physically_down() -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        GetAsyncKeyState, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+    };
+    unsafe {
+        [VK_CONTROL, VK_MENU, VK_SHIFT, VK_LWIN, VK_RWIN]
+            .iter()
+            .any(|vk| (GetAsyncKeyState(i32::from(vk.0)) as u16 & 0x8000) != 0)
+    }
+}
+
+fn send_ctrl_chord(key: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY) -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP,
+        VIRTUAL_KEY, VK_CONTROL,
+    };
+    let ev = |vk: VIRTUAL_KEY, up: bool| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: vk,
+                wScan: 0,
+                dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) },
+                time: 0,
+                dwExtraInfo: 0,
+            },
+        },
+    };
+    let inputs = [ev(VK_CONTROL, false), ev(key, false), ev(key, true), ev(VK_CONTROL, true)];
+    unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) == inputs.len() as u32 }
+}
+
+/// Why the Ctrl+A / Ctrl+C capture was not attempted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CopyCaptureError {
+    /// The user is still holding Alt/Ctrl/Shift/Win from the hotkey: sending Ctrl+A now
+    /// would become e.g. Ctrl+Alt+A in the target app.
+    ModifierHeld,
+    /// The clipboard could not be backed up, so it is left untouched.
+    ClipboardBusy,
+}
+
+/// Mirrors the macOS channel-B fallback: select-all + copy in the focused field, read the text,
+/// then restore the user's previous clipboard. The stale clipboard content is never used.
+pub fn capture_focused_text_via_copy() -> Result<Option<String>, CopyCaptureError> {
+    use windows::Win32::System::DataExchange::GetClipboardSequenceNumber;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_A, VK_C};
+
+    let mut released = false;
+    for _ in 0..60 {
+        if !any_modifier_physically_down() {
+            released = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    if !released {
+        return Err(CopyCaptureError::ModifierHeld);
+    }
+
+    let backup = snapshot_clipboard().ok_or(CopyCaptureError::ClipboardBusy)?;
+    let before = unsafe { GetClipboardSequenceNumber() };
+    if !send_ctrl_chord(VK_A) {
+        return Ok(None);
+    }
+    std::thread::sleep(std::time::Duration::from_millis(32));
+    if !send_ctrl_chord(VK_C) {
+        return Ok(None);
+    }
+
+    let mut captured = None;
+    for _ in 0..25 {
+        std::thread::sleep(std::time::Duration::from_millis(16));
+        if unsafe { GetClipboardSequenceNumber() } != before {
+            // Give the source app a moment to finish writing all formats.
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            captured = read_clipboard_unicode_text();
+            break;
+        }
+    }
+    let after_copy = unsafe { GetClipboardSequenceNumber() };
+    if after_copy != before {
+        let _ = restore_clipboard_if_unchanged(&backup, after_copy);
+    }
+    Ok(captured.filter(|s| !s.trim().is_empty()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2591,6 +2811,18 @@ mod tests {
         assert!(is_agent_coexistence_yielding());
         set_agent_coexistence_yielding(false);
         assert!(!is_agent_coexistence_yielding());
+    }
+
+    #[test]
+    fn clipboard_snapshot_skips_gdi_and_private_handle_formats() {
+        // CF_TEXT, CF_DIB, CF_UNICODETEXT, CF_HDROP and registered formats (HTML Format etc.) are HGLOBAL
+        for fmt in [1u32, 8, 13, 15, 17, 0xC0FF] {
+            assert!(is_hglobal_clipboard_format(fmt));
+        }
+        // CF_BITMAP, CF_METAFILEPICT, CF_PALETTE, CF_ENHMETAFILE, owner-display, private & GDI ranges are not
+        for fmt in [2u32, 3, 9, 14, 0x80, 0x82, 0x83, 0x8E, 0x200, 0x2FF, 0x300, 0x3FF] {
+            assert!(!is_hglobal_clipboard_format(fmt));
+        }
     }
 
     #[test]
