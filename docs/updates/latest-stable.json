@@ -1,24 +1,24 @@
 {
-  "version": "2.1.5",
-  "notes": "SenaPromptPet v2.1.5",
-  "pub_date": "2026-12-04T04:58:27.899Z",
+  "version": "2.1.6",
+  "notes": "SenaPromptPet v2.1.6",
+  "pub_date": "2026-12-04T05:34:07.838Z",
   "rolloutPercentage": 100,
   "fallbackBrowserUrl": "https://tomato-hug.github.io/sena-prompt-pet/#download",
   "platforms": {
     "darwin-aarch64": {
-      "url": "https://ghfast.top/https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.1.5/SenaPromptPet.app.tar.gz",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIFNlbmFQcm9tcHRQZXQgcmVsZWFzZSBzaWduZXIKUlVUWVJ0NjZrdEJ6ZjFVcEwrUnZIWEdYZVU4TFQ4MGVOWXB0ZjlScW8yWTNVRTM4Wlh1YUNYTFl1Z1RBR2pWcTVobVVZZWF2dUxpdUJPTkJOMnNkcG1SOHNQYUpSdGtnNUE4PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MzU5OTg2CWZpbGU6U2VuYVByb21wdFBldC5hcHAudGFyLmd6CklzNGl6L2hnTkdlUmRaZG5kWXlVc3o1OXdnOGNLSmFnWm5YZ3dIQlBjOE9aUklZOWVSUE5qclp6bTE0alY0SnZVamFrbEtDMEM3aEt5TWxwR0JCRkFnPT0K",
+      "url": "https://ghfast.top/https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.1.6/SenaPromptPet.app.tar.gz",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIFNlbmFQcm9tcHRQZXQgcmVsZWFzZSBzaWduZXIKUlVUWVJ0NjZrdEJ6ZnlzcnQ2Z0JuazA0RTQzdXJYMTdTYVl2citOQnRTdmswL3VrcVNKaWIybE02aWRIZDdGam93SXFvRk1wNi95MDBHejBTNlR6OXcxQUNmWVQ3MU1EcEFJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MzYyMjk3CWZpbGU6U2VuYVByb21wdFBldC5hcHAudGFyLmd6ClhLRC9tZXlUdjFQY1VQalV3c0tBVjNaV3EwM2ExSmdRdWhicFBtU2NEUGRtMlBsajFXcmtTb2lodkhKN1NaWnVlMlFXTTRmMDRidjVxZDJnK29mcERnPT0K",
       "fallbackUrls": [
-        "https://gh-proxy.com/https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.1.5/SenaPromptPet.app.tar.gz",
-        "https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.1.5/SenaPromptPet.app.tar.gz"
+        "https://gh-proxy.com/https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.1.6/SenaPromptPet.app.tar.gz",
+        "https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.1.6/SenaPromptPet.app.tar.gz"
       ]
     },
     "windows-x86_64": {
-      "url": "https://ghfast.top/https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.1.5/SenaPromptPet_2.1.5_x64-setup.exe",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIFNlbmFQcm9tcHRQZXQgcmVsZWFzZSBzaWduZXIKUlVUWVJ0NjZrdEJ6Znpmb1J5cnBrR3FiYjJDOEkzS2s1MDFGd2RSOXJrMWl5cVBJaGdxRlAvV2htS2phRDc5MEN4R05pZjk3VThWNThUZFIycVJteE9zd0ZHblFpNGRGS0E4PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MzYwMjQ5CWZpbGU6U2VuYVByb21wdFBldF8yLjEuNV94NjQtc2V0dXAuZXhlCmc0UmhWR3pXRlhkYUY0VW10NnpjckQ5QzVlU2RPQTU5TSttR0dZUkc4OFhWOVJJb3p1emNhY2tsUXZvSnJaS045WURhL29VdkcvQVZCdDRucXg3b0RnPT0K",
+      "url": "https://ghfast.top/https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.1.6/SenaPromptPet_2.1.6_x64-setup.exe",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIFNlbmFQcm9tcHRQZXQgcmVsZWFzZSBzaWduZXIKUlVUWVJ0NjZrdEJ6ZjNwVjR6M29oWHZmYmovWWZ1a053UWkyVHZZYXNXRkx1TEpNK1J4dmRnUkVENTNJeXNvaDI3VGp3WU1UOGtVV1M5M3BvMnJqekFndGtpQURzRS9TNlFjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MzYyMzgwCWZpbGU6U2VuYVByb21wdFBldF8yLjEuNl94NjQtc2V0dXAuZXhlCll2aFV5VXFUcnQwRW9GZ05xdmpkaG94Y2tBVlYrYUpTVG5nb3dUeDVKa2JQRFREcXpWUWNOc0cvekRxdklEa1NHci9HT0RMaG0zMjhScGtGa09MeEFBPT0K",
       "fallbackUrls": [
-        "https://gh-proxy.com/https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.1.5/SenaPromptPet_2.1.5_x64-setup.exe",
-        "https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.1.5/SenaPromptPet_2.1.5_x64-setup.exe"
+        "https://gh-proxy.com/https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.1.6/SenaPromptPet_2.1.6_x64-setup.exe",
+        "https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.1.6/SenaPromptPet_2.1.6_x64-setup.exe"
       ]
     }
   }
