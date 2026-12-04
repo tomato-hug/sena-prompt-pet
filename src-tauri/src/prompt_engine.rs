@@ -797,7 +797,10 @@ where
 
     let client = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(8))
-        .timeout(Duration::from_secs(60))
+        // 60s 总超时会把深度模式 / 推理模型的长流式输出拦腰截断并整单报错；
+        // 改为「两次数据块之间 45s 无数据」判定卡死，另保留 300s 绝对上限。
+        .read_timeout(Duration::from_secs(45))
+        .timeout(Duration::from_secs(300))
         .build()
         .map_err(|e| e.to_string())?;
 

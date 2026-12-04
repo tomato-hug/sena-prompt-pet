@@ -571,7 +571,9 @@ pub fn save_preferences_internal(
 
     let final_creds = if has_model_settings_obj {
         let incoming = extract_profile_credentials(&sanitized.client_profile);
-        let _ = credential_store::save_credentials(dir, &incoming, use_os_keychain);
+        // 凭据落盘失败必须上抛：否则设置页提示保存成功，重启后 API Key 却丢失。
+        credential_store::save_credentials(dir, &incoming, use_os_keychain)
+            .map_err(io::Error::other)?;
         incoming
     } else {
         existing_creds
