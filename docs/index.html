@@ -303,15 +303,24 @@
     document.getElementById('dl-mac-sub').textContent='Apple Silicon · .dmg · 累计下载 '+dmg+' 次';
     document.getElementById('dl-win-sub').textContent='x64 · 安装包 · 累计下载 '+exe+' 次';
   }).catch(function(){});
-  // 下载后 Star 提醒条
+  // 下载后 Star 弹窗（每位访客只弹一次）
   function showStarBanner(){
-    if(document.getElementById('starbanner')) return;
-    var bar=document.createElement('div');
-    bar.id='starbanner';
-    bar.style.cssText='position:fixed;left:50%;transform:translateX(-50%);bottom:18px;z-index:99;background:#1c1c22;color:#fff;border:1px solid #ffd75e;border-radius:14px;padding:12px 16px;font-size:14px;box-shadow:0 10px 30px rgba(0,0,0,.35);display:flex;gap:12px;align-items:center;max-width:92vw';
-    bar.innerHTML='<span>下载开始了 🎉 装好觉得好用，回来点个 Star 支持一下（冲 50 上 Product Hunt）</span><a href="https://github.com/tomato-hug/sena-prompt-pet" target="_blank" rel="noopener" style="background:#ffd75e;color:#3a2c00;font-weight:700;padding:6px 12px;border-radius:9px;text-decoration:none;white-space:nowrap">⭐ 去 Star</a><button id="starbanner-x" style="background:none;border:none;color:#aaa;font-size:16px;cursor:pointer">✕</button>';
-    document.body.appendChild(bar);
-    document.getElementById('starbanner-x').addEventListener('click',function(){ bar.remove(); });
+    try{ if(localStorage.getItem('sena-star-modal')) return; localStorage.setItem('sena-star-modal','1'); }catch(e){}
+    if(document.getElementById('starmodal')) return;
+    var wrap=document.createElement('div');
+    wrap.id='starmodal';
+    wrap.style.cssText='position:fixed;inset:0;z-index:120;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;padding:20px';
+    wrap.innerHTML='<div style="background:#1c1c22;color:#fff;border:1px solid #ffd75e;border-radius:18px;padding:26px 24px;max-width:400px;width:100%;text-align:center;box-shadow:0 20px 60px rgba(0,0,0,.5)">'
+      +'<div style="font-size:34px">🎉</div>'
+      +'<h3 style="margin:8px 0 6px;font-size:18px">下载开始了！</h3>'
+      +'<p style="color:#c9c9d4;font-size:14px;line-height:1.7;margin:0 0 16px">星奈是开源项目，正在冲 <b style="color:#ffd75e">50 Star</b> 上 Product Hunt。<br>装好觉得顺手，回来点个 Star，能帮它被更多人看到 ⭐</p>'
+      +'<a href="https://github.com/tomato-hug/sena-prompt-pet" target="_blank" rel="noopener" style="display:inline-block;background:#ffd75e;color:#3a2c00;font-weight:700;padding:11px 22px;border-radius:11px;text-decoration:none;font-size:15px">⭐ 去 GitHub 点 Star</a>'
+      +'<div style="margin-top:12px"><button id="starmodal-x" style="background:none;border:none;color:#9a9aa6;font-size:13px;cursor:pointer;text-decoration:underline">下次再说</button></div>'
+      +'</div>';
+    document.body.appendChild(wrap);
+    function close(){ wrap.remove(); }
+    document.getElementById('starmodal-x').addEventListener('click',close);
+    wrap.addEventListener('click',function(e){ if(e.target===wrap) close(); });
   }
   document.getElementById('dl-mac').addEventListener('click',showStarBanner);
   document.getElementById('dl-win').addEventListener('click',showStarBanner);
