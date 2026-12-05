@@ -36,6 +36,7 @@ export default defineConfig({
         main: resolve(__dirname, 'index.html'),
         pet: resolve(__dirname, 'pet.html'),
         optimizer: resolve(__dirname, 'optimizer.html'),
+        mobile: resolve(__dirname, 'mobile.html'),
       },
     },
   },

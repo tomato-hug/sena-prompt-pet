@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 暖瓷底圆 -->
+    <path
+        android:fillColor="#FCFAF6"
+        android:pathData="M54,6A48,48 0 1,1 53.99,6Z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#F59E0B"
+        android:strokeWidth="3.5"
+        android:pathData="M54,8A46,46 0 1,1 53.99,8Z" />
+    <!-- 狐耳剪影 -->
+    <path
+        android:fillColor="#FB923C"
+        android:pathData="M28,46 L34,20 L48,38 Z M80,46 L74,20 L60,38 Z" />
+    <!-- 头顶四角金星 -->
+    <path
+        android:fillColor="#FBBF24"
+        android:pathData="M54,22 Q56,46 80,48 Q56,50 54,74 Q52,50 28,48 Q52,46 54,22 Z" />
+    <path
+        android:fillColor="#0EA5E9"
+        android:pathData="M54,43 A5,5 0 1,1 53.99,43 Z" />
+</vector>

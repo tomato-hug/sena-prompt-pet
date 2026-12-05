@@ -3675,3 +3675,307 @@ body,
   }
 }
 
+/* ============================================================================
+   移动端自适应壳层与触控人机工学增强 (Mobile Shell & Touch Ergonomics)
+   ============================================================================ */
+.sena-output-actions-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sena-share-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-raised);
+  color: var(--ink-secondary);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: transform 120ms var(--ease-out-snappy), border-color 140ms var(--ease-out-snappy);
+}
+
+.sena-share-btn:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.sena-share-btn:disabled {
+  opacity: 0.5;
+}
+
+body.is-mobile-body {
+  background: #f6f3ec;
+  min-height: 100dvh;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.sena-mobile-app-shell {
+  min-height: 100dvh;
+  width: 100%;
+  max-width: 540px;
+  margin: 0 auto;
+  padding:
+    max(10px, env(safe-area-inset-top))
+    12px
+    max(16px, env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: linear-gradient(180deg, #faf7f0 0%, #f3efe6 100%);
+}
+
+.sena-mobile-stage-card {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 12px;
+  border-radius: 16px;
+  background: rgba(255, 253, 248, 0.92);
+  border: 1px solid rgba(24, 27, 37, 0.08);
+  box-shadow: 0 3px 10px -2px rgba(15, 23, 42, 0.06);
+  overflow: hidden;
+  transition: height 180ms var(--ease-out-snappy), padding 180ms var(--ease-out-snappy);
+}
+
+.sena-mobile-stage-card.is-compact {
+  padding-block: 3px;
+}
+
+.sena-mobile-avatar-viewport {
+  position: relative;
+  width: 96px;
+  height: 84px;
+  flex-shrink: 0;
+  overflow: hidden;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.sena-mobile-stage-card.is-compact .sena-mobile-avatar-viewport {
+  width: 62px;
+  height: 36px;
+}
+
+.sena-mobile-avatar-scaler {
+  width: 180px;
+  height: 220px;
+  transform-origin: bottom center;
+}
+
+.sena-mobile-stage-copy {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.sena-mobile-stage-bubble {
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.38;
+  color: var(--ink-primary);
+}
+
+.sena-mobile-stage-sub {
+  font-size: 11px;
+  color: var(--ink-tertiary);
+}
+
+.sena-mobile-hub-toggle {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-raised);
+  color: var(--ink-secondary);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.sena-mobile-hub-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 12px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.94);
+  border: 1px solid rgba(24, 27, 37, 0.085);
+  box-shadow: 0 3px 10px -2px rgba(15, 23, 42, 0.05);
+}
+
+.sena-mobile-hub-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sena-mobile-hub-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--ink-primary);
+}
+
+.sena-mobile-hub-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 11px;
+  background: var(--surface-sunken);
+  border: 1px solid var(--border-faint);
+}
+
+.sena-mobile-hub-item-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.sena-mobile-hub-item-name {
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--ink-primary);
+}
+
+.sena-mobile-hub-item-desc {
+  font-size: 10.5px;
+  line-height: 1.38;
+  color: var(--ink-tertiary);
+}
+
+.sena-mobile-hub-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.sena-mobile-sandbox-input {
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px dashed rgba(14, 165, 233, 0.45);
+  background: #ffffff;
+  color: var(--ink-primary);
+  font-size: 13px;
+  line-height: 1.45;
+  user-select: text;
+}
+
+.sena-glass-panel.is-mobile-mode {
+  width: 100%;
+  max-height: none;
+  flex: 1 1 auto;
+  padding: 13px;
+  gap: 10px;
+  border-radius: 18px;
+  overflow: visible;
+}
+
+.sena-glass-panel.is-mobile-mode.is-settings-mode {
+  height: auto;
+  min-height: 74dvh;
+  overflow: visible;
+}
+
+.sena-glass-panel.is-mobile-mode .sena-settings-hub,
+.sena-glass-panel.is-mobile-mode .sena-settings-scroll {
+  overflow: visible;
+}
+
+.sena-glass-panel.is-mobile-mode .sena-icon-btn {
+  width: 34px;
+  height: 34px;
+}
+
+.sena-glass-panel.is-mobile-mode .sena-lang-btn {
+  height: 32px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+.sena-glass-panel.is-mobile-mode .sena-role-pills {
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-bottom: 2px;
+}
+
+.sena-glass-panel.is-mobile-mode .sena-role-pills::-webkit-scrollbar {
+  display: none;
+}
+
+.sena-glass-panel.is-mobile-mode .sena-role-pill {
+  height: 32px;
+  padding: 0 11px 0 9px;
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.sena-glass-panel.is-mobile-mode .sena-input-card {
+  min-height: 108px;
+  padding: 11px 12px 9px;
+}
+
+/* 16px 字号防止移动端 WebView 聚焦时自动放大抖动 */
+.sena-glass-panel.is-mobile-mode .sena-input-measure,
+.sena-glass-panel.is-mobile-mode .sena-main-textarea,
+.sena-glass-panel.is-mobile-mode .sena-text-input {
+  font-size: 16px;
+  line-height: 1.5;
+}
+
+.sena-glass-panel.is-mobile-mode .sena-input-toolbar {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.sena-glass-panel.is-mobile-mode .sena-ghost-btn,
+.sena-glass-panel.is-mobile-mode .sena-quick-tone-chip,
+.sena-glass-panel.is-mobile-mode .sena-triage-mode-chip {
+  min-height: 31px;
+  padding-inline: 9px;
+  font-size: 11.5px;
+}
+
+.sena-glass-panel.is-mobile-mode .sena-depth-pill {
+  padding: 6px 10px;
+  font-size: 11.5px;
+}
+
+.sena-glass-panel.is-mobile-mode .sena-generate-btn {
+  min-height: 44px;
+  font-size: 14.5px;
+  border-radius: 13px;
+}
+
+.sena-glass-panel.is-mobile-mode .sena-copy-btn,
+.sena-glass-panel.is-mobile-mode .sena-share-btn {
+  min-height: 34px;
+  padding-inline: 12px;
+  font-size: 12.5px;
+}
+
+.sena-glass-panel.is-mobile-mode .sena-output-pre {
+  font-size: 13.5px;
+  line-height: 1.65;
+  max-height: 46dvh;
+}
+
+

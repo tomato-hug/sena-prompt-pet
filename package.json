@@ -29,6 +29,7 @@
     "bake:sfx": "node ./scripts/bake_sfx.mjs",
     "test:companion": "node --experimental-strip-types --test tests/*.test.ts",
     "companion:demo": "node --experimental-strip-types scripts/companion-demo.mjs",
+    "build:android": "bash ./scripts/build_android_apk.sh",
     "tauri": "node ./scripts/run_tauri.mjs"
   },
   "dependencies": {

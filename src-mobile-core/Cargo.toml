@@ -1,0 +1,18 @@
+[package]
+name = "sena-mobile-core"
+version = "2.1.10"
+description = "SenaPromptPet cross-platform mobile Rust core & Android JNI bridge"
+authors = ["tomato-hug"]
+license = "Apache-2.0"
+edition = "2021"
+
+[lib]
+name = "sena_mobile_core"
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "time", "sync", "macros"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls", "rustls-tls-native-roots", "system-proxy", "socks", "http2"] }
+futures-util = "0.3"

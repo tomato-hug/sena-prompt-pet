@@ -1,0 +1,1 @@
+-keep class com.sena.promptpet.core.RustPromptBridge { *; }

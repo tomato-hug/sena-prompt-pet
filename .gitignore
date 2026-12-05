@@ -1,9 +1,18 @@
 # Dependencies & Build Outputs
 node_modules/
 dist/
+dist-mobile/
 target/
 src-tauri/target/
+src-mobile-core/target/
 bin/
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/app/src/main/jniLibs/
+android/app/src/main/assets/www/
+*.apk
 
 # Local App Bundles & Staging Backups
 SenaPromptPet.app/

@@ -21,6 +21,7 @@ import {
   RotateCcw,
   Search,
   Settings,
+  Share2,
   Shuffle,
   Sliders,
   Sparkles,
@@ -30,6 +31,11 @@ import {
   X,
 } from 'lucide-react';
 import { isTauriRuntime, petBridge } from '../shared/bridge';
+import {
+  copyTextCrossPlatform,
+  sharePromptCrossPlatform,
+  syncProfileToAndroidNative,
+} from '../shared/mobilePlatform';
 import { I18N_DICT, loadAppLocale, saveAppLocale } from '../shared/i18n';
 import {
   BUILTIN_EXPERT_PERSONAS,
@@ -143,6 +149,8 @@ export interface PromptOptimizerPanelProps {
   panelRef?: React.Ref<HTMLDivElement>;
   pointerSide?: PointerSide;
   pinned: boolean;
+  mobileMode?: boolean;
+  initialDraftText?: string;
   focusSignal?: number;
   onHeaderDragStart?: (e: React.MouseEvent) => void;
   onResizeCornerPointerDown?: (e: React.PointerEvent<HTMLElement>) => void;
@@ -152,12 +160,15 @@ export interface PromptOptimizerPanelProps {
   onThinkingStart?: (activeExpert: ExpertId) => void;
   onOptimizeDone?: (activeExpert: ExpertId) => void;
   onPromptCopied?: () => void;
+  onSharePrompt?: (text: string) => void;
 }
 
 export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
   panelRef,
   pointerSide = 'right',
   pinned,
+  mobileMode = false,
+  initialDraftText,
   focusSignal = 0,
   onHeaderDragStart,
   onResizeCornerPointerDown,
@@ -167,6 +178,7 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
   onThinkingStart,
   onOptimizeDone,
   onPromptCopied,
+  onSharePrompt,
 }) => {
   const [locale, setLocale] = useState<AppLocale>(() => loadAppLocale());
   const t = I18N_DICT[locale];
@@ -1346,7 +1358,8 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
         const { invoke } = await import('@tauri-apps/api/core');
         await invoke('copy_prompt_to_clipboard', { text });
       } else {
-        await navigator.clipboard.writeText(text);
+        const ok = await copyTextCrossPlatform(text);
+        if (!ok) throw new Error('Clipboard unavailable');
       }
 
       setCopied(true);
@@ -1560,17 +1573,35 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
   const showSection = (id: Exclude<SettingsTabId, 'all'>) =>
     settingsTab === 'all' || settingsTab === id;
 
+  useEffect(() => {
+    if (!mobileMode) return;
+    syncProfileToAndroidNative({
+      locale,
+      settings,
+      triageMode: activeTriageMode,
+      thinkingMap,
+      customRoles,
+    });
+  }, [mobileMode, locale, settings, activeTriageMode, thinkingMap, customRoles]);
+
+  useEffect(() => {
+    if (mobileMode && initialDraftText && initialDraftText.trim()) {
+      setRawInput(initialDraftText.trim());
+      setErrorMsg(null);
+    }
+  }, [mobileMode, initialDraftText]);
+
   return (
     <div
       ref={panelRef}
-      className={`sena-glass-panel ${showSettings ? 'is-settings-mode' : ''}`}
+      className={`sena-glass-panel ${showSettings ? 'is-settings-mode' : ''} ${mobileMode ? 'is-mobile-mode' : ''}`}
       style={{
         ['--role-accent' as string]: activeAccent,
         ['--role-border' as string]: activeBorder,
         ['--role-soft-bg' as string]: activeSoftBg,
       }}
     >
-      {pointerSide !== 'none' && (
+      {!mobileMode && pointerSide !== 'none' && (
         <div
           className={`sena-panel-pointer ${
             pointerSide === 'left' ? 'is-left' : 'is-right'
@@ -1637,25 +1668,29 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
           >
             <Settings size={14} />
           </button>
-          <button
-            type="button"
-            className={`sena-icon-btn ${pinned ? 'is-active' : ''}`}
-            onClick={onTogglePin}
-            title={pinned ? t.unpinTip : t.pinTip}
-            aria-label={pinned ? t.unpinTip : t.pinTip}
-            aria-pressed={pinned}
-          >
-            <Pin size={14} />
-          </button>
-          <button
-            type="button"
-            className="sena-icon-btn"
-            onClick={onClose}
-            title={t.closeTip}
-            aria-label={t.closeTip}
-          >
-            <X size={15} />
-          </button>
+          {!mobileMode && (
+            <>
+              <button
+                type="button"
+                className={`sena-icon-btn ${pinned ? 'is-active' : ''}`}
+                onClick={onTogglePin}
+                title={pinned ? t.unpinTip : t.pinTip}
+                aria-label={pinned ? t.unpinTip : t.pinTip}
+                aria-pressed={pinned}
+              >
+                <Pin size={14} />
+              </button>
+              <button
+                type="button"
+                className="sena-icon-btn"
+                onClick={onClose}
+                title={t.closeTip}
+                aria-label={t.closeTip}
+              >
+                <X size={15} />
+              </button>
+            </>
+          )}
         </div>
       </header>
 
@@ -3136,11 +3171,11 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
                     <RotateCcw size={11} />
                     <span>{t.restoreDraftBtn}</span>
                   </button>
-                ) : (
+                ) : !mobileMode ? (
                   <span className="sena-kbd-hint-badge" aria-hidden="true">
                     <kbd className="sena-kbd-cap">{isMac ? '⌘↵' : 'Ctrl+↵'}</kbd>
                   </span>
-                )}
+                ) : null}
               </div>
 
               <div className="sena-toolbar-right">
@@ -3217,7 +3252,7 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
           >
             <span className="sena-generate-btn-content">
               <span>{isGenerating ? t.generatingBtn : t.generateBtn}</span>
-              {!isGenerating && rawInput.trim().length > 0 && (
+              {!mobileMode && !isGenerating && rawInput.trim().length > 0 && (
                 <kbd className="sena-btn-kbd" aria-hidden="true">
                   {isMac ? '⌘↵' : 'Ctrl+↵'}
                 </kbd>
@@ -3230,19 +3265,37 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
               <div className="sena-output-header">
                 <span className="sena-section-label">{t.outputLabel}</span>
 
-                <button
-                  type="button"
-                  disabled={!optimizedPrompt || isGenerating}
-                  onClick={(e) => void handleCopyOptimized(e)}
-                  title={t.copyHoldAltTip}
-                  className={`sena-copy-btn ${copied ? 'is-copied' : ''}`}
-                >
-                  <span className="sena-copy-icon-stage" aria-hidden="true">
-                    <Copy size={13} className="sena-copy-icon is-copy" />
-                    <Check size={13} className="sena-copy-icon is-check" />
-                  </span>
-                  <span>{copied ? t.copiedBtn : t.copyBtn}</span>
-                </button>
+                <div className="sena-output-actions-group">
+                  {mobileMode && (
+                    <button
+                      type="button"
+                      disabled={!optimizedPrompt || isGenerating}
+                      onClick={() => {
+                        const txt = optimizedPrompt.trim();
+                        if (!txt) return;
+                        if (onSharePrompt) onSharePrompt(txt);
+                        else void sharePromptCrossPlatform(txt);
+                      }}
+                      className="sena-share-btn"
+                    >
+                      <Share2 size={13} />
+                      <span>{locale === 'en' ? 'Share' : '分享'}</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={!optimizedPrompt || isGenerating}
+                    onClick={(e) => void handleCopyOptimized(e)}
+                    title={mobileMode ? undefined : t.copyHoldAltTip}
+                    className={`sena-copy-btn ${copied ? 'is-copied' : ''}`}
+                  >
+                    <span className="sena-copy-icon-stage" aria-hidden="true">
+                      <Copy size={13} className="sena-copy-icon is-copy" />
+                      <Check size={13} className="sena-copy-icon is-check" />
+                    </span>
+                    <span>{copied ? t.copiedBtn : t.copyBtn}</span>
+                  </button>
+                </div>
               </div>
 
               {triageMeta?.triggered && triageMeta.intent && (
