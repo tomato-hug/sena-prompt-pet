@@ -1334,6 +1334,7 @@ pub(crate) async fn run_loop(app: AppHandle, events: Arc<PetOutbox>) {
     let mut last_ax_observer_seq: u64 = 0;
     let mut last_fast_rim_probe_at = previous_step;
     let mut last_typing_activity_at: Option<Instant> = None;
+    let mut halo_driver = crate::starlight_halo::HaloRuntimeDriver::new(previous_step);
     // 外部窗口左键点击即时捕获与 Electron AX 树冷唤醒阶梯重探 (+45ms / +175ms / +390ms / +760ms)
     let mut ext_left_press: Option<(f64, f64, Instant, f64)> = None;
     let mut ext_click_origin_at: Option<Instant> = None;
@@ -2144,6 +2145,35 @@ pub(crate) async fn run_loop(app: AppHandle, events: Arc<PetOutbox>) {
         if let Some(flight) = flight {
             events.update(|pending| pending.flight = Some(flight));
         }
+
+        let (halo_contour, auto_perch_on, vetoed_imm) = state
+            .activity
+            .lock()
+            .map(|mut act| (
+                act.perch.active_composer_contour(),
+                act.perch.auto_perch_enabled,
+                act.perch.take_vetoed_immediate(),
+            ))
+            .unwrap_or((None, true, false));
+        let halo_cfg = state
+            .user_prefs
+            .lock()
+            .map(|g| g.starlight_halo.clone())
+            .unwrap_or_default();
+        halo_driver.tick(
+            &app,
+            now,
+            &halo_cfg,
+            halo_contour,
+            enabled,
+            auto_perch_on,
+            state.pet_visible_atomic.load(Ordering::Acquire),
+            state.pet_dormant_atomic.load(Ordering::Acquire),
+            state.optimizer_visible_atomic.load(Ordering::Acquire),
+            state.fullscreen_auto_hidden.load(Ordering::Acquire),
+            vetoed_imm,
+            last_typing_activity_at,
+        );
     }
 }
 

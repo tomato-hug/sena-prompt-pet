@@ -1,3 +1,11 @@
+import type {
+  HaloBackdropTheme,
+  HaloThemeOverride,
+  StarlightHaloConfig,
+} from './starlightHaloConfig.ts';
+
+export type { HaloBackdropTheme, HaloThemeOverride, StarlightHaloConfig };
+
 export type AppLocale = 'zh-CN' | 'en';
 
 export type PointerSide = 'right' | 'left' | 'none';
@@ -277,6 +285,7 @@ export interface StoredUserPreferences {
   autoClearOnOpen: boolean;
   agentBridgeEnabled: boolean;
   autoPerchEnabled?: boolean;
+  starlightHalo?: StarlightHaloConfig;
   audio: AudioSettings;
   magicOptimize: MagicOptimizeSettings;
   onboarding?: OnboardingState;

@@ -1,6 +1,10 @@
 import {
   isValidPianoPieceId,
 } from './repertoireCatalog.ts';
+import {
+  DEFAULT_STARLIGHT_HALO_CONFIG,
+  sanitizeStarlightHaloConfig,
+} from './starlightHaloConfig.ts';
 import type {
   AgentStatusEventPayload,
   AppLocale,
@@ -90,6 +94,7 @@ export const DEFAULT_USER_PREFERENCES: StoredUserPreferences = {
   autoClearOnOpen: true,
   agentBridgeEnabled: true,
   autoPerchEnabled: true,
+  starlightHalo: DEFAULT_STARLIGHT_HALO_CONFIG,
   audio: DEFAULT_AUDIO_SETTINGS,
   magicOptimize: DEFAULT_MAGIC_OPTIMIZE_SETTINGS,
   onboarding: DEFAULT_ONBOARDING_STATE,
@@ -333,6 +338,7 @@ export function sanitizeUserPreferences(
         : true,
     autoPerchEnabled:
       typeof raw?.autoPerchEnabled === 'boolean' ? raw.autoPerchEnabled : true,
+    starlightHalo: sanitizeStarlightHaloConfig(raw?.starlightHalo),
     audio: sanitizeAudioSettings(raw?.audio),
     magicOptimize: sanitizeMagicOptimizeSettings(raw?.magicOptimize),
     onboarding,

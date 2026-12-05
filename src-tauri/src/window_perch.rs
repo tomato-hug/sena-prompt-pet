@@ -394,13 +394,16 @@ pub struct PerchSettingsStatus {
     pub target_source: Option<String>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct DetectedRimTarget {
     pub win_logical_x: f64,
     pub win_logical_y: f64,
     pub app_name: String,
     pub source: &'static str,
     composer: Option<ComposerBounds>,
+    pub pid: i32,
+    pub host_win_logical: Option<(f64, f64, f64, f64)>,
+    pub geometry_tier: crate::starlight_halo::ContourGeometryTier,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -616,6 +619,7 @@ pub(crate) fn is_virtual_cursor_or_overlay_window(sample: &WindowLayerSample<'_>
     false
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum CaretSignal {
     #[default]
@@ -625,6 +629,7 @@ pub(crate) enum CaretSignal {
     ActiveTextCaret,
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum CandidateSourceKind {
     #[default]
@@ -2141,6 +2146,9 @@ mod macos_ax {
                 }
 
                 if pid == our_pid {
+                    if layer == 24 {
+                        continue;
+                    }
                     let is_pet_size = (rect.size.width - 180.0).abs() <= 8.0
                         && (rect.size.height - 220.0).abs() <= 8.0;
                     if is_pet_size {
@@ -2275,6 +2283,18 @@ mod macos_ax {
             return (Some(pid), penetrated);
         }
         (expected_pid, penetrated)
+    }
+
+    pub fn is_target_pid_unoccluded_at_point(
+        x: f64,
+        y: f64,
+        target_pid: i32,
+        our_pid: i32,
+    ) -> bool {
+        if target_pid <= 0 {
+            return true;
+        }
+        unsafe { penetrate_window_owner_at_point(x, y, our_pid, Some(target_pid)).0 == Some(target_pid) }
     }
 
     pub fn new_click_position(previous: &mut Option<u32>) -> Option<(f64, f64)> {
@@ -4125,9 +4145,11 @@ mod macos_ax {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn build_surface_target(
         surface: ComposerSurface,
         window_id: u32,
+        pid: i32,
         owner_name: &str,
         win_rect: CGRect,
         already_perched_same_win: bool,
@@ -4178,6 +4200,14 @@ mod macos_ax {
             app_name: owner_name.to_string(),
             source,
             composer: Some(filtered),
+            pid,
+            host_win_logical: Some((
+                win_rect.origin.x,
+                win_rect.origin.y,
+                win_rect.right(),
+                win_rect.bottom(),
+            )),
+            geometry_tier: crate::starlight_halo::ContourGeometryTier::ExactCard,
         })
     }
 
@@ -4231,6 +4261,7 @@ mod macos_ax {
             let target = build_surface_target(
                 surface,
                 window_id,
+                pid,
                 owner_name,
                 win_rect,
                 already_perched_same_win,
@@ -4317,6 +4348,7 @@ mod macos_ax {
             let target = build_surface_target(
                 surface,
                 window_id,
+                pid,
                 owner_name,
                 win_rect,
                 already_perched_same_win,
@@ -4424,6 +4456,42 @@ pub(crate) fn is_pet_unoccluded_at_point(x: f64, y: f64) -> bool {
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         let _ = (x, y);
+        true
+    }
+}
+
+pub(crate) fn is_composer_unoccluded_by_other_apps(
+    contour: &crate::starlight_halo::ComposerContourSnapshot,
+) -> bool {
+    if contour.pid <= 0 {
+        return true;
+    }
+    let Some((l, t, r, b)) = contour.clipped_logical_rect() else {
+        return false;
+    };
+    let probe_x = (l + r) * 0.5;
+    let probe_y = (t + 4.0).min(b - 2.0);
+    #[cfg(target_os = "macos")]
+    {
+        macos_ax::is_target_pid_unoccluded_at_point(
+            probe_x,
+            probe_y,
+            contour.pid,
+            std::process::id() as i32,
+        )
+    }
+    #[cfg(target_os = "windows")]
+    {
+        crate::windows_native::is_target_pid_unoccluded_at_logical_point(
+            probe_x,
+            probe_y,
+            contour.pid,
+            std::process::id(),
+        )
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        let _ = (probe_x, probe_y);
         true
     }
 }
@@ -4834,6 +4902,7 @@ pub struct PerchController {
     agent_coexistence: AgentCoexistenceGuard,
     soft_memory_target: Option<(DetectedRimTarget, u32, Instant)>,
     last_key_pressed_at: Option<Instant>,
+    vetoed_immediate: bool,
     pub(crate) dragging: bool,
     pub(crate) rail_sliding: bool,
     #[cfg(target_os = "macos")]
@@ -4878,11 +4947,42 @@ impl PerchController {
             agent_coexistence: AgentCoexistenceGuard::default(),
             soft_memory_target: None,
             last_key_pressed_at: None,
+            vetoed_immediate: false,
             dragging: false,
             rail_sliding: false,
             #[cfg(target_os = "macos")]
             activated_ax_pids: HashSet::new(),
         }
+    }
+
+    pub(crate) fn take_vetoed_immediate(&mut self) -> bool {
+        std::mem::replace(&mut self.vetoed_immediate, false)
+    }
+
+    pub(crate) fn active_composer_contour(
+        &self,
+    ) -> Option<crate::starlight_halo::ComposerContourSnapshot> {
+        if !self.auto_perch_enabled || (self.dragging && !self.rail_sliding) {
+            return None;
+        }
+        let target = self.active_target.as_ref()?;
+        if !matches!(target.source, "input_box" | "side_rim") {
+            return None;
+        }
+        let bounds = target.composer?;
+        let snap = crate::starlight_halo::ComposerContourSnapshot {
+            window_id: bounds.window_id,
+            pid: target.pid,
+            app_name: target.app_name.clone(),
+            left: bounds.left,
+            top: bounds.top,
+            right: bounds.right,
+            bottom: bounds.bottom,
+            host_win_logical: target.host_win_logical,
+            geometry_tier: target.geometry_tier,
+        };
+        snap.clipped_logical_rect()?;
+        Some(snap)
     }
 
     pub fn preferred_rim_ratio_for(&self, app_name: &str) -> Option<f64> {
@@ -5234,6 +5334,7 @@ impl PerchController {
         self.recent_released_target = None;
         self.soft_memory_target = None;
         self.last_key_pressed_at = None;
+        self.vetoed_immediate = false;
         self.target_lost_since = None;
         self.overlay_hold_until = None;
         self.interaction_lock_until = None;
@@ -5546,6 +5647,7 @@ impl PerchController {
 
         // 1) 硬性一票否决（密码框 / 终端 / 只读框 score == 0）：立即清空软目标记忆并在同窗口立即撤离
         if confidence_score == Some(0) && !outcome.focused_in_overlay {
+            self.vetoed_immediate = true;
             self.soft_memory_target = None;
             outcome.target = None;
             if self.is_perched() && !self.is_interaction_locked(now) {
@@ -5592,6 +5694,7 @@ impl PerchController {
 
         // 4) 软目标记忆写入与 React / ProseMirror / Lexical 输入框重挂载瞬态掉帧桥接
         if let Some(ref target) = outcome.target {
+            self.vetoed_immediate = false;
             if target.source == "input_box" && confidence_score.unwrap_or(80) >= 65 {
                 let wid = target
                     .composer
@@ -6222,6 +6325,13 @@ fn detect_windows_uia_perch_target(
                 app_name: win.app_name.clone(),
                 source,
                 composer: Some(bounds),
+                pid: win.pid,
+                host_win_logical: Some((win.win_left, win.win_top, win.win_right, win.win_bottom)),
+                geometry_tier: if uia.is_caret_estimated {
+                    crate::starlight_halo::ContourGeometryTier::CaretEstimated
+                } else {
+                    crate::starlight_halo::ContourGeometryTier::ExactCard
+                },
             }),
             focused_in_overlay: false,
             window_id: Some(win.window_id),
@@ -6262,6 +6372,7 @@ mod follow_tests {
                 top,
                 bottom,
             }),
+            ..Default::default()
         }
     }
 
@@ -6316,6 +6427,7 @@ mod follow_tests {
             app_name: String::from("Fixture"),
             source: "input_box",
             composer: None,
+            ..Default::default()
         });
         perch.start_flight_to(300.0, 122.0, true);
         assert_eq!(perch.step_flight(0.0225), Some((300.0, 122.0)));
@@ -6343,6 +6455,7 @@ mod follow_tests {
                 top: 818.0,
                 bottom: 920.0,
             }),
+            ..Default::default()
         };
         let box_b = DetectedRimTarget {
             win_logical_x: 720.0,
@@ -6356,6 +6469,7 @@ mod follow_tests {
                 top: 658.0,
                 bottom: 760.0,
             }),
+            ..Default::default()
         };
 
         perch.observe_target(Some(box_a), start, true, None);
@@ -6433,6 +6547,7 @@ mod follow_tests {
             app_name: "Codex".into(),
             source: "window_rim",
             composer: None,
+            ..Default::default()
         };
         perch.observe_probe_outcome(
             PerchProbeOutcome {
@@ -6675,6 +6790,7 @@ mod follow_tests {
                 top: 840.0,
                 bottom: 940.0,
             }),
+            ..Default::default()
         };
 
         // 1) 用户从星奈面板直接点击 Antigravity 输入框外沿胶囊内边距区 (x=206, y=852，距内框左边 14pt)，
@@ -6808,6 +6924,7 @@ mod follow_tests {
                 top: 780.0,
                 bottom: 960.0,
             }),
+            ..Default::default()
         };
         perch.observe_target(Some(wider_grown), t0 + Duration::from_millis(400), true, None);
         for _ in 0..30 {
@@ -6834,6 +6951,7 @@ mod follow_tests {
                 top: -420.0,
                 bottom: -310.0,
             }),
+            ..Default::default()
         };
         perch.observe_target(Some(neg_composer), t0, true, None);
         assert_eq!(perch.step_flight(0.30), Some((-560.0, -598.0)));
@@ -7161,5 +7279,67 @@ mod follow_tests {
         );
         assert!(!perch.has_soft_target_memory(t_pwd));
         assert!(!perch.is_perched(), "password veto must release perch immediately");
+    }
+
+    #[test]
+    fn active_composer_contour_clips_to_host_window_preserves_tier_and_signals_password_veto() {
+        let mut perch = PerchController::new();
+        perch.set_home_logical_pos(1080.0, 720.0);
+        let t0 = Instant::now();
+
+        let caret_target = DetectedRimTarget {
+            win_logical_x: 420.0,
+            win_logical_y: 800.0 - PET_RIM_ANCHOR_Y,
+            app_name: "WeChat".into(),
+            source: "input_box",
+            composer: Some(ComposerBounds {
+                window_id: 901,
+                left: 180.0,
+                right: 980.0,
+                top: 800.0,
+                bottom: 910.0,
+            }),
+            pid: 4321,
+            host_win_logical: Some((200.0, 120.0, 900.0, 890.0)),
+            geometry_tier: crate::starlight_halo::ContourGeometryTier::CaretEstimated,
+        };
+        perch.observe_probe_outcome_scored(
+            PerchProbeOutcome {
+                target: Some(caret_target),
+                focused_in_overlay: false,
+                window_id: Some(901),
+            },
+            Some(75),
+            t0,
+            true,
+            None,
+        );
+
+        let snap = perch
+            .active_composer_contour()
+            .expect("perched composer must expose contour snapshot");
+        assert_eq!(
+            snap.geometry_tier,
+            crate::starlight_halo::ContourGeometryTier::CaretEstimated
+        );
+        let clipped = snap.clipped_logical_rect().unwrap();
+        assert_eq!(clipped, (198.0, 800.0, 902.0, 892.0));
+        assert!(!perch.take_vetoed_immediate());
+
+        // Password / terminal hard veto (score == Some(0)) raises immediate hide latch
+        perch.observe_probe_outcome_scored(
+            PerchProbeOutcome {
+                target: None,
+                focused_in_overlay: false,
+                window_id: Some(901),
+            },
+            Some(0),
+            t0 + Duration::from_millis(120),
+            true,
+            None,
+        );
+        assert!(perch.take_vetoed_immediate());
+        assert!(!perch.take_vetoed_immediate());
+        assert!(perch.active_composer_contour().is_none());
     }
 }

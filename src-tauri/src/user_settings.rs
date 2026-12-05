@@ -473,6 +473,8 @@ pub struct StoredUserPreferences {
     #[serde(default = "default_true")]
     pub auto_perch_enabled: bool,
     #[serde(default)]
+    pub starlight_halo: crate::starlight_halo::StarlightHaloConfig,
+    #[serde(default)]
     pub audio: AudioSettings,
     #[serde(default)]
     pub magic_optimize: MagicOptimizeSettings,
@@ -501,6 +503,7 @@ impl Default for StoredUserPreferences {
             auto_clear_on_open: true,
             agent_bridge_enabled: true,
             auto_perch_enabled: true,
+            starlight_halo: crate::starlight_halo::StarlightHaloConfig::default(),
             audio: AudioSettings::default(),
             magic_optimize: MagicOptimizeSettings::default(),
             onboarding: OnboardingState::default(),
@@ -517,6 +520,7 @@ impl Default for StoredUserPreferences {
 impl StoredUserPreferences {
     pub fn sanitized(mut self) -> Self {
         self.schema_version = CURRENT_PREFS_SCHEMA_VERSION;
+        self.starlight_halo = self.starlight_halo.sanitized();
         self.audio = self.audio.sanitized();
         self.magic_optimize = self.magic_optimize.sanitized();
         self.star_prompt = self.star_prompt.sanitized();
@@ -921,6 +925,7 @@ mod tests {
             auto_clear_on_open: false,
             agent_bridge_enabled: false,
             auto_perch_enabled: true,
+            starlight_halo: crate::starlight_halo::StarlightHaloConfig::default(),
             audio: AudioSettings {
                 enabled: true,
                 typing_sound_enabled: false,
