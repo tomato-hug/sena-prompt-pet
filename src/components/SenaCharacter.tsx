@@ -55,6 +55,7 @@ import {
 import {
   DEFAULT_FOX_SISTERS_CONFIG,
   drawFoxSistersLayer,
+  FOX_SISTERS_ATLAS_URL,
   FoxSistersConfig,
   FoxSistersController,
 } from './foxSistersEasterEgg';
@@ -457,7 +458,7 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
   );
   const faceAtlas = useMemo(
     () =>
-      new AtlasCache<DecodedAtlasSurface>(2, loadDecodedAtlas, {
+      new AtlasCache<DecodedAtlasSurface>(4, loadDecodedAtlas, {
         maxConcurrent: 2,
         dispose: disposeDecodedAtlas,
       }),
@@ -467,7 +468,7 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
   // Pin 16 core resident strips + staggered prewarm of remaining 42 transition & ambient strips
   useEffect(() => {
     atlas.clear();
-    faceAtlas.pin(['/sprites/companion_faces.webp']);
+    faceAtlas.pin(['/sprites/companion_faces.webp', FOX_SISTERS_ATLAS_URL]);
     if (customPack) return () => atlas.clear();
 
     atlas.pin(CORE_RESIDENT_CLIPS.map((clip) => resolveSpriteUrl(skin, clip)));
@@ -1543,6 +1544,7 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
         drawFoxSistersLayer(ctx, foxSamples, {
           perched: sheetPerched,
           rimY: sheetPerched ? 177.5 : 187.5,
+          atlas: customSheet ? undefined : faceAtlas.get(FOX_SISTERS_ATLAS_URL),
         });
       }
 

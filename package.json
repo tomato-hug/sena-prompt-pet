@@ -19,6 +19,7 @@
     "build": "node ./node_modules/typescript/bin/tsc --noEmit && node ./node_modules/vite/bin/vite.js build",
     "preview": "node ./node_modules/vite/bin/vite.js preview",
     "bake:sprites": "node ./scripts/bake_sprites.mjs",
+    "bake:foxes": "node ./scripts/bake_fox_sisters.mjs",
     "bake:skin:qingci": "node ./scripts/bake_sprites.mjs --skin=qingci --faces=skip",
     "bake:skin:jinli": "node ./scripts/bake_sprites.mjs --skin=jinli --faces=skip",
     "bake:skin:shanhai": "node ./scripts/bake_sprites.mjs --skin=shanhai --faces=skip",

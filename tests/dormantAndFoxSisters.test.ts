@@ -9,7 +9,13 @@ import {
 } from '../src/shared/senaDormantMode.ts';
 import {
   DEFAULT_FOX_SISTERS_CONFIG,
+  FOX_ATLAS_CELL_W,
+  FOX_ATLAS_SRC_H,
+  FOX_ATLAS_SRC_W,
   FoxSistersController,
+  drawFoxSistersLayer,
+  resolveFoxAtlasFrameCol,
+  resolveFoxAtlasRow,
 } from '../src/components/foxSistersEasterEgg.ts';
 
 test('RightClickDoubleTapDetector enforces [45ms, 420ms] window, <=24px spatial drift, and modifier exclusions', () => {
@@ -148,4 +154,86 @@ test('FoxSistersController spawns 3 sisters sequentially at 15s / 30s / 45s cont
 
   ctrl.step({ nowMs: now + 16, blocked: true, liveKpm: 48 });
   assert.deepEqual(ctrl.getSnapshot().activeIds, []);
+});
+
+test('Mochi Kitsune Pups redesign keeps all 3 sisters safely inside [0, 180] viewport and maps atlas rows/columns cleanly', () => {
+  assert.equal(resolveFoxAtlasRow('kohina'), 0);
+  assert.equal(resolveFoxAtlasRow('koyuki'), 1);
+  assert.equal(resolveFoxAtlasRow('koruri'), 2);
+
+  assert.equal(
+    resolveFoxAtlasFrameCol({ blinkClosed: false, happyCheer: false, lookProgressX: 0 }),
+    0
+  );
+  assert.equal(
+    resolveFoxAtlasFrameCol({ blinkClosed: false, happyCheer: false, lookProgressX: -1.4 }),
+    1
+  );
+  assert.equal(
+    resolveFoxAtlasFrameCol({ blinkClosed: false, happyCheer: false, lookProgressX: 1.4 }),
+    2
+  );
+  assert.equal(
+    resolveFoxAtlasFrameCol({ blinkClosed: false, happyCheer: true, lookProgressX: 1.4 }),
+    3
+  );
+  assert.equal(
+    resolveFoxAtlasFrameCol({ blinkClosed: true, happyCheer: true, lookProgressX: -1.4 }),
+    4
+  );
+
+  for (const sister of DEFAULT_FOX_SISTERS_CONFIG.sisters) {
+    const halfVisualSpan = (FOX_ATLAS_CELL_W * 0.5 - 8) * sister.scale;
+    assert.ok(
+      sister.anchorX - halfVisualSpan >= 2 && sister.anchorX + halfVisualSpan <= 178,
+      `${sister.id} anchorX=${sister.anchorX} stays safely inside [2, 178]`
+    );
+  }
+
+  const ctrl = new FoxSistersController(DEFAULT_FOX_SISTERS_CONFIG);
+  let now = 200_000;
+  for (let i = 0; i < 46 * 4; i++) {
+    now += 250;
+    ctrl.notifyKeyStrike(now, 72, 1);
+    ctrl.step({ nowMs: now, blocked: false, liveKpm: 72 });
+  }
+  const samples = ctrl.step({ nowMs: now, blocked: false, liveKpm: 72 });
+  const drawCalls: number[][] = [];
+  const mockCtx = {
+    globalAlpha: 1,
+    fillStyle: '#000',
+    strokeStyle: '#000',
+    lineWidth: 1,
+    save() {},
+    restore() {},
+    beginPath() {},
+    rect() {},
+    clip() {},
+    translate() {},
+    scale() {},
+    rotate() {},
+    moveTo() {},
+    quadraticCurveTo() {},
+    closePath() {},
+    fill() {},
+    drawImage(_img: unknown, ...coords: number[]) {
+      drawCalls.push(coords);
+    },
+  } as unknown as CanvasRenderingContext2D;
+
+  const fakeAtlas = { width: 560, height: 312 } as unknown as HTMLImageElement;
+  drawFoxSistersLayer(mockCtx, samples, {
+    perched: true,
+    rimY: 177.5,
+    atlas: fakeAtlas,
+  });
+
+  assert.equal(drawCalls.length, 3);
+  for (const coords of drawCalls) {
+    const [sx, sy, sw, sh] = coords;
+    assert.equal(sw, FOX_ATLAS_SRC_W);
+    assert.equal(sh, FOX_ATLAS_SRC_H);
+    assert.ok(sx >= 0 && sx <= 4 * FOX_ATLAS_SRC_W);
+    assert.ok(sy >= 0 && sy <= 2 * FOX_ATLAS_SRC_H);
+  }
 });
