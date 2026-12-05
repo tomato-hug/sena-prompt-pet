@@ -203,8 +203,8 @@
   var API='https://api.github.com/repos/tomato-hug/sena-prompt-pet';
   var GH_DL='https://github.com/tomato-hug/sena-prompt-pet/releases/download';
   var curPrefix='https://gh-proxy.com/';
-  var rawMacUrl=GH_DL+'/v2.1.10/SenaPromptPet_2.1.10_aarch64.dmg';
-  var rawWinUrl=GH_DL+'/v2.1.10/SenaPromptPet_2.1.10_x64-setup.exe';
+  var rawMacUrl=GH_DL+'/v2.1.9/SenaPromptPet_2.1.9_aarch64.dmg';
+  var rawWinUrl=GH_DL+'/v2.1.9/SenaPromptPet_2.1.9_x64-setup.exe';
   function applyLinks(){
     document.getElementById('dl-mac').href=curPrefix+rawMacUrl;
     document.getElementById('dl-win').href=curPrefix+rawWinUrl;
@@ -262,7 +262,7 @@
   setTimeout(probeRoutes,2600);
   // 一键复制安装提示词（发给 WorkBuddy / 豆包等 AI 助手）
   function buildPrompt(){
-    var v=(document.getElementById('ver').textContent||'v2.1.10').trim();
+    var v=(document.getElementById('ver').textContent||'v2.1.9').trim();
     var vn=v.replace(/^v/i,'');
     var mac='SenaPromptPet_'+vn+'_aarch64.dmg';
     var win='SenaPromptPet_'+vn+'_x64-setup.exe';
