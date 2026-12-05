@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   build-android-apk:
-    name: Verify Gates & Build Android APK (arm64-v8a + x86_64)
+    name: Verify Gates & Build Signed Android APK (arm64-v8a + x86_64)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -52,16 +52,59 @@ jobs:
           npm run build
           cargo test --manifest-path src-mobile-core/Cargo.toml
 
+      - name: Restore Fixed Android Release Keystore (if configured in GitHub Secrets)
+        env:
+          KEYSTORE_B64: ${{ secrets.SENA_ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.SENA_ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.SENA_ANDROID_KEY_ALIAS }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASS" ] && [ -n "$KEY_ALIAS" ]; then
+            KEYSTORE_FILE="${RUNNER_TEMP}/sena-release.jks"
+            printf '%s' "$KEYSTORE_B64" | tr -d ' \t\r\n' | base64 --decode > "$KEYSTORE_FILE"
+            chmod 600 "$KEYSTORE_FILE"
+            keytool -list -keystore "$KEYSTORE_FILE" -storepass "$KEYSTORE_PASS" -alias "$KEY_ALIAS" >/dev/null
+            echo "SENA_ANDROID_KEYSTORE_PATH=${KEYSTORE_FILE}" >> "$GITHUB_ENV"
+            echo "✦ Fixed Release Keystore verified cleanly; APK will support seamless in-place upgrades."
+          else
+            echo "⚠️ GitHub Secrets (SENA_ANDROID_KEYSTORE_*) not configured yet; building with fallback debug signing."
+          fi
+
       - name: Build Android APK via unified packaging script
         env:
           ANDROID_NDK_HOME: ${{ env.ANDROID_NDK_LATEST_HOME }}
+          SENA_ANDROID_VERSION_CODE: ${{ 2011000 + github.run_number }}
+          SENA_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.SENA_ANDROID_KEYSTORE_PASSWORD }}
+          SENA_ANDROID_KEY_ALIAS: ${{ secrets.SENA_ANDROID_KEY_ALIAS }}
+          SENA_ANDROID_KEY_PASSWORD: ${{ secrets.SENA_ANDROID_KEY_PASSWORD }}
         run: |
           bash scripts/build_android_apk.sh
+
+      - name: Publish Signing & Upgrade Readiness Summary
+        if: success()
+        run: |
+          {
+            echo "### ✦ 星奈 Android APK 构建与签名报告"
+            echo ""
+            if [ -f "dist-mobile/SIGNING_REPORT.txt" ]; then
+              echo '```text'
+              cat dist-mobile/SIGNING_REPORT.txt
+              echo '```'
+            fi
+            echo ""
+            echo "- **推荐真机安装文件**: 优先安装 \`*_release-signed.apk\`（固定证书签名 + 单调递增 \`versionCode\`，后续每次更新直接点击覆盖安装即可保留全部 API Key 与角色配置）。"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload installable Android APK artifacts
         uses: actions/upload-artifact@v4
         with:
           name: SenaPromptPet-Android-APK
-          path: dist-mobile/*.apk
+          path: |
+            dist-mobile/*.apk
+            dist-mobile/SIGNING_REPORT.txt
           if-no-files-found: error
           retention-days: 14
+
+      - name: Wipe temporary Release Keystore from runner
+        if: always()
+        run: |
+          rm -f "${RUNNER_TEMP}/sena-release.jks"
