@@ -545,10 +545,6 @@ unsafe fn penetrate_hwnd_at_physical_point(
 
         let mut pid: u32 = 0;
         GetWindowThreadProcessId(cur, Some(&mut pid));
-        if pid == own_pid {
-            cur_opt = next_opt;
-            continue;
-        }
         let ex = GetWindowLongPtrW(cur, GWL_EXSTYLE) as u32;
         let alpha_u8 = query_hwnd_layered_alpha(cur, ex);
         let mut cls_buf = [0u16; 96];
@@ -660,14 +656,6 @@ pub fn is_pet_unoccluded_at_point(lx: f64, ly: f64, own_pid: u32) -> bool {
             let mut pid: u32 = 0;
             GetWindowThreadProcessId(cur, Some(&mut pid));
             if pid == own_pid {
-                let mut own_cls = [0u16; 64];
-                let own_len = GetClassNameW(cur, &mut own_cls) as usize;
-                if own_len > 0
-                    && String::from_utf16_lossy(&own_cls[..own_len]) == "SenaStarlightHaloClass"
-                {
-                    cur_opt = next_opt;
-                    continue;
-                }
                 let w_logical = ((rc.right - rc.left) as f64) / metrics.scale;
                 let h_logical = ((rc.bottom - rc.top) as f64) / metrics.scale;
                 let is_pet_size = (w_logical - 180.0).abs() <= 16.0 && (h_logical - 220.0).abs() <= 16.0;
@@ -709,28 +697,6 @@ pub fn is_pet_unoccluded_at_point(lx: f64, ly: f64, own_pid: u32) -> bool {
         }
         let _ = pt;
         true
-    }
-}
-
-pub fn is_target_pid_unoccluded_at_logical_point(
-    lx: f64,
-    ly: f64,
-    target_pid: i32,
-    own_pid: u32,
-) -> bool {
-    if target_pid <= 0 {
-        return true;
-    }
-    unsafe {
-        let (px, py) = logical_to_phys_global(lx, ly);
-        let pt = POINT { x: px, y: py };
-        let (root_opt, _, _) =
-            penetrate_hwnd_at_physical_point(pt, own_pid, Some(target_pid as u32));
-        root_opt.is_none_or(|r| {
-            let mut p = 0u32;
-            GetWindowThreadProcessId(r, Some(&mut p));
-            p as i32 == target_pid
-        })
     }
 }
 
@@ -1416,7 +1382,6 @@ pub struct UiaFocusedInputInfo {
     pub is_editable: bool,
     pub is_password: bool,
     pub focused_in_overlay: bool,
-    pub is_caret_estimated: bool,
     pub bounds_logical: Option<(f64, f64, f64, f64)>,
     pub text_value: Option<String>,
     pub confidence_score: Option<u8>,
@@ -2377,7 +2342,6 @@ unsafe fn inspect_hybrid_input_target(
                 candidates.push((
                     UiaFocusedInputInfo {
                         is_editable: true,
-                        is_caret_estimated: true,
                         bounds_logical: Some(bounds),
                         ..Default::default()
                     },

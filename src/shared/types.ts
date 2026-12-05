@@ -1,18 +1,6 @@
-import type {
-  HaloBackdropTheme,
-  HaloMotionMode,
-  HaloThemeOverride,
-  StarlightHaloConfig,
-} from './starlightHaloConfig.ts';
 import type { RoleShelfState } from './roleShelf.ts';
 
-export type {
-  HaloBackdropTheme,
-  HaloMotionMode,
-  HaloThemeOverride,
-  RoleShelfState,
-  StarlightHaloConfig,
-};
+export type { RoleShelfState };
 
 export type AppLocale = 'zh-CN' | 'en';
 
@@ -294,7 +282,6 @@ export interface StoredUserPreferences {
   autoClearOnOpen: boolean;
   agentBridgeEnabled: boolean;
   autoPerchEnabled?: boolean;
-  starlightHalo?: StarlightHaloConfig;
   audio: AudioSettings;
   magicOptimize: MagicOptimizeSettings;
   onboarding?: OnboardingState;

@@ -10,7 +10,6 @@ pub mod minisign_verify;
 pub mod prompt_engine;
 pub mod prompt_preprocess;
 pub mod score_sequencer;
-pub mod starlight_halo;
 pub mod user_settings;
 pub mod window_manager;
 pub mod window_perch;

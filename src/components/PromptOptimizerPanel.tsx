@@ -56,12 +56,6 @@ import {
   type RoleShelfState,
 } from '../shared/roleShelf';
 import {
-  DEFAULT_STARLIGHT_HALO_CONFIG,
-  sanitizeStarlightHaloConfig,
-  type HaloThemeOverride,
-  type StarlightHaloConfig,
-} from '../shared/starlightHaloConfig';
-import {
   DEFAULT_DEEPSEEK_MODEL,
   loadModelSettings,
   loadThinkingDepthMap,
@@ -330,7 +324,6 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
       agentBridgeEnabled?: boolean;
       audio?: AudioSettings;
       magicOptimize?: MagicOptimizeSettings;
-      starlightHalo?: StarlightHaloConfig;
       customUpdateEndpoint?: string;
     }) => {
       const cur = latestMirrorRef.current;
@@ -343,10 +336,6 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
         agentBridgeEnabled:
           overrides?.agentBridgeEnabled ?? cur.userPrefs.agentBridgeEnabled,
         autoPerchEnabled: cur.userPrefs.autoPerchEnabled ?? true,
-        starlightHalo:
-          overrides?.starlightHalo ??
-          cur.userPrefs.starlightHalo ??
-          DEFAULT_STARLIGHT_HALO_CONFIG,
         audio: overrides?.audio ?? cur.userPrefs.audio,
         magicOptimize: resolvedMagic,
         onboarding: cur.userPrefs.onboarding,
@@ -880,9 +869,6 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
       if (open && diskPrefs?.preferences?.magicOptimize) {
         setUserPrefs((prev) => ({
           ...prev,
-          starlightHalo: diskPrefs.preferences.starlightHalo
-            ? sanitizeStarlightHaloConfig(diskPrefs.preferences.starlightHalo)
-            : prev.starlightHalo,
           magicOptimize: diskPrefs.preferences.magicOptimize,
           onboarding: diskPrefs.preferences.onboarding
             ? sanitizeOnboardingState(diskPrefs.preferences.onboarding)
@@ -1153,12 +1139,6 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
       }).catch(() => null);
       if (res) setPerchStatus(res);
     }
-  };
-
-  const handleUpdateStarlightHalo = (patch: Partial<StarlightHaloConfig>) => {
-    const base = userPrefs.starlightHalo ?? DEFAULT_STARLIGHT_HALO_CONFIG;
-    const next = sanitizeStarlightHaloConfig({ ...base, ...patch });
-    syncAllToDisk({ starlightHalo: next });
   };
 
   const handleGrantAccessibility = async () => {
@@ -2522,82 +2502,6 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
                             />
                           </label>
                         </div>
-                        {perchStatus.autoPerchEnabled && (() => {
-                          const haloCfg =
-                            userPrefs.starlightHalo ?? DEFAULT_STARLIGHT_HALO_CONFIG;
-                          const activeHaloSlot: 'whisper' | 'static' | 'off' = !haloCfg.enabled
-                            ? 'off'
-                            : haloCfg.motionMode === 'static'
-                              ? 'static'
-                              : 'whisper';
-                          return (
-                            <>
-                              <div className="sena-field-group">
-                                <label>{t.starlightHaloModeLabel}</label>
-                                <div className="sena-segmented-tabs is-3col">
-                                  {(
-                                    [
-                                      ['whisper', t.starlightHaloModeWhisper],
-                                      ['static', t.starlightHaloModeStatic],
-                                      ['off', t.starlightHaloModeOff],
-                                    ] as Array<['whisper' | 'static' | 'off', string]>
-                                  ).map(([slotKey, slotLabel]) => (
-                                    <button
-                                      key={slotKey}
-                                      type="button"
-                                      className={`sena-seg-tab ${
-                                        activeHaloSlot === slotKey ? 'is-active' : ''
-                                      }`}
-                                      onClick={() => {
-                                        if (slotKey === 'off') {
-                                          handleUpdateStarlightHalo({ enabled: false });
-                                        } else {
-                                          handleUpdateStarlightHalo({
-                                            enabled: true,
-                                            motionMode: slotKey,
-                                          });
-                                        }
-                                      }}
-                                    >
-                                      {slotLabel}
-                                    </button>
-                                  ))}
-                                </div>
-                              </div>
-                              {haloCfg.enabled && (
-                                <div className="sena-field-group">
-                                  <label>{t.starlightHaloThemeLabel}</label>
-                                  <div className="sena-segmented-tabs is-3col">
-                                    {(
-                                      [
-                                        ['auto', t.starlightHaloThemeAuto],
-                                        ['dark', t.starlightHaloThemeDark],
-                                        ['light', t.starlightHaloThemeLight],
-                                      ] as Array<[HaloThemeOverride, string]>
-                                    ).map(([modeKey, modeLabel]) => (
-                                      <button
-                                        key={modeKey}
-                                        type="button"
-                                        className={`sena-seg-tab ${
-                                          haloCfg.themeOverride === modeKey
-                                            ? 'is-active'
-                                            : ''
-                                        }`}
-                                        onClick={() =>
-                                          handleUpdateStarlightHalo({
-                                            themeOverride: modeKey,
-                                          })
-                                        }
-                                      >
-                                        {modeLabel}
-                                      </button>
-                                    ))}
-                                  </div>
-                                </div>
-                              )}
-                            </>
-                          );
-                        })()}
                         <div className="sena-perch-row">
                           <span className="sena-helper-note">
                             {t.perchHelperHint}

@@ -161,15 +161,6 @@ export interface UiDictionary {
   perchAxGrantedBadge: string;
   perchAxGrantBtn: string;
   perchHelperHint: string;
-  starlightHaloToggleLabel: string;
-  starlightHaloModeLabel: string;
-  starlightHaloModeWhisper: string;
-  starlightHaloModeStatic: string;
-  starlightHaloModeOff: string;
-  starlightHaloThemeLabel: string;
-  starlightHaloThemeAuto: string;
-  starlightHaloThemeDark: string;
-  starlightHaloThemeLight: string;
 
   onboardingTitle: string;
   onboardingSkipBtn: string;
@@ -446,15 +437,6 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
     perchAxGrantedBadge: '辅助功能已授权',
     perchAxGrantBtn: '前往开启权限',
     perchHelperHint: '需授权「辅助功能」以读取外部输入框位置（不读取输入内容）。',
-    starlightHaloToggleLabel: '趴墙星光细框',
-    starlightHaloModeLabel: '趴墙星光细框',
-    starlightHaloModeWhisper: '灵动微光',
-    starlightHaloModeStatic: '极简静态',
-    starlightHaloModeOff: '关闭',
-    starlightHaloThemeLabel: '细框背景配色',
-    starlightHaloThemeAuto: '自动感知',
-    starlightHaloThemeDark: '暖星金',
-    starlightHaloThemeLight: '雾靛蓝',
 
     onboardingTitle: '欢迎遇见星奈 · 首次快速设置',
     onboardingSkipBtn: '先跳过，直接体验',
@@ -761,15 +743,6 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
     perchAxGrantBtn: 'Grant Permission',
     perchHelperHint:
       'Requires Accessibility permission to locate external input boxes (never reads text).',
-    starlightHaloToggleLabel: 'Perch Starlight Frame',
-    starlightHaloModeLabel: 'Perch Starlight Frame',
-    starlightHaloModeWhisper: 'Gentle Flow',
-    starlightHaloModeStatic: 'Static',
-    starlightHaloModeOff: 'Off',
-    starlightHaloThemeLabel: 'Frame Palette',
-    starlightHaloThemeAuto: 'Auto Sense',
-    starlightHaloThemeDark: 'Warm Champagne',
-    starlightHaloThemeLight: 'Mist Indigo',
 
     onboardingTitle: 'Welcome to Sena · Quick Setup',
     onboardingSkipBtn: 'Skip for now',
