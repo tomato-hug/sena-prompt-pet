@@ -1497,6 +1497,7 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
             className="sena-lang-btn"
             onClick={handleToggleLocale}
             title="切换语言 / Switch Language"
+            aria-label="切换语言 / Switch Language"
           >
             {t.langToggleLabel}
           </button>
@@ -1510,6 +1511,8 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
               setShowSettings((s) => !s);
             }}
             title={t.settingsTip}
+            aria-label={t.settingsTip}
+            aria-pressed={showSettings}
           >
             <Settings size={14} />
           </button>
@@ -1518,6 +1521,8 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
             className={`sena-icon-btn ${pinned ? 'is-active' : ''}`}
             onClick={onTogglePin}
             title={pinned ? t.unpinTip : t.pinTip}
+            aria-label={pinned ? t.unpinTip : t.pinTip}
+            aria-pressed={pinned}
           >
             <Pin size={14} />
           </button>
@@ -1526,6 +1531,7 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
             className="sena-icon-btn"
             onClick={onClose}
             title={t.closeTip}
+            aria-label={t.closeTip}
           >
             <X size={15} />
           </button>
@@ -2944,7 +2950,11 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
                     <RotateCcw size={11} />
                     <span>{t.restoreDraftBtn}</span>
                   </button>
-                ) : null}
+                ) : (
+                  <span className="sena-kbd-hint-badge" aria-hidden="true">
+                    <kbd className="sena-kbd-cap">{isMac ? '⌘↵' : 'Ctrl+↵'}</kbd>
+                  </span>
+                )}
               </div>
 
               <div className="sena-toolbar-right">
@@ -3017,9 +3027,16 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
             type="button"
             disabled={isGenerating}
             onClick={() => void handleGenerate()}
-            className="sena-generate-btn"
+            className={`sena-generate-btn ${isGenerating ? 'is-generating' : ''}`}
           >
-            {isGenerating ? t.generatingBtn : t.generateBtn}
+            <span className="sena-generate-btn-content">
+              <span>{isGenerating ? t.generatingBtn : t.generateBtn}</span>
+              {!isGenerating && rawInput.trim().length > 0 && (
+                <kbd className="sena-btn-kbd" aria-hidden="true">
+                  {isMac ? '⌘↵' : 'Ctrl+↵'}
+                </kbd>
+              )}
+            </span>
           </button>
 
           {(optimizedPrompt || isGenerating) && (
@@ -3034,7 +3051,10 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
                   title={t.copyHoldAltTip}
                   className={`sena-copy-btn ${copied ? 'is-copied' : ''}`}
                 >
-                  {copied ? <Check size={13} /> : <Copy size={13} />}
+                  <span className="sena-copy-icon-stage" aria-hidden="true">
+                    <Copy size={13} className="sena-copy-icon is-copy" />
+                    <Check size={13} className="sena-copy-icon is-check" />
+                  </span>
                   <span>{copied ? t.copiedBtn : t.copyBtn}</span>
                 </button>
               </div>
@@ -3075,10 +3095,28 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
                 </div>
               )}
 
-              <pre className="sena-output-pre">
-                {optimizedPrompt ||
-                  (locale === 'en' ? 'Generating…' : '正在生成…')}
-              </pre>
+              {isGenerating && !optimizedPrompt ? (
+                <div className="sena-output-skeleton" role="status" aria-live="polite">
+                  <div className="sena-skeleton-status">
+                    <span className="sena-skeleton-pulse-dot" />
+                    <span>
+                      {locale === 'en'
+                        ? 'Structuring expert prompt…'
+                        : '正在精炼提示词结构…'}
+                    </span>
+                  </div>
+                  <div className="sena-skeleton-line is-w72" />
+                  <div className="sena-skeleton-line is-w90" />
+                  <div className="sena-skeleton-line is-w54" />
+                </div>
+              ) : (
+                <pre className="sena-output-pre">
+                  {optimizedPrompt}
+                  {isGenerating && (
+                    <span className="sena-stream-caret" aria-hidden="true" />
+                  )}
+                </pre>
+              )}
             </section>
           )}
         </>
