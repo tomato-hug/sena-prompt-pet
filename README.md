@@ -12,9 +12,21 @@
 [![Skins & Music](https://img.shields.io/badge/陪伴体验-4套皮肤_%2B_17首键盘名曲-6366F1.svg)](#1-拉满日常情绪价值指尖键盘音乐--鲜活桌宠陪伴)
 [![QQ 交流群](https://img.shields.io/badge/QQ交流群-512365124-12B7F5.svg)](#社区交流与问题反馈)
 
-**Your musical desktop companion & one-hotkey AI prompt engineer — zero copy-paste, cross-session, zero keystroke logging.**
+**在任何输入框里按 ⌥E，把随口说的大白话一键变成 AI 读得懂的专业提示词——跨应用、跨会话，零复制粘贴。**
 
-**星奈（Sena Prompt Pet）** 是一款基于 **Tauri v2 + Rust + React + TypeScript** 打造的开源陪伴型桌面宠物与跨会话 AI 提示词优化助手。她集 **「键盘音乐与桌宠陪伴的情绪价值」**、**「快捷键一键原位优化提示词（支持官定与自定义优化风格）」** 与 **「跨应用、跨会话无缝联动」** 于一体——平时安静趴在你的编辑器或聊天输入框沿上随敲击节奏弹奏名曲、伴读回应；需要打磨提示词时，一键即可完成专业重写，彻底告别在多个窗口和会话间来回复制粘贴。
+**星奈（Sena Prompt Pet）** 是一款开源的跨会话 AI 提示词优化助手（**Tauri v2 + Rust + React + TypeScript**）：在 Claude Code、Cursor、ChatGPT、豆包、DeepSeek 等任何输入框里写好口语草稿，按一下快捷键，它就原位改写成结构化的专家级提示词，9 大官定专家风格 + 无限自定义风格，一套风格处处可用。附带一只会随打字弹奏 17 首名曲的键盘音乐桌宠，4 套皮肤、6 大性格——生产力是主角，陪伴是加分项。
+
+```text
+你输入的大白话：
+帮我写个登录功能，要安全一点，顺便把报错处理好
+
+按 ⌥E 后（架构编程风格）：
+实现用户登录模块：密码使用 bcrypt 加盐哈希存储，登录态采用
+JWT（access token 15 分钟过期 + refresh token 轮换）；接口层
+统一异常处理，区分参数校验失败（400）、凭证错误（401）、
+账号锁定（423，连续失败 5 次锁定 15 分钟）；补充单元测试覆盖
+正常登录、密码错误、锁定触发三条路径。
+```
 
 > **⬇️ 快速下载**：前往 **[星奈下载页](https://tomato-hug.github.io/sena-prompt-pet/)** 一键获取 macOS（`.dmg`）与 Windows 10/11（`*-setup.exe`）预编译安装包（自动对接最新版本）；也可直接在 [Releases](https://github.com/tomato-hug/sena-prompt-pet/releases/latest) 下载。觉得好用请顺手点个 ⭐ Star 支持作者——我们正在冲 **50 Star** 上 Product Hunt，你的 Star 能帮星奈被更多人看到；新皮肤、新曲包与内测资格都在 QQ 交流群 **512365124**。任意桌面系统亦可通过内置 Web 双窗口工作台（`npm run dev`）零 Rust 编译即刻体验。
 

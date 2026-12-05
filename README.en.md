@@ -11,11 +11,24 @@
 [![Skins & Music](https://img.shields.io/badge/Companion-4_Skins_%2B_17_Piano_Pieces-6366F1.svg)](#1-emotional-value-chromatic-keyboard-music--living-companion)
 [![Discussions](https://img.shields.io/github/discussions/tomato-hug/sena-prompt-pet?color=6366F1)](https://github.com/tomato-hug/sena-prompt-pet/discussions)
 
-**Your musical desktop companion & one-hotkey AI prompt engineer — zero copy-paste, cross-session, zero keystroke logging.**
+**Press ⌥E in any text field and turn a rough, spoken-style draft into a structured prompt your AI actually understands — cross-app, cross-session, zero copy-paste.**
 
-**Sena Prompt Pet** is an open-source desktop companion and cross-session AI prompt optimizer built with **Tauri v2, Rust, React, and TypeScript**. Designed around three core pillars—**emotional value through keyboard music & companion animations**, **effortless one-hotkey prompt optimization (with both official and custom styles)**, and **cross-platform, cross-session continuity**—Sena perches along your active input rim to play classical melodies while you type, and transforms rough thoughts into structured expert prompts on the spot without copy-pasting or switching chat sessions.
+**Sena Prompt Pet** is an open-source, cross-session AI prompt optimizer (**Tauri v2 + Rust + React + TypeScript**). Type a rough draft in Claude Code, Cursor, ChatGPT, DeepSeek, or any other input box, hit one hotkey, and Sena rewrites it in place into an expert-grade structured prompt — 9 built-in expert styles plus unlimited custom styles, one setup that works everywhere. It also ships with a keyboard-music desktop pet that plays 17 classical pieces as you type, with 4 skins and 6 personalities. Productivity first, companionship as a bonus.
 
-> **⬇️ Download**: Head to the **[Sena download page](https://tomato-hug.github.io/sena-prompt-pet/)** for one-click macOS (`.dmg`) and Windows 10/11 (`*-setup.exe`) installers (always the latest release), or grab them from [GitHub Releases](https://github.com/tomato-hug/sena-prompt-pet/releases/latest). If Sena helps you, a ⭐ Star is the best support for an open-source project. New skins, music packs and beta builds land first in our QQ community **512365124**. You can also run the zero-Rust browser workbench (`npm run dev`) on any OS.
+```text
+You type:
+write me a login feature, make it secure, handle errors properly
+
+After ⌥E (Software Architecture style):
+Implement a user login module: store passwords with bcrypt + per-user
+salt; session via JWT (15-min access token + rotating refresh token);
+unified API error handling distinguishing validation failures (400),
+bad credentials (401), and account lockout (423 after 5 failed
+attempts, 15-min lock). Add unit tests covering successful login,
+wrong password, and lockout paths.
+```
+
+> **⬇️ Download**: Head to the **[Sena download page](https://tomato-hug.github.io/sena-prompt-pet/)** for one-click macOS (`.dmg`) and Windows 10/11 (`*-setup.exe`) installers (always the latest release), or grab them from [GitHub Releases](https://github.com/tomato-hug/sena-prompt-pet/releases/latest). If Sena helps you, a ⭐ Star is the best support — we are aiming for 50 stars to launch on Product Hunt, and yours helps Sena reach more people. New skins, music packs and beta builds land first in our QQ community **512365124**. You can also run the zero-Rust browser workbench (`npm run dev`) on any OS.
 
 ---
 
