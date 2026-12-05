@@ -5,6 +5,7 @@
 [![CI](https://github.com/tomato-hug/sena-prompt-pet/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/tomato-hug/sena-prompt-pet/actions/workflows/ci.yml)
 [![Windows Native](https://github.com/tomato-hug/sena-prompt-pet/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/tomato-hug/sena-prompt-pet/actions/workflows/windows.yml)
 [![Release Updates](https://github.com/tomato-hug/sena-prompt-pet/actions/workflows/release-updater.yml/badge.svg)](https://github.com/tomato-hug/sena-prompt-pet/actions/workflows/release-updater.yml)
+[![GitHub Stars](https://img.shields.io/github/stars/tomato-hug/sena-prompt-pet?style=social)](https://github.com/tomato-hug/sena-prompt-pet)
 [![Release](https://img.shields.io/github/v/release/tomato-hug/sena-prompt-pet?include_prereleases&label=Release&color=0D9488)](https://github.com/tomato-hug/sena-prompt-pet/releases/latest)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-0D9488.svg)](LICENSE)
 [![Tauri v2](https://img.shields.io/badge/Tauri_v2-Rust_%2B_React-F59E0B.svg)](src-tauri/)
@@ -15,7 +16,7 @@
 
 **星奈（Sena Prompt Pet）** 是一款基于 **Tauri v2 + Rust + React + TypeScript** 打造的开源陪伴型桌面宠物与跨会话 AI 提示词优化助手。她集 **「键盘音乐与桌宠陪伴的情绪价值」**、**「快捷键一键原位优化提示词（支持官定与自定义优化风格）」** 与 **「跨应用、跨会话无缝联动」** 于一体——平时安静趴在你的编辑器或聊天输入框沿上随敲击节奏弹奏名曲、伴读回应；需要打磨提示词时，一键即可完成专业重写，彻底告别在多个窗口和会话间来回复制粘贴。
 
-> **⬇️ 快速下载**：前往 **[星奈下载页](https://tomato-hug.github.io/sena-prompt-pet/)** 一键获取 macOS（`.dmg`）与 Windows 10/11（`*-setup.exe`）预编译安装包（自动对接最新版本）；也可直接在 [Releases](https://github.com/tomato-hug/sena-prompt-pet/releases/latest) 下载。觉得好用请顺手点个 ⭐ Star 支持作者；新皮肤、新曲包与内测资格都在 QQ 交流群 **512365124**。任意桌面系统亦可通过内置 Web 双窗口工作台（`npm run dev`）零 Rust 编译即刻体验。
+> **⬇️ 快速下载**：前往 **[星奈下载页](https://tomato-hug.github.io/sena-prompt-pet/)** 一键获取 macOS（`.dmg`）与 Windows 10/11（`*-setup.exe`）预编译安装包（自动对接最新版本）；也可直接在 [Releases](https://github.com/tomato-hug/sena-prompt-pet/releases/latest) 下载。觉得好用请顺手点个 ⭐ Star 支持作者——我们正在冲 **50 Star** 上 Product Hunt，你的 Star 能帮星奈被更多人看到；新皮肤、新曲包与内测资格都在 QQ 交流群 **512365124**。任意桌面系统亦可通过内置 Web 双窗口工作台（`npm run dev`）零 Rust 编译即刻体验。
 
 ---
 
