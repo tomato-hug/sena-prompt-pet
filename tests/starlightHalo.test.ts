@@ -7,9 +7,9 @@ import {
 } from '../src/shared/starlightHaloConfig.ts';
 import { sanitizeUserPreferences } from '../src/shared/userPreferences.ts';
 
-test('sanitizeStarlightHaloConfig clamps out-of-range fields, preserves motionMode, and enforces hysteresis gap', () => {
+test('sanitizeStarlightHaloConfig clamps v3 fields, preserves motionMode, and enforces hysteresis gap', () => {
   const clean = sanitizeStarlightHaloConfig({
-    haloVersion: 2,
+    haloVersion: 3,
     enabled: false,
     motionMode: 'static',
     fpsCap: 240,
@@ -19,21 +19,23 @@ test('sanitizeStarlightHaloConfig clamps out-of-range fields, preserves motionMo
     darkPeakOpacity: 4,
     lightPeakOpacity: 0.01,
     typingOpacity: 0.9,
+    lightTypingOpacity: 0.8,
     themeOverride: 'light',
     lumaEnterDark: 0.47,
     lumaEnterLight: 0.52,
   });
 
-  assert.equal(clean.haloVersion, 2);
+  assert.equal(clean.haloVersion, 3);
   assert.equal(clean.enabled, false);
   assert.equal(clean.motionMode, 'static');
   assert.equal(clean.fpsCap, 60);
-  assert.equal(clean.flowSpeedCyclesPerSec, 0.05);
-  assert.equal(clean.tubeWidthPt, 2.5);
+  assert.equal(clean.flowSpeedCyclesPerSec, 0.04);
+  assert.equal(clean.tubeWidthPt, 3.0);
   assert.equal(clean.cornerRadiusPt, 4.0);
-  assert.equal(clean.darkPeakOpacity, 0.48);
-  assert.equal(clean.lightPeakOpacity, 0.06);
-  assert.equal(clean.typingOpacity, 0.16);
+  assert.equal(clean.darkPeakOpacity, 0.75);
+  assert.equal(clean.lightPeakOpacity, 0.1);
+  assert.equal(clean.typingOpacity, 0.35);
+  assert.equal(clean.lightTypingOpacity, 0.3);
   assert.equal(clean.themeOverride, 'light');
   assert.equal(clean.lumaEnterDark, 0.47);
   assert.ok(
@@ -42,8 +44,8 @@ test('sanitizeStarlightHaloConfig clamps out-of-range fields, preserves motionMo
   );
 });
 
-test('sanitizeStarlightHaloConfig migrates legacy v1 neon border defaults to Direction A whisper arc', () => {
-  const migrated = sanitizeStarlightHaloConfig({
+test('sanitizeStarlightHaloConfig migrates legacy v1 and v2 defaults cleanly to v3 gentle 4-sided silk frame', () => {
+  const fromV1 = sanitizeStarlightHaloConfig({
     enabled: true,
     fpsCap: 30,
     flowSpeedCyclesPerSec: 0.24,
@@ -56,18 +58,40 @@ test('sanitizeStarlightHaloConfig migrates legacy v1 neon border defaults to Dir
     lumaEnterLight: 0.58,
   });
 
-  assert.equal(migrated.haloVersion, 2);
-  assert.equal(migrated.enabled, true);
-  assert.equal(migrated.motionMode, 'whisper');
-  assert.equal(migrated.tubeWidthPt, 1.0);
-  assert.equal(migrated.darkPeakOpacity, 0.22);
-  assert.equal(migrated.lightPeakOpacity, 0.16);
-  assert.equal(migrated.typingOpacity, 0.06);
-  assert.equal(migrated.themeOverride, 'dark');
+  assert.equal(fromV1.haloVersion, 3);
+  assert.equal(fromV1.flowSpeedCyclesPerSec, 0.125);
+  assert.equal(fromV1.tubeWidthPt, 1.35);
+  assert.equal(fromV1.darkPeakOpacity, 0.38);
+  assert.equal(fromV1.lightPeakOpacity, 0.3);
+  assert.equal(fromV1.typingOpacity, 0.15);
+  assert.equal(fromV1.lightTypingOpacity, 0.12);
+  assert.equal(fromV1.themeOverride, 'dark');
+
+  const fromV2 = sanitizeStarlightHaloConfig({
+    haloVersion: 2,
+    enabled: true,
+    motionMode: 'static',
+    fpsCap: 24,
+    flowSpeedCyclesPerSec: 0.24,
+    tubeWidthPt: 1.0,
+    cornerRadiusPt: 11.0,
+    darkPeakOpacity: 0.22,
+    lightPeakOpacity: 0.16,
+    typingOpacity: 0.06,
+    themeOverride: 'auto',
+  });
+
+  assert.equal(fromV2.haloVersion, 3);
+  assert.equal(fromV2.motionMode, 'static');
+  assert.equal(fromV2.flowSpeedCyclesPerSec, 0.125);
+  assert.equal(fromV2.tubeWidthPt, 1.35);
+  assert.equal(fromV2.darkPeakOpacity, 0.38);
+  assert.equal(fromV2.lightPeakOpacity, 0.3);
+  assert.equal(fromV2.typingOpacity, 0.15);
+  assert.equal(fromV2.lightTypingOpacity, 0.12);
 });
 
 test('evaluateBackdropSchmittSwitch prevents oscillation inside deadband and respects cooldown', () => {
-  // 1) Deadband [0.42, 0.58] holds current theme
   assert.equal(
     evaluateBackdropSchmittSwitch({
       currentTheme: 'dark',
@@ -84,8 +108,6 @@ test('evaluateBackdropSchmittSwitch prevents oscillation inside deadband and res
     }),
     'light'
   );
-
-  // 2) Cooldown (<1500ms) blocks premature flip even past threshold
   assert.equal(
     evaluateBackdropSchmittSwitch({
       currentTheme: 'dark',
@@ -94,8 +116,6 @@ test('evaluateBackdropSchmittSwitch prevents oscillation inside deadband and res
     }),
     'dark'
   );
-
-  // 3) Switches cleanly once threshold and cooldown are both satisfied
   assert.equal(
     evaluateBackdropSchmittSwitch({
       currentTheme: 'dark',
@@ -112,8 +132,6 @@ test('evaluateBackdropSchmittSwitch prevents oscillation inside deadband and res
     }),
     'dark'
   );
-
-  // 4) Manual override takes strict precedence regardless of luma
   assert.equal(
     evaluateBackdropSchmittSwitch({
       currentTheme: 'dark',
@@ -125,7 +143,7 @@ test('evaluateBackdropSchmittSwitch prevents oscillation inside deadband and res
   );
 });
 
-test('sanitizeUserPreferences preserves and defaults starlightHalo cleanly', () => {
+test('sanitizeUserPreferences preserves and defaults v3 starlightHalo cleanly', () => {
   const defaulted = sanitizeUserPreferences(null);
   assert.deepEqual(defaulted.starlightHalo, DEFAULT_STARLIGHT_HALO_CONFIG);
 
