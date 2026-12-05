@@ -4978,6 +4978,7 @@ impl PerchController {
             top: bounds.top,
             right: bounds.right,
             bottom: bounds.bottom,
+            perch_grip_x: target.win_logical_x + PET_RIM_ANCHOR_X,
             host_win_logical: target.host_win_logical,
             geometry_tier: target.geometry_tier,
         };

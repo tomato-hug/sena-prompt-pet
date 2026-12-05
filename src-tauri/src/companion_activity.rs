@@ -2160,6 +2160,17 @@ pub(crate) async fn run_loop(app: AppHandle, events: Arc<PetOutbox>) {
             .lock()
             .map(|g| g.starlight_halo.clone())
             .unwrap_or_default();
+        let magic_cast_active = state
+            .magic
+            .lock()
+            .map(|m| {
+                matches!(
+                    m.phase,
+                    crate::magic_optimizer::MagicPhase::CastingMagic { .. }
+                        | crate::magic_optimizer::MagicPhase::PastingBack { .. }
+                )
+            })
+            .unwrap_or(false);
         halo_driver.tick(
             &app,
             now,
@@ -2172,6 +2183,7 @@ pub(crate) async fn run_loop(app: AppHandle, events: Arc<PetOutbox>) {
             state.optimizer_visible_atomic.load(Ordering::Acquire),
             state.fullscreen_auto_hidden.load(Ordering::Acquire),
             vetoed_imm,
+            magic_cast_active,
             last_typing_activity_at,
         );
     }

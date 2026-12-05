@@ -1,10 +1,18 @@
 import type {
   HaloBackdropTheme,
+  HaloMotionMode,
   HaloThemeOverride,
   StarlightHaloConfig,
 } from './starlightHaloConfig.ts';
+import type { RoleShelfState } from './roleShelf.ts';
 
-export type { HaloBackdropTheme, HaloThemeOverride, StarlightHaloConfig };
+export type {
+  HaloBackdropTheme,
+  HaloMotionMode,
+  HaloThemeOverride,
+  RoleShelfState,
+  StarlightHaloConfig,
+};
 
 export type AppLocale = 'zh-CN' | 'en';
 
@@ -230,6 +238,7 @@ export interface ClientProfileMirror {
   customPersonas?: ExpertPersona[];
   thinkingDepthMap?: Record<string, ThinkingDepthMode>;
   triageMode?: TriageMode;
+  roleShelf?: RoleShelfState;
 }
 
 export type AgentStatusKind = 'thinking' | 'waiting' | 'done' | 'error' | 'idle';

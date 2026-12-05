@@ -8,6 +8,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   Check,
+  ChevronDown,
   ClipboardPaste,
   Copy,
   Cpu,
@@ -43,6 +44,17 @@ import {
   saveCustomPersonas,
 } from '../shared/personas';
 import { appendMissingHardConstraints } from '../shared/promptPreprocess';
+import {
+  computeSessionFrozenSlotIds,
+  loadRoleShelfState,
+  recordExplicitRoleUsage,
+  resetRoleShelfToDefaults,
+  resolveVisibleRoleRow,
+  sanitizeRoleShelfState,
+  saveRoleShelfState,
+  toggleRolePin,
+  type RoleShelfState,
+} from '../shared/roleShelf';
 import {
   DEFAULT_STARLIGHT_HALO_CONFIG,
   sanitizeStarlightHaloConfig,
@@ -170,6 +182,12 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
   const [customRoles, setCustomRoles] = useState<ExpertPersona[]>(() =>
     loadCustomPersonas()
   );
+  const [roleShelf, setRoleShelf] = useState<RoleShelfState>(() =>
+    loadRoleShelfState()
+  );
+  const [showRoleMorePopover, setShowRoleMorePopover] = useState(false);
+  const [panelWidthPx, setPanelWidthPx] = useState<number>(396);
+  const roleSectionRef = useRef<HTMLElement | null>(null);
   const [llmMatchedRole, setLlmMatchedRole] = useState<{
     id: ExpertId;
     title: string;
@@ -270,6 +288,7 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
     settings,
     customRoles,
     thinkingMap,
+    roleShelf,
     userPrefs,
   });
   latestMirrorRef.current = {
@@ -277,6 +296,7 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
     settings,
     customRoles,
     thinkingMap,
+    roleShelf,
     userPrefs,
   };
 
@@ -305,6 +325,7 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
       settings?: ModelSettings;
       customRoles?: ExpertPersona[];
       thinkingMap?: Record<string, ThinkingDepthMode>;
+      roleShelf?: RoleShelfState;
       autoClearOnOpen?: boolean;
       agentBridgeEnabled?: boolean;
       audio?: AudioSettings;
@@ -341,6 +362,7 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
           customPersonas: overrides?.customRoles ?? cur.customRoles,
           thinkingDepthMap: overrides?.thinkingMap ?? cur.thinkingMap,
           triageMode: resolvedMagic.triageMode ?? 'auto',
+          roleShelf: overrides?.roleShelf ?? cur.roleShelf,
         },
       };
       setUserPrefs(nextPrefs);
@@ -359,6 +381,7 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
       thinkingDepthMap: latestMirrorRef.current.thinkingMap,
       triageMode:
         latestMirrorRef.current.userPrefs.magicOptimize.triageMode ?? 'auto',
+      roleShelf: latestMirrorRef.current.roleShelf,
     })
       .then(({ existsOnDisk, preferences }) => {
         if (!alive) return;
@@ -407,6 +430,11 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
           if (cp.thinkingDepthMap && typeof cp.thinkingDepthMap === 'object') {
             setThinkingMap(cp.thinkingDepthMap);
             saveThinkingDepthMap(cp.thinkingDepthMap);
+          }
+          if (cp.roleShelf && typeof cp.roleShelf === 'object') {
+            const cleanShelf = sanitizeRoleShelfState(cp.roleShelf);
+            setRoleShelf(cleanShelf);
+            saveRoleShelfState(cleanShelf);
           }
         }
       })
@@ -474,6 +502,102 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
   }, []);
 
   const allRoles = useMemo(() => getAllPersonas(customRoles), [customRoles]);
+
+  // 默认 412px 窗口下外露 2 个常用槽位；手动拉宽 >= 468px（面板内宽 >= 452px）响应式释放第 3 槽
+  const roleSlotCount = panelWidthPx >= 452 ? 3 : 2;
+
+  const [frozenSlotIds, setFrozenSlotIds] = useState<string[]>(() =>
+    computeSessionFrozenSlotIds({
+      allRoles: getAllPersonas(loadCustomPersonas()),
+      shelf: loadRoleShelfState(),
+      slotCount: 2,
+    })
+  );
+
+  useEffect(() => {
+    const sec = roleSectionRef.current;
+    const el = sec?.closest('.sena-glass-panel') ?? sec;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const measure = () => {
+      const w = el.getBoundingClientRect().width;
+      if (w > 0) setPanelWidthPx(Math.round(w));
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [showSettings]);
+
+  // 每次新打开面板会话（focusSignal 递增）、槽位数变化或自定义角色增删时刷新冻结席位，会话内点选绝不跳位
+  useEffect(() => {
+    setShowRoleMorePopover(false);
+    setFrozenSlotIds((prev) =>
+      computeSessionFrozenSlotIds({
+        allRoles,
+        shelf: latestMirrorRef.current.roleShelf,
+        slotCount: roleSlotCount,
+        previousSlotIds: prev,
+      })
+    );
+  }, [focusSignal, roleSlotCount, allRoles]);
+
+  useEffect(() => {
+    if (!showRoleMorePopover) return;
+    const onOutsideDown = (ev: PointerEvent) => {
+      const container = roleSectionRef.current;
+      if (container && ev.target instanceof Node && !container.contains(ev.target)) {
+        setShowRoleMorePopover(false);
+      }
+    };
+    window.addEventListener('pointerdown', onOutsideDown, true);
+    return () => window.removeEventListener('pointerdown', onOutsideDown, true);
+  }, [showRoleMorePopover]);
+
+  const resolvedRoleShelf = useMemo(
+    () =>
+      resolveVisibleRoleRow({
+        allRoles,
+        frozenSlotIds,
+        selectedRole,
+        slotCount: roleSlotCount,
+      }),
+    [allRoles, frozenSlotIds, selectedRole, roleSlotCount]
+  );
+
+  const handleToggleRolePin = useCallback(
+    (roleId: string, ev: React.MouseEvent) => {
+      ev.stopPropagation();
+      setRoleShelf((prev) => {
+        const next = toggleRolePin(prev, roleId);
+        saveRoleShelfState(next);
+        syncAllToDisk({ roleShelf: next });
+        setFrozenSlotIds((oldSlots) =>
+          computeSessionFrozenSlotIds({
+            allRoles,
+            shelf: next,
+            slotCount: roleSlotCount,
+            previousSlotIds: oldSlots,
+          })
+        );
+        return next;
+      });
+    },
+    [allRoles, roleSlotCount, syncAllToDisk]
+  );
+
+  const handleResetRoleShelfOrder = useCallback(() => {
+    const next = resetRoleShelfToDefaults();
+    setRoleShelf(next);
+    saveRoleShelfState(next);
+    syncAllToDisk({ roleShelf: next });
+    setFrozenSlotIds(
+      computeSessionFrozenSlotIds({
+        allRoles,
+        shelf: next,
+        slotCount: roleSlotCount,
+      })
+    );
+  }, [allRoles, roleSlotCount, syncAllToDisk]);
 
   const effectiveRole: ExpertPersona = useMemo(() => {
     if (selectedRole === 'auto') {
@@ -845,6 +969,11 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
           setShowSettings(false);
           return;
         }
+        if (showRoleMorePopover) {
+          ev.preventDefault();
+          setShowRoleMorePopover(false);
+          return;
+        }
         if (showRoleEditor) {
           ev.preventDefault();
           setShowRoleEditor(false);
@@ -860,6 +989,7 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
   }, [
     onClose,
     pinned,
+    showRoleMorePopover,
     showRoleEditor,
     showSettings,
     showOnboarding,
@@ -1124,6 +1254,15 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
     setMissingHardTokens([]);
     if (selectedRole === 'auto') {
       setLlmMatchedRole(null);
+    } else {
+      // 仅在显式非 auto 选择下记入 14 天衰减 Frecency，当前会话内不重排按钮防抖
+      const nextShelf = recordExplicitRoleUsage(
+        latestMirrorRef.current.roleShelf,
+        selectedRole
+      );
+      setRoleShelf(nextShelf);
+      saveRoleShelfState(nextShelf);
+      syncAllToDisk({ roleShelf: nextShelf });
     }
 
     let finalExpertId: ExpertId = effectiveRole.id;
@@ -1258,6 +1397,7 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
   };
 
   const openNewCustomRoleModal = () => {
+    setShowRoleMorePopover(false);
     setEditingRoleId(null);
     setRoleNameDraft('');
     setRoleSpecDraft('');
@@ -1267,6 +1407,7 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
   };
 
   const openEditCustomRoleModal = (role: ExpertPersona) => {
+    setShowRoleMorePopover(false);
     setEditingRoleId(role.id);
     setRoleNameDraft(role.roleTitleZh);
     setRoleSpecDraft(role.customRules || role.roleSystemSpecZh);
@@ -2381,64 +2522,82 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
                             />
                           </label>
                         </div>
-                        {perchStatus.autoPerchEnabled && (
-                          <>
-                            <div className="sena-perch-row">
-                              <label className="sena-switch-row is-compact is-flex1">
-                                <span className="sena-switch-title">
-                                  {t.starlightHaloToggleLabel}
-                                </span>
-                                <input
-                                  type="checkbox"
-                                  className="sena-switch-input"
-                                  checked={
-                                    (userPrefs.starlightHalo ??
-                                      DEFAULT_STARLIGHT_HALO_CONFIG).enabled
-                                  }
-                                  onChange={(e) =>
-                                    handleUpdateStarlightHalo({
-                                      enabled: e.target.checked,
-                                    })
-                                  }
-                                />
-                              </label>
-                            </div>
-                            {(userPrefs.starlightHalo ??
-                              DEFAULT_STARLIGHT_HALO_CONFIG).enabled && (
+                        {perchStatus.autoPerchEnabled && (() => {
+                          const haloCfg =
+                            userPrefs.starlightHalo ?? DEFAULT_STARLIGHT_HALO_CONFIG;
+                          const activeHaloSlot: 'whisper' | 'static' | 'off' = !haloCfg.enabled
+                            ? 'off'
+                            : haloCfg.motionMode === 'static'
+                              ? 'static'
+                              : 'whisper';
+                          return (
+                            <>
                               <div className="sena-field-group">
-                                <label>{t.starlightHaloThemeLabel}</label>
+                                <label>{t.starlightHaloModeLabel}</label>
                                 <div className="sena-segmented-tabs is-3col">
                                   {(
                                     [
-                                      ['auto', t.starlightHaloThemeAuto],
-                                      ['dark', t.starlightHaloThemeDark],
-                                      ['light', t.starlightHaloThemeLight],
-                                    ] as Array<[HaloThemeOverride, string]>
-                                  ).map(([modeKey, modeLabel]) => (
+                                      ['whisper', t.starlightHaloModeWhisper],
+                                      ['static', t.starlightHaloModeStatic],
+                                      ['off', t.starlightHaloModeOff],
+                                    ] as Array<['whisper' | 'static' | 'off', string]>
+                                  ).map(([slotKey, slotLabel]) => (
                                     <button
-                                      key={modeKey}
+                                      key={slotKey}
                                       type="button"
                                       className={`sena-seg-tab ${
-                                        (userPrefs.starlightHalo ??
-                                          DEFAULT_STARLIGHT_HALO_CONFIG)
-                                          .themeOverride === modeKey
-                                          ? 'is-active'
-                                          : ''
+                                        activeHaloSlot === slotKey ? 'is-active' : ''
                                       }`}
-                                      onClick={() =>
-                                        handleUpdateStarlightHalo({
-                                          themeOverride: modeKey,
-                                        })
-                                      }
+                                      onClick={() => {
+                                        if (slotKey === 'off') {
+                                          handleUpdateStarlightHalo({ enabled: false });
+                                        } else {
+                                          handleUpdateStarlightHalo({
+                                            enabled: true,
+                                            motionMode: slotKey,
+                                          });
+                                        }
+                                      }}
                                     >
-                                      {modeLabel}
+                                      {slotLabel}
                                     </button>
                                   ))}
                                 </div>
                               </div>
-                            )}
-                          </>
-                        )}
+                              {haloCfg.enabled && (
+                                <div className="sena-field-group">
+                                  <label>{t.starlightHaloThemeLabel}</label>
+                                  <div className="sena-segmented-tabs is-3col">
+                                    {(
+                                      [
+                                        ['auto', t.starlightHaloThemeAuto],
+                                        ['dark', t.starlightHaloThemeDark],
+                                        ['light', t.starlightHaloThemeLight],
+                                      ] as Array<[HaloThemeOverride, string]>
+                                    ).map(([modeKey, modeLabel]) => (
+                                      <button
+                                        key={modeKey}
+                                        type="button"
+                                        className={`sena-seg-tab ${
+                                          haloCfg.themeOverride === modeKey
+                                            ? 'is-active'
+                                            : ''
+                                        }`}
+                                        onClick={() =>
+                                          handleUpdateStarlightHalo({
+                                            themeOverride: modeKey,
+                                          })
+                                        }
+                                      >
+                                        {modeLabel}
+                                      </button>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
+                            </>
+                          );
+                        })()}
                         <div className="sena-perch-row">
                           <span className="sena-helper-note">
                             {t.perchHelperHint}
@@ -2668,7 +2827,7 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
             />
           )}
 
-          <section className="sena-role-section">
+          <section className="sena-role-section" ref={roleSectionRef}>
             <div className="sena-role-meta-row">
               <span className="sena-section-label">{t.roleBarLabel}</span>
               <span className="sena-active-role-badge">
@@ -2690,48 +2849,171 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
             <div className="sena-role-pills">
               <button
                 type="button"
-                className={`sena-role-pill ${
+                className={`sena-role-pill is-auto-pill ${
                   selectedRole === 'auto' ? 'is-selected' : ''
                 }`}
                 onClick={() => {
                   setSelectedRole('auto');
                   setManualThinkingOverride(null);
+                  setShowRoleMorePopover(false);
                 }}
               >
-                {t.autoRoleLabel}
+                <span>{t.autoRoleLabel}</span>
               </button>
 
-              {allRoles.map((role) => {
+              {resolvedRoleShelf.visibleRoles.map((role) => {
                 const isSel = selectedRole === role.id;
+                const isTransient = resolvedRoleShelf.transientRoleId === role.id;
                 return (
                   <button
                     key={role.id}
                     type="button"
-                    className={`sena-role-pill ${isSel ? 'is-selected' : ''}`}
+                    className={`sena-role-pill ${
+                      isSel ? 'is-selected' : ''
+                    } ${isTransient ? 'is-transient' : ''}`}
                     onClick={() => {
                       setSelectedRole(role.id);
                       setManualThinkingOverride(null);
                       setLlmMatchedRole(null);
+                      setShowRoleMorePopover(false);
                     }}
+                    title={getPersonaRoleTitle(role, locale)}
                   >
                     <span
                       className="sena-role-dot"
                       style={{ background: role.accentHex }}
                     />
-                    <span>{getPersonaLabel(role, locale)}</span>
+                    <span className="sena-role-pill-label">
+                      {getPersonaLabel(role, locale)}
+                    </span>
                   </button>
                 );
               })}
 
               <button
                 type="button"
-                className="sena-role-pill is-add"
-                onClick={openNewCustomRoleModal}
+                className={`sena-role-pill sena-role-more-btn ${
+                  showRoleMorePopover ? 'is-open' : ''
+                }`}
+                aria-expanded={showRoleMorePopover}
+                aria-haspopup="dialog"
+                onClick={() => setShowRoleMorePopover((prev) => !prev)}
               >
-                <Plus size={11} />
-                <span>{t.addCustomRoleBtn.replace(/^\+\s*/, '')}</span>
+                {resolvedRoleShelf.dotPreviewHexes.length > 0 && (
+                  <span className="sena-more-dots" aria-hidden="true">
+                    {resolvedRoleShelf.dotPreviewHexes.map((hex, i) => (
+                      <span
+                        key={`${hex}-${i}`}
+                        className="sena-more-dot"
+                        style={{ background: hex }}
+                      />
+                    ))}
+                  </span>
+                )}
+                <span>{t.roleMoreBtn(resolvedRoleShelf.overflowCount)}</span>
+                <ChevronDown
+                  size={11}
+                  className={`sena-more-chevron ${
+                    showRoleMorePopover ? 'is-open' : ''
+                  }`}
+                />
               </button>
             </div>
+
+            {showRoleMorePopover && (
+              <div
+                className="sena-role-more-popover"
+                role="dialog"
+                aria-label={t.rolePopoverTitle}
+              >
+                <div className="sena-role-popover-head">
+                  <span className="sena-role-popover-title">
+                    {t.rolePopoverTitle}
+                  </span>
+                  <div className="sena-role-popover-actions">
+                    {(roleShelf.pinnedIds.length > 0 ||
+                      Object.keys(roleShelf.frecency).length > 0) && (
+                      <button
+                        type="button"
+                        className="sena-role-popover-link"
+                        onClick={handleResetRoleShelfOrder}
+                      >
+                        <RotateCcw size={10} />
+                        <span>{t.roleResetOrderBtn}</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="sena-role-popover-add"
+                      onClick={openNewCustomRoleModal}
+                    >
+                      <Plus size={10} />
+                      <span>{t.addCustomRoleBtn.replace(/^\+\s*/, '')}</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="sena-role-popover-grid">
+                  {allRoles.map((role) => {
+                    const isSel = selectedRole === role.id;
+                    const isPinned = roleShelf.pinnedIds.includes(role.id);
+                    return (
+                      <div
+                        key={role.id}
+                        className={`sena-role-popover-item ${
+                          isSel ? 'is-selected' : ''
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          className="sena-role-popover-select"
+                          onClick={() => {
+                            setSelectedRole(role.id);
+                            setManualThinkingOverride(null);
+                            setLlmMatchedRole(null);
+                            setShowRoleMorePopover(false);
+                          }}
+                        >
+                          <span
+                            className="sena-role-dot"
+                            style={{ background: role.accentHex }}
+                          />
+                          <span className="sena-role-popover-name">
+                            {getPersonaLabel(role, locale)}
+                          </span>
+                        </button>
+                        <div className="sena-role-popover-item-tools">
+                          {role.isCustom && (
+                            <button
+                              type="button"
+                              className="sena-role-pin-btn"
+                              onClick={(ev) => {
+                                ev.stopPropagation();
+                                openEditCustomRoleModal(role);
+                              }}
+                              title={t.customRoleModalTitleEdit}
+                            >
+                              <Pencil size={10} />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className={`sena-role-pin-btn ${
+                              isPinned ? 'is-pinned' : ''
+                            }`}
+                            onClick={(ev) => handleToggleRolePin(role.id, ev)}
+                            title={isPinned ? t.roleUnpinTip : t.rolePinTip}
+                            aria-pressed={isPinned}
+                          >
+                            <Pin size={10} />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </section>
 
           {showRoleEditor && (

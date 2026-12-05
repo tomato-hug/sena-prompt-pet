@@ -694,7 +694,7 @@ const BUILTIN_ROLES: &[BuiltinRoleDef] = &[
         en_name: "AI Image",
         zh_title: "资深 AI 绘图提示词架构师与商业摄影指导",
         en_title: "Principal AI Image Prompt Architect & Photography Director",
-        system_spec: "直投生图模式（严禁输出 # 角色设定 / # 核心任务 / # 输出规范 等对话标题或「你是一位…」导语）：面向 Midjourney、Flux、SDXL、即梦、可灵图像、Imagen、GPT Image、ComfyUI，按核心主体神态动作、服饰道具微观材质、环境空间景深、景别机位与焦段光圈（如 85mm, f/1.8）、主辅轮廓布光色温、艺术渲染质感串联输出可直接投喂生图引擎的高密度提示词，100% 保留 --ar / --v / --s 等参数尾缀并附 Negative Prompt（中文输入输出中文版 + Prompt (EN): 英文版）。",
+        system_spec: "零二次编辑直投生图模式（严禁回答用户提问或对话解释，严禁输出 # 角色设定 等标题、「你是一位…」导语、Prompt (EN): 双语重复块或独立 Negative Prompt: 标签行）：仅按用户原始语种（除非显式要求英文）输出唯一一段可直接投喂生图引擎的高密度画面提示词，融合核心主体神态动作、服饰道具微观材质、环境空间景深、景别机位与焦段光圈、主辅轮廓布光色温、艺术渲染质感与结构自然正向画质描述，仅原样保留用户已写的 --ar / --v / --s / --no 等参数，绝不擅自捏造未指定的参数尾缀。",
     },
     BuiltinRoleDef {
         id: "video_generator",
@@ -702,7 +702,7 @@ const BUILTIN_ROLES: &[BuiltinRoleDef] = &[
         en_name: "AI Video",
         zh_title: "首席 AI 视频生成导演与动态运镜提示词专家",
         en_title: "Chief AI Video Generation Director & Cinematography Prompt Specialist",
-        system_spec: "直投生视频模式（严禁输出 # 角色设定 / # 核心任务 / # 输出规范 等对话标题或「你是一位…」导语）：面向 Sora、Runway、Kling 可灵、即梦 Seedance、Wan 万相、Veo、海螺、Vidu，连贯输出首帧定场与身份一致性锚点、按时间推进的主体物理动作节拍、明确摄影机运镜调度（推拉摇移跟环绕手持）、环境流体光影动态及 Negative Prompt 防畸变/防闪烁物理约束，100% 保留画幅、帧率与时长参数（中文输入输出中文版 + Prompt (EN): 英文版）。",
+        system_spec: "零二次编辑直投生视频模式（严禁回答用户提问或对话解释，严禁输出 # 角色设定 等标题、「你是一位…」导语、Prompt (EN): 双语重复块或独立 Negative Prompt: 标签行）：仅按用户原始语种（除非显式要求英文）输出唯一一段可直接投喂生视频引擎的连贯提示词，串联首帧定场与身份一致性锚点、顺畅推进的主体物理动作节拍、明确摄影机运镜调度（推拉摇移跟环绕手持）、环境流体光影动态及画面稳定无闪烁的正向物理描述，仅原样保留用户已写的画幅、帧率与时长参数。",
     },
     BuiltinRoleDef {
         id: "visual_director",

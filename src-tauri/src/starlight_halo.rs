@@ -1,39 +1,50 @@
-//! 原生无侵入「星光霓虹描边特效」（Starlight Neon Halo）与背景自适应双态配色管线：
-//! - **零侵入合成载体**：
+//! 原生无侵入「趴墙落点星芒微锚」（Starlight Perch Whisper Arc — Direction A）与双态自适应管线：
+//! - **克制伴随与零侵入合成载体**：
+//!   - 彻底告别四边全包围双彗星跑马灯，仅在星奈趴墙扶手正下方（输入框顶边外侧 `+2.5pt`、局部宽 `<= 140pt`、两端高斯羽化消隐）
+//!     铺设一条 `1.0pt` 极细单色柔光垫弦，透明覆盖窗收敛至 `164pt × 20pt` 顶沿窄带，输入框内部区域像素 Alpha 污染恒为 **`0`**；
 //!   - Windows：独立 `WS_POPUP` 分层透传窗口 (`WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST`)
-//!     + `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)`（天然免疫自身辉光采样反馈与录屏干扰）+ `CreateDIBSection` 32bpp 预乘 Alpha + `UpdateLayeredWindow`；
+//!     + `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)` + `CreateDIBSection` 32bpp 预乘 Alpha + `UpdateLayeredWindow`；
 //!   - macOS：独立无焦点穿透 `NSPanel` (`NSWindowStyleMaskNonactivatingPanel`, `ignoresMouseEvents = true`, `level = 24` 严格垫于 `pet` `level = 25` 之下)
 //!     + `CGBitmapContext` / `CALayer.contents`，**零 `ScreenCaptureKit` / `CGWindowListCreateImage` 调用**，严守零「屏幕录制」权限红线。
-//! - **运动学解耦与形态分级**：
-//!   - 描边与目标输入框外框 `1:1` 零延迟同步，支持宿主窗口裁剪与快速拖拽动态衰减防残影；
-//!   - `ExactCard` 高置信外框渲染四边闭合圆角流动星光，`CaretEstimated` 插入符估算框自动降级为顶沿短流光防穿字；
-//!   - 星奈进入休眠态 (`pet_dormant`)、密码框/终端硬否决、独占全屏或遮挡时立即隐去，闲置 5s 自动释放像素缓冲。
-//! - **背景自适应双态配色**：
-//!   - 深色背景态（青冰霓虹 `#5EEAD4` + 流星金 `#FDE68A` + 樱粉尾迹 `#F472B6`，宽距外发光 $\sigma=5.8\text{pt}$ 增亮混合包络）；
-//!   - 浅色背景态（皇室钴蓝 `#4F46E5` + 星芒紫晶 `#9333EA` + 琥珀暖金 `#D97706`，紧致琉璃墨感 $\sigma=2.4\text{pt}$ 高对比混合包络）；
-//!   - Rec.709 相对亮度中位数 + 施密特双阈值迟滞 (`0.42 / 0.58`) + `1.5s` 切换冷却 + `420ms` 连续插值，根治临界震荡与跳变。
+//! - **四态生命周期与「打字绝对退让 + 稳态 0 fps 零重绘」铁律**：
+//!   1. **入场确认态 (`LockOnConfirm`, `0–600ms`)**：新吸附输入框时垫弦自星奈扶手中心柔和舒展点亮（深色峰值 `0.36` / 浅色峰值 `0.26`），随后回落至常态；
+//!   2. **静止待命态 (`IdleAnchor`)**：回落至深色 `0.22` / 浅色 `0.16`，提交定格帧后**锁死 `0 fps`（返回 `NoOp`）**，常驻 CPU/GPU 占用为 `0`；
+//!   3. **专注输入态 (`TypingAttenuated`)**：用户敲下任意键后 **`180ms` 内快速衰减至 `0.06`（浅色约 `0.045`）极淡脚垫影**，衰减到位后在持续打字期间**锁死 `0 fps` 零重绘**，绝不与光标争抢余光；停手满 **`2.5s`** 后经 **`450ms`** 缓回待命态；
+//!   4. **原位施法态 (`MagicCasting`)**：仅在用户按下 `Alt+E / ⌥E` 原位优化等待返回期间，临时唤醒 `24fps` 单色柔光扫掠作为功能性加载反馈。
+//! - **背景自适应单色相双态 + 三档手动控制**：
+//!   - 深色背景态：暖星金 `#F3E3B2`（微亮珠光中心 `#FFFDF7`），柔和贴边泛光 $\sigma=2.2\text{pt}$；
+//!   - 浅色背景态：雾靛蓝 `#5B63B7`（微润鸢尾中心 `#7880CE`），紧致墨感压边 $\sigma=1.4\text{pt}$；
+//!   - 支持「灵动微光 (`whisper`) / 极简静态 (`static`) / 关闭 (`enabled = false`)」手动档位，并自动检测系统「减弱动态效果」无感降级为静态档。
 
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
 
-const HALO_OUTER_MARGIN_PT: f32 = 14.0;
-const ENTER_DURATION_SECS: f32 = 0.18;
-const EXIT_DURATION_SECS: f32 = 0.22;
+const WHISPER_ARC_MAX_SPAN_PT: f32 = 140.0;
+const WHISPER_ARC_MIN_SPAN_PT: f32 = 36.0;
+const WHISPER_WIN_PAD_X_PT: f64 = 12.0;
+const WHISPER_WIN_HEIGHT_PT: f64 = 20.0;
+const WHISPER_CHORD_ABOVE_RIM_PT: f32 = 2.5;
+
+const LOCK_ON_CONFIRM_SECS: f32 = 0.60;
+const LOCK_ON_PEAK_BOOST: f32 = 0.36 / 0.22;
+const TYPING_DECAY_SECS: f32 = 0.18;
+const TYPING_QUIET_HOLD: Duration = Duration::from_millis(2500);
+const TYPING_RECOVER_SECS: f32 = 0.45;
+const EXIT_DURATION_SECS: f32 = 0.20;
 const THEME_CROSSFADE_SECS: f32 = 0.42;
 const THEME_SWITCH_COOLDOWN: Duration = Duration::from_millis(1500);
-const CALM_TYPING_IDLE_THRESHOLD: Duration = Duration::from_secs(3);
 const HIDDEN_BUFFER_RELEASE_DELAY: Duration = Duration::from_secs(5);
 const FAST_DRAG_ATTENUATION_JUMP_PT: f64 = 18.0;
 const FAST_DRAG_RECOVERY_SECS: f32 = 0.095;
-const MAX_HALO_SURFACE_DIM_PX: i32 = 3840;
-const MAX_HALO_SURFACE_AREA_PX: usize = 3840 * 2160;
+const MAX_HALO_SURFACE_DIM_PX: i32 = 2048;
+const MAX_HALO_SURFACE_AREA_PX: usize = 2048 * 256;
 
 fn default_true() -> bool {
     true
 }
 
 fn default_fps_cap() -> u8 {
-    30
+    24
 }
 
 fn default_flow_speed() -> f32 {
@@ -41,7 +52,7 @@ fn default_flow_speed() -> f32 {
 }
 
 fn default_tube_width_pt() -> f32 {
-    2.0
+    1.0
 }
 
 fn default_corner_radius_pt() -> f32 {
@@ -49,11 +60,15 @@ fn default_corner_radius_pt() -> f32 {
 }
 
 fn default_dark_peak_opacity() -> f32 {
-    0.90
+    0.22
 }
 
 fn default_light_peak_opacity() -> f32 {
-    0.80
+    0.16
+}
+
+fn default_typing_opacity() -> f32 {
+    0.06
 }
 
 fn default_luma_enter_dark() -> f32 {
@@ -64,15 +79,24 @@ fn default_luma_enter_light() -> f32 {
     0.58
 }
 
-/// 输入框外框几何置信分级：区分精确控件矩形与 Win32 插入符推算框
+/// 输入框外框几何置信分级：保留给趴墙探测层区分精确外框与 Win32 Caret 估算框
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum ContourGeometryTier {
-    /// UIA / AX 精确外框：绘制完整四边闭合圆角星光霓虹管
     #[default]
     ExactCard,
-    /// Win32 Caret 估算框（微信 Duilib / 自绘 UI 兜底）：仅绘制顶沿短流光，绝不向下画竖线穿透聊天文字
     CaretEstimated,
+}
+
+/// 星光微锚动效档位（配合 `enabled: false` 组成「灵动微光 / 极简静态 / 关闭」三档）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum HaloMotionMode {
+    /// 灵动微光：含 600ms 入场舒展确认 + 稳态 0fps 微锚 + 打字 180ms 退让至 0.06 + Alt+E 施法流光
+    #[default]
+    Whisper,
+    /// 极简静态：全程 0fps 静态单色脚垫锚，无入场舒展与流光，打字期直降至 0.06 脚垫影
+    Static,
 }
 
 /// 背景明暗双态枚举
@@ -94,12 +118,16 @@ pub enum HaloThemeOverride {
     Light,
 }
 
-/// 可持久化的星光霓虹描边配置项
+/// 可持久化的趴墙星光微锚配置项
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StarlightHaloConfig {
+    #[serde(default)]
+    pub halo_version: u8,
     #[serde(default = "default_true")]
     pub enabled: bool,
+    #[serde(default)]
+    pub motion_mode: HaloMotionMode,
     #[serde(default = "default_fps_cap")]
     pub fps_cap: u8,
     #[serde(default = "default_flow_speed")]
@@ -112,6 +140,8 @@ pub struct StarlightHaloConfig {
     pub dark_peak_opacity: f32,
     #[serde(default = "default_light_peak_opacity")]
     pub light_peak_opacity: f32,
+    #[serde(default = "default_typing_opacity")]
+    pub typing_opacity: f32,
     #[serde(default)]
     pub theme_override: HaloThemeOverride,
     #[serde(default = "default_luma_enter_dark")]
@@ -123,13 +153,16 @@ pub struct StarlightHaloConfig {
 impl Default for StarlightHaloConfig {
     fn default() -> Self {
         Self {
+            halo_version: 2,
             enabled: true,
+            motion_mode: HaloMotionMode::Whisper,
             fps_cap: default_fps_cap(),
             flow_speed_cycles_per_sec: default_flow_speed(),
             tube_width_pt: default_tube_width_pt(),
             corner_radius_pt: default_corner_radius_pt(),
             dark_peak_opacity: default_dark_peak_opacity(),
             light_peak_opacity: default_light_peak_opacity(),
+            typing_opacity: default_typing_opacity(),
             theme_override: HaloThemeOverride::Auto,
             luma_enter_dark: default_luma_enter_dark(),
             luma_enter_light: default_luma_enter_light(),
@@ -139,6 +172,19 @@ impl Default for StarlightHaloConfig {
 
 impl StarlightHaloConfig {
     pub fn sanitized(mut self) -> Self {
+        let is_legacy_v1 = self.halo_version < 2
+            && (self.dark_peak_opacity - 0.90).abs() < 0.015
+            && (self.light_peak_opacity - 0.80).abs() < 0.015;
+        self.halo_version = 2;
+
+        if is_legacy_v1 {
+            self.fps_cap = default_fps_cap();
+            self.tube_width_pt = default_tube_width_pt();
+            self.dark_peak_opacity = default_dark_peak_opacity();
+            self.light_peak_opacity = default_light_peak_opacity();
+            self.typing_opacity = default_typing_opacity();
+        }
+
         self.fps_cap = self.fps_cap.clamp(15, 60);
         self.flow_speed_cycles_per_sec = if self.flow_speed_cycles_per_sec.is_finite() {
             self.flow_speed_cycles_per_sec.clamp(0.05, 1.20)
@@ -146,7 +192,7 @@ impl StarlightHaloConfig {
             default_flow_speed()
         };
         self.tube_width_pt = if self.tube_width_pt.is_finite() {
-            self.tube_width_pt.clamp(1.2, 4.0)
+            self.tube_width_pt.clamp(0.75, 2.5)
         } else {
             default_tube_width_pt()
         };
@@ -156,14 +202,19 @@ impl StarlightHaloConfig {
             default_corner_radius_pt()
         };
         self.dark_peak_opacity = if self.dark_peak_opacity.is_finite() {
-            self.dark_peak_opacity.clamp(0.15, 1.0)
+            self.dark_peak_opacity.clamp(0.08, 0.48)
         } else {
             default_dark_peak_opacity()
         };
         self.light_peak_opacity = if self.light_peak_opacity.is_finite() {
-            self.light_peak_opacity.clamp(0.15, 1.0)
+            self.light_peak_opacity.clamp(0.06, 0.38)
         } else {
             default_light_peak_opacity()
+        };
+        self.typing_opacity = if self.typing_opacity.is_finite() {
+            self.typing_opacity.clamp(0.0, 0.16)
+        } else {
+            default_typing_opacity()
         };
         self.luma_enter_dark = if self.luma_enter_dark.is_finite() {
             self.luma_enter_dark.clamp(0.20, 0.48)
@@ -181,7 +232,7 @@ impl StarlightHaloConfig {
     }
 }
 
-/// 来自 `PerchController` 的活跃输入框轮廓快照（逻辑坐标）
+/// 来自 `PerchController` 的活跃输入框轮廓与星奈趴墙扶手中心快照（逻辑坐标）
 #[derive(Debug, Clone, PartialEq)]
 pub struct ComposerContourSnapshot {
     pub window_id: u32,
@@ -191,12 +242,13 @@ pub struct ComposerContourSnapshot {
     pub top: f64,
     pub right: f64,
     pub bottom: f64,
+    pub perch_grip_x: f64,
     pub host_win_logical: Option<(f64, f64, f64, f64)>,
     pub geometry_tier: ContourGeometryTier,
 }
 
 impl ComposerContourSnapshot {
-    /// 与宿主窗口可见区域求交裁剪，防止输入框半滚出窗口或溢出面板边缘时描边悬空
+    /// 与宿主窗口可见区域求交裁剪，防止输入框半滚出窗口或溢出面板边缘时微锚悬空
     pub fn clipped_logical_rect(&self) -> Option<(f64, f64, f64, f64)> {
         if !self.left.is_finite()
             || !self.top.is_finite()
@@ -221,6 +273,36 @@ impl ComposerContourSnapshot {
         } else {
             None
         }
+    }
+
+    /// 计算方向 A 顶沿星芒微锚覆盖窗逻辑边界 `(win_left, win_top, win_right, win_bottom, arc_span_pt)`：
+    /// 窗口底边严格止步于 `input_top` (`win_bottom == clipped_top`)，对输入框内壁像素形成 0% 零污染硬隔离。
+    pub fn whisper_arc_window_logical(&self) -> Option<(f64, f64, f64, f64, f32)> {
+        let (l, t, r, _b) = self.clipped_logical_rect()?;
+        let box_w = r - l;
+        let arc_span_pt = (box_w - 12.0).clamp(
+            WHISPER_ARC_MIN_SPAN_PT as f64,
+            WHISPER_ARC_MAX_SPAN_PT as f64,
+        ) as f32;
+        let half_span = (arc_span_pt as f64) * 0.5;
+        let raw_cx = if self.perch_grip_x.is_finite() {
+            self.perch_grip_x
+        } else {
+            (l + r) * 0.5
+        };
+        let min_cx = l + half_span + 4.0;
+        let max_cx = r - half_span - 4.0;
+        let cx = if min_cx <= max_cx {
+            raw_cx.clamp(min_cx, max_cx)
+        } else {
+            (l + r) * 0.5
+        };
+
+        let win_l = cx - half_span - WHISPER_WIN_PAD_X_PT;
+        let win_r = cx + half_span + WHISPER_WIN_PAD_X_PT;
+        let win_t = t - WHISPER_WIN_HEIGHT_PT;
+        let win_b = t;
+        Some((win_l, win_t, win_r, win_b, arc_span_pt))
     }
 }
 
@@ -256,7 +338,7 @@ pub fn compute_median_rec709_luma(samples: &mut [f32]) -> Option<f32> {
     }
 }
 
-/// 施密特双阈值迟滞 + 冷却防抖背景状态机
+/// 施密特触发器双阈值迟滞 + 1.5s 冷却 + 420ms 连续混合因子状态机
 #[derive(Debug, Clone)]
 pub struct BackdropAdaptationState {
     current_theme: HaloBackdropTheme,
@@ -284,6 +366,14 @@ impl BackdropAdaptationState {
 
     pub fn theme_mix(&self) -> f32 {
         self.theme_mix
+    }
+
+    pub fn is_interpolating(&self) -> bool {
+        let target = match self.current_theme {
+            HaloBackdropTheme::Dark => 0.0f32,
+            HaloBackdropTheme::Light => 1.0f32,
+        };
+        (target - self.theme_mix).abs() > 1e-4
     }
 
     pub fn observe_luma(
@@ -366,16 +456,14 @@ impl BackdropAdaptationState {
     }
 }
 
-/// 双态配色视觉参数快照（用于在深浅背景间无跳变插值色相、亮度、发光半径与光学混合增益）
+/// 单色相低彩度品牌双态参数快照（暖星金 `#F3E3B2` ↔ 雾靛蓝 `#5B63B7`）
 #[derive(Debug, Clone, Copy)]
 pub struct EvaluatedHaloStyle {
-    pub base_rgb: [f32; 3],
-    pub comet_head_rgb: [f32; 3],
-    pub comet_core_rgb: [f32; 3],
-    pub comet_tail_rgb: [f32; 3],
+    pub chord_rgb: [f32; 3],
+    pub center_gleam_rgb: [f32; 3],
     pub glow_sigma_pt: f32,
     pub peak_opacity: f32,
-    /// 模拟 Additive Screen (`>1.0`) vs Crisp Normal Ink (`1.0`) 的预乘色彩发光推进系数
+    pub typing_opacity: f32,
     pub additive_bloom_boost: f32,
 }
 
@@ -395,51 +483,54 @@ fn lerp_rgb(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
 
 pub fn evaluate_dual_state_style(theme_mix: f32, cfg: &StarlightHaloConfig) -> EvaluatedHaloStyle {
     let t = theme_mix.clamp(0.0, 1.0);
-    // 深色态：青冰霓虹 #5EEAD4 + 星芒流金 #FDE68A + 炽白核心 #FFFDF7 + 樱粉星尾 #F472B6（高辉度宽泛光）
-    let dark_base = [94.0 / 255.0, 234.0 / 255.0, 212.0 / 255.0];
-    let dark_head = [253.0 / 255.0, 230.0 / 255.0, 138.0 / 255.0];
-    let dark_core = [255.0 / 255.0, 253.0 / 255.0, 247.0 / 255.0];
-    let dark_tail = [244.0 / 255.0, 114.0 / 255.0, 182.0 / 255.0];
+    // 深色背景态：暖星金 #F3E3B2 + 微润珠光中心 #FFFDF7（与星奈金瞳呼应，零霓虹高彩污染）
+    let dark_chord = [243.0 / 255.0, 227.0 / 255.0, 178.0 / 255.0];
+    let dark_gleam = [255.0 / 255.0, 253.0 / 255.0, 247.0 / 255.0];
 
-    // 浅色态：皇室钴蓝 #4F46E5 + 星芒紫晶 #9333EA + 琥珀暖金 #D97706 + 莓红尾迹 #DB2777（低明度高饱和琉璃墨感）
-    let light_base = [79.0 / 255.0, 70.0 / 255.0, 229.0 / 255.0];
-    let light_head = [147.0 / 255.0, 51.0 / 255.0, 234.0 / 255.0];
-    let light_core = [217.0 / 255.0, 119.0 / 255.0, 6.0 / 255.0];
-    let light_tail = [219.0 / 255.0, 39.0 / 255.0, 119.0 / 255.0];
+    // 浅色背景态：雾靛蓝 #5B63B7 + 微润鸢尾中心 #7880CE（在纯白底上如淡墨托底，干净不脏）
+    let light_chord = [91.0 / 255.0, 99.0 / 255.0, 183.0 / 255.0];
+    let light_gleam = [120.0 / 255.0, 128.0 / 255.0, 206.0 / 255.0];
+
+    let dark_peak = cfg.dark_peak_opacity.max(0.08);
+    let light_ratio = (cfg.light_peak_opacity / dark_peak).clamp(0.5, 1.0);
+    let dark_typing = cfg.typing_opacity.min(cfg.dark_peak_opacity);
+    let light_typing = (dark_typing * light_ratio).min(cfg.light_peak_opacity);
 
     EvaluatedHaloStyle {
-        base_rgb: lerp_rgb(dark_base, light_base, t),
-        comet_head_rgb: lerp_rgb(dark_head, light_head, t),
-        comet_core_rgb: lerp_rgb(dark_core, light_core, t),
-        comet_tail_rgb: lerp_rgb(dark_tail, light_tail, t),
-        glow_sigma_pt: lerp_f32(5.8, 2.4, t),
+        chord_rgb: lerp_rgb(dark_chord, light_chord, t),
+        center_gleam_rgb: lerp_rgb(dark_gleam, light_gleam, t),
+        glow_sigma_pt: lerp_f32(2.2, 1.4, t),
         peak_opacity: lerp_f32(cfg.dark_peak_opacity, cfg.light_peak_opacity, t),
-        additive_bloom_boost: lerp_f32(1.36, 1.0, t),
+        typing_opacity: lerp_f32(dark_typing, light_typing, t),
+        additive_bloom_boost: lerp_f32(1.12, 1.0, t),
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HaloLifecyclePhase {
     Hidden,
-    Entering,
-    FlowingActive,
-    FlowingCalm,
+    LockOnConfirm,
+    IdleAnchor,
+    TypingAttenuated,
+    RecoveringIdle,
+    MagicCasting,
     FadingOut,
 }
 
-/// 渲染帧描述（逻辑与物理无关的几何+动画参数，供主线程原生合成器光栅化提交）
+/// 渲染帧描述（逻辑与物理无关的顶沿微锚几何+光学参数，供主线程原生合成器光栅化提交）
 #[derive(Debug, Clone)]
 pub struct HaloFrameDescriptor {
     pub pid: i32,
     pub app_name: String,
-    pub logical_left: f64,
-    pub logical_top: f64,
-    pub logical_right: f64,
-    pub logical_bottom: f64,
-    pub margin_pt: f32,
+    pub win_logical_left: f64,
+    pub win_logical_top: f64,
+    pub win_logical_right: f64,
+    pub win_logical_bottom: f64,
+    pub arc_span_pt: f32,
+    pub arc_reveal: f32,
     pub tube_width_pt: f32,
-    pub corner_radius_pt: f32,
     pub phase_u: f32,
+    pub cast_wave_strength: f32,
     pub master_alpha: f32,
     pub theme_mix: f32,
     pub geometry_tier: ContourGeometryTier,
@@ -467,18 +558,28 @@ pub struct HaloStepInput<'a> {
     pub fullscreen_busy: bool,
     pub vetoed_immediate: bool,
     pub occluded_by_other_window: bool,
+    pub magic_cast_active: bool,
+    pub os_reduced_motion: bool,
     pub recent_typing_at: Option<Instant>,
     pub sampled_backdrop_luma: Option<f32>,
 }
 
-/// 星光霓虹描边主状态机（纯确定性状态迁移，零平台 UI 线程耦合）
+/// 趴墙落点星芒微锚主状态机（纯确定性状态迁移，稳态与打字期严格锁定 0 fps）
 pub struct StarlightHaloEngine {
     phase: HaloLifecyclePhase,
-    envelope: f32,
+    /// 当前透明度相对 `peak_opacity` 的归一化倍率（`1.0` = 常态微锚，`<1.0` = 打字退让或淡出，`>1.0` = 入场微亮）
+    alpha_ratio: f32,
+    /// 入场确认期进度 `0.0..=1.0`
+    lock_on_progress: f32,
+    /// 垫弦横向展开比例 `0.42..=1.0`
+    arc_reveal: f32,
+    /// 仅在 `MagicCasting` 期间推进的流光相位 `0.0..1.0`
     flow_phase: f32,
     motion_attenuation: f32,
     backdrop: BackdropAdaptationState,
-    last_contour: Option<(f64, f64, f64, f64, ContourGeometryTier, i32, String)>,
+    last_arc_geom: Option<(f64, f64, f64, f64, f32, ContourGeometryTier, i32, String)>,
+    last_target_key: Option<(u32, i32)>,
+    steady_frame_committed: bool,
     hidden_since: Option<Instant>,
     surface_released: bool,
     last_render_at: Option<Instant>,
@@ -494,11 +595,15 @@ impl StarlightHaloEngine {
     pub fn new() -> Self {
         Self {
             phase: HaloLifecyclePhase::Hidden,
-            envelope: 0.0,
+            alpha_ratio: 0.0,
+            lock_on_progress: 0.0,
+            arc_reveal: 1.0,
             flow_phase: 0.0,
             motion_attenuation: 1.0,
             backdrop: BackdropAdaptationState::default(),
-            last_contour: None,
+            last_arc_geom: None,
+            last_target_key: None,
+            steady_frame_committed: false,
             hidden_since: None,
             surface_released: true,
             last_render_at: None,
@@ -528,96 +633,156 @@ impl StarlightHaloEngine {
             || !input.pet_visible
             || input.pet_dormant
             || input.fullscreen_busy
-            || input.vetoed_immediate;
+            || input.vetoed_immediate
+            || input.occluded_by_other_window;
 
         if hard_suppress {
-            let was_visible = self.phase != HaloLifecyclePhase::Hidden || !self.surface_released;
-            self.phase = HaloLifecyclePhase::Hidden;
-            self.envelope = 0.0;
-            self.motion_attenuation = 1.0;
-            self.last_contour = None;
-            self.last_render_at = None;
-            if self.hidden_since.is_none() {
+            if self.phase != HaloLifecyclePhase::Hidden {
+                self.phase = HaloLifecyclePhase::Hidden;
+                self.alpha_ratio = 0.0;
+                self.lock_on_progress = 0.0;
+                self.last_arc_geom = None;
+                self.last_target_key = None;
+                self.steady_frame_committed = false;
+                self.last_render_at = None;
                 self.hidden_since = Some(input.now);
-            }
-            if was_visible && !self.surface_released {
-                if let Some(since) = self.hidden_since {
-                    if input.now.saturating_duration_since(since) >= HIDDEN_BUFFER_RELEASE_DELAY {
-                        self.surface_released = true;
-                        return HaloStepDirective::ReleaseSurfaceMemory;
-                    }
-                }
                 return HaloStepDirective::HideWindow;
+            }
+            if !self.surface_released {
+                let since = *self.hidden_since.get_or_insert(input.now);
+                if input.now.saturating_duration_since(since) >= HIDDEN_BUFFER_RELEASE_DELAY {
+                    self.surface_released = true;
+                    return HaloStepDirective::ReleaseSurfaceMemory;
+                }
             }
             return HaloStepDirective::NoOp;
         }
 
-        let valid_contour = if input.optimizer_open || input.occluded_by_other_window {
+        let soft_suppress = input.optimizer_open;
+        let resolved_arc = if soft_suppress {
             None
         } else {
-            input
-                .contour
-                .as_ref()
-                .and_then(|c| c.clipped_logical_rect().map(|r| (r, c)))
+            input.contour.as_ref().and_then(|c| {
+                c.whisper_arc_window_logical().map(|(wl, wt, wr, wb, span)| {
+                    (
+                        wl,
+                        wt,
+                        wr,
+                        wb,
+                        span,
+                        c.geometry_tier,
+                        c.pid,
+                        c.app_name.clone(),
+                        (c.window_id, c.pid),
+                    )
+                })
+            })
         };
 
-        let dt = input.dt_secs.clamp(0.001, 0.20);
-        self.backdrop
-            .observe_luma(input.sampled_backdrop_luma, input.cfg, input.now);
+        let dt = input.dt_secs.clamp(0.001, 0.25);
+        let static_only =
+            input.cfg.motion_mode == HaloMotionMode::Static || input.os_reduced_motion;
+        let typing_active = input.recent_typing_at.is_some_and(|ts| {
+            input.now.saturating_duration_since(ts) < TYPING_QUIET_HOLD
+        });
 
         let mut geometry_moved = false;
-        if let Some(((l, t, r, b), meta)) = valid_contour {
-            if let Some((pl, pt, pr, pb, prev_tier, prev_pid, _)) = self.last_contour.as_ref() {
-                let jump = (l - *pl)
+        let mut target_changed = false;
+
+        if let Some((wl, wt, wr, wb, span, tier, pid, app_name, tkey)) = resolved_arc {
+            let _ = self
+                .backdrop
+                .observe_luma(input.sampled_backdrop_luma, input.cfg, input.now);
+
+            if self.last_target_key != Some(tkey) {
+                target_changed = true;
+                self.last_target_key = Some(tkey);
+            }
+
+            if let Some((pl, pt, pr, pb, pspan, ptier, ppid, _)) = self.last_arc_geom.as_ref() {
+                let jump = (wl - pl)
                     .abs()
-                    .max((t - *pt).abs())
-                    .max((r - *pr).abs())
-                    .max((b - *pb).abs());
-                if jump >= 0.5 || *prev_tier != meta.geometry_tier || *prev_pid != meta.pid {
+                    .max((wt - pt).abs())
+                    .max((wr - pr).abs())
+                    .max((wb - pb).abs());
+                if jump >= 0.45
+                    || (span - *pspan).abs() >= 0.45
+                    || *ptier != tier
+                    || *ppid != pid
+                {
                     geometry_moved = true;
-                }
-                if *prev_pid == meta.pid && jump > FAST_DRAG_ATTENUATION_JUMP_PT {
-                    self.motion_attenuation = 0.32;
+                    if jump >= FAST_DRAG_ATTENUATION_JUMP_PT && !static_only {
+                        self.motion_attenuation = 0.42;
+                    }
                 }
             } else {
                 geometry_moved = true;
             }
-            self.last_contour = Some((
-                l,
-                t,
-                r,
-                b,
-                meta.geometry_tier,
-                meta.pid,
-                meta.app_name.clone(),
-            ));
+
+            self.last_arc_geom = Some((wl, wt, wr, wb, span, tier, pid, app_name));
             self.hidden_since = None;
             self.surface_released = false;
 
-            let typing_recently = input.recent_typing_at.is_some_and(|ts| {
-                input.now.saturating_duration_since(ts) <= CALM_TYPING_IDLE_THRESHOLD
-            });
+            let prelim_style = evaluate_dual_state_style(self.backdrop.theme_mix(), input.cfg);
+            let typing_floor_ratio = if prelim_style.peak_opacity > 1e-4 {
+                (prelim_style.typing_opacity / prelim_style.peak_opacity).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
 
-            match self.phase {
-                HaloLifecyclePhase::Hidden | HaloLifecyclePhase::FadingOut => {
-                    self.phase = HaloLifecyclePhase::Entering;
+            if input.magic_cast_active && !static_only {
+                if self.phase != HaloLifecyclePhase::MagicCasting {
+                    self.phase = HaloLifecyclePhase::MagicCasting;
+                    self.arc_reveal = 1.0;
+                    self.steady_frame_committed = false;
                 }
-                HaloLifecyclePhase::Entering => {
-                    if self.envelope >= 0.995 {
-                        self.envelope = 1.0;
-                        self.phase = if typing_recently {
-                            HaloLifecyclePhase::FlowingActive
-                        } else {
-                            HaloLifecyclePhase::FlowingCalm
-                        };
+            } else if typing_active {
+                if self.phase != HaloLifecyclePhase::TypingAttenuated {
+                    if self.phase == HaloLifecyclePhase::Hidden {
+                        self.alpha_ratio = typing_floor_ratio;
                     }
+                    self.phase = HaloLifecyclePhase::TypingAttenuated;
+                    self.arc_reveal = 1.0;
+                    self.steady_frame_committed = false;
                 }
-                HaloLifecyclePhase::FlowingActive | HaloLifecyclePhase::FlowingCalm => {
-                    self.phase = if typing_recently {
-                        HaloLifecyclePhase::FlowingActive
-                    } else {
-                        HaloLifecyclePhase::FlowingCalm
-                    };
+            } else {
+                match self.phase {
+                    HaloLifecyclePhase::Hidden | HaloLifecyclePhase::FadingOut => {
+                        if static_only {
+                            self.phase = HaloLifecyclePhase::IdleAnchor;
+                            self.alpha_ratio = 1.0;
+                            self.arc_reveal = 1.0;
+                            self.steady_frame_committed = false;
+                        } else {
+                            self.phase = HaloLifecyclePhase::LockOnConfirm;
+                            self.lock_on_progress = 0.0;
+                            self.alpha_ratio = 0.25;
+                            self.arc_reveal = 0.42;
+                            self.steady_frame_committed = false;
+                        }
+                    }
+                    HaloLifecyclePhase::IdleAnchor if target_changed && !static_only => {
+                        self.phase = HaloLifecyclePhase::LockOnConfirm;
+                        self.lock_on_progress = 0.0;
+                        self.arc_reveal = 0.56;
+                        self.steady_frame_committed = false;
+                    }
+                    HaloLifecyclePhase::TypingAttenuated => {
+                        if static_only {
+                            self.phase = HaloLifecyclePhase::IdleAnchor;
+                            self.alpha_ratio = 1.0;
+                            self.steady_frame_committed = false;
+                        } else {
+                            self.phase = HaloLifecyclePhase::RecoveringIdle;
+                            self.steady_frame_committed = false;
+                        }
+                    }
+                    HaloLifecyclePhase::MagicCasting => {
+                        self.phase = HaloLifecyclePhase::IdleAnchor;
+                        self.alpha_ratio = 1.0;
+                        self.steady_frame_committed = false;
+                    }
+                    _ => {}
                 }
             }
         } else {
@@ -633,40 +798,126 @@ impl StarlightHaloEngine {
                     }
                     return HaloStepDirective::NoOp;
                 }
-                HaloLifecyclePhase::Entering
-                | HaloLifecyclePhase::FlowingActive
-                | HaloLifecyclePhase::FlowingCalm => {
-                    self.phase = HaloLifecyclePhase::FadingOut;
-                }
                 HaloLifecyclePhase::FadingOut => {}
+                _ => {
+                    if static_only {
+                        self.phase = HaloLifecyclePhase::Hidden;
+                        self.alpha_ratio = 0.0;
+                        self.last_arc_geom = None;
+                        self.last_target_key = None;
+                        self.steady_frame_committed = false;
+                        self.last_render_at = None;
+                        self.hidden_since = Some(input.now);
+                        return HaloStepDirective::HideWindow;
+                    }
+                    self.phase = HaloLifecyclePhase::FadingOut;
+                    self.steady_frame_committed = false;
+                }
             }
         }
 
-        // 推进包络、运动恢复与流动相位
+        let was_theme_interpolating = self.backdrop.is_interpolating();
+        let theme_mix = self.backdrop.advance_interpolation(dt);
+        let style = evaluate_dual_state_style(theme_mix, input.cfg);
+        let typing_floor_ratio = if style.peak_opacity > 1e-4 {
+            (style.typing_opacity / style.peak_opacity).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+
+        let mut motion_recovering = false;
+        if self.motion_attenuation < 1.0 {
+            self.motion_attenuation =
+                (self.motion_attenuation + dt / FAST_DRAG_RECOVERY_SECS).min(1.0);
+            motion_recovering = true;
+        }
+
+        let mut phase_animating = false;
+        let mut cast_wave_strength = 0.0f32;
+
         match self.phase {
-            HaloLifecyclePhase::Entering => {
-                self.envelope = (self.envelope + dt / ENTER_DURATION_SECS).min(1.0);
-                if self.envelope >= 0.995 {
-                    self.envelope = 1.0;
-                    let typing_recently = input.recent_typing_at.is_some_and(|ts| {
-                        input.now.saturating_duration_since(ts) <= CALM_TYPING_IDLE_THRESHOLD
-                    });
-                    self.phase = if typing_recently {
-                        HaloLifecyclePhase::FlowingActive
-                    } else {
-                        HaloLifecyclePhase::FlowingCalm
-                    };
+            HaloLifecyclePhase::LockOnConfirm => {
+                phase_animating = true;
+                self.lock_on_progress = (self.lock_on_progress + dt / LOCK_ON_CONFIRM_SECS).min(1.0);
+                let p = self.lock_on_progress;
+                // 横向垫弦在 0..380ms 内由扶手中心舒展至 100%
+                let rev_t = (p / 0.64).clamp(0.0, 1.0);
+                let ease_rev = 1.0 - (1.0 - rev_t).powi(3);
+                self.arc_reveal = 0.42 + 0.58 * ease_rev;
+
+                // 亮度在 0..200ms 轻升至微锚确认峰值 (1.63x -> 0.36/0.26)，随后柔和回落至 1.0 (0.22/0.16)
+                if p < 0.32 {
+                    let up = (p / 0.32).clamp(0.0, 1.0);
+                    let ease_up = 1.0 - (1.0 - up).powi(2);
+                    self.alpha_ratio = 0.25 + (LOCK_ON_PEAK_BOOST - 0.25) * ease_up;
+                } else {
+                    let down = ((p - 0.32) / 0.68).clamp(0.0, 1.0);
+                    let smooth_down = down * down * (3.0 - 2.0 * down);
+                    self.alpha_ratio = LOCK_ON_PEAK_BOOST + (1.0 - LOCK_ON_PEAK_BOOST) * smooth_down;
+                }
+
+                if self.lock_on_progress >= 0.999 {
+                    self.phase = HaloLifecyclePhase::IdleAnchor;
+                    self.alpha_ratio = 1.0;
+                    self.arc_reveal = 1.0;
+                    self.steady_frame_committed = false;
+                    phase_animating = false;
                 }
             }
-            HaloLifecyclePhase::FlowingActive | HaloLifecyclePhase::FlowingCalm => {
-                self.envelope = 1.0;
+            HaloLifecyclePhase::IdleAnchor => {
+                self.alpha_ratio = 1.0;
+                self.arc_reveal = 1.0;
+            }
+            HaloLifecyclePhase::TypingAttenuated => {
+                self.arc_reveal = 1.0;
+                if static_only {
+                    self.alpha_ratio = typing_floor_ratio;
+                } else if (self.alpha_ratio - typing_floor_ratio).abs() > 0.004 {
+                    phase_animating = true;
+                    let step = dt / TYPING_DECAY_SECS;
+                    if self.alpha_ratio > typing_floor_ratio {
+                        self.alpha_ratio = (self.alpha_ratio - step).max(typing_floor_ratio);
+                    } else {
+                        self.alpha_ratio = (self.alpha_ratio + step).min(typing_floor_ratio);
+                    }
+                    if (self.alpha_ratio - typing_floor_ratio).abs() <= 0.004 {
+                        self.alpha_ratio = typing_floor_ratio;
+                        phase_animating = false;
+                        self.steady_frame_committed = false;
+                    }
+                } else {
+                    self.alpha_ratio = typing_floor_ratio;
+                }
+            }
+            HaloLifecyclePhase::RecoveringIdle => {
+                self.arc_reveal = 1.0;
+                phase_animating = true;
+                let step = (1.0 - typing_floor_ratio).max(0.1) * (dt / TYPING_RECOVER_SECS);
+                self.alpha_ratio = (self.alpha_ratio + step).min(1.0);
+                if self.alpha_ratio >= 0.996 {
+                    self.alpha_ratio = 1.0;
+                    self.phase = HaloLifecyclePhase::IdleAnchor;
+                    phase_animating = false;
+                    self.steady_frame_committed = false;
+                }
+            }
+            HaloLifecyclePhase::MagicCasting => {
+                phase_animating = true;
+                self.arc_reveal = 1.0;
+                self.alpha_ratio = 1.28;
+                cast_wave_strength = 1.0;
+                self.flow_phase =
+                    (self.flow_phase + dt * input.cfg.flow_speed_cycles_per_sec * 2.6).rem_euclid(1.0);
             }
             HaloLifecyclePhase::FadingOut => {
-                self.envelope = (self.envelope - dt / EXIT_DURATION_SECS).max(0.0);
-                if self.envelope <= 0.005 {
-                    self.envelope = 0.0;
+                phase_animating = true;
+                self.alpha_ratio = (self.alpha_ratio - dt / EXIT_DURATION_SECS).max(0.0);
+                if self.alpha_ratio <= 0.006 {
+                    self.alpha_ratio = 0.0;
                     self.phase = HaloLifecyclePhase::Hidden;
-                    self.last_contour = None;
+                    self.last_arc_geom = None;
+                    self.last_target_key = None;
+                    self.steady_frame_committed = false;
                     self.last_render_at = None;
                     self.hidden_since = Some(input.now);
                     return HaloStepDirective::HideWindow;
@@ -675,61 +926,52 @@ impl StarlightHaloEngine {
             HaloLifecyclePhase::Hidden => return HaloStepDirective::NoOp,
         }
 
-        if self.motion_attenuation < 1.0 {
-            self.motion_attenuation =
-                (self.motion_attenuation + dt / FAST_DRAG_RECOVERY_SECS).min(1.0);
-        }
+        let is_steady_phase = !phase_animating
+            && !was_theme_interpolating
+            && !self.backdrop.is_interpolating()
+            && !motion_recovering;
 
-        let speed_scale = if self.phase == HaloLifecyclePhase::FlowingCalm {
-            0.68
-        } else {
-            1.0
-        };
-        self.flow_phase =
-            (self.flow_phase + dt * input.cfg.flow_speed_cycles_per_sec * speed_scale).rem_euclid(1.0);
-        let theme_mix = self.backdrop.advance_interpolation(dt);
-
-        // 动态帧率门控：几何跳变时立即重绘（零延迟跟窗），稳态按 Active (fps_cap) / Calm (min 20fps) 节流
-        let target_fps = match self.phase {
-            HaloLifecyclePhase::FlowingCalm => input.cfg.fps_cap.min(20).max(12),
-            _ => input.cfg.fps_cap.clamp(15, 60),
-        };
-        let min_frame_gap = Duration::from_secs_f32(1.0 / (target_fps as f32));
-        let render_due = geometry_moved
-            || self
-                .last_render_at
-                .is_none_or(|prev| input.now.saturating_duration_since(prev) >= min_frame_gap);
-        if !render_due {
+        // 稳态与持续打字期 0 fps 铁律：一旦静态帧已提交且无几何位移/主题过渡，立即返回 NoOp！
+        if is_steady_phase && !geometry_moved && self.steady_frame_committed {
             return HaloStepDirective::NoOp;
         }
-        self.last_render_at = Some(input.now);
 
-        let Some((l, t, r, b, tier, pid, ref app_name)) = self.last_contour else {
+        // 过渡动画期按 fpsCap（默认 24fps）节流；几何位移或静态收敛终帧不受节流阻塞，确保 0 滞后跟窗与精确落锁
+        if !is_steady_phase && !geometry_moved {
+            let target_fps = input.cfg.fps_cap.clamp(15, 60);
+            let min_frame_gap = Duration::from_secs_f32(1.0 / (target_fps as f32));
+            let frame_due = self
+                .last_render_at
+                .is_none_or(|prev| input.now.saturating_duration_since(prev) >= min_frame_gap);
+            if !frame_due {
+                return HaloStepDirective::NoOp;
+            }
+        }
+
+        let Some((wl, wt, wr, wb, span, tier, pid, ref app_name)) = self.last_arc_geom else {
             return HaloStepDirective::HideWindow;
         };
 
-        let ease_env = 1.0 - (1.0 - self.envelope).powi(2);
-        let style = evaluate_dual_state_style(theme_mix, input.cfg);
-        let calm_alpha_factor = if self.phase == HaloLifecyclePhase::FlowingCalm {
-            0.84
-        } else {
-            1.0
-        };
+        self.last_render_at = Some(input.now);
+        if is_steady_phase {
+            self.steady_frame_committed = true;
+        }
+
         let master_alpha =
-            (ease_env * style.peak_opacity * calm_alpha_factor * self.motion_attenuation)
-                .clamp(0.0, 1.0);
+            (self.alpha_ratio * style.peak_opacity * self.motion_attenuation).clamp(0.0, 0.65);
 
         HaloStepDirective::Render(HaloFrameDescriptor {
             pid,
             app_name: app_name.clone(),
-            logical_left: l,
-            logical_top: t,
-            logical_right: r,
-            logical_bottom: b,
-            margin_pt: HALO_OUTER_MARGIN_PT,
+            win_logical_left: wl,
+            win_logical_top: wt,
+            win_logical_right: wr,
+            win_logical_bottom: wb,
+            arc_span_pt: span,
+            arc_reveal: self.arc_reveal,
             tube_width_pt: input.cfg.tube_width_pt,
-            corner_radius_pt: input.cfg.corner_radius_pt,
             phase_u: self.flow_phase,
+            cast_wave_strength,
             master_alpha,
             theme_mix,
             geometry_tier: tier,
@@ -738,100 +980,9 @@ impl StarlightHaloEngine {
     }
 }
 
-/// 圆角矩形有向距离场 (Signed Distance Field)
-#[inline]
-pub fn sd_rounded_box(px: f32, py: f32, half_w: f32, half_h: f32, r: f32) -> f32 {
-    let qx = px.abs() - (half_w - r);
-    let qy = py.abs() - (half_h - r);
-    let out_x = qx.max(0.0);
-    let out_y = qy.max(0.0);
-    (out_x * out_x + out_y * out_y).sqrt() + qx.max(qy).min(0.0) - r
-}
-
-/// 计算圆角矩形边界点沿顺时针周长的精确归一化弧长坐标 $u \in [0, 1)$（零拐角速度突变）
-#[inline]
-pub fn rounded_rect_perimeter_u(px: f32, py: f32, half_w: f32, half_h: f32, r: f32) -> f32 {
-    let r = r.min(half_w.max(1.0)).min(half_h.max(1.0)).max(0.5);
-    let sx = (half_w - r).max(0.0);
-    let sy = (half_h - r).max(0.0);
-    let top_len = 2.0 * sx;
-    let right_len = 2.0 * sy;
-    let arc_len = std::f32::consts::FRAC_PI_2 * r;
-    let total = 2.0 * (top_len + right_len) + 4.0 * arc_len;
-    if total <= 1e-4 {
-        return 0.0;
-    }
-
-    let s = if px >= sx && py <= -sy {
-        // 右上圆角: (-pi/2 -> 0)
-        let ang = (py + sy).atan2(px - sx);
-        let t = ((ang + std::f32::consts::FRAC_PI_2) / std::f32::consts::FRAC_PI_2).clamp(0.0, 1.0);
-        top_len + t * arc_len
-    } else if px >= sx && py >= sy {
-        // 右下圆角: (0 -> pi/2)
-        let ang = (py - sy).atan2(px - sx);
-        let t = (ang / std::f32::consts::FRAC_PI_2).clamp(0.0, 1.0);
-        top_len + arc_len + right_len + t * arc_len
-    } else if px <= -sx && py >= sy {
-        // 左下圆角: (pi/2 -> pi)
-        let ang = (py - sy).atan2(px + sx);
-        let t = ((ang - std::f32::consts::FRAC_PI_2) / std::f32::consts::FRAC_PI_2).clamp(0.0, 1.0);
-        top_len + 2.0 * arc_len + right_len + top_len + t * arc_len
-    } else if px <= -sx && py <= -sy {
-        // 左上圆角: (-pi -> -pi/2)
-        let ang = (py + sy).atan2(px + sx);
-        let t = ((ang + std::f32::consts::PI) / std::f32::consts::FRAC_PI_2).clamp(0.0, 1.0);
-        2.0 * top_len + 2.0 * right_len + 3.0 * arc_len + t * arc_len
-    } else {
-        // 四条直边区域：按外法向投影归属
-        let dx_edge = half_w - px.abs();
-        let dy_edge = half_h - py.abs();
-        if dy_edge <= dx_edge {
-            if py < 0.0 {
-                // 顶边（左 -> 右）
-                (px + sx).clamp(0.0, top_len)
-            } else {
-                // 底边（右 -> 左）
-                top_len + 2.0 * arc_len + right_len + (sx - px).clamp(0.0, top_len)
-            }
-        } else if px >= 0.0 {
-            // 右边（上 -> 下）
-            top_len + arc_len + (py + sy).clamp(0.0, right_len)
-        } else {
-            // 左边（下 -> 上）
-            2.0 * top_len + 3.0 * arc_len + right_len + (sy - py).clamp(0.0, right_len)
-        }
-    };
-
-    (s / total).rem_euclid(1.0)
-}
-
-/// 单颗流动星光彗星包络：不对称流线长尾 + 高亮星核脉冲
-#[inline]
-fn evaluate_starlight_comet(u: f32, head_u: f32) -> (f32, f32) {
-    // delta = (head_u - u) mod 1.0: 0 表示彗星最前端，(0, tail_len) 表示沿逆流动方向的星尘拖尾
-    let behind = (head_u - u).rem_euclid(1.0);
-    let ahead = (u - head_u).rem_euclid(1.0);
-    let tail = if behind <= 0.30 {
-        let norm = 1.0 - behind / 0.30;
-        norm * norm * (0.85 + 0.15 * norm)
-    } else {
-        0.0
-    };
-    let head_flare = if ahead <= 0.022 {
-        let t = 1.0 - ahead / 0.022;
-        t * t
-    } else if behind <= 0.026 {
-        let t = 1.0 - behind / 0.026;
-        t * t
-    } else {
-        0.0
-    };
-    (tail.max(head_flare * 0.92), head_flare)
-}
-
-/// 将星光霓虹环光栅化为预乘 `BGRA8` 像素缓冲（Windows `DIBSection` 与 macOS `kCGBitmapByteOrder32Little` 零拷贝同构）：
-/// 采用「外框环带稀疏扫描」，完全跳过中央镂空区域，常规输入框单帧光栅化耗时 `< 0.15ms`。
+/// 将方向 A「趴墙落点星芒微锚」光栅化为预乘 `BGRA8` 顶沿窄带像素缓冲：
+/// - 覆盖窗底边即输入框外顶沿 (`y = height_px` 对应 `input_top`)，弦心位于 `input_top - 2.5pt`；
+/// - 两端采用高斯平滑羽化消隐，输入框内部像素 Alpha 恒为 `0`，单帧仅 `~164x20pt`，光栅化耗时 `< 0.03ms`。
 pub fn rasterize_halo_frame_bgra(
     desc: &HaloFrameDescriptor,
     scale: f32,
@@ -840,133 +991,101 @@ pub fn rasterize_halo_frame_bgra(
     buf: &mut [u8],
 ) {
     let needed = width_px.saturating_mul(height_px).saturating_mul(4);
-    if width_px < 8 || height_px < 8 || buf.len() < needed {
+    if width_px < 8 || height_px < 6 || buf.len() < needed {
         return;
     }
     buf[..needed].fill(0);
-    if desc.master_alpha <= 0.004 {
+    if desc.master_alpha <= 0.002 {
         return;
     }
 
     let s = scale.clamp(1.0, 4.0);
-    let margin_px = desc.margin_pt * s;
     let cx = (width_px as f32) * 0.5;
-    let cy = (height_px as f32) * 0.5;
-    let half_w = ((width_px as f32) * 0.5 - margin_px).max(4.0);
-    let half_h = ((height_px as f32) * 0.5 - margin_px).max(4.0);
-    let corner_r = (desc.corner_radius_pt * s).min(half_w).min(half_h).max(2.0);
+    let active_span_px = (desc.arc_span_pt * desc.arc_reveal.clamp(0.2, 1.0) * s).max(12.0);
+    let half_span_px = (active_span_px * 0.5).min((width_px as f32) * 0.5 - 2.0).max(6.0);
 
-    let half_tube = (desc.tube_width_pt * 0.5 * s).max(0.85);
-    let sigma = (desc.style.glow_sigma_pt * s).max(1.2);
+    // 弦心严格位于窗口底边（即 input_top）上方 2.5pt 处
+    let chord_y = ((height_px as f32) - WHISPER_CHORD_ABOVE_RIM_PT * s).clamp(2.0, (height_px as f32) - 1.5);
+    let half_tube = (desc.tube_width_pt * 0.5 * s).max(0.5);
+    let sigma = (desc.style.glow_sigma_pt * s).max(0.9);
     let inv_two_sigma2 = 1.0 / (2.0 * sigma * sigma);
-    let glow_reach = (sigma * 2.75 + half_tube + 1.5).min(margin_px + 4.0);
+    let reach_y = (sigma * 2.8 + half_tube + 1.5).min(height_px as f32);
 
-    // 计算内部完全透明镂空安全矩形 [ix0..ix1, iy0..iy1]，中间大片像素 O(1) 整段跳过！
-    let inner_clear_x = (half_w - corner_r * 0.35 - glow_reach).max(0.0);
-    let inner_clear_y = (half_h - corner_r * 0.35 - glow_reach).max(0.0);
-    let ix0 = ((cx - inner_clear_x).ceil() as isize).max(0) as usize;
-    let ix1 = ((cx + inner_clear_x).floor() as isize).clamp(0, width_px as isize) as usize;
-    let iy0 = ((cy - inner_clear_y).ceil() as isize).max(0) as usize;
-    let iy1 = ((cy + inner_clear_y).floor() as isize).clamp(0, height_px as isize) as usize;
+    let y_start = ((chord_y - reach_y).floor().max(0.0)) as usize;
+    // 最底 1px 紧邻 input_top 边界留出柔和收边保护带，杜绝压住宿主原生 1px 描边
+    let y_end = ((chord_y + reach_y).ceil() as usize).min(height_px.saturating_sub(1));
+    let x_start = ((cx - half_span_px - 2.0).floor().max(0.0)) as usize;
+    let x_end = ((cx + half_span_px + 2.0).ceil() as usize).min(width_px);
 
-    let max_y = match desc.geometry_tier {
-        ContourGeometryTier::ExactCard => height_px,
-        ContourGeometryTier::CaretEstimated => {
-            // 仅渲染顶沿流光带，绝不向下画左右竖边与底边穿过自绘聊天文字
-            ((margin_px + glow_reach + half_tube * 2.0).ceil() as usize).min(height_px)
+    let wave_center = (desc.phase_u * 1.4 - 0.2).clamp(-0.2, 1.2);
+
+    for py in y_start..y_end {
+        let fy = py as f32 + 0.5;
+        let dy = (fy - chord_y).abs();
+        if dy > reach_y {
+            continue;
         }
-    };
+        // 越靠近窗口底边 (input_top) 额外施加平滑收口，绝不向下渗入输入框
+        let dist_to_input_rim = ((height_px as f32) - fy).max(0.0);
+        let rim_guard = (dist_to_input_rim / (1.35 * s)).clamp(0.0, 1.0);
+        if rim_guard <= 0.005 {
+            continue;
+        }
 
-    let head1 = desc.phase_u;
-    let head2 = (desc.phase_u + 0.5).rem_euclid(1.0);
+        let core_band = (1.0 - ((dy - half_tube) / (0.95 * s)).clamp(0.0, 1.0)).powi(2);
+        let excess_y = (dy - half_tube * 0.4).max(0.0);
+        let soft_glow = (-excess_y * excess_y * inv_two_sigma2).exp();
+        let vertical_profile = (core_band * 0.74 + soft_glow * 0.36).min(1.0) * rim_guard;
+        if vertical_profile <= 0.003 {
+            continue;
+        }
 
-    for py in 0..max_y {
-        let fy = (py as f32 + 0.5) - cy;
-        let skip_middle =
-            desc.geometry_tier == ContourGeometryTier::ExactCard && py >= iy0 && py < iy1 && ix1 > ix0;
-
-        let spans: [(usize, usize); 2] = if skip_middle {
-            [(0, ix0.min(width_px)), (ix1.min(width_px), width_px)]
-        } else {
-            [(0, width_px), (0, 0)]
-        };
-
-        for (x_start, x_end) in spans {
-            if x_start >= x_end {
+        for px in x_start..x_end {
+            let fx = (px as f32 + 0.5) - cx;
+            let norm_abs = (fx.abs() / half_span_px).clamp(0.0, 1.2);
+            if norm_abs >= 1.0 {
                 continue;
             }
-            for px in x_start..x_end {
-                let fx = (px as f32 + 0.5) - cx;
+            // 两端高斯-余弦平滑羽化消隐：中央星奈扶手落点最温润，向两侧自然融化为零
+            let cos_bell = ((1.0 - norm_abs) * std::f32::consts::FRAC_PI_2).sin();
+            let gauss_taper = (-2.35 * norm_abs * norm_abs).exp();
+            let horiz_envelope = (0.55 * cos_bell + 0.45 * gauss_taper) * cos_bell.sqrt();
 
-                let (dist_abs, u, edge_taper) = match desc.geometry_tier {
-                    ContourGeometryTier::ExactCard => {
-                        let d = sd_rounded_box(fx, fy, half_w, half_h, corner_r).abs();
-                        if d > glow_reach {
-                            continue;
-                        }
-                        (d, rounded_rect_perimeter_u(fx, fy, half_w, half_h, corner_r), 1.0f32)
-                    }
-                    ContourGeometryTier::CaretEstimated => {
-                        let rim_y = -half_h;
-                        let dy = (fy - rim_y).abs();
-                        if dy > glow_reach || fx.abs() > half_w + glow_reach {
-                            continue;
-                        }
-                        let dx_out = (fx.abs() - half_w).max(0.0);
-                        let d = (dx_out * dx_out + dy * dy).sqrt();
-                        if d > glow_reach {
-                            continue;
-                        }
-                        let norm_x = ((fx / half_w.max(1.0)) * 0.5 + 0.5).clamp(0.0, 1.0);
-                        // 两端余弦平滑渐隐，形成悬浮顶沿霓虹流光条
-                        let taper = (norm_x * std::f32::consts::PI).sin().powf(0.65);
-                        (d, norm_x, taper)
-                    }
-                };
+            // 原位施法态 (Alt+E) 单色柔光脉冲，常态与打字态 cast_wave_strength == 0.0
+            let u01 = ((fx / half_span_px) * 0.5 + 0.5).clamp(0.0, 1.0);
+            let wave_dx = (u01 - wave_center) / 0.22;
+            let cast_pulse = if desc.cast_wave_strength > 0.001 {
+                desc.cast_wave_strength * (-wave_dx * wave_dx).exp()
+            } else {
+                0.0
+            };
 
-                // 1) 霓虹灯管抗锯齿核心 + 高斯软辉光包络
-                let core_band = (1.0 - ((dist_abs - half_tube) / 1.15).clamp(0.0, 1.0)).powi(2);
-                let excess = (dist_abs - half_tube * 0.45).max(0.0);
-                let outer_glow = (-excess * excess * inv_two_sigma2).exp();
-
-                // 2) 双星光彗星沿边框流动调制
-                let (c1_body, c1_spark) = evaluate_starlight_comet(u, head1);
-                let (c2_body, c2_spark) = evaluate_starlight_comet(u, head2);
-                let comet_body = c1_body.max(c2_body * 0.82);
-                let spark = c1_spark.max(c2_spark * 0.78);
-
-                // 基础呼吸底环 (0.24) + 流光星带推进 (0.76)
-                let flow_energy = 0.24 + 0.76 * comet_body;
-                let raw_alpha = (core_band * (0.48 + 0.52 * comet_body)
-                    + outer_glow * (0.16 + 0.46 * comet_body)
-                    + spark * core_band * 0.32)
-                    * flow_energy.sqrt()
-                    * edge_taper
-                    * desc.master_alpha;
-
-                let alpha = raw_alpha.clamp(0.0, 1.0);
-                if alpha <= 0.004 {
-                    continue;
-                }
-
-                // 3) 色彩分层合成：底环 -> 樱粉/莓红尾迹 -> 流金/紫晶彗头 -> 炽白/暖金星核
-                let tail_weight = (comet_body * (1.0 - spark)).clamp(0.0, 1.0);
-                let mut rgb = lerp_rgb(desc.style.base_rgb, desc.style.comet_tail_rgb, tail_weight * 0.55);
-                rgb = lerp_rgb(rgb, desc.style.comet_head_rgb, comet_body.powf(1.35));
-                rgb = lerp_rgb(rgb, desc.style.comet_core_rgb, (spark * core_band).clamp(0.0, 1.0));
-
-                // 深色背景态通过预乘色彩发光推进模拟 Additive Screen 霓虹泛光，浅色背景态保持 1.0 紧致琉璃墨色
-                let boost = 1.0 + (desc.style.additive_bloom_boost - 1.0) * (0.45 * core_band + 0.55 * spark);
-                let premul_r = (rgb[0] * alpha * boost).min(alpha);
-                let premul_g = (rgb[1] * alpha * boost).min(alpha);
-                let premul_b = (rgb[2] * alpha * boost).min(alpha);
-
-                let idx = (py * width_px + px) * 4;
-                buf[idx] = (premul_b * 255.0 + 0.5) as u8;
-                buf[idx + 1] = (premul_g * 255.0 + 0.5) as u8;
-                buf[idx + 2] = (premul_r * 255.0 + 0.5) as u8;
-                buf[idx + 3] = (alpha * 255.0 + 0.5) as u8;
+            let raw_alpha = vertical_profile
+                * horiz_envelope
+                * (1.0 + 0.42 * cast_pulse)
+                * desc.master_alpha;
+            let alpha = raw_alpha.clamp(0.0, 1.0);
+            if alpha <= 0.002 {
+                continue;
             }
+
+            let center_focus = ((1.0 - norm_abs).powi(2) * core_band + 0.65 * cast_pulse).clamp(0.0, 1.0);
+            let rgb = lerp_rgb(
+                desc.style.chord_rgb,
+                desc.style.center_gleam_rgb,
+                center_focus * 0.55,
+            );
+
+            let boost = 1.0 + (desc.style.additive_bloom_boost - 1.0) * core_band;
+            let premul_r = (rgb[0] * alpha * boost).min(alpha);
+            let premul_g = (rgb[1] * alpha * boost).min(alpha);
+            let premul_b = (rgb[2] * alpha * boost).min(alpha);
+
+            let idx = (py * width_px + px) * 4;
+            buf[idx] = (premul_b * 255.0 + 0.5) as u8;
+            buf[idx + 1] = (premul_g * 255.0 + 0.5) as u8;
+            buf[idx + 2] = (premul_r * 255.0 + 0.5) as u8;
+            buf[idx + 3] = (alpha * 255.0 + 0.5) as u8;
         }
     }
 }
@@ -996,10 +1115,11 @@ mod platform_compositor {
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, RegisterClassW, SetWindowDisplayAffinity,
-        SetWindowPos, ShowWindow, UpdateLayeredWindow, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE,
-        SWP_NOSIZE, SW_HIDE, SW_SHOWNOACTIVATE, ULW_ALPHA, WDA_EXCLUDEFROMCAPTURE, WNDCLASSW,
-        WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
-        WS_POPUP,
+        SetWindowPos, ShowWindow, SystemParametersInfoW, UpdateLayeredWindow, HWND_TOPMOST,
+        SPI_GETCLIENTAREAANIMATION, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE,
+        SW_SHOWNOACTIVATE, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, ULW_ALPHA, WDA_EXCLUDEFROMCAPTURE,
+        WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+        WS_EX_TRANSPARENT, WS_POPUP,
     };
 
     const DWM_COLOR_NONE: u32 = 0xFFFF_FFFE;
@@ -1061,7 +1181,7 @@ mod platform_compositor {
                 bmiHeader: BITMAPINFOHEADER {
                     biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
                     biWidth: w,
-                    biHeight: -h, // top-down DIBSection
+                    biHeight: -h,
                     biPlanes: 1,
                     biBitCount: 32,
                     biCompression: BI_RGB.0,
@@ -1148,7 +1268,6 @@ mod platform_compositor {
             return None;
         }
 
-        // 关键防自激与防录屏打扰：使 BitBlt / OBS / 屏幕共享完全穿透此光环窗口！
         let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
         let disable_transitions: u32 = 1;
         let _ = DwmSetWindowAttribute(
@@ -1182,21 +1301,24 @@ mod platform_compositor {
 
     pub fn present_halo_frame_on_main_thread(app: &tauri::AppHandle, desc: &HaloFrameDescriptor) {
         use tauri::Manager;
-        let (px_l, px_t) =
-            crate::windows_native::logical_to_phys_global(desc.logical_left, desc.logical_top);
-        let (px_r, px_b) =
-            crate::windows_native::logical_to_phys_global(desc.logical_right, desc.logical_bottom);
+        let (px_l, px_t) = crate::windows_native::logical_to_phys_global(
+            desc.win_logical_left,
+            desc.win_logical_top,
+        );
+        let (px_r, px_b) = crate::windows_native::logical_to_phys_global(
+            desc.win_logical_right,
+            desc.win_logical_bottom,
+        );
         let metrics =
             crate::windows_native::monitor_metrics_at_phys((px_l + px_r) / 2, (px_t + px_b) / 2);
         let scale = metrics.scale.clamp(1.0, 4.0) as f32;
-        let margin_px = (desc.margin_pt * scale).ceil() as i32;
 
-        let win_x = px_l - margin_px;
-        let win_y = px_t - margin_px;
-        let win_w = (px_r - px_l) + margin_px * 2;
-        let win_h = (px_b - px_t) + margin_px * 2;
+        let win_x = px_l;
+        let win_y = px_t;
+        let win_w = px_r - px_l;
+        let win_h = px_b - px_t;
         if win_w < 24
-            || win_h < 20
+            || win_h < 8
             || win_w > MAX_HALO_SURFACE_DIM_PX
             || win_h > MAX_HALO_SURFACE_DIM_PX
             || (win_w as usize).saturating_mul(win_h as usize) > MAX_HALO_SURFACE_AREA_PX
@@ -1256,7 +1378,6 @@ mod platform_compositor {
                 surf.visible = true;
             }
 
-            // Z-Order 夹心锁定：严格垫在星奈 pet_hwnd 紧后方（Z = pet - 1），确保星奈前爪自然搭在霓虹灯管前方
             let insert_after = pet_hwnd_opt
                 .filter(|h| !h.0.is_null())
                 .unwrap_or(HWND_TOPMOST);
@@ -1295,6 +1416,20 @@ mod platform_compositor {
         });
     }
 
+    pub fn query_os_reduced_motion() -> bool {
+        unsafe {
+            let mut anim_enabled: i32 = 1;
+            let ok = SystemParametersInfoW(
+                SPI_GETCLIENTAREAANIMATION,
+                0,
+                Some((&mut anim_enabled as *mut i32).cast()),
+                SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+            )
+            .is_ok();
+            ok && anim_enabled == 0
+        }
+    }
+
     /// 排除自身窗口的 12 点 2x2 微区像素采样（<= 2Hz 调用，单次耗时 < 0.15ms）
     pub fn sample_backdrop_luma(contour: &ComposerContourSnapshot) -> Option<f32> {
         let (l, t, r, b) = contour.clipped_logical_rect()?;
@@ -1303,7 +1438,6 @@ mod platform_compositor {
         let w = (px_r - px_l).max(16);
         let h = (px_b - px_t).max(16);
 
-        // 8 个框内边缘点（感知输入框底色）+ 4 个框外紧邻点（感知宿主面板背景）
         let pts: [(i32, i32); 12] = [
             (px_l + w / 5, px_t + 6),
             (px_l + w / 2, px_t + 6),
@@ -1469,10 +1603,8 @@ mod platform_compositor {
         fn objc_msgSend();
     }
 
-    // kCGImageAlphaPremultipliedFirst (2) | kCGBitmapByteOrder32Little (2 << 12 = 0x2000) -> BGRA8 premultiplied
     const K_CG_BITMAP_BGRA8_PREMUL: u32 = 2 | (2 << 12);
     const K_CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
-    // Level 24 sits strictly below Sena pet window (level 25) and optimizer (level 26), above normal apps (0..20)
     const MACOS_HALO_WINDOW_LEVEL: isize = 24;
 
     struct MacHaloPanel {
@@ -1530,12 +1662,11 @@ mod platform_compositor {
         if raw_panel.is_null() {
             return None;
         }
-        // NSWindowStyleMaskBorderless (0) | NSWindowStyleMaskNonactivatingPanel (1 << 7), NSBackingStoreBuffered (2)
         let init_rect = NSRect {
             origin: NSPoint { x: 0.0, y: 0.0 },
             size: NSSize {
-                width: 32.0,
-                height: 32.0,
+                width: 164.0,
+                height: 20.0,
             },
         };
         let panel = init_panel_fn(
@@ -1588,7 +1719,6 @@ mod platform_compositor {
             );
         }
 
-        // CanJoinAllSpaces (1<<0) | Stationary (1<<4) | IgnoresCycle (1<<6) | FullScreenAuxiliary (1<<8)
         let behavior: usize = (1 << 0) | (1 << 4) | (1 << 6) | (1 << 8);
         set_usize_fn(
             panel,
@@ -1640,19 +1770,18 @@ mod platform_compositor {
 
     pub fn present_halo_frame_on_main_thread(_app: &tauri::AppHandle, desc: &HaloFrameDescriptor) {
         crate::macos_native::with_autorelease_pool(|| unsafe {
-            let margin = desc.margin_pt as f64;
-            let qx = desc.logical_left - margin;
-            let qy = desc.logical_top - margin;
-            let qw = (desc.logical_right - desc.logical_left) + margin * 2.0;
-            let qh = (desc.logical_bottom - desc.logical_top) + margin * 2.0;
-            if qw < 24.0 || qh < 20.0 || qw > 3840.0 || qh > 2400.0 {
+            let qx = desc.win_logical_left;
+            let qy = desc.win_logical_top;
+            let qw = desc.win_logical_right - desc.win_logical_left;
+            let qh = desc.win_logical_bottom - desc.win_logical_top;
+            if qw < 24.0 || qh < 8.0 || qw > 2048.0 || qh > 256.0 {
                 hide_halo_on_main_thread();
                 return;
             }
 
             let scale = display_backing_scale_at_point(qx + qw * 0.5, qy + qh * 0.5);
             let width_px = ((qw * scale as f64).round() as usize).max(16);
-            let height_px = ((qh * scale as f64).round() as usize).max(16);
+            let height_px = ((qh * scale as f64).round() as usize).max(8);
             if width_px > MAX_HALO_SURFACE_DIM_PX as usize
                 || height_px > MAX_HALO_SURFACE_DIM_PX as usize
                 || width_px.saturating_mul(height_px) > MAX_HALO_SURFACE_AREA_PX
@@ -1731,7 +1860,6 @@ mod platform_compositor {
                 let set_isize_fn: unsafe extern "C" fn(*mut c_void, *const c_void, isize) =
                     std::mem::transmute(objc_msgSend as *const ());
 
-                // 禁用 CALayer 隐式淡入与位移动画，确保窗口跟随 0 滞后
                 let catrans_cls = objc_getClass(b"CATransaction\0".as_ptr().cast());
                 if !catrans_cls.is_null() {
                     let msg_void: unsafe extern "C" fn(*const c_void, *const c_void) =
@@ -1842,10 +1970,30 @@ mod platform_compositor {
         });
     }
 
-    /// macOS 零「屏幕录制」权限明暗感知：读取系统 `AppleInterfaceStyle` + 已知恒定深浅色宿主启发式判定
+    pub fn query_os_reduced_motion() -> bool {
+        unsafe {
+            let ws_cls = objc_getClass(b"NSWorkspace\0".as_ptr().cast());
+            if ws_cls.is_null() {
+                return false;
+            }
+            let get_obj: unsafe extern "C" fn(*const c_void, *const c_void) -> *mut c_void =
+                std::mem::transmute(objc_msgSend as *const ());
+            let shared = get_obj(ws_cls, sel_registerName(b"sharedWorkspace\0".as_ptr().cast()));
+            if shared.is_null() {
+                return false;
+            }
+            let get_bool: unsafe extern "C" fn(*mut c_void, *const c_void) -> bool =
+                std::mem::transmute(objc_msgSend as *const ());
+            get_bool(
+                shared,
+                sel_registerName(b"accessibilityDisplayShouldReduceMotion\0".as_ptr().cast()),
+            )
+        }
+    }
+
+    /// macOS 零「屏幕录制」权限明暗感知：读取系统 `AppleInterfaceStyle` + 已知恒定深色宿主启发式判定
     pub fn sample_backdrop_luma(contour: &ComposerContourSnapshot) -> Option<f32> {
         let lower_app = contour.app_name.trim().to_ascii_lowercase();
-        // 默认以深色编辑器为主的 AI IDE 宿主偏向深色外观；若系统切浅色仍结合系统全局外观
         let system_is_dark = unsafe {
             let key = CFStringCreateWithCString(
                 ptr::null(),
@@ -1889,12 +2037,15 @@ mod platform_compositor {
     }
     pub fn hide_halo_on_main_thread() {}
     pub fn release_halo_memory_on_main_thread() {}
+    pub fn query_os_reduced_motion() -> bool {
+        false
+    }
     pub fn sample_backdrop_luma(_contour: &ComposerContourSnapshot) -> Option<f32> {
         Some(0.20)
     }
 }
 
-/// 异步运行循环驱动器（单槽合并主线程投递，绝不反压或阻塞 8ms 按键音效轮询）
+/// 异步运行循环驱动器（单槽合并主线程投递，稳态与打字期 0 fps 零主线程投递）
 pub(crate) struct HaloRuntimeDriver {
     engine: StarlightHaloEngine,
     last_step_at: Instant,
@@ -1902,6 +2053,8 @@ pub(crate) struct HaloRuntimeDriver {
     cached_luma: Option<f32>,
     cached_occluded: bool,
     last_occlusion_check_at: Option<Instant>,
+    cached_reduced_motion: bool,
+    last_reduced_motion_check_at: Option<Instant>,
     latest_cmd: std::sync::Arc<std::sync::Mutex<Option<HaloStepDirective>>>,
     main_scheduled: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
@@ -1915,6 +2068,8 @@ impl HaloRuntimeDriver {
             cached_luma: None,
             cached_occluded: false,
             last_occlusion_check_at: None,
+            cached_reduced_motion: false,
+            last_reduced_motion_check_at: None,
             latest_cmd: std::sync::Arc::new(std::sync::Mutex::new(None)),
             main_scheduled: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
         }
@@ -1934,6 +2089,7 @@ impl HaloRuntimeDriver {
         optimizer_open: bool,
         fullscreen_busy: bool,
         vetoed_immediate: bool,
+        magic_cast_active: bool,
         recent_typing_at: Option<Instant>,
     ) {
         let dt_secs = now.saturating_duration_since(self.last_step_at).as_secs_f32();
@@ -1953,6 +2109,14 @@ impl HaloRuntimeDriver {
                 self.last_occlusion_check_at = Some(now);
                 self.cached_occluded =
                     !crate::window_perch::is_composer_unoccluded_by_other_apps(c);
+            }
+
+            let need_rm_check = self.last_reduced_motion_check_at.is_none_or(|prev| {
+                now.saturating_duration_since(prev) >= Duration::from_secs(3)
+            });
+            if need_rm_check {
+                self.last_reduced_motion_check_at = Some(now);
+                self.cached_reduced_motion = platform_compositor::query_os_reduced_motion();
             }
 
             if !self.cached_occluded && cfg.theme_override == HaloThemeOverride::Auto {
@@ -1983,6 +2147,8 @@ impl HaloRuntimeDriver {
             fullscreen_busy,
             vetoed_immediate,
             occluded_by_other_window: self.cached_occluded,
+            magic_cast_active,
+            os_reduced_motion: self.cached_reduced_motion,
             recent_typing_at,
             sampled_backdrop_luma: self.cached_luma,
         });
@@ -2049,6 +2215,7 @@ mod tests {
             top: 760.0,
             right: 840.0,
             bottom: 860.0,
+            perch_grip_x: 520.0,
             host_win_logical: Some((100.0, 60.0, 1200.0, 920.0)),
             geometry_tier: tier,
         }
@@ -2060,17 +2227,14 @@ mod tests {
         let t0 = Instant::now();
         let mut adapt = BackdropAdaptationState::default();
 
-        // 初始深色背景 (Y = 0.15) -> Dark, mix = 0.0
         assert_eq!(adapt.observe_luma(Some(0.15), &cfg, t0), HaloBackdropTheme::Dark);
         assert_eq!(adapt.theme_mix(), 0.0);
 
-        // 在死区 [0.42, 0.58] 内来回波动 (0.48 -> 0.55 -> 0.44 -> 0.57) 绝不触发翻转！
         for (idx, noisy_y) in [0.48f32, 0.55, 0.44, 0.57].into_iter().enumerate() {
             let now = t0 + Duration::from_secs((idx as u64 + 1) * 2);
             assert_eq!(adapt.observe_luma(Some(noisy_y), &cfg, now), HaloBackdropTheme::Dark);
         }
 
-        // 跨越 0.58 上阈值 (Y = 0.82) -> 切换至 Light，且 420ms 连续线性过渡无跳变
         let switch_at = t0 + Duration::from_secs(12);
         assert_eq!(
             adapt.observe_luma(Some(0.82), &cfg, switch_at),
@@ -2079,7 +2243,6 @@ mod tests {
         let m1 = adapt.advance_interpolation(0.21);
         assert!((m1 - 0.5).abs() < 0.03, "expected ~0.5 halfway mix, got {m1}");
 
-        // 1.5s 冷却期内即便切回极黑 (Y = 0.05) 也不发生闪烁回跳
         assert_eq!(
             adapt.observe_luma(Some(0.05), &cfg, switch_at + Duration::from_millis(600)),
             HaloBackdropTheme::Light
@@ -2088,7 +2251,6 @@ mod tests {
         let m2 = adapt.advance_interpolation(0.25);
         assert_eq!(m2, 1.0);
 
-        // 冷却结束后跨过 0.42 下阈值 -> 平滑切回 Dark
         assert_eq!(
             adapt.observe_luma(Some(0.12), &cfg, switch_at + Duration::from_millis(1600)),
             HaloBackdropTheme::Dark
@@ -2096,12 +2258,12 @@ mod tests {
     }
 
     #[test]
-    fn halo_engine_respects_dormant_veto_calm_throttle_and_5s_buffer_release() {
+    fn direction_a_enforces_zero_fps_idle_180ms_typing_decay_to_006_and_dormant_hide() {
         let cfg = StarlightHaloConfig::default();
         let mut engine = StarlightHaloEngine::new();
         let t0 = Instant::now();
 
-        // 1) 识别到输入框 -> Entering 并立即输出首帧 Render
+        // 1) 初次吸附输入框：进入 LockOnConfirm (0..600ms)，顶沿窄带窗口底边严格 <= input.top (760.0)
         let d1 = engine.step(HaloStepInput {
             now: t0,
             dt_secs: 0.016,
@@ -2115,53 +2277,133 @@ mod tests {
             fullscreen_busy: false,
             vetoed_immediate: false,
             occluded_by_other_window: false,
-            recent_typing_at: Some(t0),
+            magic_cast_active: false,
+            os_reduced_motion: false,
+            recent_typing_at: None,
             sampled_backdrop_luma: Some(0.16),
         });
-        assert!(matches!(d1, HaloStepDirective::Render(_)));
-        assert_eq!(engine.phase(), HaloLifecyclePhase::Entering);
+        let HaloStepDirective::Render(first_desc) = d1 else {
+            panic!("expected initial LockOnConfirm Render");
+        };
+        assert_eq!(engine.phase(), HaloLifecyclePhase::LockOnConfirm);
+        assert!(
+            first_desc.win_logical_bottom <= 760.0 + 1e-6,
+            "whisper arc window must sit strictly outside/above input top"
+        );
+        assert!((first_desc.arc_span_pt - 140.0).abs() < 1e-3);
 
-        // 推进 200ms 完成渐显 -> FlowingActive
-        let mut now = t0 + Duration::from_millis(200);
-        let _ = engine.step(HaloStepInput {
-            now,
-            dt_secs: 0.20,
-            cfg: &cfg,
-            contour: Some(sample_contour(ContourGeometryTier::ExactCard)),
-            companion_enabled: true,
-            auto_perch_enabled: true,
-            pet_visible: true,
-            pet_dormant: false,
-            optimizer_open: false,
-            fullscreen_busy: false,
-            vetoed_immediate: false,
-            occluded_by_other_window: false,
-            recent_typing_at: Some(t0),
-            sampled_backdrop_luma: Some(0.16),
-        });
-        assert_eq!(engine.phase(), HaloLifecyclePhase::FlowingActive);
+        // 2) 推进满 600ms 完成入场确认 -> 落锁 IdleAnchor (alpha == 0.22)，此后连续 tick 严格为 0 fps (NoOp)！
+        let mut now = t0;
+        for _ in 0..16 {
+            now += Duration::from_millis(50);
+            let _ = engine.step(HaloStepInput {
+                now,
+                dt_secs: 0.05,
+                cfg: &cfg,
+                contour: Some(sample_contour(ContourGeometryTier::ExactCard)),
+                companion_enabled: true,
+                auto_perch_enabled: true,
+                pet_visible: true,
+                pet_dormant: false,
+                optimizer_open: false,
+                fullscreen_busy: false,
+                vetoed_immediate: false,
+                occluded_by_other_window: false,
+                magic_cast_active: false,
+                os_reduced_motion: false,
+                recent_typing_at: None,
+                sampled_backdrop_luma: Some(0.16),
+            });
+        }
+        assert_eq!(engine.phase(), HaloLifecyclePhase::IdleAnchor);
 
-        // 2) 停手超过 3s 但仍趴墙 -> 自动降频至 FlowingCalm (<=20fps)
-        now = t0 + Duration::from_millis(3400);
-        let _ = engine.step(HaloStepInput {
-            now,
-            dt_secs: 0.05,
-            cfg: &cfg,
-            contour: Some(sample_contour(ContourGeometryTier::ExactCard)),
-            companion_enabled: true,
-            auto_perch_enabled: true,
-            pet_visible: true,
-            pet_dormant: false,
-            optimizer_open: false,
-            fullscreen_busy: false,
-            vetoed_immediate: false,
-            occluded_by_other_window: false,
-            recent_typing_at: Some(t0),
-            sampled_backdrop_luma: Some(0.16),
-        });
-        assert_eq!(engine.phase(), HaloLifecyclePhase::FlowingCalm);
+        for _ in 0..10 {
+            now += Duration::from_millis(50);
+            let steady = engine.step(HaloStepInput {
+                now,
+                dt_secs: 0.05,
+                cfg: &cfg,
+                contour: Some(sample_contour(ContourGeometryTier::ExactCard)),
+                companion_enabled: true,
+                auto_perch_enabled: true,
+                pet_visible: true,
+                pet_dormant: false,
+                optimizer_open: false,
+                fullscreen_busy: false,
+                vetoed_immediate: false,
+                occluded_by_other_window: false,
+                magic_cast_active: false,
+                os_reduced_motion: false,
+                recent_typing_at: None,
+                sampled_backdrop_luma: Some(0.16),
+            });
+            assert!(
+                matches!(steady, HaloStepDirective::NoOp),
+                "steady IdleAnchor must emit NoOp (0 fps)"
+            );
+        }
 
-        // 3) 星奈双击右键进入休眠态 (pet_dormant = true) -> 0ms 立即触发 HideWindow，绝不残留在输入框上！
+        // 3) 用户开始打字：180ms 内快速衰减至 0.06 极淡脚垫影，随后持续打字期间锁死 0 fps (NoOp)！
+        let type_start = now + Duration::from_millis(20);
+        now = type_start;
+        let mut last_typing_alpha = 1.0f32;
+        for _ in 0..5 {
+            now += Duration::from_millis(50);
+            if let HaloStepDirective::Render(desc) = engine.step(HaloStepInput {
+                now,
+                dt_secs: 0.05,
+                cfg: &cfg,
+                contour: Some(sample_contour(ContourGeometryTier::ExactCard)),
+                companion_enabled: true,
+                auto_perch_enabled: true,
+                pet_visible: true,
+                pet_dormant: false,
+                optimizer_open: false,
+                fullscreen_busy: false,
+                vetoed_immediate: false,
+                occluded_by_other_window: false,
+                magic_cast_active: false,
+                os_reduced_motion: false,
+                recent_typing_at: Some(now),
+                sampled_backdrop_luma: Some(0.16),
+            }) {
+                last_typing_alpha = desc.master_alpha;
+            }
+        }
+        assert_eq!(engine.phase(), HaloLifecyclePhase::TypingAttenuated);
+        assert!(
+            (last_typing_alpha - 0.06).abs() <= 0.005,
+            "typing attenuation must settle at 0.06 paw-pad shadow, got {last_typing_alpha}"
+        );
+
+        // 持续打字 1 秒内 100% 为 NoOp (0 fps)
+        for _ in 0..20 {
+            now += Duration::from_millis(50);
+            let during_typing = engine.step(HaloStepInput {
+                now,
+                dt_secs: 0.05,
+                cfg: &cfg,
+                contour: Some(sample_contour(ContourGeometryTier::ExactCard)),
+                companion_enabled: true,
+                auto_perch_enabled: true,
+                pet_visible: true,
+                pet_dormant: false,
+                optimizer_open: false,
+                fullscreen_busy: false,
+                vetoed_immediate: false,
+                occluded_by_other_window: false,
+                magic_cast_active: false,
+                os_reduced_motion: false,
+                recent_typing_at: Some(now),
+                sampled_backdrop_luma: Some(0.16),
+            });
+            assert!(
+                matches!(during_typing, HaloStepDirective::NoOp),
+                "continuous typing after 180ms decay must lock at 0 fps (NoOp)"
+            );
+        }
+
+        // 4) 星奈进入休眠态 (pet_dormant = true) -> 0ms 立即 HideWindow，满 5s 后 ReleaseSurfaceMemory
         now += Duration::from_millis(16);
         let dormant_hide = engine.step(HaloStepInput {
             now,
@@ -2176,13 +2418,14 @@ mod tests {
             fullscreen_busy: false,
             vetoed_immediate: false,
             occluded_by_other_window: false,
-            recent_typing_at: Some(t0),
+            magic_cast_active: false,
+            os_reduced_motion: false,
+            recent_typing_at: Some(now),
             sampled_backdrop_luma: Some(0.16),
         });
         assert!(matches!(dormant_hide, HaloStepDirective::HideWindow));
         assert_eq!(engine.phase(), HaloLifecyclePhase::Hidden);
 
-        // 4) 隐藏满 5s 后自动触发 ReleaseSurfaceMemory 回收显存/内存
         now += Duration::from_millis(5100);
         let rel = engine.step(HaloStepInput {
             now,
@@ -2197,6 +2440,8 @@ mod tests {
             fullscreen_busy: false,
             vetoed_immediate: false,
             occluded_by_other_window: false,
+            magic_cast_active: false,
+            os_reduced_motion: false,
             recent_typing_at: None,
             sampled_backdrop_luma: None,
         });
@@ -2205,53 +2450,54 @@ mod tests {
     }
 
     #[test]
-    fn rasterizer_keeps_center_hollow_and_caret_estimated_tier_never_draws_bottom_or_sides() {
+    fn whisper_arc_rasterizer_enforces_zero_input_interior_alpha_and_gaussian_end_taper() {
         let cfg = StarlightHaloConfig::default();
-        let w = 240usize;
-        let h = 100usize;
+        let w = 164usize;
+        let h = 20usize;
         let mut buf = vec![0u8; w * h * 4];
 
-        // 1) ExactCard: 中心区域透明 (alpha == 0)，四边均有非零发光像素，且满足预乘不变量 B,G,R <= A
-        let exact_desc = HaloFrameDescriptor {
+        let desc = HaloFrameDescriptor {
             pid: 100,
             app_name: "Cursor".into(),
-            logical_left: 0.0,
-            logical_top: 0.0,
-            logical_right: 212.0,
-            logical_bottom: 72.0,
-            margin_pt: 14.0,
-            tube_width_pt: 2.0,
-            corner_radius_pt: 10.0,
-            phase_u: 0.15,
-            master_alpha: 0.90,
+            win_logical_left: 438.0,
+            win_logical_top: 740.0,
+            win_logical_right: 602.0,
+            win_logical_bottom: 760.0,
+            arc_span_pt: 140.0,
+            arc_reveal: 1.0,
+            tube_width_pt: 1.0,
+            phase_u: 0.5,
+            cast_wave_strength: 0.0,
+            master_alpha: 0.22,
             theme_mix: 0.0,
             geometry_tier: ContourGeometryTier::ExactCard,
             style: evaluate_dual_state_style(0.0, &cfg),
         };
-        rasterize_halo_frame_bgra(&exact_desc, 1.0, w, h, &mut buf);
-        let center_idx = ((h / 2) * w + (w / 2)) * 4;
-        assert_eq!(buf[center_idx + 3], 0, "hollow center must stay 100% transparent");
+        rasterize_halo_frame_bgra(&desc, 1.0, w, h, &mut buf);
 
-        let top_rim_idx = (14 * w + w / 2) * 4;
-        let bot_rim_idx = ((h - 15) * w + w / 2) * 4;
-        assert!(buf[top_rim_idx + 3] > 20, "ExactCard top rim must be lit");
-        assert!(buf[bot_rim_idx + 3] > 20, "ExactCard bottom rim must be lit");
+        // 1) 紧贴 input_top 边界的最底行 (y = h - 1) alpha 必须严格为 0，输入框内部更是几何零交集！
+        for px in 0..w {
+            let bot_idx = ((h - 1) * w + px) * 4;
+            assert_eq!(
+                buf[bot_idx + 3],
+                0,
+                "bottom boundary row touching input_top must stay 0 alpha"
+            );
+        }
+
+        // 2) 弦心行 (y = 17, 即 input_top 上方 2.5pt) 中央发光且不超 0.22 软上限，左右两端完全羽化消隐为 0
+        let chord_row = 17usize;
+        let center_a = buf[(chord_row * w + w / 2) * 4 + 3];
+        let left_edge_a = buf[(chord_row * w + 2) * 4 + 3];
+        let right_edge_a = buf[(chord_row * w + (w - 3)) * 4 + 3];
+        assert!(center_a > 18 && center_a <= 64, "unexpected center alpha {center_a}");
+        assert_eq!(left_edge_a, 0, "left wing must feather cleanly to 0");
+        assert_eq!(right_edge_a, 0, "right wing must feather cleanly to 0");
+
+        // 3) 所有像素严格满足预乘 Alpha 不变量 B, G, R <= A
         for chunk in buf.chunks_exact(4) {
             let a = chunk[3];
             assert!(chunk[0] <= a && chunk[1] <= a && chunk[2] <= a);
         }
-
-        // 2) CaretEstimated: 仅顶沿发光，下半部分 (y >= h/2) 100% 为零透明像素防穿字！
-        let caret_desc = HaloFrameDescriptor {
-            geometry_tier: ContourGeometryTier::CaretEstimated,
-            ..exact_desc
-        };
-        rasterize_halo_frame_bgra(&caret_desc, 1.0, w, h, &mut buf);
-        assert!(buf[top_rim_idx + 3] > 20, "CaretEstimated top streamer must be lit");
-        let lower_half_non_zero = buf[(h / 2) * w * 4..].iter().any(|&b| b != 0);
-        assert!(
-            !lower_half_non_zero,
-            "CaretEstimated tier must never draw side/bottom strokes across chat text"
-        );
     }
 }

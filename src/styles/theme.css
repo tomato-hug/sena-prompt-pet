@@ -1083,12 +1083,14 @@ body,
   color: var(--ink-primary);
 }
 
-/* 专业角色选择栏：微凹暖瓷托盘承托胶囊 */
+/* 专业角色选择栏：单行常用角色 + 面板内锚定限高更多浮层 */
 .sena-role-section {
+  position: relative;
+  z-index: 25;
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 8px 9.5px;
+  gap: 5px;
+  padding: 6.5px 8.5px;
   border-radius: var(--radius-card);
   background: var(--surface-sunken);
   border: 1px solid var(--border-faint);
@@ -1141,22 +1143,28 @@ body,
 
 .sena-role-pills {
   display: flex;
-  flex-wrap: wrap;
-  gap: 4.5px;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
 }
 
 .sena-role-pill {
   display: inline-flex;
   align-items: center;
-  gap: 4.5px;
-  padding: 3.5px 8.5px 3.5px 7px;
+  gap: 4px;
+  height: 25px;
+  padding: 0 7.5px 0 6.5px;
   border-radius: var(--radius-pill);
   border: 1px solid rgba(24, 27, 37, 0.075);
   background: rgba(255, 255, 255, 0.78);
   color: var(--ink-secondary);
   font-size: 11px;
   font-weight: 600;
-  line-height: 1.2;
+  line-height: 1;
+  white-space: nowrap;
+  min-width: 0;
+  flex: 0 1 auto;
   cursor: pointer;
   box-shadow: 0 1px 1.5px rgba(15, 23, 42, 0.025);
   transition:
@@ -1167,8 +1175,16 @@ body,
     box-shadow 140ms var(--ease-out-snappy);
 }
 
-.sena-role-pill:first-child {
-  padding-inline: 8.5px;
+.sena-role-pill.is-auto-pill {
+  padding-inline: 8px;
+  flex-shrink: 0;
+}
+
+.sena-role-pill-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 84px;
 }
 
 .sena-role-pill:hover {
@@ -1190,18 +1206,51 @@ body,
     0 0 0 1px color-mix(in oklab, var(--role-accent) 18%, transparent);
 }
 
-.sena-role-pill.is-add {
-  background: transparent;
-  border-style: dashed;
-  border-color: rgba(24, 27, 37, 0.16);
-  box-shadow: none;
-  color: var(--ink-tertiary);
+.sena-role-pill.is-transient {
+  border-style: solid;
 }
 
-.sena-role-pill.is-add:hover {
-  background: rgba(255, 255, 255, 0.72);
-  border-style: solid;
+.sena-role-more-btn {
+  margin-left: auto;
+  flex-shrink: 0;
+  padding: 0 6.5px 0 6px;
+  background: rgba(255, 255, 255, 0.56);
+  border-color: rgba(24, 27, 37, 0.1);
+  color: var(--ink-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.sena-role-more-btn.is-open {
+  background: var(--surface-raised);
   border-color: var(--role-hairline);
+  color: var(--ink-primary);
+}
+
+.sena-more-dots {
+  display: inline-flex;
+  align-items: center;
+  margin-right: 0.5px;
+}
+
+.sena-more-dot {
+  width: 5.5px;
+  height: 5.5px;
+  border-radius: 99px;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.92);
+}
+
+.sena-more-dot + .sena-more-dot {
+  margin-left: -2px;
+}
+
+.sena-more-chevron {
+  color: var(--ink-tertiary);
+  flex-shrink: 0;
+  transition: transform 150ms var(--ease-out-snappy), color 140ms var(--ease-out-snappy);
+}
+
+.sena-more-chevron.is-open {
+  transform: rotate(180deg);
   color: var(--ink-primary);
 }
 
@@ -1209,7 +1258,225 @@ body,
   width: 6px;
   height: 6px;
   border-radius: 99px;
+  flex-shrink: 0;
   box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.12);
+}
+
+@keyframes senaPopoverEnter {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.sena-role-more-popover {
+  position: absolute;
+  top: calc(100% + 5px);
+  left: 0;
+  right: 0;
+  max-height: 208px;
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius-card);
+  background: rgba(252, 251, 249, 0.98);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  border: 1px solid var(--panel-outer-border);
+  box-shadow:
+    0 10px 24px -6px rgba(15, 23, 42, 0.16),
+    0 3px 8px -2px rgba(15, 23, 42, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  overflow: hidden;
+  animation: senaPopoverEnter 150ms var(--ease-out-snappy);
+}
+
+.sena-role-popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6.5px 8.5px 5.5px;
+  border-bottom: 1px solid var(--border-faint);
+  background: rgba(244, 242, 238, 0.55);
+  flex-shrink: 0;
+}
+
+.sena-role-popover-title {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--ink-tertiary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sena-role-popover-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.sena-role-popover-link,
+.sena-role-popover-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-secondary);
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    transform 120ms var(--ease-out-snappy),
+    background-color 140ms var(--ease-out-snappy),
+    border-color 140ms var(--ease-out-snappy),
+    color 140ms var(--ease-out-snappy);
+}
+
+.sena-role-popover-add {
+  border-color: var(--border-subtle);
+  background: var(--surface-raised);
+  color: var(--ink-primary);
+}
+
+.sena-role-popover-link:hover,
+.sena-role-popover-add:hover {
+  border-color: var(--role-hairline);
+  color: var(--role-accent-solid);
+  background: var(--surface-raised);
+}
+
+.sena-role-popover-link:active,
+.sena-role-popover-add:active {
+  transform: scale(0.96);
+}
+
+.sena-role-popover-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4.5px;
+  padding: 6.5px 8px 8px;
+  overflow-y: auto;
+}
+
+.sena-role-popover-grid::-webkit-scrollbar {
+  width: 4px;
+}
+
+.sena-role-popover-grid::-webkit-scrollbar-thumb {
+  background: rgba(24, 27, 37, 0.16);
+  border-radius: 99px;
+}
+
+.sena-role-popover-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px;
+  height: 28px;
+  padding: 0 4px 0 7px;
+  border-radius: var(--radius-control);
+  border: 1px solid rgba(24, 27, 37, 0.065);
+  background: rgba(255, 255, 255, 0.82);
+  min-width: 0;
+  transition:
+    background-color 130ms var(--ease-out-snappy),
+    border-color 130ms var(--ease-out-snappy),
+    box-shadow 130ms var(--ease-out-snappy);
+}
+
+.sena-role-popover-item:hover {
+  background: var(--surface-raised);
+  border-color: var(--role-hairline);
+}
+
+.sena-role-popover-item.is-selected {
+  background: var(--role-soft-bg);
+  border-color: var(--role-accent-solid);
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--role-accent) 16%, transparent);
+}
+
+.sena-role-popover-select {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--ink-primary);
+  font-size: 11px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sena-role-popover-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sena-role-popover-item-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  flex-shrink: 0;
+}
+
+.sena-role-pin-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border-radius: 5px;
+  border: none;
+  background: transparent;
+  color: var(--ink-tertiary);
+  opacity: 0.65;
+  cursor: pointer;
+  transition:
+    transform 120ms var(--ease-out-snappy),
+    color 130ms var(--ease-out-snappy),
+    background-color 130ms var(--ease-out-snappy),
+    opacity 130ms var(--ease-out-snappy);
+}
+
+.sena-role-popover-item:hover .sena-role-pin-btn {
+  opacity: 1;
+}
+
+.sena-role-pin-btn:hover {
+  background: rgba(24, 27, 37, 0.055);
+  color: var(--ink-primary);
+  opacity: 1;
+}
+
+.sena-role-pin-btn:active {
+  transform: scale(0.9);
+}
+
+.sena-role-pin-btn.is-pinned {
+  opacity: 1;
+  color: var(--role-accent-solid);
+  background: var(--role-soft-bg);
+}
+
+.sena-role-pin-btn.is-pinned svg {
+  transform: rotate(-32deg);
 }
 
 .sena-inline-key-bar {

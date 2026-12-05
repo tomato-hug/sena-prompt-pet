@@ -2,27 +2,35 @@ export type HaloThemeOverride = 'auto' | 'dark' | 'light';
 
 export type HaloBackdropTheme = 'dark' | 'light';
 
+export type HaloMotionMode = 'whisper' | 'static';
+
 export interface StarlightHaloConfig {
+  haloVersion?: number;
   enabled: boolean;
+  motionMode: HaloMotionMode;
   fpsCap: number;
   flowSpeedCyclesPerSec: number;
   tubeWidthPt: number;
   cornerRadiusPt: number;
   darkPeakOpacity: number;
   lightPeakOpacity: number;
+  typingOpacity: number;
   themeOverride: HaloThemeOverride;
   lumaEnterDark: number;
   lumaEnterLight: number;
 }
 
 export const DEFAULT_STARLIGHT_HALO_CONFIG: StarlightHaloConfig = {
+  haloVersion: 2,
   enabled: true,
-  fpsCap: 30,
+  motionMode: 'whisper',
+  fpsCap: 24,
   flowSpeedCyclesPerSec: 0.24,
-  tubeWidthPt: 2.0,
+  tubeWidthPt: 1.0,
   cornerRadiusPt: 11.0,
-  darkPeakOpacity: 0.9,
-  lightPeakOpacity: 0.8,
+  darkPeakOpacity: 0.22,
+  lightPeakOpacity: 0.16,
+  typingOpacity: 0.06,
   themeOverride: 'auto',
   lumaEnterDark: 0.42,
   lumaEnterLight: 0.58,
@@ -38,10 +46,20 @@ export function sanitizeStarlightHaloConfig(
   raw?: Partial<StarlightHaloConfig> | Record<string, unknown> | null
 ): StarlightHaloConfig {
   const r = (raw ?? {}) as Record<string, unknown>;
+  const isLegacyV1 =
+    typeof r.haloVersion !== 'number' &&
+    r.motionMode === undefined &&
+    r.darkPeakOpacity === 0.9 &&
+    r.lightPeakOpacity === 0.8;
+
+  const motionMode: HaloMotionMode =
+    r.motionMode === 'static' ? 'static' : 'whisper';
+
   const themeOverride: HaloThemeOverride =
     r.themeOverride === 'dark' || r.themeOverride === 'light'
       ? r.themeOverride
       : 'auto';
+
   const lumaEnterDark = clampFinite(
     r.lumaEnterDark,
     0.2,
@@ -54,15 +72,25 @@ export function sanitizeStarlightHaloConfig(
     0.85,
     DEFAULT_STARLIGHT_HALO_CONFIG.lumaEnterLight
   );
-  const lumaEnterLight = Math.max(rawEnterLight, Number((lumaEnterDark + 0.1).toFixed(4)));
+  const lumaEnterLight = Math.max(
+    rawEnterLight,
+    Number((lumaEnterDark + 0.1).toFixed(4))
+  );
 
   return {
+    haloVersion: 2,
     enabled:
       typeof r.enabled === 'boolean'
         ? r.enabled
         : DEFAULT_STARLIGHT_HALO_CONFIG.enabled,
+    motionMode,
     fpsCap: Math.round(
-      clampFinite(r.fpsCap, 15, 60, DEFAULT_STARLIGHT_HALO_CONFIG.fpsCap)
+      clampFinite(
+        isLegacyV1 ? undefined : r.fpsCap,
+        15,
+        60,
+        DEFAULT_STARLIGHT_HALO_CONFIG.fpsCap
+      )
     ),
     flowSpeedCyclesPerSec: clampFinite(
       r.flowSpeedCyclesPerSec,
@@ -71,9 +99,9 @@ export function sanitizeStarlightHaloConfig(
       DEFAULT_STARLIGHT_HALO_CONFIG.flowSpeedCyclesPerSec
     ),
     tubeWidthPt: clampFinite(
-      r.tubeWidthPt,
-      1.2,
-      4.0,
+      isLegacyV1 ? undefined : r.tubeWidthPt,
+      0.75,
+      2.5,
       DEFAULT_STARLIGHT_HALO_CONFIG.tubeWidthPt
     ),
     cornerRadiusPt: clampFinite(
@@ -83,16 +111,22 @@ export function sanitizeStarlightHaloConfig(
       DEFAULT_STARLIGHT_HALO_CONFIG.cornerRadiusPt
     ),
     darkPeakOpacity: clampFinite(
-      r.darkPeakOpacity,
-      0.15,
-      1.0,
+      isLegacyV1 ? undefined : r.darkPeakOpacity,
+      0.08,
+      0.48,
       DEFAULT_STARLIGHT_HALO_CONFIG.darkPeakOpacity
     ),
     lightPeakOpacity: clampFinite(
-      r.lightPeakOpacity,
-      0.15,
-      1.0,
+      isLegacyV1 ? undefined : r.lightPeakOpacity,
+      0.06,
+      0.38,
       DEFAULT_STARLIGHT_HALO_CONFIG.lightPeakOpacity
+    ),
+    typingOpacity: clampFinite(
+      r.typingOpacity,
+      0.0,
+      0.16,
+      DEFAULT_STARLIGHT_HALO_CONFIG.typingOpacity
     ),
     themeOverride,
     lumaEnterDark,

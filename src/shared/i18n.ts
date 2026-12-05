@@ -32,6 +32,11 @@ export interface UiDictionary {
   autoMatchedPrefix: string;
   autoMatchingBadge: string;
   addCustomRoleBtn: string;
+  roleMoreBtn: (count: number) => string;
+  rolePopoverTitle: string;
+  rolePinTip: string;
+  roleUnpinTip: string;
+  roleResetOrderBtn: string;
   customRoleModalTitleNew: string;
   customRoleModalTitleEdit: string;
   customRoleNameLabel: string;
@@ -157,6 +162,10 @@ export interface UiDictionary {
   perchAxGrantBtn: string;
   perchHelperHint: string;
   starlightHaloToggleLabel: string;
+  starlightHaloModeLabel: string;
+  starlightHaloModeWhisper: string;
+  starlightHaloModeStatic: string;
+  starlightHaloModeOff: string;
   starlightHaloThemeLabel: string;
   starlightHaloThemeAuto: string;
   starlightHaloThemeDark: string;
@@ -301,6 +310,11 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
     autoMatchedPrefix: '自动匹配：',
     autoMatchingBadge: '正在匹配角色…',
     addCustomRoleBtn: '+ 自定义',
+    roleMoreBtn: (count: number) => `更多 +${count}`,
+    rolePopoverTitle: '全部专业角色 · 图钉置顶常用',
+    rolePinTip: '置顶到常用排（最多 3 个）',
+    roleUnpinTip: '取消常用置顶',
+    roleResetOrderBtn: '恢复默认排序',
     customRoleModalTitleNew: '新增自定义角色',
     customRoleModalTitleEdit: '编辑自定义角色',
     customRoleNameLabel: '角色名称',
@@ -432,11 +446,15 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
     perchAxGrantedBadge: '辅助功能已授权',
     perchAxGrantBtn: '前往开启权限',
     perchHelperHint: '需授权「辅助功能」以读取外部输入框位置（不读取输入内容）。',
-    starlightHaloToggleLabel: '趴墙时点亮星光霓虹描边',
-    starlightHaloThemeLabel: '星光配色自适应',
+    starlightHaloToggleLabel: '趴墙星光微锚',
+    starlightHaloModeLabel: '趴墙星光微锚',
+    starlightHaloModeWhisper: '灵动微光',
+    starlightHaloModeStatic: '极简静态',
+    starlightHaloModeOff: '关闭',
+    starlightHaloThemeLabel: '微锚背景配色',
     starlightHaloThemeAuto: '自动感知',
-    starlightHaloThemeDark: '深色星芒',
-    starlightHaloThemeLight: '浅色琉璃',
+    starlightHaloThemeDark: '暖星金',
+    starlightHaloThemeLight: '雾靛蓝',
 
     onboardingTitle: '欢迎遇见星奈 · 首次快速设置',
     onboardingSkipBtn: '先跳过，直接体验',
@@ -606,6 +624,11 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
     autoMatchedPrefix: 'Matched: ',
     autoMatchingBadge: 'Matching role…',
     addCustomRoleBtn: '+ Custom',
+    roleMoreBtn: (count: number) => `More +${count}`,
+    rolePopoverTitle: 'All Expert Roles · Pin Favorites',
+    rolePinTip: 'Pin to shelf (up to 3)',
+    roleUnpinTip: 'Unpin from shelf',
+    roleResetOrderBtn: 'Reset default order',
     customRoleModalTitleNew: 'New Custom Role',
     customRoleModalTitleEdit: 'Edit Custom Role',
     customRoleNameLabel: 'Role Name',
@@ -738,11 +761,15 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
     perchAxGrantBtn: 'Grant Permission',
     perchHelperHint:
       'Requires Accessibility permission to locate external input boxes (never reads text).',
-    starlightHaloToggleLabel: 'Starlight Neon Border When Perched',
-    starlightHaloThemeLabel: 'Backdrop Palette',
+    starlightHaloToggleLabel: 'Perch Whisper Arc',
+    starlightHaloModeLabel: 'Perch Whisper Arc',
+    starlightHaloModeWhisper: 'Whisper',
+    starlightHaloModeStatic: 'Static',
+    starlightHaloModeOff: 'Off',
+    starlightHaloThemeLabel: 'Arc Palette',
     starlightHaloThemeAuto: 'Auto Sense',
-    starlightHaloThemeDark: 'Dark Starlight',
-    starlightHaloThemeLight: 'Light Glaze',
+    starlightHaloThemeDark: 'Warm Champagne',
+    starlightHaloThemeLight: 'Mist Indigo',
 
     onboardingTitle: 'Welcome to Sena · Quick Setup',
     onboardingSkipBtn: 'Skip for now',
