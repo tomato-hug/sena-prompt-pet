@@ -4,6 +4,14 @@
 
 ---
 
+## [2.1.10] — 专业角色常用单排架构、暖瓷质感微交互升级、星星休眠与雪团子三幼狐彩蛋
+
+- **专业角色「常用单排 + 14 天 Frecency + 面板内更多浮层」改造（`roleShelf.ts` / `PromptOptimizerPanel.tsx`）**：首屏固定单行展示 `✦ 智能匹配` + 冷启动默认「架构编程 / 通用专家」+ 右侧双色微点预览 `更多 +7 ▾`（拉宽面板至 `>= 468px` 自动释放第 3 个动态槽位）；内置 14 天指数半衰期本地 Frecency 自适应排序（仅统计显式非 `auto` 选择、会话内冻结席位零跳位、`1.5` 分迟滞防抖）、最多 3 枚图钉手动置顶、非常用已选角色动态临时回显槽位，以及 `Esc` 优先收起的面板内锚定限高浮层。
+- **提示词优化框暖瓷质感与微交互专项打磨（`theme.css` / `PromptOptimizerPanel.tsx`）**：升级三阶暖瓷表面系统与 OKLab 动态角色令牌（保障全 9 类专家色在亮底上对比度 `>= 4.5:1` 且无跨色相混浊渐变），统一同心圆角（`18 / 12 / 8 / 999px`）、五阶字号排版与外围防裁切阴影；实装零 `transition: all` 弹簧物理反馈、`Copy ↔ Check` 双图标微模糊叠化、流式生成三行微光骨架屏与呼吸光标，以及 `@media (prefers-reduced-motion)` 无障碍降级守卫。
+- **AI 生图与 AI 生视频角色「单语直投 · 零二次编辑 · 严禁误答」对齐（`personas.ts` / `prompt_engine.rs` / `magic_optimizer.rs`）**：移除中文输入时强制追加的 `Prompt (EN):` 双语重复块与 `Negative Prompt:` 独立标签行（改为正向画质与结构稳定性约束，适配 Midjourney、Flux、Sora、可灵、即梦、GPT Image 等单框引擎一键直投），禁止未声明时擅自补充 `--ar 16:9` 参数，并补齐疑问句输入防误答护栏。
+- **微光星星休眠模式与雪团子三幼狐打字彩蛋重制（`senaDormantMode.ts` / `foxSistersEasterEgg.ts` / `window_manager.rs`）**：支持双击右键将星奈收拢为无遮挡微光四角呼吸星（下部透明区域鼠标物理穿透，再次双击右键唤醒）；重绘软赛璐璐糯米团子风「雪团子三幼狐（绯团、琥珀、雪见）」精灵图集，对齐星奈深暖可可描边、双高光宝石瞳与柔和腮红视觉规范。
+- **零遥测本地应用内 GitHub Star 轻量引导（`user_settings.rs` / `PetWindowApp.tsx` / `PromptOptimizerPanel.tsx`）**：纯本地计数触发（累计成功优化 10 次，或安装满 7 天且累计优化 3 次，且空闲满 3 秒），最多展示 3 次并严守 7 天冷却与永久关闭状态。
+
 ## [2.1.9] — macOS 安装包通过 Apple 公证
 
 - Apple Silicon 版使用 Developer ID Application 证书签名。打开 DMG，将星奈拖入「应用程序」即可启动。
