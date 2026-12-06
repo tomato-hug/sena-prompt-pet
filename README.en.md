@@ -1,5 +1,7 @@
 # Sena · Prompt Optimizer (Sena Prompt Pet)
 
+![Sena Prompt Pet](https://socialify.git.ci/tomato-hug/sena-prompt-pet/image?font=JetBrains+Mono&forks=1&issues=1&language=1&name=1&owner=1&pattern=Brick+Wall&pulls=1&stargazers=1&theme=Auto)
+
 [简体中文](README.md) | English · [Downloads](#current-releases-and-downloads)
 
 [![CI](https://github.com/tomato-hug/sena-prompt-pet/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/tomato-hug/sena-prompt-pet/actions/workflows/ci.yml)

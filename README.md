@@ -1,20 +1,23 @@
 # 星奈 · 提示词优化助手（Sena Prompt Pet）
 
+![Sena Prompt Pet](https://socialify.git.ci/tomato-hug/sena-prompt-pet/image?font=JetBrains+Mono&forks=1&issues=1&language=1&name=1&owner=1&pattern=Brick+Wall&pulls=1&stargazers=1&theme=Auto)
+
 简体中文 | [English](README.en.md) · [下载与版本](#当前版本与下载)
 
 [![CI](https://github.com/tomato-hug/sena-prompt-pet/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/tomato-hug/sena-prompt-pet/actions/workflows/ci.yml)
 [![Windows Native](https://github.com/tomato-hug/sena-prompt-pet/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/tomato-hug/sena-prompt-pet/actions/workflows/windows.yml)
 [![Release Updates](https://github.com/tomato-hug/sena-prompt-pet/actions/workflows/release-updater.yml/badge.svg)](https://github.com/tomato-hug/sena-prompt-pet/actions/workflows/release-updater.yml)
 [![GitHub Stars](https://img.shields.io/github/stars/tomato-hug/sena-prompt-pet?style=social)](https://github.com/tomato-hug/sena-prompt-pet)
+[![Downloads](https://img.shields.io/github/downloads/tomato-hug/sena-prompt-pet/total?style=flat-square&color=0D9488)](https://github.com/tomato-hug/sena-prompt-pet/releases)
 [![Desktop release](https://img.shields.io/github/v/release/tomato-hug/sena-prompt-pet?label=Desktop&color=0D9488)](https://github.com/tomato-hug/sena-prompt-pet/releases/latest)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-0D9488.svg)](LICENSE)
 [![Tauri v2](https://img.shields.io/badge/Tauri_v2-Rust_%2B_React-F59E0B.svg)](src-tauri/)
-[![Skins & Music](https://img.shields.io/badge/陪伴体验-4套皮肤_%2B_17首键盘名曲-6366F1.svg)](#1-拉满日常情绪价值指尖键盘音乐--鲜活桌宠陪伴)
+[![Skins & Music](https://img.shields.io/badge/陪伴体验-5套皮肤_%2B_17首键盘名曲-6366F1.svg)](#1-拉满日常情绪价值指尖键盘音乐--鲜活桌宠陪伴)
 [![QQ 交流群](https://img.shields.io/badge/QQ交流群-512365124-12B7F5.svg)](#-社区交流与问题反馈)
 
 **在当前输入框写下草稿，按 macOS 的 `⌥E` 或 Windows 的 `Alt+E`，星奈就会把它改写成结构化的 AI 提示词。**
 
-在 Cursor 编辑器、ChatGPT 网页等支持的输入框里，你可以直接写回结果，也可以打开独立浮窗编辑。9 种内置专家风格和你创建的自定义风格可以跨应用复用。桌面上的星奈会跟着打字弹奏 17 首曲子，有 4 套皮肤和 6 种性格可选。
+在 Cursor 编辑器、ChatGPT 网页等支持的输入框里，你可以直接写回结果，也可以打开独立浮窗编辑。9 种内置专家风格和你创建的自定义风格可以跨应用复用。桌面上的星奈会跟着打字弹奏 17 首曲子，有 5 套皮肤和 6 种性格可选。
 
 ```text
 你输入的大白话：
