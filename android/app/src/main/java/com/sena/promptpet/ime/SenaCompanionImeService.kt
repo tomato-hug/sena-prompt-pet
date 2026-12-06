@@ -249,7 +249,7 @@ class SenaCompanionImeService : InputMethodService() {
                 textHex = "#FFFFFF"
             ) {
                 val ic = currentInputConnection ?: return@makeDeckButton
-                if (!ic.sendDefaultEditorAction(true)) {
+                if (!this@SenaCompanionImeService.sendDefaultEditorAction(true)) {
                     ic.commitText("\n", 1)
                 }
             }
