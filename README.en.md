@@ -34,11 +34,10 @@ wrong password, and lockout paths.
 | --- | --- | --- |
 | macOS 13+ · Apple Silicon | v2.1.10 stable | [Download the Apple-notarized DMG](https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.1.10/SenaPromptPet_2.1.10_aarch64.dmg) |
 | Windows 10 (1809+) / 11 · x64 | v2.1.10 stable | [Download the Windows installer (EXE)](https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.1.10/SenaPromptPet_2.1.10_x64-setup.exe) |
-| Android 8.0+ · arm64-v8a / x86_64 | v2.1.10-mobile.2 preview | [Download the signed APK](https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.1.10-mobile.2/SenaPromptPet_2.1.10-mobile.2_release-signed.apk) · [Scan the QR code on your phone](https://github.com/tomato-hug/sena-prompt-pet/releases/tag/v2.1.10-mobile.2) |
 
 **Desktop v2.1.10** puts frequently used expert styles on the first row of the optimizer. You can pin up to three. Right-click Sena twice to fold her into a small star, then twice again to wake her. Keep typing and three little foxes will peek out one by one. [Full changelog](CHANGELOG.md)
 
-For future releases, bookmark the [desktop download page](https://tomato-hug.github.io/sena-prompt-pet/) or the [latest Android preview APK](https://github.com/tomato-hug/sena-prompt-pet/releases/download/mobile-latest/SenaPromptPet-Android-latest.apk).
+Get the latest macOS and Windows installers from the [desktop download page](https://tomato-hug.github.io/sena-prompt-pet/).
 
 ---
 
@@ -124,9 +123,8 @@ Refine prompts right where you work—no copy-pasting, no switching windows, and
 | --- | --- |
 | **macOS** | Sena can perch beside and rewrite text in fields that support Accessibility. Press `⌥Space` to open the floating panel. The release workflow checks the disk image and the app inside the updater archive with Gatekeeper. |
 | **Windows** | Press `Alt+E` in fields that support UI Automation. For custom controls or elevated windows, use the floating panel and copy the result. |
-| **Android preview** | Select text in an app that offers Android’s text-selection menu and tap **✦ 星奈优化**, or share text to Sena. You can also enable the floating star or the companion keyboard in the workbench. |
 | **Web workbench** | Run the prompt optimizer locally in a macOS, Windows, or Linux browser to try the skins and typing sounds. See the commands below. |
-| **Other native platforms** | Linux desktop support is planned. iOS work is at the shared-core stage. Android is the current public mobile build. |
+| **Other native platforms** | Linux desktop support is planned. iOS work is at the shared-core stage. |
 
 ---
 
@@ -138,7 +136,6 @@ On desktop, the setup wizard walks you through connecting DeepSeek or another Op
 
 - **macOS** — Open the DMG, drag Sena into Applications, and launch it from there. Grant Accessibility permission when prompted to use input-field tracking or in-place rewriting.
 - **Windows** — Run the EXE to install Sena for the current user. Press `Alt+S` or click the tray icon to open the optimizer.
-- **Android** — Install the signed APK and enter your model API key in the workbench. Try a draft there first. Then select text in a compatible app and tap **✦ 星奈优化**. The update button in the upper-right corner of the workbench checks for new versions.
 
 If you have desktop v2.1.5 through v2.1.9, choose **Check for updates** in the app. For v2.1.4 and earlier, install the current desktop package over your existing copy once.
 
@@ -197,7 +194,6 @@ tests/                 Automated tests for companion engine, preprocessing fidel
 
 - **[Companion Behavior, Data Contracts & 108 Bilingual Lines](docs/companion-persona.md)** · **[Character & UI Design Spec](docs/design/character-and-ui-spec.md)** · **[Motion & Visual Polish Spec](docs/design/motion-and-visual-polish-spec.md)**
 - **[Contributing](CONTRIBUTING.md)** · **[Code of Conduct](CODE_OF_CONDUCT.md)** · **[Security & Privacy Policy](SECURITY.md)** · **[Changelog](CHANGELOG.md)**
-- [Android source for the published preview](https://github.com/tomato-hug/sena-prompt-pet/tree/v2.1.10-mobile.2/android)
 
 ---
 

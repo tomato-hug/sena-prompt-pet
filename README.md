@@ -34,11 +34,10 @@ JWT（access token 15 分钟过期 + refresh token 轮换）；接口层
 | --- | --- | --- |
 | macOS 13+ · Apple Silicon | v2.1.10 正式版 | [下载 DMG（已通过 Apple 公证）](https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.1.10/SenaPromptPet_2.1.10_aarch64.dmg) |
 | Windows 10（1809+）/ 11 · x64 | v2.1.10 正式版 | [下载 Windows 安装程序（EXE）](https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.1.10/SenaPromptPet_2.1.10_x64-setup.exe) |
-| Android 8.0+ · arm64-v8a / x86_64 | v2.1.10-mobile.2 预览版 | [下载签名 APK](https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.1.10-mobile.2/SenaPromptPet_2.1.10-mobile.2_release-signed.apk) · [用手机扫码下载](https://github.com/tomato-hug/sena-prompt-pet/releases/tag/v2.1.10-mobile.2) |
 
 **桌面 v2.1.10** 将常用专家放在优化面板首行，最多可置顶三个角色。想留出屏幕空间时，在星奈身上连续点两下鼠标右键，她就会缩成一颗星，再点两下即可唤醒。持续打字时，三只小狐狸会依次探头。[完整更新日志](CHANGELOG.md)
 
-后续版本也可以通过这两个固定入口获取。[桌面下载页](https://tomato-hug.github.io/sena-prompt-pet/) · [最新 Android 预览 APK](https://github.com/tomato-hug/sena-prompt-pet/releases/download/mobile-latest/SenaPromptPet-Android-latest.apk)
+最新版 macOS 和 Windows 安装包可从[星奈下载页](https://tomato-hug.github.io/sena-prompt-pet/)获取。
 
 ---
 
@@ -124,9 +123,8 @@ JWT（access token 15 分钟过期 + refresh token 轮换）；接口层
 | --- | --- |
 | **macOS** | 在支持「辅助功能」的编辑框旁贴附桌宠、原位改写，或用 `⌥Space` 打开独立面板。安装镜像和自动更新包中的应用都在发版时通过 Gatekeeper 检查。 |
 | **Windows** | 在支持 UI Automation 的编辑框用 `Alt+E` 原位改写。遇到自绘控件或权限较高的窗口时，可使用独立面板复制结果。 |
-| **Android 预览版** | 在支持系统划词菜单的应用中选中文字，点「✦ 星奈优化」，也可从分享菜单发送文本。工作台里还能按需启用悬浮星标或伴写键盘。 |
 | **Web 工作台** | 在 macOS、Windows 或 Linux 浏览器本地体验提示词优化、皮肤和键盘音效。启动命令见下方。 |
-| **其他原生平台** | Linux 桌面适配仍在规划中，iOS 处于早期核心适配阶段。目前公开的手机安装包为 Android APK。 |
+| **其他原生平台** | Linux 桌面适配仍在规划中，iOS 处于早期核心适配阶段。 |
 
 ---
 
@@ -138,7 +136,6 @@ JWT（access token 15 分钟过期 + refresh token 轮换）；接口层
 
 - **macOS**　打开 DMG，将星奈拖入「应用程序」并从那里启动。首次使用外部输入框贴附或原位优化时，按系统提示授予「辅助功能」权限。
 - **Windows**　双击 EXE，按提示为当前用户安装。按 `Alt+S` 或单击托盘图标可以打开优化面板。
-- **Android**　安装签名 APK，在星奈工作台配置模型 API Key。先在工作台试写一段草稿，再到支持划词的应用中选中文字，试用「✦ 星奈优化」。工作台右上角的「更新」可以检查新版。
 
 桌面用户从 v2.1.5 至 v2.1.9 升级时，可在应用内选择「检查更新」。v2.1.4 及更早版本需要下载安装包覆盖安装一次。
 
@@ -202,7 +199,6 @@ tests/                 伴随状态机、预规整保真度、滑轨交互与偏
 
 - **[星奈贴墙行为、数据契约与 108 条双语台词矩阵](docs/companion-persona.md)** · **[角色视觉与 UI 设计规范](docs/design/character-and-ui-spec.md)** · **[动效与细节画面专项规范](docs/design/motion-and-visual-polish-spec.md)**
 - **[贡献指南](CONTRIBUTING.md)** · **[社区行为准则](CODE_OF_CONDUCT.md)** · **[安全与隐私边界说明](SECURITY.md)** · **[更新日志](CHANGELOG.md)**
-- [Android 预览版对应源码](https://github.com/tomato-hug/sena-prompt-pet/tree/v2.1.10-mobile.2/android)
 
 ---
 
