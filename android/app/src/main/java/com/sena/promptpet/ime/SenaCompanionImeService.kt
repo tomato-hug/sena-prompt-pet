@@ -23,6 +23,7 @@ import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.sena.promptpet.core.PromptCompilerEngine
+import com.sena.promptpet.core.PromptHistoryStore
 import com.sena.promptpet.core.SenaNativePrefs
 import com.sena.promptpet.ui.PeekingSenaView
 import java.util.concurrent.Executors
@@ -113,7 +114,7 @@ class SenaCompanionImeService : InputMethodService() {
             gravity = Gravity.CENTER_VERTICAL
         }
         roleChipMap.clear()
-        for (role in SenaNativePrefs.allRoleOptions(cfg)) {
+        for (role in SenaNativePrefs.orderedQuickRoleOptions(this, cfg)) {
             val chip = TextView(this).apply {
                 text = role.displayShort(isEn)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
@@ -364,6 +365,7 @@ class SenaCompanionImeService : InputMethodService() {
         val cancel = AtomicBoolean(false)
         activeCancel = cancel
         isOptimizingNow = true
+        SenaNativePrefs.recordRoleUsageIfExplicit(this, selectedRoleId)
         peekingAvatar?.setCastingPulse(true)
         statusStrip?.text = if (isEn) "✦ Sena is rewriting in place…" else "✦ 星奈正在原地重构提示词（再点一次可取消）…"
         refreshActionButtons()
@@ -376,6 +378,7 @@ class SenaCompanionImeService : InputMethodService() {
                 thinkingMode = cfg.defaultThinkingMode,
                 cfg = cfg,
                 cancelFlag = cancel,
+                autoAppendMissing = true,
                 onRoleMatched = { roleTitle ->
                     mainHandler.post {
                         if (!cancel.get()) {
@@ -409,6 +412,14 @@ class SenaCompanionImeService : InputMethodService() {
                     mainHandler.postDelayed(clearUndoRunnable, 8000L)
 
                     replaceEntireInputBoxText(liveIc, res.optimizedPrompt)
+                    PromptHistoryStore.recordOptimization(
+                        context = this@SenaCompanionImeService,
+                        rawDraft = original,
+                        optimizedPrompt = res.optimizedPrompt,
+                        roleId = res.matchedRoleId,
+                        roleTitle = res.matchedRoleTitle,
+                        sourceChannel = "ime_keyboard"
+                    )
                     statusStrip?.text = if (isEn) {
                         "✨ Replaced in place! Tap Undo within 8s to restore."
                     } else {

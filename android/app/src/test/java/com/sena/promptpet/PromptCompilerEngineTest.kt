@@ -29,12 +29,13 @@ class PromptCompilerEngineTest {
     }
 
     @Test
-    fun builtinRoleCatalogIncludesAutoAndAllEightDomainSpecialists() {
+    fun builtinRoleCatalogIncludesAutoAndAllNineDomainSpecialists() {
         val roles = SenaNativePrefs.BUILTIN_ROLES
-        assertEquals(9, roles.size)
+        assertEquals(10, roles.size)
         assertEquals("auto", roles.first().id)
         assertTrue(roles.any { it.id == "image_generator" })
         assertTrue(roles.any { it.id == "video_generator" })
+        assertTrue(roles.any { it.id == "visual_director" })
         assertTrue(roles.any { it.id == "official_document" })
     }
 }

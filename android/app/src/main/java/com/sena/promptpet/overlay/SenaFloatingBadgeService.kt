@@ -29,6 +29,7 @@ import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.EditText
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -37,6 +38,7 @@ import androidx.core.app.NotificationCompat
 import com.sena.promptpet.MainActivity
 import com.sena.promptpet.R
 import com.sena.promptpet.core.PromptCompilerEngine
+import com.sena.promptpet.core.PromptHistoryStore
 import com.sena.promptpet.core.SenaNativePrefs
 import com.sena.promptpet.ui.PeekingSenaView
 import java.util.concurrent.Executors
@@ -364,6 +366,50 @@ class SenaFloatingBadgeService : Service() {
         topRow.addView(closeTv)
         card.addView(topRow)
 
+        var panelRoleId = SenaNativePrefs.getSelectedQuickRole(this)
+        val roleChips = mutableMapOf<String, TextView>()
+        fun refreshMiniRoleChips() {
+            for ((rid, tv) in roleChips) {
+                val active = rid == panelRoleId
+                tv.setTextColor(Color.parseColor(if (active) "#0369A1" else "#4A5060"))
+                tv.setTypeface(null, if (active) Typeface.BOLD else Typeface.NORMAL)
+                tv.background = GradientDrawable().apply {
+                    setColor(Color.parseColor(if (active) "#1E0EA5E9" else "#F3F0EA"))
+                    cornerRadius = dp(999).toFloat()
+                    setStroke(dp(1), Color.parseColor(if (active) "#0EA5E9" else "#18181B25"))
+                }
+            }
+        }
+        val roleScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) }
+        }
+        val roleRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        for (role in SenaNativePrefs.orderedQuickRoleOptions(this, cfg)) {
+            val chip = TextView(this).apply {
+                text = role.displayShort(isEn)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                setPadding(dp(9), dp(5), dp(9), dp(5))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = dp(5) }
+                setOnClickListener {
+                    panelRoleId = role.id
+                    SenaNativePrefs.setSelectedQuickRole(this@SenaFloatingBadgeService, role.id)
+                    refreshMiniRoleChips()
+                }
+            }
+            roleChips[role.id] = chip
+            roleRow.addView(chip)
+        }
+        refreshMiniRoleChips()
+        roleScroll.addView(roleRow)
+        card.addView(roleScroll)
+
         val clipInitial = readClipboardText().take(2000)
         val inputBox = EditText(this).apply {
             hint = if (isEn) "Type or paste draft here…" else "在此输入口语草稿（已自动带入剪贴板）…"
@@ -431,13 +477,15 @@ class SenaFloatingBadgeService : Service() {
             runBtn.isEnabled = false
             badgeView?.setCastingPulse(true)
 
+            SenaNativePrefs.recordRoleUsageIfExplicit(this@SenaFloatingBadgeService, panelRoleId)
             worker.execute {
                 val res = PromptCompilerEngine.streamOptimize(
                     rawInput = draft,
-                    selectedRoleId = SenaNativePrefs.getSelectedQuickRole(this@SenaFloatingBadgeService),
+                    selectedRoleId = panelRoleId,
                     thinkingMode = cfg.defaultThinkingMode,
                     cfg = cfg,
                     cancelFlag = cancel,
+                    autoAppendMissing = true,
                     onRoleMatched = { roleTitle ->
                         mainHandler.post { titleTv.text = "✦ $roleTitle" }
                     },
@@ -452,6 +500,14 @@ class SenaFloatingBadgeService : Service() {
                     if (res.ok) {
                         outTv.text = res.optimizedPrompt
                         writeClipboardText(res.optimizedPrompt)
+                        PromptHistoryStore.recordOptimization(
+                            context = this@SenaFloatingBadgeService,
+                            rawDraft = draft,
+                            optimizedPrompt = res.optimizedPrompt,
+                            roleId = res.matchedRoleId,
+                            roleTitle = res.matchedRoleTitle,
+                            sourceChannel = "floating_badge"
+                        )
                         Toast.makeText(
                             this@SenaFloatingBadgeService,
                             if (isEn) "Optimized & copied! Paste anywhere ✦" else "已优化并写入剪贴板，回输入框直接粘贴 ✦",

@@ -22,6 +22,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import com.sena.promptpet.core.PromptCompilerEngine
+import com.sena.promptpet.core.PromptHistoryStore
 import com.sena.promptpet.core.SenaNativePrefs
 import com.sena.promptpet.ui.PeekingSenaView
 import java.util.concurrent.Executors
@@ -37,7 +38,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 class ProcessTextOptimizeActivity : AppCompatActivity() {
 
     private val worker = Executors.newSingleThreadExecutor()
-    private val cancelToken = AtomicBoolean(false)
+    private var activeRoundCancel: AtomicBoolean? = null
 
     private var sourceText: String = ""
     private var isReadOnlySelection: Boolean = true
@@ -179,7 +180,7 @@ class ProcessTextOptimizeActivity : AppCompatActivity() {
             orientation = LinearLayout.HORIZONTAL
         }
         val cfg = SenaNativePrefs.loadConfig(this)
-        for (role in SenaNativePrefs.allRoleOptions(cfg)) {
+        for (role in SenaNativePrefs.orderedQuickRoleOptions(this, cfg)) {
             val chip = TextView(this).apply {
                 text = role.displayShort(isEn)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
@@ -343,9 +344,11 @@ class ProcessTextOptimizeActivity : AppCompatActivity() {
         }
 
     private fun startStreamingCompile() {
-        cancelToken.set(true)
+        activeRoundCancel?.set(true)
         val roundCancel = AtomicBoolean(false)
+        activeRoundCancel = roundCancel
         val cfg = SenaNativePrefs.loadConfig(this)
+        SenaNativePrefs.recordRoleUsageIfExplicit(this, selectedRoleId)
         latestOptimized = ""
         isStreaming = true
         avatarView.setCastingPulse(true)
@@ -361,6 +364,7 @@ class ProcessTextOptimizeActivity : AppCompatActivity() {
                 thinkingMode = thinkingMode,
                 cfg = cfg,
                 cancelFlag = roundCancel,
+                autoAppendMissing = true,
                 onRoleMatched = { roleTitle ->
                     runOnUiThread {
                         if (!roundCancel.get()) {
@@ -383,6 +387,14 @@ class ProcessTextOptimizeActivity : AppCompatActivity() {
                 if (outcome.ok) {
                     latestOptimized = outcome.optimizedPrompt
                     outputView.text = outcome.optimizedPrompt
+                    PromptHistoryStore.recordOptimization(
+                        context = this@ProcessTextOptimizeActivity,
+                        rawDraft = sourceText,
+                        optimizedPrompt = outcome.optimizedPrompt,
+                        roleId = outcome.matchedRoleId,
+                        roleTitle = outcome.matchedRoleTitle,
+                        sourceChannel = "process_text"
+                    )
                     statusLabel.text = if (outcome.matchedRoleTitle.isNotBlank()) {
                         "✦ ${outcome.matchedRoleTitle}"
                     } else if (cfg.isEn) {
@@ -408,13 +420,13 @@ class ProcessTextOptimizeActivity : AppCompatActivity() {
     }
 
     private fun cancelAndClose() {
-        cancelToken.set(true)
+        activeRoundCancel?.set(true)
         setResult(Activity.RESULT_CANCELED)
         finish()
     }
 
     override fun onDestroy() {
-        cancelToken.set(true)
+        activeRoundCancel?.set(true)
         worker.shutdownNow()
         super.onDestroy()
     }

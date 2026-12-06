@@ -12,6 +12,7 @@ pub mod prompt_preprocess;
 pub mod prompt_engine;
 
 pub mod jni_ffi;
+pub mod ios_ffi;
 
 use prompt_engine::{
     CandidateRoleItem, ConnectionTestRequest, OptimizeRequest, OptimizeStreamChunk,

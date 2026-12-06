@@ -3,6 +3,7 @@ package com.sena.promptpet.core
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.UUID
 
 data class RoleOption(
     val id: String,
@@ -12,6 +13,8 @@ data class RoleOption(
     val roleTitleEn: String,
     val systemSpecZh: String,
     val accentColor: Int,
+    val accentHex: String = "#0EA5E9",
+    val isCustom: Boolean = false,
 ) {
     fun displayShort(isEn: Boolean): String = if (isEn) shortNameEn else shortNameZh
     fun displayTitle(isEn: Boolean): String = if (isEn) roleTitleEn else roleTitleZh
@@ -37,6 +40,16 @@ object SenaNativePrefs {
     private const val KEY_SYNCED_JSON = "synced_config_json"
     private const val KEY_FLOATING_ACTIVE = "floating_badge_active"
     private const val KEY_SELECTED_QUICK_ROLE = "selected_quick_role"
+    private const val KEY_ROLE_SHELF_JSON = "role_shelf_v1_json"
+
+    val CUSTOM_ROLE_SWATCHES: List<String> = listOf(
+        "#0EA5E9",
+        "#7C3AED",
+        "#D97706",
+        "#059669",
+        "#E11D48",
+        "#4F46E5",
+    )
 
     val BUILTIN_ROLES: List<RoleOption> = listOf(
         RoleOption(
@@ -47,6 +60,7 @@ object SenaNativePrefs {
             roleTitleEn = "Smart Auto Match",
             systemSpecZh = "",
             accentColor = 0xFF0EA5E9.toInt(),
+            accentHex = "#0EA5E9",
         ),
         RoleOption(
             id = "software_architect",
@@ -56,6 +70,7 @@ object SenaNativePrefs {
             roleTitleEn = "Principal Software Architect",
             systemSpecZh = "赋予目标 AI 15 年以上大型分布式系统与生产级工程经验。明确模块化边界、类型安全、并发与边界异常处理、性能复杂度及可直接运行的工业级实现，严禁玩具伪代码。",
             accentColor = 0xFF0284C7.toInt(),
+            accentHex = "#0284C7",
         ),
         RoleOption(
             id = "image_generator",
@@ -65,6 +80,7 @@ object SenaNativePrefs {
             roleTitleEn = "AI Image Prompt Director",
             systemSpecZh = "零二次编辑直投生图模式（严禁回答提问、严禁输出标题或 Prompt (EN): / Negative Prompt:）：仅按用户原始语种输出唯一一段高密度画面提示词，仅原样保留用户已写的 --ar / --v / --s 参数。",
             accentColor = 0xFFD97706.toInt(),
+            accentHex = "#D97706",
         ),
         RoleOption(
             id = "video_generator",
@@ -74,6 +90,7 @@ object SenaNativePrefs {
             roleTitleEn = "AI Video Cinematography Director",
             systemSpecZh = "零二次编辑直投生视频模式（严禁回答提问、严禁输出标题或 Prompt (EN): / Negative Prompt:）：仅按用户原始语种输出唯一一段连贯时空运镜提示词，仅原样保留用户已写的画幅帧率时长参数。",
             accentColor = 0xFF0D9488.toInt(),
+            accentHex = "#0D9488",
         ),
         RoleOption(
             id = "product_manager",
@@ -83,6 +100,7 @@ object SenaNativePrefs {
             roleTitleEn = "VP of Product & UX",
             systemSpecZh = "厘清目标用户痛点、核心业务价值、主操作流、异常分支态以及可量化的验收标准（Acceptance Criteria）。",
             accentColor = 0xFF7C3AED.toInt(),
+            accentHex = "#7C3AED",
         ),
         RoleOption(
             id = "copywriting_strategist",
@@ -92,6 +110,7 @@ object SenaNativePrefs {
             roleTitleEn = "Creative Brand Copywriter",
             systemSpecZh = "明确目标受众画像、情绪钩子、语感基调与核心卖点递进结构，严禁空洞机械的 AI 腔套话。",
             accentColor = 0xFFE11D48.toInt(),
+            accentHex = "#E11D48",
         ),
         RoleOption(
             id = "official_document",
@@ -101,6 +120,7 @@ object SenaNativePrefs {
             roleTitleEn = "Official Document Specialist",
             systemSpecZh = "严格对齐 GB/T 9704 与政企公文体式，明确文种与行文方向，序数层级严谨、用语庄重凝练，未提供数据以方括号占位。",
             accentColor = 0xFFB91C1C.toInt(),
+            accentHex = "#B91C1C",
         ),
         RoleOption(
             id = "research_analyst",
@@ -110,6 +130,17 @@ object SenaNativePrefs {
             roleTitleEn = "Chief Strategy Researcher",
             systemSpecZh = "区分事实与假设、建立结构化对比框架、指出潜在风险与反例，并给出有理有据的结论建议。",
             accentColor = 0xFF059669.toInt(),
+            accentHex = "#059669",
+        ),
+        RoleOption(
+            id = "visual_director",
+            shortNameZh = "视觉设计",
+            shortNameEn = "Visual Art",
+            roleTitleZh = "资深艺术指导与品牌视觉设计专家",
+            roleTitleEn = "Senior Visual Art Director",
+            systemSpecZh = "明确品牌调性、视觉层级、版式网格、字体排印、色彩搭配规范与 UI/平面设计交付标准。",
+            accentColor = 0xFFEA580C.toInt(),
+            accentHex = "#EA580C",
         ),
         RoleOption(
             id = "general_structurer",
@@ -119,12 +150,54 @@ object SenaNativePrefs {
             roleTitleEn = "Structured Prompt Architect",
             systemSpecZh = "根据任务真实所属领域设定最契合的资深专家身份，将零散口语诉求梳理为目标明确、步骤清晰、边界完备的高执行力提示词。",
             accentColor = 0xFF4F46E5.toInt(),
+            accentHex = "#4F46E5",
         ),
     )
 
+    fun parseHexColorSafe(hex: String): Pair<String, Int> {
+        val clean = hex.trim().ifEmpty { "#0EA5E9" }
+        val digits = clean.removePrefix("#")
+        return try {
+            val argbLong = when (digits.length) {
+                6 -> (0xFF000000L or digits.toLong(16))
+                8 -> digits.toLong(16)
+                else -> return "#0EA5E9" to 0xFF0EA5E9.toInt()
+            }
+            "#$digits" to argbLong.toInt()
+        } catch (_: Exception) {
+            "#0EA5E9" to 0xFF0EA5E9.toInt()
+        }
+    }
+
+    fun buildCustomRoleOption(
+        existingId: String?,
+        nameInput: String,
+        specInput: String,
+        accentHexInput: String,
+    ): RoleOption {
+        val cleanName = nameInput.trim().take(24)
+        val id = existingId?.takeIf { it.startsWith("custom_") }
+            ?: "custom_${UUID.randomUUID().toString().take(8)}"
+        val cleanSpec = specInput.trim().ifEmpty {
+            "以「$cleanName」领域的资深专家标准审视用户原始输入，将其重构为目标明确、边界严密、可直接执行的高质量专业提示词。"
+        }
+        val (hex, colorInt) = parseHexColorSafe(accentHexInput)
+        return RoleOption(
+            id = id,
+            shortNameZh = cleanName.take(10),
+            shortNameEn = cleanName.take(12),
+            roleTitleZh = cleanName,
+            roleTitleEn = cleanName,
+            systemSpecZh = cleanSpec,
+            accentColor = colorInt,
+            accentHex = hex,
+            isCustom = true,
+        )
+    }
+
     fun saveSyncedConfigJson(context: Context, payloadJson: String): Boolean {
         return try {
-            JSONObject(payloadJson) // validate JSON
+            JSONObject(payloadJson)
             context.getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE)
                 .edit()
                 .putString(KEY_SYNCED_JSON, payloadJson)
@@ -133,6 +206,32 @@ object SenaNativePrefs {
         } catch (_: Exception) {
             false
         }
+    }
+
+    fun saveConfig(context: Context, cfg: SyncedConfig) {
+        val customArr = JSONArray()
+        for (c in cfg.customRoles) {
+            customArr.put(
+                JSONObject()
+                    .put("id", c.id)
+                    .put("name", c.shortNameZh)
+                    .put("roleTitle", c.roleTitleZh)
+                    .put("systemSpec", c.systemSpecZh)
+                    .put("accentHex", c.accentHex)
+            )
+        }
+        val json = JSONObject()
+            .put("locale", cfg.locale)
+            .put("skin", cfg.skin)
+            .put("providerMode", cfg.providerMode)
+            .put("apiBaseUrl", cfg.apiBaseUrl)
+            .put("modelName", cfg.modelName)
+            .put("apiKey", cfg.apiKey)
+            .put("triageMode", cfg.triageMode)
+            .put("defaultThinkingMode", cfg.defaultThinkingMode)
+            .put("customRoles", customArr)
+            .toString()
+        saveSyncedConfigJson(context, json)
     }
 
     fun loadConfig(context: Context): SyncedConfig {
@@ -162,7 +261,9 @@ object SenaNativePrefs {
                     val name = item.optString("name").trim()
                     val title = item.optString("roleTitle", name).trim()
                     val spec = item.optString("systemSpec").trim()
+                    val hexRaw = item.optString("accentHex", "#0EA5E9")
                     if (id.isNotEmpty() && name.isNotEmpty()) {
+                        val (hex, colorInt) = parseHexColorSafe(hexRaw)
                         customList.add(
                             RoleOption(
                                 id = id,
@@ -171,7 +272,9 @@ object SenaNativePrefs {
                                 roleTitleZh = title.ifEmpty { name },
                                 roleTitleEn = title.ifEmpty { name },
                                 systemSpecZh = spec,
-                                accentColor = 0xFF0EA5E9.toInt(),
+                                accentColor = colorInt,
+                                accentHex = hex,
+                                isCustom = true,
                             )
                         )
                     }
@@ -184,8 +287,8 @@ object SenaNativePrefs {
                 apiBaseUrl = obj.optString("apiBaseUrl", "https://api.deepseek.com").ifBlank { "https://api.deepseek.com" },
                 modelName = obj.optString("modelName", "deepseek-chat").ifBlank { "deepseek-chat" },
                 apiKey = obj.optString("apiKey", "").trim(),
-                triageMode = obj.optString("triageMode", "auto"),
-                defaultThinkingMode = obj.optString("defaultThinkingMode", "direct"),
+                triageMode = obj.optString("triageMode", "auto").ifBlank { "auto" },
+                defaultThinkingMode = obj.optString("defaultThinkingMode", "direct").ifBlank { "direct" },
                 customRoles = customList,
             )
         } catch (_: Exception) {
@@ -204,6 +307,31 @@ object SenaNativePrefs {
     }
 
     fun allRoleOptions(cfg: SyncedConfig): List<RoleOption> = BUILTIN_ROLES + cfg.customRoles
+
+    fun orderedQuickRoleOptions(context: Context, cfg: SyncedConfig): List<RoleOption> =
+        RoleShelfEngine.orderRolesForQuickStrip(allRoleOptions(cfg), loadRoleShelfState(context))
+
+    fun loadRoleShelfState(context: Context): RoleShelfState {
+        val raw = context.getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE)
+            .getString(KEY_ROLE_SHELF_JSON, null)
+        return RoleShelfEngine.fromJsonString(raw)
+    }
+
+    fun saveRoleShelfState(context: Context, state: RoleShelfState) {
+        context.getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_ROLE_SHELF_JSON, RoleShelfEngine.toJsonString(state))
+            .apply()
+    }
+
+    fun recordRoleUsageIfExplicit(context: Context, selectedRoleId: String): RoleShelfState {
+        val cur = loadRoleShelfState(context)
+        val next = RoleShelfEngine.recordExplicitRoleUsage(cur, selectedRoleId)
+        if (next != cur) {
+            saveRoleShelfState(context, next)
+        }
+        return next
+    }
 
     fun isFloatingBadgeMarkedActive(context: Context): Boolean =
         context.getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE)
