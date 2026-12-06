@@ -40,7 +40,7 @@ JWT（access token 15 分钟过期 + refresh token 轮换）；接口层
 
 **桌面 v2.1.10** 将常用专家放在优化面板首行，最多可置顶三个角色。想留出屏幕空间时，在星奈身上连续点两下鼠标右键，她就会缩成一颗星，再点两下即可唤醒。持续打字时，三只小狐狸会依次探头。[完整更新日志](CHANGELOG.md)
 
-最新版 macOS 和 Windows 安装包可从[星奈下载页](https://tomato-hug.github.io/sena-prompt-pet/)获取。
+最新版 macOS 和 Windows 安装包可从[星奈下载页](https://sena.douqu.online/)获取。
 
 ---
 

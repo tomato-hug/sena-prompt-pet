@@ -40,7 +40,7 @@ wrong password, and lockout paths.
 
 **Desktop v2.1.10** puts frequently used expert styles on the first row of the optimizer. You can pin up to three. Right-click Sena twice to fold her into a small star, then twice again to wake her. Keep typing and three little foxes will peek out one by one. [Full changelog](CHANGELOG.md)
 
-Get the latest macOS and Windows installers from the [desktop download page](https://tomato-hug.github.io/sena-prompt-pet/en/).
+Get the latest macOS and Windows installers from the [desktop download page](https://sena.douqu.online/en/).
 
 ---
 
