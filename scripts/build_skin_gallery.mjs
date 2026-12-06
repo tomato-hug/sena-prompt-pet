@@ -16,6 +16,7 @@ const skins = [
   { id: 'qingci', zh: '青瓷雲鶴', en: 'Celadon Cranes', accent: '#7FA99B', dir: path.join(SPRITES, 'skins', 'qingci') },
   { id: 'jinli', zh: '錦鯉燈會', en: 'Koi Lantern', accent: '#E2A346', dir: path.join(SPRITES, 'skins', 'jinli') },
   { id: 'shanhai', zh: '山海星圖', en: 'Shanhai Star Atlas', accent: '#7FB8C7', dir: path.join(SPRITES, 'skins', 'shanhai') },
+  { id: 'patissier', zh: '草莓甜心', en: 'Berry Patissier', accent: '#F4729A', dir: path.join(SPRITES, 'skins', 'patissier') },
 ];
 
 fs.mkdirSync(ANIMATIONS, { recursive: true });

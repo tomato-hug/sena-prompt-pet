@@ -172,7 +172,7 @@ const CLIP_MANIFEST: Record<string, ClipSpec> = {
 
   typing_to_dancing: { frames: 6, fps: 24, loop: false },
   dancing_start: { frames: 6, fps: 24, loop: false },
-  dancing_loop: { frames: 16, fps: 22, loop: true },
+  dancing_loop: { frames: 32, fps: 18, loop: true },
   dancing_end: { frames: 6, fps: 24, loop: false },
 
   typing_to_cooldown: { frames: 5, fps: 24, loop: false },
@@ -1326,7 +1326,10 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
         (Math.abs(gxNow) > 0.16 || Math.abs(gyNow) > 0.16)
           ? ('calm' as Emotion)
           : null;
-      const effectiveExpression = castingNow ? null : (face.current ?? gazeDrivenCalm);
+      const dancingNow =
+        sheetName.startsWith('dancing') || sheetName.endsWith('_to_dancing');
+      const effectiveExpression =
+        castingNow || dancingNow ? null : (face.current ?? gazeDrivenCalm);
       const faceImg =
         effectiveExpression && !customSheet
           ? faceAtlas.get('/sprites/companion_faces.webp')
@@ -1408,7 +1411,8 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
       const headAnchor = resolveClipHeadAnchor(
         customSheet ? null : sheetName,
         frame,
-        sheetPerched
+        sheetPerched,
+        skin
       );
 
       const starSample = starCursorRef.current.step({
@@ -1518,6 +1522,7 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
             steady: degraded,
             gazeX: gxNow,
             gazeY: gyNow,
+            skinId: skin,
           });
 
           if (!customSheet && overlayAlpha > 0.02 && !dormantEnv.hideCompanionsAndProps) {
@@ -1530,6 +1535,7 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
               alpha: overlayAlpha,
               gazeX: gxNow,
               gazeY: gyNow,
+              skinId: skin,
             });
           }
         } else {

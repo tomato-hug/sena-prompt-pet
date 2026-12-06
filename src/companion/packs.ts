@@ -126,6 +126,36 @@ export const SKIN_SHANHAI_PACK: CompanionTonePack = {
   ],
 };
 
+export const SKIN_PATISSIER_PACK: CompanionTonePack = {
+  format: 'senapack-v1',
+  id: 'pack.skin_patissier',
+  name: { 'zh-CN': '草莓甜心 · 烘焙微包', en: 'Berry Patissier Micro-Pack' },
+  description: {
+    'zh-CN': '适配「草莓甜心」皮肤的鲜莓芭菲、可可华夫与下午茶治愈台词。',
+    en: 'Sweet berry parfaits, warm waffles, and cozy café cheer for Berry Patissier.',
+  },
+  recommendedSkins: ['patissier'],
+  skinAutoBound: 'patissier',
+  builtin: true,
+  dialogue: [
+    entry('pack.patissier.01', ['arrive', 'run'], ['playful', 'curious'], 'medium',
+      '鲜莓奶油刚打发好，今天的灵感也要甜度满分哟！',
+      'Fresh berry cream is whipped—may your ideas taste extra sweet today!'),
+    entry('pack.patissier.02', ['pause', 'idle'], ['curious', 'caring'], 'medium',
+      '卡壳的时候尝口草莓芭菲，多巴胺一上来思路就通啦。',
+      'Stuck on a line? A spoonful of berry parfait sparks instant clarity.',
+      { minQuietMs: 1500 }),
+    entry('pack.patissier.03', ['break', 'rest'], ['caring', 'playful'], 'medium',
+      '焦糖华夫刚出炉，歇歇手腕来份下午茶充充电吧！',
+      'Warm caramel waffles are ready—rest your wrists for a sweet break!',
+      { weight: 1.5 }),
+    entry('pack.patissier.04', ['night', 'longIdle'], ['sleepy', 'caring'], 'medium',
+      '甜点铺都要打烊咯，留杯热可可陪你收个温柔的尾。',
+      "The patisserie's closing soon—here's warm cocoa to wrap up gently.",
+      { minQuietMs: 12_000, weight: 1.5 }),
+  ],
+};
+
 export const GUOCHAO_ELEGANCE_PACK: CompanionTonePack = {
   format: 'senapack-v1',
   id: 'pack.guochao_elegance',
@@ -451,6 +481,7 @@ export const SKIN_AUTO_PACK_MAP: Record<string, CompanionTonePack> = {
   qingci: SKIN_QINGCI_PACK,
   jinli: SKIN_JINLI_PACK,
   shanhai: SKIN_SHANHAI_PACK,
+  patissier: SKIN_PATISSIER_PACK,
 };
 
 const VALID_ID_RE = /^[A-Za-z][A-Za-z0-9]*(?:[._-][A-Za-z0-9]+)*$/;

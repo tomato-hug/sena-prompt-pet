@@ -25,7 +25,7 @@ export const CLIP_CATALOG = [
   { clip: 'typing_end', frames: 6, fps: 26, loop: false, zh: '手帳伴寫・出', en: 'Note Rhythm · Out', group: '工作' },
   { clip: 'typing_to_dancing', frames: 6, fps: 24, loop: false, zh: '轉入心流', en: 'To Flow', group: '工作' },
   { clip: 'dancing_start', frames: 6, fps: 24, loop: false, zh: '心流熱舞・進', en: 'Flow Dance · In', group: '工作' },
-  { clip: 'dancing_loop', frames: 16, fps: 22, loop: true, zh: '心流熱舞', en: 'Flow Dance', group: '工作' },
+  { clip: 'dancing_loop', frames: 32, fps: 18, loop: true, zh: '心流熱舞', en: 'Flow Dance', group: '工作' },
   { clip: 'dancing_end', frames: 6, fps: 24, loop: false, zh: '心流熱舞・出', en: 'Flow Dance · Out', group: '工作' },
   { clip: 'typing_to_cooldown', frames: 5, fps: 24, loop: false, zh: '轉入收尾', en: 'To Cooldown', group: '工作' },
   { clip: 'dancing_to_cooldown', frames: 6, fps: 24, loop: false, zh: '熱舞轉收尾', en: 'Dance to Cooldown', group: '工作' },

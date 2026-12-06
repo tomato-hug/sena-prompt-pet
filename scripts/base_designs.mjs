@@ -13,6 +13,7 @@ export const SKIN_DEFAULT_BASE_DESIGN = {
   qingci: 'song_altar',
   jinli: 'lacquer_lotus',
   shanhai: 'walnut_moon',
+  patissier: 'academy_star',
 };
 
 export function resolveSkinBaseDesign(skinId, requestedDesign = 'auto') {

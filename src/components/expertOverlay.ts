@@ -22,9 +22,12 @@ export interface HeadAnchorPose {
 export function resolveClipHeadAnchor(
   clip: string | null,
   frame: number,
-  perched: boolean
+  perched: boolean,
+  skinId?: string
 ): HeadAnchorPose {
-  const rows = clip ? RIG_CLIPS[clip] : undefined;
+  const skinRows =
+    clip && skinId && skinId !== 'classic' ? RIG_CLIPS[`${clip}__${skinId}`] : undefined;
+  const rows = skinRows ?? (clip ? RIG_CLIPS[clip] : undefined);
   if (rows && rows.length > 0) {
     const idx = Math.max(0, Math.min(rows.length - 1, Math.floor(frame)));
     const row = rows[idx];
@@ -195,9 +198,69 @@ function roundRectPath(
   ctx.closePath();
 }
 
+const LINE_INK = '#3A2E44';
+
+function drawOutlinedStar(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  r: number,
+  fill: string,
+  stroke = LINE_INK,
+  lw = 0.85
+): void {
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(x, y - r * 1.85);
+  ctx.quadraticCurveTo(x + r * 0.32, y - r * 0.32, x + r * 1.75, y);
+  ctx.quadraticCurveTo(x + r * 0.32, y + r * 0.32, x, y + r * 1.85);
+  ctx.quadraticCurveTo(x - r * 0.32, y + r * 0.32, x - r * 1.75, y);
+  ctx.quadraticCurveTo(x - r * 0.32, y - r * 0.32, x, y - r * 1.85);
+  ctx.closePath();
+  ctx.fillStyle = fill;
+  ctx.fill();
+  ctx.strokeStyle = stroke;
+  ctx.lineWidth = lw;
+  ctx.lineJoin = 'round';
+  ctx.stroke();
+  ctx.restore();
+}
+
+function withSoftCardShadow(ctx: CanvasRenderingContext2D, fn: () => void): void {
+  ctx.save();
+  ctx.shadowColor = 'rgba(34, 26, 52, 0.20)';
+  ctx.shadowBlur = 4.5;
+  ctx.shadowOffsetX = 0;
+  ctx.shadowOffsetY = 1.6;
+  fn();
+  ctx.restore();
+}
+
+function makeLinearGrad(
+  ctx: CanvasRenderingContext2D,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  stops: ReadonlyArray< readonly [number, string] >
+): CanvasGradient | string {
+  const g =
+    typeof ctx.createLinearGradient === 'function'
+      ? ctx.createLinearGradient(x0, y0, x1, y1)
+      : undefined;
+  if (!g || typeof g.addColorStop !== 'function') {
+    return stops[0]?.[1] ?? '#FFFFFF';
+  }
+  for (const [offset, color] of stops) {
+    g.addColorStop(offset, color);
+  }
+  return g;
+}
+
 /**
  * Layer `11_ExpertProp_Overlay` per `docs/design/character-and-ui-spec.md` Section 4:
- * Renders zero-repaint headgear/glasses anchored to Sena's head plus floating side props.
+ * Upgraded V2 with `#3A2E44` soft purple-ink outlines, multi-stop gradients, specular highlights,
+ * Kitsune fox-ear anatomy alignment, and automatic per-skin hairpin anti-collision (`openSide`).
  */
 export function drawExpertPropOverlay(
   ctx: CanvasRenderingContext2D,
@@ -210,17 +273,32 @@ export function drawExpertPropOverlay(
     alpha: number;
     gazeX?: number;
     gazeY?: number;
+    skinId?: string;
   }
 ): void {
-  const { expertId, accentHex, head, perched, nowMs, alpha, gazeX = 0, gazeY = 0 } = params;
+  const {
+    expertId,
+    accentHex,
+    head,
+    perched,
+    nowMs,
+    alpha,
+    gazeX = 0,
+    gazeY = 0,
+    skinId = 'classic',
+  } = params;
   if (alpha <= 0.02) return;
 
   const bob = Math.sin(nowMs * 0.0034) * 2.4;
   const pulse = 0.75 + 0.25 * Math.sin(nowMs * 0.006);
   const clipLimit = Math.min(head.clipY, perched ? PEEK_CLIP_Y : LOGICAL_H);
+  // classic / qingci / jinli 右鬓自带发饰 -> 专家发饰自动挂于净空左鬓(-1)；shanhai 左鬓横簪 -> 自动挂于净空右鬓(+1)！
+  const openSide = skinId === 'shanhai' ? 1 : -1;
 
   ctx.save();
   ctx.globalAlpha *= Math.min(1, alpha);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
   if (clipLimit < LOGICAL_H) {
     ctx.beginPath();
     ctx.rect(0, 0, LOGICAL_W, clipLimit);
@@ -234,476 +312,731 @@ export function drawExpertPropOverlay(
 
   const builtIn = expertId as BuiltInExpertId;
   if (builtIn === 'software_architect') {
-    // 左眼配戴青光全息圆框单片眼镜（附细珠垂链）
-    const mx = -13.8;
+    // 星轨鎏金全息圆框单片镜 + 珍珠金垂链（带高光玻璃反光与微刻度）
+    const mx = -13.6;
     const my = 11.8;
-    ctx.fillStyle = 'rgba(56, 189, 248, 0.16)';
-    ctx.strokeStyle = '#38BDF8';
-    ctx.lineWidth = 1.45;
+    const lensGrad = ctx.createRadialGradient(mx - 2.2, my - 2.4, 1.2, mx, my, 8.6);
+    lensGrad.addColorStop(0, 'rgba(224, 248, 255, 0.42)');
+    lensGrad.addColorStop(0.65, 'rgba(56, 189, 248, 0.20)');
+    lensGrad.addColorStop(1, 'rgba(14, 116, 144, 0.30)');
+    ctx.fillStyle = lensGrad;
     ctx.beginPath();
     ctx.arc(mx, my, 8.2, 0, Math.PI * 2);
     ctx.fill();
-    ctx.stroke();
 
-    ctx.strokeStyle = 'rgba(224, 242, 254, 0.92)';
-    ctx.lineWidth = 0.9;
+    ctx.strokeStyle = LINE_INK;
+    ctx.lineWidth = 2.2;
     ctx.beginPath();
-    ctx.arc(mx, my, 6.2, -0.8, 0.55);
+    ctx.arc(mx, my, 8.2, 0, Math.PI * 2);
     ctx.stroke();
 
-    // 细珠垂链
-    ctx.fillStyle = '#BAE6FD';
+    ctx.strokeStyle = '#7DD3FC';
+    ctx.lineWidth = 1.05;
+    ctx.beginPath();
+    ctx.arc(mx, my, 8.2, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // 镜片高光月牙与黄铜挂环
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+    ctx.lineWidth = 1.15;
+    ctx.beginPath();
+    ctx.arc(mx, my, 6.0, -2.35, -1.15);
+    ctx.stroke();
+
+    ctx.fillStyle = '#FCD34D';
+    ctx.strokeStyle = LINE_INK;
+    ctx.lineWidth = 0.85;
+    ctx.beginPath();
+    ctx.arc(mx - 7.8, my + 2.8, 1.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    const chainSway = Math.sin(nowMs * 0.004) * 0.8;
     for (let i = 1; i <= 4; i++) {
+      const bx = mx - 7.8 - i * 0.45 + chainSway * (i * 0.22);
+      const by = my + 3.2 + i * 2.55;
+      ctx.fillStyle = i % 2 === 0 ? '#FEF08A' : '#BAE6FD';
+      ctx.strokeStyle = LINE_INK;
+      ctx.lineWidth = 0.65;
       ctx.beginPath();
-      ctx.arc(mx - 6.8 - i * 0.55, my + 4.8 + i * 2.5, 0.85, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  } else if (builtIn === 'official_document') {
-    // 右鬓配戴朱砂描金云纹发簪与轻摆金丝流苏
-    const hx = 22.8;
-    const hy = -23.5;
-    ctx.save();
-    ctx.translate(hx, hy);
-    ctx.rotate(-0.26);
-    roundRectPath(ctx, -9.5, -2.6, 19, 5.2, 2.4);
-    ctx.fillStyle = '#DC2626';
-    ctx.fill();
-    ctx.strokeStyle = '#FDE047';
-    ctx.lineWidth = 1.05;
-    ctx.stroke();
-
-    ctx.fillStyle = '#FEF08A';
-    ctx.beginPath();
-    ctx.arc(0, 0, 1.9, 0, Math.PI * 2);
-    ctx.fill();
-
-    const sway = Math.sin(nowMs * 0.0042) * 1.4;
-    ctx.strokeStyle = '#F59E0B';
-    ctx.lineWidth = 1.05;
-    ctx.beginPath();
-    ctx.moveTo(7.8, 1.8);
-    ctx.quadraticCurveTo(8.2 + sway * 0.5, 7.5, 7.6 + sway, 12.2);
-    ctx.stroke();
-    ctx.fillStyle = '#FDE047';
-    ctx.beginPath();
-    ctx.arc(7.6 + sway, 12.8, 1.45, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-  } else if (builtIn === 'copywriting_strategist') {
-    // 右耳根配戴双层琥珀金蝴蝶结缎带
-    const rx = 22.5;
-    const ry = -22.5;
-    ctx.fillStyle = '#F59E0B';
-    ctx.strokeStyle = '#78350F';
-    ctx.lineWidth = 1.0;
-    for (const sgn of [-1, 1]) {
-      ctx.beginPath();
-      ctx.moveTo(rx, ry);
-      ctx.bezierCurveTo(rx + sgn * 5.8, ry - 5.4, rx + sgn * 10.6, ry - 2.2, rx + sgn * 8.6, ry + 2.4);
-      ctx.bezierCurveTo(rx + sgn * 6.8, ry + 5.6, rx + sgn * 2.8, ry + 3.8, rx, ry + 1.0);
-      ctx.closePath();
+      ctx.arc(bx, by, 1.05, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
     }
-    ctx.fillStyle = '#FDE68A';
+  } else if (builtIn === 'official_document') {
+    // 智能避让侧鬓：朱砂鎏金祥云步摇簪 + 珍珠金穗（绝不撞皮肤自带发饰！）
+    const hx = openSide * 22.8;
+    const hy = -19.5;
+    ctx.save();
+    ctx.translate(hx, hy);
+    ctx.scale(openSide, 1);
+    ctx.rotate(-0.22);
+
+    const pinGrad = makeLinearGrad(ctx, -9, -3, 9, 3, [
+      [0, '#FCA5A5'],
+      [0.35, '#DC2626'],
+      [1, '#991B1B'],
+    ]);
+    roundRectPath(ctx, -9.8, -2.8, 19.6, 5.6, 2.8);
+    ctx.fillStyle = pinGrad;
+    ctx.fill();
+    ctx.strokeStyle = LINE_INK;
+    ctx.lineWidth = 1.25;
+    ctx.stroke();
+
+    roundRectPath(ctx, -8.2, -1.6, 16.4, 3.2, 1.5);
+    ctx.strokeStyle = '#FDE047';
+    ctx.lineWidth = 0.8;
+    ctx.stroke();
+
+    ctx.fillStyle = '#FFFBEB';
+    ctx.strokeStyle = '#B45309';
+    ctx.lineWidth = 0.75;
     ctx.beginPath();
-    ctx.arc(rx, ry + 0.5, 2.2, 0, Math.PI * 2);
+    ctx.arc(0, 0, 2.1, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
+
+    const sway = Math.sin(nowMs * 0.0042) * 1.5 * openSide;
+    ctx.strokeStyle = LINE_INK;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(7.6, 2.2);
+    ctx.quadraticCurveTo(8.2 + sway * 0.5, 7.6, 7.6 + sway, 12.6);
+    ctx.stroke();
+    ctx.strokeStyle = '#FBBF24';
+    ctx.lineWidth = 0.95;
+    ctx.stroke();
+
+    drawOutlinedStar(ctx, 7.6 + sway, 13.8, 1.45, '#FDE047');
+    ctx.restore();
+  } else if (builtIn === 'copywriting_strategist') {
+    // 智能避让侧耳根：琥珀金丝双层缎带蝴蝶结 + 黄水晶芯
+    const rx = openSide * 22.2;
+    const ry = -21.2;
+    ctx.save();
+    ctx.translate(rx, ry);
+    ctx.rotate(openSide * 0.16);
+
+    // 飘垂下缎带尾
+    for (const sgn of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(sgn * 1.2, 1.5);
+      ctx.quadraticCurveTo(sgn * 4.6, 6.2, sgn * 5.8, 10.2);
+      ctx.lineTo(sgn * 2.8, 9.2);
+      ctx.closePath();
+      ctx.fillStyle = '#D97706';
+      ctx.fill();
+      ctx.strokeStyle = LINE_INK;
+      ctx.lineWidth = 1.05;
+      ctx.stroke();
+    }
+
+    const bowGrad = makeLinearGrad(ctx, 0, -5, 0, 5, [
+      [0, '#FEF08A'],
+      [0.55, '#F59E0B'],
+      [1, '#B45309'],
+    ]);
+    for (const sgn of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.bezierCurveTo(sgn * 5.8, -5.8, sgn * 11.2, -2.6, sgn * 9.2, 2.4);
+      ctx.bezierCurveTo(sgn * 7.2, 5.8, sgn * 3.0, 4.0, 0, 1.2);
+      ctx.closePath();
+      ctx.fillStyle = bowGrad;
+      ctx.fill();
+      ctx.strokeStyle = LINE_INK;
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+    }
+    ctx.fillStyle = '#FFFBEB';
+    ctx.strokeStyle = LINE_INK;
+    ctx.lineWidth = 1.05;
+    ctx.beginPath();
+    ctx.arc(0, 0.5, 2.4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
   } else if (builtIn === 'image_generator') {
-    // 左鬓配戴玫瑰粉虹彩光学取景器发夹
-    const vx = -21.5;
-    const vy = -23.0;
+    // 智能避让侧鬓：玫瑰金虹彩光学相机取景发夹
+    const vx = openSide * 21.6;
+    const vy = -20.8;
     ctx.save();
     ctx.translate(vx, vy);
-    ctx.rotate(-0.22);
-    roundRectPath(ctx, -8.2, -5.8, 16.4, 11.6, 3.0);
-    ctx.fillStyle = '#3B1D36';
+    ctx.rotate(openSide * 0.2);
+
+    ctx.fillStyle = '#F472B6';
+    ctx.strokeStyle = LINE_INK;
+    ctx.lineWidth = 1.0;
+    roundRectPath(ctx, 2.2, -7.8, 4.6, 2.6, 1.0);
     ctx.fill();
-    ctx.strokeStyle = '#F472B6';
-    ctx.lineWidth = 1.1;
     ctx.stroke();
 
-    ctx.fillStyle = '#EC4899';
-    roundRectPath(ctx, 2.4, -7.8, 4.2, 2.2, 1.0);
+    const bodyGrad = makeLinearGrad(ctx, -8, -6, 8, 6, [
+      [0, '#701A75'],
+      [1, '#3B1D36'],
+    ]);
+    roundRectPath(ctx, -8.5, -5.8, 17.0, 11.6, 3.2);
+    ctx.fillStyle = bodyGrad;
     ctx.fill();
+    ctx.strokeStyle = LINE_INK;
+    ctx.lineWidth = 1.25;
+    ctx.stroke();
 
-    ctx.fillStyle = 'rgba(56, 189, 248, 0.42)';
-    ctx.strokeStyle = '#FBCFE8';
-    ctx.lineWidth = 1.1;
+    roundRectPath(ctx, -7.2, -4.5, 14.4, 9.0, 2.2);
+    ctx.strokeStyle = '#F9A8D4';
+    ctx.lineWidth = 0.75;
+    ctx.stroke();
+
+    const lensG = ctx.createRadialGradient(-1.2, -1.0, 0.5, 0, 0.2, 4.2);
+    lensG.addColorStop(0, '#E0F2FE');
+    lensG.addColorStop(0.55, '#38BDF8');
+    lensG.addColorStop(1, '#BE185D');
+    ctx.fillStyle = lensG;
+    ctx.strokeStyle = '#FFF1F2';
+    ctx.lineWidth = 1.05;
     ctx.beginPath();
-    ctx.arc(-0.4, 0.2, 3.8, 0, Math.PI * 2);
+    ctx.arc(-0.3, 0.2, 3.9, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
     ctx.fillStyle = '#FFFFFF';
     ctx.beginPath();
-    ctx.arc(-1.6, -1.0, 1.1, 0, Math.PI * 2);
+    ctx.arc(-1.6, -1.1, 1.15, 0, Math.PI * 2);
     ctx.fill();
-    drawTinyStar(ctx, 6.2, -3.2, 1.6 * pulse, '#FDE047');
+    drawOutlinedStar(ctx, 6.2, -3.2, 1.35 * pulse, '#FDE047');
     ctx.restore();
   } else if (builtIn === 'video_generator') {
-    // 额前配戴青光导演胶片取景护目发箍与呼吸闪烁 REC 指示灯
+    // 额前导演双镜胶片护目发箍 + 呼吸闪烁红宝石 REC 灯
     ctx.save();
-    ctx.translate(0, -29.5);
-    roundRectPath(ctx, -19.5, -4.4, 39.0, 8.8, 4.2);
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+    ctx.translate(0, -28.2);
+    const bandG = makeLinearGrad(ctx, 0, -5, 0, 5, [
+      [0, '#334155'],
+      [1, '#0F172A'],
+    ]);
+    roundRectPath(ctx, -20.2, -4.8, 40.4, 9.6, 4.6);
+    ctx.fillStyle = bandG;
     ctx.fill();
-    ctx.strokeStyle = '#06B6D4';
-    ctx.lineWidth = 1.2;
+    ctx.strokeStyle = LINE_INK;
+    ctx.lineWidth = 1.3;
     ctx.stroke();
 
-    ctx.fillStyle = 'rgba(165, 243, 252, 0.78)';
-    for (const sx of [-13.5, -8.5, 8.5, 13.5]) {
-      ctx.fillRect(sx - 1.1, -1.5, 2.2, 3.0);
+    // 左右双青光护目镜片
+    for (const gx of [-8.8, 6.2]) {
+      const gg = makeLinearGrad(ctx, gx - 5, -3, gx + 5, 3, [
+        [0, 'rgba(207, 250, 254, 0.92)'],
+        [1, 'rgba(6, 182, 212, 0.78)'],
+      ]);
+      roundRectPath(ctx, gx - 5.4, -3.1, 10.8, 6.2, 2.4);
+      ctx.fillStyle = gg;
+      ctx.fill();
+      ctx.strokeStyle = '#CFFAFE';
+      ctx.lineWidth = 0.85;
+      ctx.stroke();
     }
 
-    ctx.strokeStyle = '#67E8F9';
-    ctx.lineWidth = 1.0;
-    roundRectPath(ctx, -4.5, -2.5, 9.0, 5.0, 1.6);
-    ctx.stroke();
-
-    ctx.fillStyle = `rgba(244, 63, 94, ${(0.55 + 0.45 * pulse).toFixed(3)})`;
+    ctx.fillStyle = `rgba(251, 113, 133, ${(0.65 + 0.35 * pulse).toFixed(3)})`;
+    ctx.strokeStyle = LINE_INK;
+    ctx.lineWidth = 0.75;
     ctx.beginPath();
-    ctx.arc(16.2, 0, 1.75, 0, Math.PI * 2);
+    ctx.arc(16.2, 0, 1.9, 0, Math.PI * 2);
     ctx.fill();
+    ctx.stroke();
     ctx.restore();
   } else if (builtIn === 'research_analyst') {
-    // 鼻梁配戴知性半框细边眼镜
-    ctx.strokeStyle = '#047857';
-    ctx.fillStyle = 'rgba(167, 243, 208, 0.14)';
-    ctx.lineWidth = 1.3;
-    for (const ex of [-13.8, 13.8]) {
+    // 鼻梁金丝翡翠知性下缘半框细边眼镜（配温润镜片反光斜纹）
+    for (const ex of [-13.6, 13.6]) {
+      ctx.fillStyle = 'rgba(209, 250, 229, 0.22)';
       ctx.beginPath();
-      ctx.arc(ex, 12.2, 7.6, 0.08 * Math.PI, 0.92 * Math.PI);
-      ctx.stroke();
-      ctx.fillStyle = 'rgba(236, 253, 245, 0.16)';
-      ctx.beginPath();
-      ctx.arc(ex, 12.0, 7.2, 0, Math.PI * 2);
+      ctx.arc(ex, 11.8, 7.3, 0, Math.PI * 2);
       ctx.fill();
+
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
+      ctx.lineWidth = 1.0;
+      ctx.beginPath();
+      ctx.moveTo(ex - 3.6, 8.8);
+      ctx.lineTo(ex - 1.2, 6.8);
+      ctx.stroke();
+
+      ctx.strokeStyle = LINE_INK;
+      ctx.lineWidth = 2.0;
+      ctx.beginPath();
+      ctx.arc(ex, 12.0, 7.6, 0.08 * Math.PI, 0.92 * Math.PI);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#10B981';
+      ctx.lineWidth = 1.05;
+      ctx.beginPath();
+      ctx.arc(ex, 12.0, 7.6, 0.08 * Math.PI, 0.92 * Math.PI);
+      ctx.stroke();
     }
+    ctx.strokeStyle = LINE_INK;
+    ctx.lineWidth = 1.8;
     ctx.beginPath();
-    ctx.moveTo(-6.2, 12.4);
-    ctx.quadraticCurveTo(0, 10.8, 6.2, 12.4);
+    ctx.moveTo(-6.0, 12.2);
+    ctx.quadraticCurveTo(0, 10.4, 6.0, 12.2);
+    ctx.stroke();
+    ctx.strokeStyle = '#FCD34D';
+    ctx.lineWidth = 0.95;
     ctx.stroke();
   } else if (builtIn === 'visual_director') {
-    // 斜戴深灰绒面画家贝雷帽
+    // 智能避让净空侧斜戴丝绒画家贝雷帽（紫金饰带 + 鎏金星章）
     ctx.save();
-    ctx.translate(7.5, -30.5);
-    ctx.rotate(0.24);
-    ctx.fillStyle = '#3B334A';
-    ctx.strokeStyle = '#1E1B2E';
-    ctx.lineWidth = 1.3;
+    ctx.translate(openSide * 8.5, -30.8);
+    ctx.rotate(openSide * 0.24);
+    const beretG = ctx.createRadialGradient(-4, -3, 2, 0, 0, 22);
+    beretG.addColorStop(0, '#6D5B87');
+    beretG.addColorStop(0.65, '#44385A');
+    beretG.addColorStop(1, '#2B233B');
+    ctx.fillStyle = beretG;
+    ctx.strokeStyle = LINE_INK;
+    ctx.lineWidth = 1.35;
     ctx.beginPath();
-    ctx.ellipse(0, 0, 21.5, 8.8, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, 0, 21.2, 8.8, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
+    roundRectPath(ctx, -15.2, 4.0, 30.4, 2.8, 1.2);
     ctx.fillStyle = '#A855F7';
-    ctx.fillRect(-15.5, 4.2, 31, 2.6);
-    ctx.beginPath();
-    ctx.moveTo(0, -8.6);
-    ctx.lineTo(1.5, -12.2);
-    ctx.strokeStyle = '#1E1B2E';
-    ctx.lineWidth = 1.5;
+    ctx.fill();
+    ctx.strokeStyle = '#FDE047';
+    ctx.lineWidth = 0.75;
     ctx.stroke();
-    drawTinyStar(ctx, 8.5, -1.2, 2.2, '#FDE047');
+
+    ctx.beginPath();
+    ctx.moveTo(0, -8.5);
+    ctx.lineTo(openSide * 1.8, -12.0);
+    ctx.strokeStyle = LINE_INK;
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+    drawOutlinedStar(ctx, openSide * 8.2, -1.0, 1.75, '#FDE047');
     ctx.restore();
   } else if (builtIn === 'product_manager') {
-    // 右耳外侧配戴发光科技感耳麦与指向麦克风杆
-    ctx.strokeStyle = '#1E3A8A';
-    ctx.lineWidth = 2.0;
+    // 契合兽耳娘解剖结构：狐耳外廓流光耳夹 + 珍珠银弧形星讯麦克风！（告别悬空在脸侧头发上的人耳耳罩）
+    const sgn = openSide;
+    const earClipX = sgn * 25.2;
+    const earClipY = -24.2;
+
+    // 狐耳外廓蓝宝石金属耳夹
+    ctx.save();
+    ctx.translate(earClipX, earClipY);
+    ctx.rotate(sgn * 0.32);
+    const clipG = makeLinearGrad(ctx, -4, -4, 4, 4, [
+      [0, '#93C5FD'],
+      [1, '#1D4ED8'],
+    ]);
+    roundRectPath(ctx, -4.4, -3.2, 8.8, 6.4, 2.6);
+    ctx.fillStyle = clipG;
+    ctx.fill();
+    ctx.strokeStyle = LINE_INK;
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    ctx.fillStyle = '#EFF6FF';
     ctx.beginPath();
-    ctx.moveTo(28.8, 3.5);
-    ctx.quadraticCurveTo(25.5, 19.5, 11.5, 22.8);
+    ctx.arc(0, 0, 1.4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // 顺着鬓角外缘优雅垂向嘴角的流线珍珠银麦杆
+    ctx.strokeStyle = LINE_INK;
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(earClipX + sgn * 2.2, earClipY + 2.5);
+    ctx.bezierCurveTo(sgn * 36.5, -6.0, sgn * 31.5, 16.5, sgn * 12.8, 21.8);
     ctx.stroke();
 
-    ctx.fillStyle = '#2563EB';
-    ctx.strokeStyle = '#EFF6FF';
-    ctx.lineWidth = 1.0;
+    ctx.strokeStyle = '#DBEAFE';
+    ctx.lineWidth = 1.15;
+    ctx.stroke();
+
+    // 嘴角旁呼吸闪烁蓝宝石星芒麦头
+    ctx.fillStyle = '#3B82F6';
+    ctx.strokeStyle = LINE_INK;
+    ctx.lineWidth = 1.05;
     ctx.beginPath();
-    ctx.ellipse(29.2, 3.2, 3.8, 5.8, 0.15, 0, Math.PI * 2);
+    ctx.arc(sgn * 12.2, 21.8, 2.5 * pulse, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
-
-    ctx.fillStyle = '#60A5FA';
+    ctx.fillStyle = '#FFFFFF';
     ctx.beginPath();
-    ctx.arc(10.8, 22.8, 2.1 * pulse, 0, Math.PI * 2);
+    ctx.arc(sgn * 11.6, 21.1, 0.85, 0, Math.PI * 2);
     ctx.fill();
   } else {
-    // 通用逻辑编辑师 / 自定义角色：头顶展开双环交错星轨光环皇冠
+    // 通用逻辑专家 / 自定义角色：头顶双环交错鎏金星冕（加粗紫灰描边确保浅色背景也清晰耀眼）
     ctx.save();
-    ctx.translate(0, -40.5);
+    ctx.translate(0, -40.8);
     for (const [tilt, col] of [
       [-0.22, accentHex],
-      [0.22, '#FDE047'],
+      [0.22, '#FBBF24'],
     ] as const) {
       ctx.save();
       ctx.rotate(tilt);
-      ctx.strokeStyle = col;
-      ctx.lineWidth = 1.15;
+      ctx.strokeStyle = LINE_INK;
+      ctx.lineWidth = 2.2;
       ctx.beginPath();
       ctx.ellipse(0, 0, 19.5, 4.8, 0, 0, Math.PI * 2);
       ctx.stroke();
+
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 1.15;
+      ctx.stroke();
       ctx.restore();
     }
-    drawTinyStar(ctx, 0, -4.8, 2.2 * pulse, '#FEF08A');
+    drawOutlinedStar(ctx, 0, -5.0, 2.0 * pulse, '#FEF08A');
     ctx.restore();
   }
   ctx.restore();
 
-  // 2. Floating domain prop card beside Sena
+  // 2. Floating domain prop card beside Sena (with soft shadow, gradients & #3A2E44 ink line art)
   const basePropY = (perched ? 124 : 112) + bob;
   if (builtIn === 'software_architect') {
-    // 右侧悬浮 macOS 视窗风格半透明 `{ }` 程式码卡
-    const cx = 142;
+    const cx = 141;
     const cy = basePropY - 6;
-    roundRectPath(ctx, cx, cy, 32, 24, 5);
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.84)';
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(56, 189, 248, 0.88)';
-    ctx.lineWidth = 1.1;
+    withSoftCardShadow(ctx, () => {
+      const g = makeLinearGrad(ctx, cx, cy, cx, cy + 25, [
+        [0, 'rgba(30, 41, 59, 0.95)'],
+        [1, 'rgba(15, 23, 42, 0.96)'],
+      ]);
+      roundRectPath(ctx, cx, cy, 33, 25, 5.2);
+      ctx.fillStyle = g;
+      ctx.fill();
+    });
+    roundRectPath(ctx, cx, cy, 33, 25, 5.2);
+    ctx.strokeStyle = LINE_INK;
+    ctx.lineWidth = 1.35;
+    ctx.stroke();
+    roundRectPath(ctx, cx + 1.1, cy + 1.1, 30.8, 22.8, 4.2);
+    ctx.strokeStyle = 'rgba(125, 211, 252, 0.72)';
+    ctx.lineWidth = 0.75;
     ctx.stroke();
 
     const dots = ['#FB7185', '#FBBF24', '#34D399'];
     dots.forEach((c, idx) => {
       ctx.fillStyle = c;
       ctx.beginPath();
-      ctx.arc(cx + 5 + idx * 4.2, cy + 4.6, 1.3, 0, Math.PI * 2);
+      ctx.arc(cx + 5.4 + idx * 4.3, cy + 5.0, 1.35, 0, Math.PI * 2);
       ctx.fill();
     });
     ctx.fillStyle = '#7DD3FC';
     ctx.font = '700 9.5px ui-monospace, SFMono-Regular, Menlo, monospace';
-    ctx.fillText('{ }', cx + 8, cy + 17.5);
+    ctx.fillText('{ }', cx + 8.5, cy + 18.2);
   } else if (builtIn === 'official_document') {
-    // 右侧悬浮红头公文笺与朱砂方印
-    const dx = 144;
+    // 暖宣纸金轴红头公文卷笺 + 朱砂官印
+    const dx = 143;
     const dy = basePropY - 6;
-    roundRectPath(ctx, dx, dy, 25, 29, 3.2);
-    ctx.fillStyle = 'rgba(255, 253, 248, 0.96)';
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(220, 38, 38, 0.78)';
-    ctx.lineWidth = 1.1;
+    withSoftCardShadow(ctx, () => {
+      const g = makeLinearGrad(ctx, dx, dy, dx, dy + 29, [
+        [0, '#FFFDF9'],
+        [1, '#F5EFE2'],
+      ]);
+      roundRectPath(ctx, dx, dy, 26, 29, 3.4);
+      ctx.fillStyle = g;
+      ctx.fill();
+    });
+    roundRectPath(ctx, dx, dy, 26, 29, 3.4);
+    ctx.strokeStyle = LINE_INK;
+    ctx.lineWidth = 1.25;
     ctx.stroke();
 
-    drawTinyStar(ctx, dx + 12.5, dy + 4.8, 1.65, '#DC2626');
+    // 顶部鎏金卷轴杆
+    roundRectPath(ctx, dx - 1.6, dy - 1.5, 29.2, 3.2, 1.5);
+    ctx.fillStyle = '#FBBF24';
+    ctx.fill();
+    ctx.strokeStyle = LINE_INK;
+    ctx.lineWidth = 1.0;
+    ctx.stroke();
+
+    drawOutlinedStar(ctx, dx + 13.0, dy + 5.6, 1.4, '#DC2626', '#991B1B', 0.6);
     ctx.strokeStyle = '#DC2626';
     ctx.lineWidth = 1.35;
     ctx.beginPath();
-    ctx.moveTo(dx + 3.5, dy + 8.4);
-    ctx.lineTo(dx + 21.5, dy + 8.4);
+    ctx.moveTo(dx + 3.8, dy + 9.2);
+    ctx.lineTo(dx + 22.2, dy + 9.2);
     ctx.stroke();
 
-    ctx.strokeStyle = '#64748B';
+    ctx.strokeStyle = '#78716C';
     ctx.lineWidth = 0.95;
     for (let r = 0; r < 3; r++) {
       ctx.beginPath();
-      ctx.moveTo(dx + 4.0, dy + 12.6 + r * 4.2);
-      ctx.lineTo(dx + (r === 2 ? 13.5 : 20.5), dy + 12.6 + r * 4.2);
+      ctx.moveTo(dx + 4.2, dy + 13.4 + r * 4.1);
+      ctx.lineTo(dx + (r === 2 ? 13.8 : 21.2), dy + 13.4 + r * 4.1);
       ctx.stroke();
     }
 
-    roundRectPath(ctx, dx + 15.2, dy + 18.8, 6.8, 6.8, 1.2);
-    ctx.fillStyle = 'rgba(220, 38, 38, 0.18)';
+    roundRectPath(ctx, dx + 15.6, dy + 19.2, 7.0, 7.0, 1.3);
+    ctx.fillStyle = 'rgba(220, 38, 38, 0.22)';
     ctx.fill();
     ctx.strokeStyle = '#DC2626';
-    ctx.lineWidth = 1.1;
+    ctx.lineWidth = 1.05;
     ctx.stroke();
     ctx.fillStyle = '#DC2626';
-    ctx.fillRect(dx + 17.4, dy + 21.0, 2.4, 2.4);
+    ctx.fillRect(dx + 17.8, dy + 21.4, 2.6, 2.6);
   } else if (builtIn === 'copywriting_strategist') {
-    // 左侧悬浮发光黄金羽毛笔与金色书写星轨
-    const qx = 26;
-    const qy = basePropY + 4;
+    // 鎏金凤凰羽笔 + 星尘书写轨迹（外移至狐尾外侧净空区）
+    const qx = 17;
+    const qy = basePropY - 12;
     ctx.save();
     ctx.translate(qx, qy);
-    ctx.rotate(-0.48 + Math.sin(nowMs * 0.005) * 0.08);
-    ctx.fillStyle = '#FDE68A';
-    ctx.strokeStyle = '#B45309';
-    ctx.lineWidth = 1.05;
+    ctx.rotate(-0.46 + Math.sin(nowMs * 0.005) * 0.08);
+    const fg = makeLinearGrad(ctx, -4, -14, 5, 10, [
+      [0, '#FEF9C3'],
+      [0.55, '#FBBF24'],
+      [1, '#D97706'],
+    ]);
     ctx.beginPath();
-    ctx.moveTo(0, 10);
-    ctx.bezierCurveTo(-5, 2, -4, -9, 4, -14);
-    ctx.bezierCurveTo(7, -7, 5, 3, 0, 10);
+    ctx.moveTo(0, 10.5);
+    ctx.bezierCurveTo(-5.6, 2.2, -4.5, -9.5, 4.4, -14.8);
+    ctx.bezierCurveTo(7.8, -7.2, 5.5, 3.2, 0, 10.5);
     ctx.closePath();
+    ctx.fillStyle = fg;
     ctx.fill();
+    ctx.strokeStyle = LINE_INK;
+    ctx.lineWidth = 1.25;
     ctx.stroke();
+
+    ctx.strokeStyle = '#FFFBEB';
+    ctx.lineWidth = 0.95;
     ctx.beginPath();
-    ctx.moveTo(0, 12.5);
-    ctx.lineTo(2.4, -9);
+    ctx.moveTo(0, 12.8);
+    ctx.lineTo(2.6, -9.5);
     ctx.stroke();
     ctx.restore();
 
-    ctx.strokeStyle = 'rgba(245, 158, 11, 0.78)';
-    ctx.lineWidth = 1.1;
+    ctx.strokeStyle = 'rgba(217, 119, 6, 0.85)';
+    ctx.lineWidth = 1.15;
     ctx.setLineDash([2.5, 2.5]);
     ctx.beginPath();
-    ctx.moveTo(qx - 2, qy + 12);
-    ctx.quadraticCurveTo(qx + 8, qy + 18, qx + 17, qy + 13);
+    ctx.moveTo(qx - 2, qy + 12.5);
+    ctx.quadraticCurveTo(qx + 8, qy + 18.5, qx + 17.5, qy + 13);
     ctx.stroke();
     ctx.setLineDash([]);
-    drawTinyStar(ctx, qx + 17, qy + 12.5, 2.0 * pulse, '#FBBF24');
+    drawOutlinedStar(ctx, qx + 18, qy + 12.5, 1.7 * pulse, '#FDE047');
   } else if (builtIn === 'image_generator') {
-    // 左侧悬浮 AI 拍立得画框（含日落山峦构图与星光高光）
-    const ix = 26;
-    const iy = basePropY + 4;
+    const ix = 19;
+    const iy = basePropY - 12;
     ctx.save();
     ctx.translate(ix, iy);
     ctx.rotate(-0.12 + Math.sin(nowMs * 0.0038) * 0.05);
-    roundRectPath(ctx, -13.5, -14.5, 27.0, 29.0, 3.4);
-    ctx.fillStyle = 'rgba(255, 253, 250, 0.96)';
-    ctx.fill();
-    ctx.strokeStyle = '#EC4899';
-    ctx.lineWidth = 1.15;
+    withSoftCardShadow(ctx, () => {
+      roundRectPath(ctx, -13.8, -14.8, 27.6, 29.6, 3.6);
+      ctx.fillStyle = '#FFFDF9';
+      ctx.fill();
+    });
+    roundRectPath(ctx, -13.8, -14.8, 27.6, 29.6, 3.6);
+    ctx.strokeStyle = LINE_INK;
+    ctx.lineWidth = 1.28;
     ctx.stroke();
 
-    roundRectPath(ctx, -10.5, -11.5, 21.0, 17.5, 2.0);
-    ctx.fillStyle = 'rgba(251, 207, 232, 0.72)';
+    const skyG = makeLinearGrad(ctx, 0, -11.5, 0, 6.0, [
+      [0, '#FBCFE8'],
+      [1, '#FDE68A'],
+    ]);
+    roundRectPath(ctx, -10.6, -11.6, 21.2, 17.8, 2.0);
+    ctx.fillStyle = skyG;
     ctx.fill();
+    ctx.strokeStyle = 'rgba(236, 72, 153, 0.45)';
+    ctx.lineWidth = 0.75;
+    ctx.stroke();
 
     ctx.fillStyle = '#F59E0B';
     ctx.beginPath();
-    ctx.arc(4.8, -6.2, 2.5, 0, Math.PI * 2);
+    ctx.arc(4.8, -6.2, 2.6, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.fillStyle = '#BE185D';
     ctx.beginPath();
-    ctx.moveTo(-10.5, 6.0);
+    ctx.moveTo(-10.5, 6.1);
     ctx.lineTo(-3.8, -2.5);
-    ctx.lineTo(2.4, 6.0);
+    ctx.lineTo(2.4, 6.1);
     ctx.closePath();
     ctx.fill();
 
-    ctx.fillStyle = '#9D174D';
+    ctx.fillStyle = '#831843';
     ctx.beginPath();
-    ctx.moveTo(-1.5, 6.0);
+    ctx.moveTo(-1.5, 6.1);
     ctx.lineTo(4.6, -0.5);
-    ctx.lineTo(10.5, 6.0);
+    ctx.lineTo(10.5, 6.1);
     ctx.closePath();
     ctx.fill();
 
-    drawTinyStar(ctx, 11.5, -12.8, 2.0 * pulse, '#FDE047');
+    drawOutlinedStar(ctx, 11.8, -13.0, 1.65 * pulse, '#FDE047');
     ctx.restore();
   } else if (builtIn === 'video_generator') {
-    // 右侧悬浮动态开合导演场记板（Clapperboard）与青光播放徽标
-    const vx = 143;
+    const vx = 142;
     const vy = basePropY + 4;
     const clapAngle = -0.14 - Math.abs(Math.sin(nowMs * 0.0042)) * 0.22;
 
     ctx.save();
     ctx.translate(vx, vy);
-    roundRectPath(ctx, 0, -2, 29, 19, 3.2);
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
-    ctx.fill();
-    ctx.strokeStyle = '#06B6D4';
-    ctx.lineWidth = 1.15;
+    withSoftCardShadow(ctx, () => {
+      roundRectPath(ctx, 0, -2, 30, 19.5, 3.4);
+      ctx.fillStyle = '#1E293B';
+      ctx.fill();
+    });
+    roundRectPath(ctx, 0, -2, 30, 19.5, 3.4);
+    ctx.strokeStyle = LINE_INK;
+    ctx.lineWidth = 1.3;
+    ctx.stroke();
+    roundRectPath(ctx, 1.0, -1.0, 28, 17.5, 2.6);
+    ctx.strokeStyle = 'rgba(34, 211, 238, 0.65)';
+    ctx.lineWidth = 0.75;
     ctx.stroke();
 
-    ctx.fillStyle = '#22D3EE';
+    ctx.fillStyle = '#67E8F9';
+    ctx.strokeStyle = LINE_INK;
+    ctx.lineWidth = 0.8;
     ctx.beginPath();
-    ctx.moveTo(11.5, 3.6);
-    ctx.lineTo(19.2, 7.6);
-    ctx.lineTo(11.5, 11.6);
+    ctx.moveTo(11.8, 3.6);
+    ctx.lineTo(19.8, 7.8);
+    ctx.lineTo(11.8, 12.0);
     ctx.closePath();
     ctx.fill();
+    ctx.stroke();
 
     ctx.save();
     ctx.translate(1.2, -2.0);
     ctx.rotate(clapAngle);
-    roundRectPath(ctx, -1.2, -5.4, 29.0, 5.2, 1.8);
+    roundRectPath(ctx, -1.2, -5.6, 30.0, 5.4, 1.8);
     ctx.fillStyle = '#0F172A';
     ctx.fill();
-    ctx.strokeStyle = '#67E8F9';
-    ctx.lineWidth = 1.0;
+    ctx.strokeStyle = LINE_INK;
+    ctx.lineWidth = 1.25;
     ctx.stroke();
 
     ctx.fillStyle = '#67E8F9';
     for (let s = 0; s < 3; s++) {
-      const sx = 4.5 + s * 8.2;
+      const sx = 4.5 + s * 8.4;
       ctx.beginPath();
-      ctx.moveTo(sx, -5.0);
-      ctx.lineTo(sx + 3.6, -5.0);
-      ctx.lineTo(sx + 1.6, -0.5);
-      ctx.lineTo(sx - 2.0, -0.5);
+      ctx.moveTo(sx, -5.1);
+      ctx.lineTo(sx + 3.6, -5.1);
+      ctx.lineTo(sx + 1.6, -0.6);
+      ctx.lineTo(sx - 2.0, -0.6);
       ctx.closePath();
       ctx.fill();
     }
     ctx.restore();
     ctx.restore();
   } else if (builtIn === 'research_analyst') {
-    // 右侧迷你夹纸纪录板 + 高光黄铜放大镜
-    const bx = 144;
+    const bx = 143;
     const by = basePropY - 5;
-    roundRectPath(ctx, bx, by, 24, 27, 3.5);
-    ctx.fillStyle = 'rgba(255, 253, 246, 0.94)';
-    ctx.fill();
-    ctx.strokeStyle = '#10B981';
-    ctx.lineWidth = 1.1;
+    withSoftCardShadow(ctx, () => {
+      roundRectPath(ctx, bx, by, 25, 28, 3.6);
+      ctx.fillStyle = '#FFFDF8';
+      ctx.fill();
+    });
+    roundRectPath(ctx, bx, by, 25, 28, 3.6);
+    ctx.strokeStyle = LINE_INK;
+    ctx.lineWidth = 1.25;
     ctx.stroke();
 
-    ctx.fillStyle = '#059669';
-    roundRectPath(ctx, bx + 6.5, by - 2, 11, 4, 1.5);
+    ctx.fillStyle = '#10B981';
+    ctx.strokeStyle = LINE_INK;
+    ctx.lineWidth = 0.95;
+    roundRectPath(ctx, bx + 6.5, by - 2.2, 12, 4.4, 1.6);
     ctx.fill();
+    ctx.stroke();
 
-    ctx.strokeStyle = '#94A3B8';
-    ctx.lineWidth = 1.0;
+    ctx.strokeStyle = '#64748B';
+    ctx.lineWidth = 1.05;
     for (let i = 0; i < 3; i++) {
       ctx.beginPath();
-      ctx.moveTo(bx + 4.5, by + 8 + i * 5);
-      ctx.lineTo(bx + 18.5, by + 8 + i * 5);
+      ctx.moveTo(bx + 4.8, by + 8.2 + i * 4.8);
+      ctx.lineTo(bx + 19.5 - i * 2, by + 8.2 + i * 4.8);
       ctx.stroke();
     }
 
-    // 黄铜放大镜
-    const lx = bx + 4;
-    const ly = by + 20;
-    ctx.fillStyle = 'rgba(167, 243, 208, 0.48)';
-    ctx.strokeStyle = '#D97706';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.arc(lx, ly, 5.6, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
+    const lx = bx + 4.2;
+    const ly = by + 20.5;
+    ctx.strokeStyle = LINE_INK;
+    ctx.lineWidth = 2.6;
     ctx.beginPath();
     ctx.moveTo(lx - 3.8, ly + 4.0);
-    ctx.lineTo(lx - 8.2, ly + 8.4);
+    ctx.lineTo(lx - 8.4, ly + 8.6);
+    ctx.stroke();
+    ctx.strokeStyle = '#F59E0B';
+    ctx.lineWidth = 1.35;
+    ctx.stroke();
+
+    ctx.fillStyle = 'rgba(167, 243, 208, 0.58)';
+    ctx.strokeStyle = LINE_INK;
+    ctx.lineWidth = 2.0;
+    ctx.beginPath();
+    ctx.arc(lx, ly, 5.8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.strokeStyle = '#FBBF24';
+    ctx.lineWidth = 1.05;
     ctx.stroke();
   } else if (builtIn === 'visual_director') {
-    // 身周环绕紫、粉、琥珀三色五角/四角星尘调色盘粒子
-    const orbitColors = ['#A855F7', '#F472B6', '#F59E0B'];
+    // 左侧迷你暖白瓷调色盘 + 身周环绕三色描边星尘宝石
+    const px = 18;
+    const py = basePropY - 10;
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.rotate(-0.18 + Math.sin(nowMs * 0.0035) * 0.06);
+    withSoftCardShadow(ctx, () => {
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 12.2, 9.6, 0, 0, Math.PI * 2);
+      ctx.fillStyle = '#FFFBEB';
+      ctx.fill();
+    });
+    ctx.strokeStyle = LINE_INK;
+    ctx.lineWidth = 1.25;
+    ctx.stroke();
+    const dots: Array<[number, number, string]> = [
+      [-5.2, -3.2, '#A855F7'],
+      [0.8, -4.6, '#EC4899'],
+      [5.8, -1.2, '#F59E0B'],
+      [2.6, 4.2, '#38BDF8'],
+    ];
+    for (const [dx, dy, c] of dots) {
+      ctx.fillStyle = c;
+      ctx.beginPath();
+      ctx.arc(dx, dy, 2.0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    const orbitColors = ['#C084FC', '#F472B6', '#FDE047'];
     for (let i = 0; i < 3; i++) {
       const ang = nowMs * 0.0022 + (i * Math.PI * 2) / 3;
-      const ox = 94 + Math.cos(ang) * 58;
-      const oy = (perched ? 122 : 108) + Math.sin(ang) * 18;
-      drawTinyStar(ctx, ox, oy, 2.5 + 0.5 * Math.sin(nowMs * 0.007 + i), orbitColors[i]);
+      const ox = 94 + Math.cos(ang) * 56;
+      const oy = (perched ? 122 : 108) + Math.sin(ang) * 16;
+      drawOutlinedStar(ctx, ox, oy, 2.0 + 0.35 * Math.sin(nowMs * 0.007 + i), orbitColors[i]);
     }
   } else if (builtIn === 'product_manager') {
-    // 右侧悬浮三列式半透明 `☑` 结构化任务勾选卡
-    const cx = 143;
+    const cx = 142;
     const cy = basePropY - 6;
-    roundRectPath(ctx, cx, cy, 30, 26, 4.5);
-    ctx.fillStyle = 'rgba(239, 246, 255, 0.94)';
-    ctx.fill();
-    ctx.strokeStyle = '#3B82F6';
-    ctx.lineWidth = 1.15;
+    withSoftCardShadow(ctx, () => {
+      roundRectPath(ctx, cx, cy, 31, 27, 4.6);
+      ctx.fillStyle = '#F8FAFC';
+      ctx.fill();
+    });
+    roundRectPath(ctx, cx, cy, 31, 27, 4.6);
+    ctx.strokeStyle = LINE_INK;
+    ctx.lineWidth = 1.25;
     ctx.stroke();
 
     for (let r = 0; r < 3; r++) {
-      const ry = cy + 5.8 + r * 6.8;
-      ctx.fillStyle = '#2563EB';
-      ctx.fillRect(cx + 4.2, ry - 1.8, 3.6, 3.6);
+      const ry = cy + 6.2 + r * 6.8;
+      roundRectPath(ctx, cx + 4.2, ry - 2.1, 4.2, 4.2, 1.0);
+      ctx.fillStyle = r < 2 ? '#3B82F6' : '#93C5FD';
+      ctx.fill();
+      ctx.strokeStyle = LINE_INK;
+      ctx.lineWidth = 0.7;
+      ctx.stroke();
+
       ctx.strokeStyle = '#64748B';
-      ctx.lineWidth = 1.1;
+      ctx.lineWidth = 1.15;
       ctx.beginPath();
-      ctx.moveTo(cx + 10.5, ry);
-      ctx.lineTo(cx + 25.2 - r * 2.5, ry);
+      ctx.moveTo(cx + 11.0, ry);
+      ctx.lineTo(cx + 26.0 - r * 2.6, ry);
       ctx.stroke();
     }
   } else {
-    // 左侧悬浮等轴测 3D 半透明发光几何魔方
-    const cx = 27;
-    const cy = basePropY + 3;
-    const s = 9.2;
+    const cx = 18;
+    const cy = basePropY - 12;
+    const s = 9.5;
     const dy = s * 0.56;
     const dx = s * 0.88;
     const [r, g, b] = hexToRgbTuple(accentHex);
@@ -711,11 +1044,8 @@ export function drawExpertPropOverlay(
     ctx.save();
     ctx.translate(cx, cy);
     ctx.rotate(Math.sin(nowMs * 0.0025) * 0.14);
-    ctx.strokeStyle = accentHex;
-    ctx.lineWidth = 1.1;
 
-    // Top diamond
-    ctx.fillStyle = `rgba(${r}, ${g}, ${b}, 0.34)`;
+    ctx.fillStyle = `rgba(${r}, ${g}, ${b}, 0.42)`;
     ctx.beginPath();
     ctx.moveTo(0, -s);
     ctx.lineTo(dx, -dy);
@@ -723,10 +1053,8 @@ export function drawExpertPropOverlay(
     ctx.lineTo(-dx, -dy);
     ctx.closePath();
     ctx.fill();
-    ctx.stroke();
 
-    // Left face
-    ctx.fillStyle = `rgba(${r}, ${g}, ${b}, 0.22)`;
+    ctx.fillStyle = `rgba(${r}, ${g}, ${b}, 0.26)`;
     ctx.beginPath();
     ctx.moveTo(-dx, -dy);
     ctx.lineTo(0, 0);
@@ -734,10 +1062,8 @@ export function drawExpertPropOverlay(
     ctx.lineTo(-dx, dy);
     ctx.closePath();
     ctx.fill();
-    ctx.stroke();
 
-    // Right face
-    ctx.fillStyle = `rgba(${r}, ${g}, ${b}, 0.46)`;
+    ctx.fillStyle = `rgba(${r}, ${g}, ${b}, 0.58)`;
     ctx.beginPath();
     ctx.moveTo(dx, -dy);
     ctx.lineTo(dx, dy);
@@ -745,6 +1071,28 @@ export function drawExpertPropOverlay(
     ctx.lineTo(0, 0);
     ctx.closePath();
     ctx.fill();
+
+    // 统一外轮廓紫灰墨线 + 内棱高光白线
+    ctx.strokeStyle = LINE_INK;
+    ctx.lineWidth = 1.35;
+    ctx.beginPath();
+    ctx.moveTo(0, -s);
+    ctx.lineTo(dx, -dy);
+    ctx.lineTo(dx, dy);
+    ctx.lineTo(0, s);
+    ctx.lineTo(-dx, dy);
+    ctx.lineTo(-dx, -dy);
+    ctx.closePath();
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+    ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    ctx.moveTo(-dx, -dy);
+    ctx.lineTo(0, 0);
+    ctx.lineTo(dx, -dy);
+    ctx.moveTo(0, 0);
+    ctx.lineTo(0, s);
     ctx.stroke();
     ctx.restore();
   }

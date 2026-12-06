@@ -23,6 +23,7 @@
     "bake:skin:qingci": "node ./scripts/bake_sprites.mjs --skin=qingci --faces=skip",
     "bake:skin:jinli": "node ./scripts/bake_sprites.mjs --skin=jinli --faces=skip",
     "bake:skin:shanhai": "node ./scripts/bake_sprites.mjs --skin=shanhai --faces=skip",
+    "bake:skin:patissier": "node ./scripts/bake_sprites.mjs --skin=patissier --faces=skip",
     "verify:skins": "node ./scripts/verify_skins.mjs",
     "export:skin-previews": "node ./scripts/export_skin_previews.mjs",
     "build:skin-gallery": "node ./scripts/build_skin_gallery.mjs",

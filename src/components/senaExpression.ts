@@ -83,6 +83,7 @@ export interface CharacterFrame {
   steady?: boolean;
   gazeX?: number;
   gazeY?: number;
+  skinId?: string;
 }
 
 export function createCharacterPainter() {
@@ -136,8 +137,9 @@ export function createCharacterPainter() {
   }
 
   return (ctx: CanvasRenderingContext2D, state: CharacterFrame) => {
-    const { sheet, frame, clip, perched, expression, faces, gesture, amount, steady, gazeX = 0, gazeY = 0 } = state;
-    const pose = clip ? clips[clip]?.[frame] : undefined;
+    const { sheet, frame, clip, perched, expression, faces, gesture, amount, steady, gazeX = 0, gazeY = 0, skinId } = state;
+    const skinClip = clip && skinId && skinId !== 'classic' ? clips[`${clip}__${skinId}`] : undefined;
+    const pose = (skinClip ?? (clip ? clips[clip] : undefined))?.[frame];
     const [x, y, , clipY = H] = pose ?? [94, perched ? 142 : 91];
     const mood = expression ? moods.get(expression) : undefined;
 

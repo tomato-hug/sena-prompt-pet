@@ -17,6 +17,7 @@ const skins = [
   { id: 'qingci', dir: path.join(SPRITES, 'skins', 'qingci') },
   { id: 'jinli', dir: path.join(SPRITES, 'skins', 'jinli') },
   { id: 'shanhai', dir: path.join(SPRITES, 'skins', 'shanhai') },
+  { id: 'patissier', dir: path.join(SPRITES, 'skins', 'patissier') },
 ];
 
 function inspectWebp(file) {

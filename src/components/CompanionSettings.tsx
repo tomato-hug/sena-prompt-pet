@@ -207,7 +207,7 @@ export function CompanionSettings({
   const handleSelectSkinWithHint = (nextSkin: PetSkinId) => {
     chooseSkin(nextSkin);
     if (
-      GUOCHAO_SKINS.has(nextSkin) &&
+      (GUOCHAO_SKINS.has(nextSkin) || nextSkin === 'patissier') &&
       overlay.activePresetId === 'fox_gentle'
     ) {
       setSkinSuggestion(nextSkin);
@@ -221,16 +221,18 @@ export function CompanionSettings({
   };
 
   const handleAcceptGuochaoPairing = () => {
-    const scrollPreset = findBuiltinTemperament('guochao_keeper');
+    const targetPresetId =
+      skinSuggestion === 'patissier' ? 'energetic_junior' : 'guochao_keeper';
+    const pairedPreset = findBuiltinTemperament(targetPresetId);
     setSkinSuggestion(null);
     void persistOverlay(
       {
         ...overlay,
-        activePresetId: 'guochao_keeper',
+        activePresetId: targetPresetId,
         skinToneLinkEnabled: true,
         overrides: undefined,
       },
-      scrollPreset.persona.voice.catchphrase[locale]
+      pairedPreset.persona.voice.catchphrase[locale]
     );
   };
 
@@ -496,9 +498,13 @@ export function CompanionSettings({
         {skinSuggestion && (
           <div className="sena-skin-pair-toast" role="status">
             <span>
-              {isEn
-                ? `Switched to ${petSkinLabel(skinSuggestion, 'en')} — pair with Scroll Keeper persona?`
-                : `已换上「${petSkinLabel(skinSuggestion, 'zh-CN')}」，要同步切换『古风司辰』性格吗？`}
+              {skinSuggestion === 'patissier'
+                ? isEn
+                  ? `Switched to ${petSkinLabel(skinSuggestion, 'en')} — pair with Energetic Junior persona?`
+                  : `已换上「${petSkinLabel(skinSuggestion, 'zh-CN')}」，要同步切换『元气学妹』甜系性格吗？`
+                : isEn
+                  ? `Switched to ${petSkinLabel(skinSuggestion, 'en')} — pair with Scroll Keeper persona?`
+                  : `已换上「${petSkinLabel(skinSuggestion, 'zh-CN')}」，要同步切换『古风司辰』性格吗？`}
             </span>
             <button
               type="button"

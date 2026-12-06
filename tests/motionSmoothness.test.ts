@@ -311,6 +311,7 @@ test('async decode frame hold, ambient groom_ear rotation, transition bridges, a
       textAlign: 'center',
       textBaseline: 'middle',
       globalAlpha: 1,
+      createLinearGradient: () => ({ addColorStop: noop }),
       createRadialGradient: () => ({ addColorStop: noop }),
     },
     {
@@ -537,6 +538,7 @@ test('StarCursorController orchestrates 460ms 3-stage spawn, 320ms despawn on sl
       lineWidth: 1,
       lineJoin: 'round',
       globalAlpha: 1,
+      createLinearGradient: () => ({ addColorStop: noop }),
       createRadialGradient: () => ({ addColorStop: noop }),
     },
     {

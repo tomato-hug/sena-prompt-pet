@@ -10,6 +10,20 @@ import {
   drawTableBase,
   resolveSkinBaseDesign,
 } from './base_designs.mjs';
+import {
+  buildCompactChibiArmSpec,
+  buildViralDanceRigV3,
+  drawHairAccessoryV2,
+  drawSkinDancePropV2,
+  drawSkinDrinkVesselV2,
+  drawSkinIdleBookV2,
+  drawSkinMagicStaffV2,
+  drawSkinRimInstrumentV2,
+  drawSkinShoulderFairySleevesV2,
+  drawSleekGroundStageV2,
+  drawStandingLowerBodyV2,
+  drawUpperOutfitBodiceAndWaistV2,
+} from './skin_props_and_outfits_v2.mjs';
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
 const skinArg = process.argv.find((arg) => arg.startsWith('--skin='));
@@ -33,6 +47,8 @@ const facesOnly = process.argv.includes('--faces=only');
 const onlyPeeking = process.argv.includes('--peeking-only');
 const onlyExpressions = process.argv.includes('--expressions-only');
 const outfitPreview = process.argv.includes('--outfit-preview');
+const previewV2Arg = process.argv.find((arg) => arg.startsWith('--preview-v2='));
+const previewV2Out = previewV2Arg ? previewV2Arg.slice('--preview-v2='.length) : null;
 const clipArg = process.argv.find((arg) => arg.startsWith('--clip='));
 const onlyClips = new Set(
   clipArg?.slice('--clip='.length).split(',').map((name) => name.trim()).filter(Boolean) ?? []
@@ -621,7 +637,12 @@ function drawArcaneMagicWand(p, hx, hy, tiltDeg = 18, scale = 1.0, pulse = 0.5) 
   p.restore();
 }
 
-function drawPlushFoxTail(p, ax, ay, rootDeg = 0, midShift = 0, tipShift = 0, frontHug = false, breathe = 0) {
+function drawPlushFoxTail(p, ax, ay, rootDeg = 0, midShift = 0, tipShift = 0, frontHug = false, breathe = 0, skinLook = look) {
+  const pal = skinLook?.palette ?? {};
+  const tailGold = pal.tailMidLight ?? C.tailGold;
+  const tailGoldWarm = pal.tailMidWarm ?? C.tailGoldWarm;
+  const tailTipMain = pal.tailTipMain ?? C.tailCyan;
+  const tailTipLight = pal.tailTipLight ?? C.tailCyanTip;
   if (frontHug) {
     const txTip = ax + 34;
     const tyTip = ay - 26 + breathe;
@@ -670,8 +691,8 @@ function drawPlushFoxTail(p, ax, ay, rootDeg = 0, midShift = 0, tipShift = 0, fr
           y2: tyTip,
           stops: [
             { p: 0.0, c: [255, 248, 224, 0.92] },
-            { p: 0.45, c: C.tailGold },
-            { p: 1.0, c: C.tailGoldWarm },
+            { p: 0.45, c: tailGold },
+            { p: 1.0, c: tailGoldWarm },
           ],
         },
       }
@@ -693,9 +714,9 @@ function drawPlushFoxTail(p, ax, ay, rootDeg = 0, midShift = 0, tipShift = 0, fr
           x2: txTip,
           y2: tyTip,
           stops: [
-            { p: 0.0, c: [106, 226, 246, 0.88] },
-            { p: 0.55, c: C.tailCyan },
-            { p: 1.0, c: C.tailCyanTip },
+            { p: 0.0, c: [tailTipMain[0], tailTipMain[1], tailTipMain[2], 0.88] },
+            { p: 0.55, c: tailTipMain },
+            { p: 1.0, c: tailTipLight },
           ],
         },
       }
@@ -749,8 +770,8 @@ function drawPlushFoxTail(p, ax, ay, rootDeg = 0, midShift = 0, tipShift = 0, fr
         x2: ax - 22,
         y2: ay - 28,
         stops: [
-          { p: 0.0, c: C.tailGoldWarm },
-          { p: 0.55, c: C.tailGold },
+          { p: 0.0, c: tailGoldWarm },
+          { p: 0.55, c: tailGold },
           { p: 1.0, c: [255, 248, 224, 0.9] },
         ],
       },
@@ -773,9 +794,9 @@ function drawPlushFoxTail(p, ax, ay, rootDeg = 0, midShift = 0, tipShift = 0, fr
         x2: ax - 28,
         y2: ay - 46,
         stops: [
-          { p: 0.0, c: C.tailCyanTip },
-          { p: 0.5, c: C.tailCyan },
-          { p: 1.0, c: [106, 226, 246, 0.85] },
+          { p: 0.0, c: tailTipLight },
+          { p: 0.5, c: tailTipMain },
+          { p: 1.0, c: [tailTipMain[0], tailTipMain[1], tailTipMain[2], 0.85] },
         ],
       },
     }
@@ -1693,13 +1714,16 @@ function drawSailorSleeve(p, sleeveOps, cuffA, cuffB, capeGrad, skinLook = look)
   const len = Math.hypot(dx, dy) || 1;
   const nx = -dy / len;
   const ny = dx / len;
-  const isGuochao = skinLook.id !== 'classic';
+  const isGuochao =
+    skinLook.id === 'qingci' || skinLook.id === 'jinli' || skinLook.id === 'shanhai';
   const bandW = isGuochao ? 5.7 : 4.2;
   const cuffFill = skinLook.id === 'qingci'
     ? [235, 246, 234, 0.94]
-    : isGuochao
-      ? [255, 244, 224, 1]
-      : pal.collarTop;
+    : skinLook.id === 'patissier'
+      ? [255, 250, 252, 0.98]
+      : isGuochao
+        ? [255, 244, 224, 1]
+        : pal.collarTop;
   p.draw(
     [
       { op: 'M', x: cuffA.x - dx * 0.3, y: cuffA.y - dy * 0.3 },
@@ -1708,14 +1732,22 @@ function drawSailorSleeve(p, sleeveOps, cuffA, cuffB, capeGrad, skinLook = look)
       { op: 'L', x: cuffA.x - dx * 0.3 + nx * bandW, y: cuffA.y - dy * 0.3 + ny * bandW },
       { op: 'Z' },
     ],
-    { fill: cuffFill, stroke: isGuochao ? [167, 126, 62, 0.9] : null, lw: 0.5 }
+    {
+      fill: cuffFill,
+      stroke: isGuochao
+        ? [167, 126, 62, 0.9]
+        : skinLook.id === 'patissier'
+          ? [238, 128, 166, 0.92]
+          : null,
+      lw: 0.55,
+    }
   );
   p.draw(
     [
       { op: 'M', x: cuffA.x - dx * 0.25 + nx * 2.1, y: cuffA.y - dy * 0.25 + ny * 2.1 },
       { op: 'L', x: cuffB.x + dx * 0.25 + nx * 2.1, y: cuffB.y + dy * 0.25 + ny * 2.1 },
     ],
-    { stroke: pal.collarTrim, lw: 0.78 }
+    { stroke: skinLook.id === 'patissier' ? [238, 92, 138, 0.88] : pal.collarTrim, lw: 0.78 }
   );
   if (isGuochao) {
     const midX = (cuffA.x + cuffB.x) * 0.5;
@@ -3124,6 +3156,31 @@ function drawSailorCollarAndBow(p, cx, topY, swayX = 0, skinLook = look) {
     { blend: 'multiply', fill: C.capeMulShade }
   );
 
+  // 水手领 V 字前襟内的自然暖肤颈窝（位于领片之下、上衣之上，避免颈块压盖领结！）
+  p.draw(
+    [
+      { op: 'M', x: cx - 11.8, y: topY - 1.2 },
+      { op: 'L', x: cx + 11.8, y: topY - 1.2 },
+      { op: 'Q', cx: cx + 5.8, cy: topY + 5.8, x: cx, y: topY + 10.2 },
+      { op: 'Q', cx: cx - 5.8, cy: topY + 5.8, x: cx - 11.8, y: topY - 1.2 },
+      { op: 'Z' },
+    ],
+    {
+      grad: {
+        type: 'linear',
+        x1: cx,
+        y1: topY - 1.5,
+        x2: cx,
+        y2: topY + 10.2,
+        stops: [
+          { p: 0.0, c: C.skinNeckShade },
+          { p: 0.55, c: C.skinBot },
+          { p: 1.0, c: C.skinTop },
+        ],
+      },
+    }
+  );
+
   const collarOps = skinLook.collar === 'mandarin'
     ? [
         { op: 'M', x: cx - 12.8, y: topY - 2.0 },
@@ -3228,39 +3285,39 @@ function drawSailorCollarAndBow(p, cx, topY, swayX = 0, skinLook = look) {
   }
 
   const bx = cx;
-  const by = topY + 15.0;
+  const by = topY + 11.6;
   p.draw(
     [
-      { op: 'M', x: bx - 1, y: by },
-      { op: 'Q', cx: bx - 5 + swayX * 0.5, cy: by + 4.8, x: bx - 7.4 + swayX, y: by + 10.2 },
-      { op: 'L', x: bx - 4.2 + swayX, y: by + 8.8 },
-      { op: 'L', x: bx - 2.2 + swayX, y: by + 10.8 },
-      { op: 'Q', cx: bx - 1, cy: by + 4.8, x: bx + 0.5, y: by + 1 },
+      { op: 'M', x: bx - 0.9, y: by },
+      { op: 'Q', cx: bx - 4.2 + swayX * 0.5, cy: by + 3.8, x: bx - 6.2 + swayX, y: by + 8.0 },
+      { op: 'L', x: bx - 3.5 + swayX, y: by + 6.9 },
+      { op: 'L', x: bx - 1.8 + swayX, y: by + 8.5 },
+      { op: 'Q', cx: bx - 0.8, cy: by + 3.8, x: bx + 0.4, y: by + 0.8 },
       { op: 'Z' },
-      { op: 'M', x: bx + 1, y: by },
-      { op: 'Q', cx: bx + 5 + swayX * 0.5, cy: by + 4.8, x: bx + 7.4 + swayX, y: by + 10.2 },
-      { op: 'L', x: bx + 4.2 + swayX, y: by + 8.8 },
-      { op: 'L', x: bx + 2.2 + swayX, y: by + 10.8 },
-      { op: 'Q', cx: bx + 1, cy: by + 4.8, x: bx - 0.5, y: by + 1 },
+      { op: 'M', x: bx + 0.9, y: by },
+      { op: 'Q', cx: bx + 4.2 + swayX * 0.5, cy: by + 3.8, x: bx + 6.2 + swayX, y: by + 8.0 },
+      { op: 'L', x: bx + 3.5 + swayX, y: by + 6.9 },
+      { op: 'L', x: bx + 1.8 + swayX, y: by + 8.5 },
+      { op: 'Q', cx: bx + 0.8, cy: by + 3.8, x: bx - 0.4, y: by + 0.8 },
       { op: 'Z' },
     ],
-    { fill: pal.bowDark, stroke: C.lineOuter, lw: 1.1 }
+    { fill: pal.bowDark, stroke: C.lineOuter, lw: 1.05 }
   );
 
   for (const sgn of [-1, 1]) {
     const wing = [
-      { op: 'M', x: bx, y: by - 0.5 },
-      { op: 'C', c1x: bx + sgn * 4.8, c1y: by - 5.8, c2x: bx + sgn * 10.4, c2y: by - 4.5, x: bx + sgn * 9.8, y: by + 0.5 },
-      { op: 'C', c1x: bx + sgn * 9.4, c1y: by + 4.8, c2x: bx + sgn * 4.2, c2y: by + 4.2, x: bx, y: by + 1.2 },
+      { op: 'M', x: bx, y: by - 0.4 },
+      { op: 'C', c1x: bx + sgn * 4.1, c1y: by - 4.8, c2x: bx + sgn * 8.8, c2y: by - 3.8, x: bx + sgn * 8.4, y: by + 0.4 },
+      { op: 'C', c1x: bx + sgn * 8.0, c1y: by + 4.0, c2x: bx + sgn * 3.6, c2y: by + 3.5, x: bx, y: by + 1.0 },
       { op: 'Z' },
     ];
     p.draw(wing, {
       grad: {
         type: 'linear',
         x1: bx,
-        y1: by - 5,
+        y1: by - 4.2,
         x2: bx,
-        y2: by + 5,
+        y2: by + 4.2,
         stops: [
           { p: 0.0, c: pal.bowLight },
           { p: 0.55, c: pal.bow },
@@ -3268,13 +3325,13 @@ function drawSailorCollarAndBow(p, cx, topY, swayX = 0, skinLook = look) {
         ],
       },
       stroke: C.lineOuter,
-      lw: 1.18,
+      lw: 1.12,
     });
   }
-  p.draw([{ op: 'RRECT', x: bx - 2.3, y: by - 2.2, w: 4.6, h: 4.6, r: 1.8 }], {
+  p.draw([{ op: 'RRECT', x: bx - 2.0, y: by - 1.9, w: 4.0, h: 4.0, r: 1.6 }], {
     fill: pal.bowLight,
     stroke: C.lineOuter,
-    lw: 1.15,
+    lw: 1.1,
   });
 }
 
@@ -3291,43 +3348,19 @@ function drawKawaiiSenaHead(p, cx, cy, opts = {}) {
     extraBlush = false,
     warmCheekGlow = 0,
     expression,
+    skinLook = look,
   } = opts;
+  const hPal = skinLook?.palette ?? {};
+  const hairTipSoft = hPal.hairTipSoft ?? C.hairCyanSoft;
+  const hairTipBright = hPal.hairTipBright ?? C.hairCyanBright;
+  const hairUnderShade = hPal.hairUnderShade ?? [96, 202, 224, 0.88];
+  const earTipTint = hPal.earTipTint ?? [158, 242, 252, 0.45];
 
   p.save();
   p.translateRotate(cx, cy, tiltDeg);
 
-  // 微内凹斜方肌颈部过渡（上宽 8.4pt -> 颈根 11.8pt，仅描左右侧弧，消除柱状方盒拼接线）
-  const neckOps = [
-    { op: 'M', x: cx - 4.2, y: cy + 24.4 },
-    { op: 'L', x: cx + 4.2, y: cy + 24.4 },
-    { op: 'Q', cx: cx + 4.5, cy: cy + 29.4, x: cx + 5.9, y: cy + 33.8 },
-    { op: 'Q', cx, cy: cy + 35.2, x: cx - 5.9, y: cy + 33.8 },
-    { op: 'Q', cx: cx - 4.5, cy: cy + 29.4, x: cx - 4.2, y: cy + 24.4 },
-    { op: 'Z' },
-  ];
-  p.draw(neckOps, {
-    grad: {
-      type: 'linear',
-      x1: cx,
-      y1: cy + 24.4,
-      x2: cx,
-      y2: cy + 34.8,
-      stops: [
-        { p: 0.0, c: C.skinNeckShade },
-        { p: 0.55, c: C.skinBot },
-        { p: 1.0, c: [255, 232, 218, 1] },
-      ],
-    },
-  });
-  p.draw(
-    [
-      { op: 'M', x: cx - 4.2, y: cy + 25.0 },
-      { op: 'Q', cx: cx - 4.5, cy: cy + 29.4, x: cx - 5.7, y: cy + 33.4 },
-      { op: 'M', x: cx + 4.2, y: cy + 25.0 },
-      { op: 'Q', cx: cx + 4.5, cy: cy + 29.4, x: cx + 5.7, y: cy + 33.4 },
-    ],
-    { stroke: C.lineSkin, lw: 1.08 }
-  );
+  // 注：颈部已上移至 renderRigFrame 的领口底层 drawSenaNeckUnderCollar 绘制，
+  // 彻底根除裸露肉色颈块压在衣领/蝴蝶结之上导致的“头身分离贴纸感”！
 
   const bobGrad = {
     type: 'linear',
@@ -3338,8 +3371,8 @@ function drawKawaiiSenaHead(p, cx, cy, opts = {}) {
     stops: [
       { p: 0.0, c: C.hairBase },
       { p: 0.52, c: [252, 246, 232, 1] },
-      { p: 0.82, c: C.hairCyanSoft },
-      { p: 1.0, c: C.hairCyanBright },
+      { p: 0.82, c: hairTipSoft },
+      { p: 1.0, c: hairTipBright },
     ],
   };
 
@@ -3351,7 +3384,7 @@ function drawKawaiiSenaHead(p, cx, cy, opts = {}) {
         { op: 'L', x: cx + sgn * 19, y: cy + 26 },
         { op: 'Z' },
       ],
-      { fill: [96, 202, 224, 0.88], stroke: C.lineHair, lw: 1.25 }
+      { fill: hairUnderShade, stroke: C.lineHair, lw: 1.25 }
     );
 
     const outerBob = [
@@ -3672,8 +3705,8 @@ function drawKawaiiSenaHead(p, cx, cy, opts = {}) {
     stops: [
       { p: 0.0, c: C.hairBase },
       { p: 0.52, c: [252, 246, 232, 1] },
-      { p: 0.82, c: C.hairCyanSoft },
-      { p: 1.0, c: C.hairCyanBright },
+      { p: 0.82, c: hairTipSoft },
+      { p: 1.0, c: hairTipBright },
     ],
   };
   for (const sgn of [-1, 1]) {
@@ -3741,7 +3774,7 @@ function drawKawaiiSenaHead(p, cx, cy, opts = {}) {
         fill: C.earOuter,
         onClip: (cp) => {
           cp.draw([{ op: 'OVAL', cx: earL.pTip.x, cy: earL.pTip.y + 3.5, rx: 10.5, ry: 10.5 }], {
-            fill: [158, 242, 252, 0.45],
+            fill: earTipTint,
           });
         },
       },
@@ -3750,7 +3783,7 @@ function drawKawaiiSenaHead(p, cx, cy, opts = {}) {
         fill: C.earOuter,
         onClip: (cp) => {
           cp.draw([{ op: 'OVAL', cx: earR.pTip.x, cy: earR.pTip.y + 3.5, rx: 10.5, ry: 10.5 }], {
-            fill: [158, 242, 252, 0.45],
+            fill: earTipTint,
           });
         },
       },
@@ -3940,52 +3973,61 @@ function lerpArm(a, b, t) {
 
 function getPresetArms(preset, lDy = 0, rDy = 0, rDx = 0, lDx = 0) {
   if (preset === 'idle') {
+    // 自然微张垂于裙侧的舒展 A 字双袖（左手轻挽小书于左腰外侧，右手自然顺袖朝下轻垂微摆，绝不捂腮帮子！）
     return {
-      armOrder: 'after_head',
-      left: makeArmSpec({
-        sx: CX - 20, sy: 123.6,
-        c1x: CX - 30.8, c1y: 135.2, c2x: CX - 28.2, c2y: 149.4 + lDy * 0.7,
-        ax: CX - 11.8, ay: 151.8 + lDy,
-        bx: CX - 8.4, by: 144.2 + lDy,
-        ic1x: CX - 14.2, ic1y: 141.6 + lDy * 0.5, ic2x: CX - 13.8, ic2y: 133.5,
-        isx: CX - 13.2, isy: 126.5,
-        hx: CX - 6.2, hy: 149.5 + lDy, hRot: -14, hScale: 0.94, hPose: 'paw_tap', hSide: 1,
+      armOrder: 'before_head',
+      left: buildCompactChibiArmSpec(-1, CX - 15.6, 121.2, CX - 20.6 + lDx, 138.2 + lDy, {
+        elbowOut: 2.4,
+        cuffWidth: 8.4,
+        pose: 'lap',
+        handRot: 18,
+        handScale: 0.90,
+      }),
+      right: buildCompactChibiArmSpec(1, CX + 15.6, 121.2, CX + 22.4 + rDx, 138.2 + rDy, {
+        elbowOut: 2.4,
+        cuffWidth: 8.4,
+        pose: 'lap',
+        handRot: -18,
+        handScale: 0.90,
+        handSide: -1,
         handBeforeSleeve: false,
       }),
-      right: makeArmSpec({
-        sx: CX + 17.6, sy: 123.6,
-        c1x: CX + 18.6, c1y: 146.5, c2x: CX + 33.4, c2y: 147.2 + rDy * 0.45,
-        ax: CX + 25.4 + rDx * 0.5, ay: 125.8 + rDy,
-        bx: CX + 16.4 + rDx * 0.5, by: 123.8 + rDy,
-        ic1x: CX + 19.8, ic1y: 134.8 + rDy * 0.4, ic2x: CX + 15.0, ic2y: 134.6,
-        isx: CX + 13.8, isy: 125.8,
-        hx: CX + 19.6 + rDx, hy: 119.6 + rDy, hRot: -11, hScale: 0.96, hPose: 'cheek', hSide: 1,
-        handBeforeSleeve: true,
+    };
+  }
+  if (preset === 'walk_swing') {
+    // 漫步时双臂在裙侧顺袖朝下自然交替轻摆！
+    return {
+      armOrder: 'before_head',
+      left: buildCompactChibiArmSpec(-1, CX - 15.6, 121.2, CX - 22.4 + lDx, 137.8 + lDy, {
+        elbowOut: 2.4,
+        cuffWidth: 8.4,
+        pose: 'lap',
+        handRot: 18,
+        handScale: 0.90,
+      }),
+      right: buildCompactChibiArmSpec(1, CX + 15.6, 121.2, CX + 22.4 + rDx, 137.8 + rDy, {
+        elbowOut: 2.4,
+        cuffWidth: 8.4,
+        pose: 'lap',
+        handRot: -18,
+        handScale: 0.90,
+        handSide: -1,
       }),
     };
   }
   if (preset === 'typing') {
     return {
       armOrder: 'before_head',
-      left: makeArmSpec({
-        sx: CX - 20, sy: 123.5,
-        c1x: CX - 30.5, c1y: 134.5, c2x: CX - 28.5, c2y: 147.5 + lDy * 0.6,
-        ax: CX - 19.2, ay: 151.8 + lDy,
-        bx: CX - 9.8, by: 146.8 + lDy,
-        ic1x: CX - 13.0, ic1y: 140.5 + lDy * 0.5, ic2x: CX - 12.8, ic2y: 133.0,
-        isx: CX - 13, isy: 126.8,
-        hx: CX - 15.2, hy: 151.4 + lDy, hRot: -8, hScale: 0.94, hPose: 'paw_tap', hSide: 1,
-        handBeforeSleeve: false,
+      left: buildCompactChibiArmSpec(-1, CX - 15.8, 121.4, CX - 12.6 + lDx, 139.2 + lDy, {
+        elbowOut: 3.2,
+        pose: 'paw_tap',
+        handRot: -8,
       }),
-      right: makeArmSpec({
-        sx: CX + 20, sy: 123.5,
-        c1x: CX + 31.2, c1y: 134.0, c2x: CX + 29.8 + rDx * 0.4, c2y: 146.8 + rDy * 0.5,
-        ax: CX + 20.8 + rDx * 0.5, ay: 150.4 + rDy,
-        bx: CX + 11.2 + rDx * 0.5, by: 145.6 + rDy,
-        ic1x: CX + 13.8, ic1y: 139.5 + rDy * 0.4, ic2x: CX + 13.2, ic2y: 132.5,
-        isx: CX + 13.2, isy: 126.8,
-        hx: CX + 11.6 + rDx, hy: 149.4 + rDy, hRot: 0, hScale: 0.96, hPose: 'pen_hold', hSide: 1,
-        handBeforeSleeve: false,
+      right: buildCompactChibiArmSpec(1, CX + 15.8, 121.4, CX + 10.6 + rDx, 138.0 + rDy, {
+        elbowOut: 3.2,
+        pose: 'pen_hold',
+        handRot: 0,
+        handSide: 1,
       }),
     };
   }
@@ -4043,24 +4085,16 @@ function getPresetArms(preset, lDy = 0, rDy = 0, rDx = 0, lDx = 0) {
   if (preset === 'dancing') {
     return {
       armOrder: 'after_head',
-      left: makeArmSpec({
-        sx: CX - 19.5, sy: 124,
-        c1x: CX - 34, c1y: 126 + lDy, c2x: CX - 42, c2y: 112 + lDy,
-        ax: CX - 38.5, ay: 99 + lDy,
-        bx: CX - 27.5, by: 103 + lDy,
-        ic1x: CX - 26, ic1y: 114 + lDy * 0.5, ic2x: CX - 19, ic2y: 120,
-        isx: CX - 14, isy: 124,
-        hx: CX - 34.5, hy: 96.5 + lDy, hRot: -24, hScale: 0.94, hPose: 'cup_star', hSide: 1,
+      left: buildCompactChibiArmSpec(-1, CX - 15.6, 121.2, CX - 26.5 + lDx, 106.5 + lDy, {
+        elbowOut: 3.2,
+        pose: 'open_paw',
+        handRot: -18,
         handBeforeSleeve: true,
       }),
-      right: makeArmSpec({
-        sx: CX + 19.5, sy: 124,
-        c1x: CX + 34, c1y: 126 + rDy, c2x: CX + 42, c2y: 112 + rDy,
-        ax: CX + 38.5, ay: 99 + rDy,
-        bx: CX + 27.5, by: 103 + rDy,
-        ic1x: CX + 26, ic1y: 114 + rDy * 0.5, ic2x: CX + 19, ic2y: 120,
-        isx: CX + 14, isy: 124,
-        hx: CX + 34.5, hy: 96.5 + rDy, hRot: 24, hScale: 0.94, hPose: 'cup_star', hSide: -1,
+      right: buildCompactChibiArmSpec(1, CX + 15.6, 121.2, CX + 26.5 + rDx, 106.5 + rDy, {
+        elbowOut: 3.2,
+        pose: 'open_paw',
+        handRot: 18,
         handBeforeSleeve: true,
       }),
     };
@@ -4070,14 +4104,11 @@ function getPresetArms(preset, lDy = 0, rDy = 0, rDx = 0, lDx = 0) {
     return {
       armOrder: 'after_head',
       left: idleL,
-      right: makeArmSpec({
-        sx: CX + 19.8, sy: 123.8,
-        c1x: CX + 29.5, c1y: 145.0, c2x: CX + 31.2, c2y: 152.0 + rDy,
-        ax: CX + 27.2, ay: 131.5 + rDy,
-        bx: CX + 18.8, by: 128.5 + rDy,
-        ic1x: CX + 18.5, ic1y: 141.0 + rDy * 0.5, ic2x: CX + 16.0, ic2y: 136.5,
-        isx: CX + 14, isy: 125.8,
-        hx: CX + 24.2, hy: 125.0 + rDy, hRot: 12, hScale: 0.95, hPose: 'cheek', hSide: 1,
+      right: buildCompactChibiArmSpec(1, CX + 15.6, 121.4, CX + 19.2 + rDx, 121.8 + rDy, {
+        elbowOut: 3.0,
+        pose: 'cheek',
+        handRot: 12,
+        handSide: 1,
         handBeforeSleeve: true,
       }),
     };
@@ -4085,24 +4116,18 @@ function getPresetArms(preset, lDy = 0, rDy = 0, rDx = 0, lDx = 0) {
   if (preset === 'browsing') {
     return {
       armOrder: 'after_head',
-      left: makeArmSpec({
-        sx: CX - 19.6, sy: 124.0,
-        c1x: CX - 27.2, c1y: 154.0, c2x: CX - 26.8, c2y: 160.2,
-        ax: CX - 22.6, ay: 126.2,
-        bx: CX - 14.2, by: 123.8,
-        ic1x: CX - 16.5, ic1y: 146.2, ic2x: CX - 15.6, ic2y: 142.0,
-        isx: CX - 13.8, isy: 126.2,
-        hx: CX - 18.2, hy: 119.5, hRot: 12, hScale: 0.96, hPose: 'cheek', hSide: -1,
+      left: buildCompactChibiArmSpec(-1, CX - 15.6, 121.4, CX - 15.5, 119.0, {
+        elbowOut: 3.0,
+        pose: 'cheek',
+        handRot: 12,
+        handSide: -1,
         handBeforeSleeve: true,
       }),
-      right: makeArmSpec({
-        sx: CX + 19.6, sy: 124.0,
-        c1x: CX + 27.2, c1y: 154.0, c2x: CX + 26.8, c2y: 160.2,
-        ax: CX + 22.6, ay: 126.2,
-        bx: CX + 14.2, by: 123.8,
-        ic1x: CX + 16.5, ic1y: 146.2, ic2x: CX + 15.6, ic2y: 142.0,
-        isx: CX + 13.8, isy: 126.2,
-        hx: CX + 18.2, hy: 119.5, hRot: -12, hScale: 0.96, hPose: 'cheek', hSide: 1,
+      right: buildCompactChibiArmSpec(1, CX + 15.6, 121.4, CX + 15.5, 119.0, {
+        elbowOut: 3.0,
+        pose: 'cheek',
+        handRot: -12,
+        handSide: 1,
         handBeforeSleeve: true,
       }),
     };
@@ -4110,66 +4135,49 @@ function getPresetArms(preset, lDy = 0, rDy = 0, rDx = 0, lDx = 0) {
   if (preset === 'cup_chest') {
     return {
       armOrder: 'before_head',
-      left: makeArmSpec({
-        sx: CX - 20, sy: 123.5,
-        c1x: CX - 31, c1y: 135, c2x: CX - 26, c2y: 153,
-        ax: CX - 9.2, ay: 151.5,
-        bx: CX - 5.5, by: 141.5,
-        ic1x: CX - 13, ic1y: 141, ic2x: CX - 14, ic2y: 132,
-        isx: CX - 13, isy: 126,
-        hx: CX - 6.2, hy: 145.5, hRot: 22, hScale: 0.94, hPose: 'cup_star', hSide: 1,
-        handBeforeSleeve: false,
+      left: buildCompactChibiArmSpec(-1, CX - 15.8, 121.4, CX - 6.0, 136.5, {
+        elbowOut: 3.4,
+        pose: 'cup_star',
+        handRot: 20,
       }),
-      right: makeArmSpec({
-        sx: CX + 20, sy: 123.5,
-        c1x: CX + 31, c1y: 135, c2x: CX + 26, c2y: 153,
-        ax: CX + 9.2, ay: 151.5,
-        bx: CX + 5.5, by: 141.5,
-        ic1x: CX + 13, ic1y: 141, ic2x: CX + 14, ic2y: 132,
-        isx: CX + 13, isy: 126,
-        hx: CX + 6.2, hy: 145.5, hRot: -22, hScale: 0.94, hPose: 'cup_star', hSide: -1,
-        handBeforeSleeve: false,
+      right: buildCompactChibiArmSpec(1, CX + 15.8, 121.4, CX + 6.0, 136.5, {
+        elbowOut: 3.4,
+        pose: 'cup_star',
+        handRot: -20,
       }),
     };
   }
   if (preset === 'happy') {
     return {
       armOrder: 'after_head',
-      left: makeArmSpec({
-        sx: CX - 19.6, sy: 124.0,
-        c1x: CX - 27.5, c1y: 148.0, c2x: CX - 27.0, c2y: 153.5,
-        ax: CX - 22.6, ay: 126.0,
-        bx: CX - 14.2, by: 123.6,
-        ic1x: CX - 16.5, ic1y: 141.5, ic2x: CX - 15.6, ic2y: 138.0,
-        isx: CX - 13.8, isy: 126.2,
-        hx: CX - 18.4, hy: 119.0, hRot: 13, hScale: 0.95, hPose: 'cheek', hSide: -1,
+      left: buildCompactChibiArmSpec(-1, CX - 15.6, 121.4, CX - 16.0, 118.5, {
+        elbowOut: 3.0,
+        pose: 'cheek',
+        handRot: 13,
+        handSide: -1,
         handBeforeSleeve: true,
       }),
-      right: makeArmSpec({
-        sx: CX + 19.6, sy: 124.0,
-        c1x: CX + 27.5, c1y: 148.0, c2x: CX + 27.0, c2y: 153.5,
-        ax: CX + 22.6, ay: 126.0,
-        bx: CX + 14.2, by: 123.6,
-        ic1x: CX + 16.5, ic1y: 141.5, ic2x: CX + 15.6, ic2y: 138.0,
-        isx: CX + 13.8, isy: 126.2,
-        hx: CX + 18.4, hy: 119.0, hRot: -13, hScale: 0.95, hPose: 'cheek', hSide: 1,
+      right: buildCompactChibiArmSpec(1, CX + 15.6, 121.4, CX + 16.0, 118.5, {
+        elbowOut: 3.0,
+        pose: 'cheek',
+        handRot: -13,
+        handSide: 1,
         handBeforeSleeve: true,
       }),
     };
   }
   if (preset === 'wave_hello') {
-    const idle = getPresetArms('idle');
     return {
       armOrder: 'after_head',
-      left: idle.left,
-      right: makeArmSpec({
-        sx: CX + 19.8, sy: 123.8,
-        c1x: CX + 31.5, c1y: 130.0 + rDy, c2x: CX + 41.5, c2y: 116.0 + rDy,
-        ax: CX + 35.5 + rDx, ay: 96.0 + rDy,
-        bx: CX + 25.0 + rDx, by: 101.5 + rDy,
-        ic1x: CX + 22.8, ic1y: 112.0 + rDy * 0.5, ic2x: CX + 17.0, ic2y: 120.0,
-        isx: CX + 13.8, isy: 125.8,
-        hx: CX + 36.8 + rDx, hy: 91.2 + rDy, hRot: 16, hScale: 0.98, hPose: 'open_paw', hSide: -1,
+      left: buildCompactChibiArmSpec(-1, CX - 15.6, 121.4, CX - 20.5 + lDx, 136.5 + lDy, {
+        elbowOut: 2.8,
+        pose: 'paw_tap',
+        handRot: -10,
+      }),
+      right: buildCompactChibiArmSpec(1, CX + 15.8, 121.2, CX + 27.5 + rDx, 104.5 + rDy, {
+        elbowOut: 3.2,
+        pose: 'open_paw',
+        handRot: 16,
         handBeforeSleeve: true,
       }),
     };
@@ -4177,24 +4185,16 @@ function getPresetArms(preset, lDy = 0, rDy = 0, rDx = 0, lDx = 0) {
   if (preset === 'stretch_break') {
     return {
       armOrder: 'after_head',
-      left: makeArmSpec({
-        sx: CX - 19.5, sy: 123.8,
-        c1x: CX - 34.0, c1y: 120.0 + lDy, c2x: CX - 36.0, c2y: 99.0 + lDy,
-        ax: CX - 32.0 - lDx, ay: 77.5 + lDy,
-        bx: CX - 21.0 - lDx, by: 88.5 + lDy,
-        ic1x: CX - 17.0, ic1y: 108.0, ic2x: CX - 14.0, ic2y: 120.0,
-        isx: CX - 13.5, isy: 125.5,
-        hx: CX - 35.0 - lDx, hy: 62.8 + lDy, hRot: -18, hScale: 1.05, hPose: 'open_paw', hSide: 1,
+      left: buildCompactChibiArmSpec(-1, CX - 15.6, 121.0, CX - 25.5 - lDx, 94.0 + lDy, {
+        elbowOut: 3.0,
+        pose: 'open_paw',
+        handRot: -18,
         handBeforeSleeve: true,
       }),
-      right: makeArmSpec({
-        sx: CX + 19.5, sy: 123.8,
-        c1x: CX + 34.0, c1y: 120.0 + rDy, c2x: CX + 36.0, c2y: 99.0 + rDy,
-        ax: CX + 32.0 + rDx, ay: 77.5 + rDy,
-        bx: CX + 21.0 + rDx, by: 88.5 + rDy,
-        ic1x: CX + 17.0, ic1y: 108.0, ic2x: CX + 14.0, ic2y: 120.0,
-        isx: CX + 13.5, isy: 125.5,
-        hx: CX + 35.0 + rDx, hy: 62.8 + rDy, hRot: 18, hScale: 1.05, hPose: 'open_paw', hSide: -1,
+      right: buildCompactChibiArmSpec(1, CX + 15.6, 121.0, CX + 25.5 + rDx, 94.0 + rDy, {
+        elbowOut: 3.0,
+        pose: 'open_paw',
+        handRot: 18,
         handBeforeSleeve: true,
       }),
     };
@@ -4202,25 +4202,17 @@ function getPresetArms(preset, lDy = 0, rDy = 0, rDx = 0, lDx = 0) {
   if (preset === 'sip_cocoa') {
     return {
       armOrder: 'after_head',
-      left: makeArmSpec({
-        sx: CX - 20, sy: 123.5,
-        c1x: CX - 31, c1y: 134, c2x: CX - 25, c2y: 142 + lDy,
-        ax: CX - 11.0, ay: 137.0 + lDy,
-        bx: CX - 6.2, by: 130.5 + lDy,
-        ic1x: CX - 13.0, ic1y: 137.0, ic2x: CX - 14.0, ic2y: 130.0,
-        isx: CX - 13.0, isy: 126.0,
-        hx: CX - 7.0, hy: 129.0 + lDy, hRot: 20, hScale: 0.94, hPose: 'mug_hug', hSide: 1,
-        handBeforeSleeve: false,
+      left: buildCompactChibiArmSpec(-1, CX - 15.6, 121.4, CX - 6.6, 127.5 + lDy, {
+        elbowOut: 3.2,
+        pose: 'mug_hug',
+        handRot: 18,
+        handSide: 1,
       }),
-      right: makeArmSpec({
-        sx: CX + 20, sy: 123.5,
-        c1x: CX + 31, c1y: 134, c2x: CX + 25, c2y: 142 + rDy,
-        ax: CX + 11.0, ay: 137.0 + rDy,
-        bx: CX + 6.2, by: 130.5 + rDy,
-        ic1x: CX + 13.0, ic1y: 137.0, ic2x: CX + 14.0, ic2y: 130.0,
-        isx: CX + 13.0, isy: 126.0,
-        hx: CX + 7.0, hy: 129.0 + rDy, hRot: -20, hScale: 0.94, hPose: 'mug_hug', hSide: -1,
-        handBeforeSleeve: false,
+      right: buildCompactChibiArmSpec(1, CX + 15.6, 121.4, CX + 6.6, 127.5 + rDy, {
+        elbowOut: 3.2,
+        pose: 'mug_hug',
+        handRot: -18,
+        handSide: -1,
       }),
     };
   }
@@ -4229,14 +4221,11 @@ function getPresetArms(preset, lDy = 0, rDy = 0, rDx = 0, lDx = 0) {
     return {
       armOrder: 'after_head',
       left: idle.left,
-      right: makeArmSpec({
-        sx: CX + 19.8, sy: 123.8,
-        c1x: CX + 29.0, c1y: 137.0, c2x: CX + 34.0, c2y: 121.0 + rDy,
-        ax: CX + 31.0 + rDx, ay: 108.0 + rDy,
-        bx: CX + 21.5 + rDx, by: 111.0 + rDy,
-        ic1x: CX + 19.0, ic1y: 121.0, ic2x: CX + 15.0, ic2y: 124.0,
-        isx: CX + 13.8, isy: 126.0,
-        hx: CX + 28.0 + rDx, hy: 99.0 + rDy, hRot: -10, hScale: 0.96, hPose: 'paw_tap', hSide: 1,
+      right: buildCompactChibiArmSpec(1, CX + 15.6, 121.2, CX + 23.5 + rDx, 103.5 + rDy, {
+        elbowOut: 3.2,
+        pose: 'paw_tap',
+        handRot: -10,
+        handSide: 1,
         handBeforeSleeve: true,
       }),
     };
@@ -4246,14 +4235,10 @@ function getPresetArms(preset, lDy = 0, rDy = 0, rDx = 0, lDx = 0) {
     return {
       armOrder: 'after_head',
       left: idle.left,
-      right: makeArmSpec({
-        sx: CX + 19.5, sy: 123.8,
-        c1x: CX + 30.0, c1y: 137.0, c2x: CX + 31.0, c2y: 148.5,
-        ax: CX + 24.0, ay: 145.0 + rDy,
-        bx: CX + 15.0, by: 139.0 + rDy,
-        ic1x: CX + 16.0, ic1y: 139.0, ic2x: CX + 14.0, ic2y: 131.0,
-        isx: CX + 13.5, isy: 126.0,
-        hx: CX + 20.8 + rDx, hy: 133.5 + rDy, hRot: -20, hScale: 0.98, hPose: 'open_paw', hSide: -1,
+      right: buildCompactChibiArmSpec(1, CX + 15.6, 121.4, CX + 18.8 + rDx, 129.5 + rDy, {
+        elbowOut: 3.0,
+        pose: 'open_paw',
+        handRot: -18,
         handBeforeSleeve: true,
       }),
     };
@@ -4261,25 +4246,15 @@ function getPresetArms(preset, lDy = 0, rDy = 0, rDx = 0, lDx = 0) {
   if (preset === 'magic_cast') {
     return {
       armOrder: 'after_head',
-      left: makeArmSpec({
-        sx: CX - 19.8, sy: 123.6,
-        c1x: CX - 31.2, c1y: 132.5 + lDy * 0.5, c2x: CX - 29.0, c2y: 144.0 + lDy * 0.7,
-        ax: CX - 16.8 + lDx * 0.5, ay: 141.5 + lDy,
-        bx: CX - 9.4 + lDx * 0.5, by: 134.8 + lDy,
-        ic1x: CX - 14.0, ic1y: 136.5, ic2x: CX - 13.8, ic2y: 130.5,
-        isx: CX - 13.4, isy: 125.8,
-        hx: CX - 12.2 + lDx, hy: 135.2 + lDy, hRot: 18, hScale: 0.96, hPose: 'open_paw', hSide: 1,
-        handBeforeSleeve: false,
+      left: buildCompactChibiArmSpec(-1, CX - 15.6, 121.4, CX - 10.5 + lDx, 132.5 + lDy, {
+        elbowOut: 3.2,
+        pose: 'open_paw',
+        handRot: 18,
       }),
-      right: makeArmSpec({
-        sx: CX + 19.8, sy: 123.6,
-        c1x: CX + 32.5, c1y: 127.0 + rDy * 0.5, c2x: CX + 40.8 + rDx * 0.5, c2y: 113.5 + rDy * 0.8,
-        ax: CX + 34.2 + rDx * 0.8, ay: 100.5 + rDy,
-        bx: CX + 24.4 + rDx * 0.8, by: 105.5 + rDy,
-        ic1x: CX + 23.0, ic1y: 114.0 + rDy * 0.4, ic2x: CX + 17.2, ic2y: 120.5,
-        isx: CX + 13.8, isy: 125.6,
-        hx: CX + 31.8 + rDx, hy: 99.2 + rDy, hRot: 14, hScale: 0.96, hPose: 'paw_tap', hSide: -1,
-        handBeforeSleeve: false,
+      right: buildCompactChibiArmSpec(1, CX + 15.8, 121.2, CX + 26.8 + rDx, 105.5 + rDy, {
+        elbowOut: 3.4,
+        pose: 'paw_tap',
+        handRot: 14,
       }),
     };
   }
@@ -4407,7 +4382,9 @@ function drawParametricSleeveOnly(p, arm, bodyDy, capeGrad, skinLook = look) {
   const cuffAOuter = Math.abs(cA.x - CX) >= Math.abs(cB.x - CX);
   const cuffOuter = cuffAOuter ? cA : cB;
   const cuffInner = cuffAOuter ? cB : cA;
-  if (skinLook.id !== 'classic' && Math.max(cuffOuter.y, cuffInner.y) > 130) {
+  const isGuochaoSleeve =
+    skinLook.id === 'qingci' || skinLook.id === 'jinli' || skinLook.id === 'shanhai';
+  if (isGuochaoSleeve && Math.max(cuffOuter.y, cuffInner.y) > 130) {
     drawGuochaoSleeveFlare(
       p,
       arm,
@@ -4423,12 +4400,11 @@ function drawParametricSleeveOnly(p, arm, bodyDy, capeGrad, skinLook = look) {
   } else {
     drawSailorSleeve(p, ops, cB, cA, capeGrad, skinLook);
   }
-  if (skinLook.id !== 'classic' && Math.max(cuffOuter.y, cuffInner.y) > 136) {
+  if (isGuochaoSleeve && Math.max(cuffOuter.y, cuffInner.y) > 136) {
     drawGuochaoSleeveDrape(p, skinLook, cuffOuter, cuffInner);
   }
-  if (skinLook.id === 'qingci') {
-    const sign = arm.sx < CX ? -1 : 1;
-    drawJadeFlower(p, arm.sx + sign * 1.7, arm.sy + dy + 2.6, 0.52);
+  if (skinLook.id !== 'classic' && Math.max(cuffOuter.y, cuffInner.y) > 122) {
+    drawSkinShoulderFairySleevesV2(p, arm, bodyDy, skinLook, ops);
   }
 }
 
@@ -4452,7 +4428,20 @@ function drawParametricArm(p, arm, isLeft, bodyDy, capeGrad, penTiltDeg = 32, sk
 function makeIdleNeutralRig() {
   const arms = getPresetArms('idle');
   return {
+    bodyX: 0,
     bodyDy: 0,
+    hipSwayX: 0,
+    torsoTiltDeg: 0,
+    spineDeg: 0,
+    sideTurnX: 0,
+    stanceMode: 'natural_stand',
+    leftFootDx: 0,
+    leftFootLift: 0,
+    leftFootRot: 0,
+    rightFootDx: 0,
+    rightFootLift: 0,
+    rightFootRot: 0,
+    frontLeg: 0,
     peekBlend: 0,
     chairScale: 0.0,
     deskScale: 0.0,
@@ -4460,8 +4449,10 @@ function makeIdleNeutralRig() {
     holoScrollPhase: 0.25,
     cushScale: 1.0,
     cushPress: 0.0,
-    bolsterScale: 1.0,
+    bolsterScale: 0.0,
     bolsterPress: 0.0,
+    holdIdleBook: false,
+    isWalking: false,
     lapNbScale: 0.0,
     mugScale: 0.0,
     mugLift: 0.0,
@@ -4482,16 +4473,18 @@ function makeIdleNeutralRig() {
     bowSwayX: 0,
     headX: CX,
     headY: 91,
-    headTiltDeg: 2.6,
+    headTiltDeg: 1.6,
     eyeMode: 'normal',
     mouthMode: 'soft_smile',
-    earLDeg: -2.0,
-    earRDeg: 3.5,
+    earLDeg: -2.4,
+    earRDeg: 3.0,
     hairLagX: 0,
     lookX: 0.0,
     lookY: 0.35,
     extraBlush: false,
     armOrder: arms.armOrder,
+    leftArmAfterHead: null,
+    rightArmAfterHead: null,
     leftArm: arms.left,
     rightArm: arms.right,
     kbScale: 0,
@@ -4521,7 +4514,20 @@ function makeIdleNeutralRig() {
 
 function lerpRig(rA, rB, t) {
   return {
+    bodyX: lerp(rA.bodyX ?? 0, rB.bodyX ?? 0, t),
     bodyDy: lerp(rA.bodyDy, rB.bodyDy, t),
+    hipSwayX: lerp(rA.hipSwayX ?? 0, rB.hipSwayX ?? 0, t),
+    torsoTiltDeg: lerp(rA.torsoTiltDeg ?? 0, rB.torsoTiltDeg ?? 0, t),
+    spineDeg: lerp(rA.spineDeg ?? 0, rB.spineDeg ?? 0, t),
+    sideTurnX: lerp(rA.sideTurnX ?? 0, rB.sideTurnX ?? 0, t),
+    stanceMode: t < 0.5 ? (rA.stanceMode ?? 's_curve') : (rB.stanceMode ?? 's_curve'),
+    leftFootDx: lerp(rA.leftFootDx ?? 0, rB.leftFootDx ?? 0, t),
+    leftFootLift: lerp(rA.leftFootLift ?? 0, rB.leftFootLift ?? 0, t),
+    leftFootRot: lerp(rA.leftFootRot ?? 0, rB.leftFootRot ?? 0, t),
+    rightFootDx: lerp(rA.rightFootDx ?? 0, rB.rightFootDx ?? 0, t),
+    rightFootLift: lerp(rA.rightFootLift ?? 0, rB.rightFootLift ?? 0, t),
+    rightFootRot: lerp(rA.rightFootRot ?? 0, rB.rightFootRot ?? 0, t),
+    frontLeg: t < 0.5 ? (rA.frontLeg ?? 0) : (rB.frontLeg ?? 0),
     peekBlend: lerp(rA.peekBlend ?? 0, rB.peekBlend ?? 0, t),
     chairScale: lerp(rA.chairScale ?? 0, rB.chairScale ?? 0, t),
     deskScale: 0,
@@ -4531,6 +4537,8 @@ function lerpRig(rA, rB, t) {
     cushPress: lerp(rA.cushPress ?? 0, rB.cushPress ?? 0, t),
     bolsterScale: lerp(rA.bolsterScale ?? 0, rB.bolsterScale ?? 0, t),
     bolsterPress: lerp(rA.bolsterPress ?? 0, rB.bolsterPress ?? 0, t),
+    holdIdleBook: t < 0.5 ? Boolean(rA.holdIdleBook) : Boolean(rB.holdIdleBook),
+    isWalking: t < 0.5 ? Boolean(rA.isWalking) : Boolean(rB.isWalking),
     lapNbScale: lerp(rA.lapNbScale ?? 0, rB.lapNbScale ?? 0, t),
     mugScale: lerp(rA.mugScale ?? 0, rB.mugScale ?? 0, t),
     mugLift: lerp(rA.mugLift ?? 0, rB.mugLift ?? 0, t),
@@ -4563,6 +4571,10 @@ function lerpRig(rA, rB, t) {
     lookY: lerp(rA.lookY, rB.lookY, t),
     extraBlush: t < 0.5 ? rA.extraBlush : rB.extraBlush,
     armOrder: t < 0.5 ? rA.armOrder : rB.armOrder,
+    leftArmAfterHead:
+      t < 0.5 ? (rA.leftArmAfterHead ?? null) : (rB.leftArmAfterHead ?? null),
+    rightArmAfterHead:
+      t < 0.5 ? (rA.rightArmAfterHead ?? null) : (rB.rightArmAfterHead ?? null),
     leftArm: lerpArm(rA.leftArm, rB.leftArm, t),
     rightArm: lerpArm(rA.rightArm, rB.rightArm, t),
     kbScale: lerp(rA.kbScale ?? 0, rB.kbScale ?? 0, t),
@@ -4616,71 +4628,145 @@ function rigCapeGradient(dy, skinLook = look) {
   };
 }
 
-function drawRigArms(p, rig, capeGrad, skinLook = look) {
+function isRigArmSleeveAfterHead(rig, arm, isLeft) {
+  if (arm && arm.sleeveAfterHead !== undefined && arm.sleeveAfterHead !== null) {
+    return Boolean(arm.sleeveAfterHead);
+  }
+  const override = isLeft ? rig.leftArmAfterHead : rig.rightArmAfterHead;
+  if (override !== null && override !== undefined) return Boolean(override);
+  return rig.armOrder === 'after_head';
+}
+
+function isRigArmHandAfterHead(rig, arm, isLeft) {
+  if (arm && arm.handAfterHead !== undefined && arm.handAfterHead !== null) {
+    return Boolean(arm.handAfterHead);
+  }
+  return isRigArmSleeveAfterHead(rig, arm, isLeft);
+}
+
+function drawRigArms(p, rig, capeGrad, skinLook = look, layerPass = 'all') {
   const dy = rig.bodyDy;
   const peek = rig.peekBlend ?? 0;
   const mugScale = rig.mugScale ?? 0;
   const mugLift = rig.mugLift ?? 0;
+  const lSleeve =
+    layerPass === 'all' ||
+    (layerPass === 'after_head'
+      ? isRigArmSleeveAfterHead(rig, rig.leftArm, true)
+      : !isRigArmSleeveAfterHead(rig, rig.leftArm, true));
+  const rSleeve =
+    layerPass === 'all' ||
+    (layerPass === 'after_head'
+      ? isRigArmSleeveAfterHead(rig, rig.rightArm, false)
+      : !isRigArmSleeveAfterHead(rig, rig.rightArm, false));
+  const lHand =
+    layerPass === 'all' ||
+    (layerPass === 'after_head'
+      ? isRigArmHandAfterHead(rig, rig.leftArm, true)
+      : !isRigArmHandAfterHead(rig, rig.leftArm, true));
+  const rHand =
+    layerPass === 'all' ||
+    (layerPass === 'after_head'
+      ? isRigArmHandAfterHead(rig, rig.rightArm, false)
+      : !isRigArmHandAfterHead(rig, rig.rightArm, false));
+  if (!lSleeve && !rSleeve && !lHand && !rHand) return;
+
   if (rig.wandScale > 0.04) {
-    drawCheerStarWand(
-      p,
-      rig.leftArm.hx - 1,
-      rig.leftArm.hy + dy,
-      rig.wandLDeg,
-      rig.wandScale,
-      [250, 204, 72, 1]
-    );
-    drawCheerStarWand(
-      p,
-      rig.rightArm.hx + 1,
-      rig.rightArm.hy + dy,
-      rig.wandRDeg,
-      rig.wandScale,
-      [96, 212, 255, 1]
-    );
+    if (lHand) {
+      drawSkinDancePropV2(
+        p,
+        rig.leftArm.hx - 1,
+        rig.leftArm.hy + dy,
+        rig.wandLDeg,
+        rig.wandScale,
+        false,
+        skinLook
+      );
+    }
+    if (rHand) {
+      drawSkinDancePropV2(
+        p,
+        rig.rightArm.hx + 1,
+        rig.rightArm.hy + dy,
+        rig.wandRDeg,
+        rig.wandScale,
+        true,
+        skinLook
+      );
+    }
   }
-  if (peek <= 0.45 && (rig.magicWandScale ?? 0) > 0.04) {
-    drawArcaneMagicWand(
+  if (rHand && peek <= 0.45 && (rig.magicWandScale ?? 0) > 0.04) {
+    drawSkinMagicStaffV2(
       p,
       rig.rightArm.hx + 1.2,
       rig.rightArm.hy + dy,
       rig.magicWandDeg ?? 18,
       rig.magicWandScale,
-      rig.magicWandPulse ?? 0.5
+      rig.magicWandPulse ?? 0.5,
+      skinLook
     );
   }
   if (peek > 0.45) {
-    drawParametricSleeveOnly(p, rig.leftArm, dy, capeGrad, skinLook);
-    drawParametricSleeveOnly(p, rig.rightArm, dy, capeGrad, skinLook);
+    if (lSleeve) drawParametricSleeveOnly(p, rig.leftArm, dy, capeGrad, skinLook);
+    if (rSleeve) drawParametricSleeveOnly(p, rig.rightArm, dy, capeGrad, skinLook);
   } else if (mugScale > 0.04) {
-    drawParametricSleeveOnly(p, rig.leftArm, dy, capeGrad, skinLook);
-    drawParametricSleeveOnly(p, rig.rightArm, dy, capeGrad, skinLook);
-    drawWarmStarCocoaMug(
-      p,
-      rig.mugCx ?? CX,
-      rig.mugCy ?? (148.0 + dy * 0.65 - mugLift * 26.2),
-      mugScale,
-      rig.mugSteamPhase ?? 0,
-      rig.mugTiltDeg ?? 0,
-      { blowStrength: rig.mugBlowStrength ?? 0 }
-    );
-    drawKawaiiHand(p, rig.leftArm.hx, rig.leftArm.hy + dy, {
-      pose: rig.leftArm.hPose,
-      side: rig.leftArm.hSide,
-      rotDeg: rig.leftArm.hRot,
-      scale: rig.leftArm.hScale,
-      skinLook,
-    });
-    drawKawaiiHand(p, rig.rightArm.hx, rig.rightArm.hy + dy, {
-      pose: rig.rightArm.hPose,
-      side: rig.rightArm.hSide,
-      rotDeg: rig.rightArm.hRot,
-      scale: rig.rightArm.hScale,
-      skinLook,
-    });
+    if (lSleeve) drawParametricSleeveOnly(p, rig.leftArm, dy, capeGrad, skinLook);
+    if (rSleeve) drawParametricSleeveOnly(p, rig.rightArm, dy, capeGrad, skinLook);
+    if (lHand || rHand) {
+      drawSkinDrinkVesselV2(
+        p,
+        rig.mugCx ?? CX,
+        rig.mugCy ?? (148.0 + dy * 0.65 - mugLift * 26.2),
+        mugScale,
+        rig.mugSteamPhase ?? 0,
+        rig.mugTiltDeg ?? 0,
+        skinLook,
+        { blowStrength: rig.mugBlowStrength ?? 0 }
+      );
+    }
+    if (lHand) {
+      drawKawaiiHand(p, rig.leftArm.hx, rig.leftArm.hy + dy, {
+        pose: rig.leftArm.hPose,
+        side: rig.leftArm.hSide,
+        rotDeg: rig.leftArm.hRot,
+        scale: rig.leftArm.hScale,
+        skinLook,
+      });
+    }
+    if (rHand) {
+      drawKawaiiHand(p, rig.rightArm.hx, rig.rightArm.hy + dy, {
+        pose: rig.rightArm.hPose,
+        side: rig.rightArm.hSide,
+        rotDeg: rig.rightArm.hRot,
+        scale: rig.rightArm.hScale,
+        skinLook,
+      });
+    }
   } else {
-    drawParametricArm(p, rig.leftArm, true, dy, capeGrad, rig.penTiltDeg, skinLook);
-    drawParametricArm(p, rig.rightArm, false, dy, capeGrad, rig.penTiltDeg, skinLook);
+    const paintOneSide = (arm, isLeft, doSleeve, doHand) => {
+      if (!doSleeve && !doHand) return;
+      if (isLeft && rig.holdIdleBook && peek < 0.35) {
+        if (doSleeve) drawParametricSleeveOnly(p, arm, dy, capeGrad, skinLook);
+        if (doHand) drawSkinIdleBookV2(p, arm.hx, arm.hy + dy, skinLook);
+        return;
+      }
+      if (doSleeve && doHand) {
+        drawParametricArm(p, arm, isLeft, dy, capeGrad, rig.penTiltDeg, skinLook);
+      } else if (doSleeve) {
+        drawParametricSleeveOnly(p, arm, dy, capeGrad, skinLook);
+      } else if (doHand) {
+        drawKawaiiHand(p, arm.hx, arm.hy + dy, {
+          pose: arm.hPose,
+          side: arm.hSide,
+          rotDeg: arm.hRot,
+          scale: arm.hScale,
+          penTiltDeg: rig.penTiltDeg,
+          skinLook,
+        });
+      }
+    };
+    paintOneSide(rig.leftArm, true, lSleeve, lHand);
+    paintOneSide(rig.rightArm, false, rSleeve, rHand);
   }
 }
 
@@ -4809,7 +4895,7 @@ function drawRimCodingKeyboard(p, cx, rimY = PEEK_RIM_Y, scaleOpen = 1.0, hitSid
 function drawRimHands(p, rig, skinLook = look) {
   const dy = rig.bodyDy;
   if ((rig.kbScale ?? 0) > 0.04) {
-    drawRimCodingKeyboard(p, CX, PEEK_RIM_Y, rig.kbScale, rig.kbHitSide ?? 0);
+    drawSkinRimInstrumentV2(p, CX, PEEK_RIM_Y, rig.kbScale, rig.kbHitSide ?? 0, skinLook);
   }
   drawKawaiiHand(p, rig.leftArm.hx, rig.leftArm.hy + dy, {
     pose: rig.leftArm.hPose,
@@ -4820,13 +4906,14 @@ function drawRimHands(p, rig, skinLook = look) {
     skinLook,
   });
   if ((rig.magicWandScale ?? 0) > 0.04) {
-    drawArcaneMagicWand(
+    drawSkinMagicStaffV2(
       p,
       rig.rightArm.hx + 1.0,
       rig.rightArm.hy + dy,
       rig.magicWandDeg ?? 20,
       rig.magicWandScale,
-      rig.magicWandPulse ?? 0.5
+      rig.magicWandPulse ?? 0.5,
+      skinLook
     );
   }
   drawKawaiiHand(p, rig.rightArm.hx, rig.rightArm.hy + dy, {
@@ -5145,23 +5232,87 @@ function drawHairAccessory(p, rig, skinLook) {
   p.restore();
 }
 
+/**
+ * 领口底层自然连接颈柱（严格绘制在衣领与领结之下、后发之上）：
+ * 连接旋转后的下巴内根与上衣领窝中心，使衣领自然包裹住脖颈根部，消除头身断裂感！
+ */
+function drawSenaNeckUnderCollar(p, rig) {
+  const peek = rig.peekBlend ?? 0;
+  if (peek > 0.46) return;
+  const dy = rig.bodyDy;
+  const bodyX = (rig.bodyX ?? 0) * (1 - peek);
+  const hipSwayX = Math.max(-2.5, Math.min(2.5, (rig.hipSwayX ?? 0) * (1 - peek)));
+  const spineDeg = (rig.spineDeg ?? 0) * (1 - peek);
+  const headX = rig.headX;
+  const headY = rig.headY + dy;
+  const hRad = ((rig.headTiltDeg ?? 0) * Math.PI) / 180;
+  const sRad = (spineDeg * Math.PI) / 180;
+
+  // 头底端颈上口（距 headCenter 下方 25.0px）
+  const topCx = headX - 25.0 * Math.sin(hRad);
+  const topCy = headY + 25.0 * Math.cos(hRad);
+
+  // 衣领内窝颈下根（绕腰枢 (hipCx, 139.4+dy) 旋转 spineDeg 后深入领口 2.8px）
+  const waistX = CX + bodyX + hipSwayX;
+  const waistY = 139.4 + dy;
+  const botCx = waistX - (-17.4) * Math.sin(sRad);
+  const botCy = waistY + (-17.4) * Math.cos(sRad);
+
+  const neckOps = [
+    { op: 'M', x: topCx - 4.3, y: topCy },
+    { op: 'L', x: topCx + 4.3, y: topCy },
+    { op: 'Q', cx: lerp(topCx, botCx, 0.55) + 4.8, cy: lerp(topCy, botCy, 0.55), x: botCx + 5.8, y: botCy },
+    { op: 'Q', cx: botCx, cy: botCy + 1.4, x: botCx - 5.8, y: botCy },
+    { op: 'Q', cx: lerp(topCx, botCx, 0.55) - 4.8, cy: lerp(topCy, botCy, 0.55), x: topCx - 4.3, y: topCy },
+    { op: 'Z' },
+  ];
+  p.draw(neckOps, {
+    grad: {
+      type: 'linear',
+      x1: topCx,
+      y1: topCy,
+      x2: botCx,
+      y2: botCy + 1.2,
+      stops: [
+        { p: 0.0, c: C.skinNeckShade },
+        { p: 0.58, c: C.skinBot },
+        { p: 1.0, c: [255, 234, 222, 1] },
+      ],
+    },
+  });
+  p.draw(
+    [
+      { op: 'M', x: topCx - 4.2, y: topCy + 0.5 },
+      { op: 'Q', cx: lerp(topCx, botCx, 0.55) - 4.6, cy: lerp(topCy, botCy, 0.55), x: botCx - 5.4, y: botCy - 0.3 },
+      { op: 'M', x: topCx + 4.2, y: topCy + 0.5 },
+      { op: 'Q', cx: lerp(topCx, botCx, 0.55) + 4.6, cy: lerp(topCy, botCy, 0.55), x: botCx + 5.4, y: botCy - 0.3 },
+    ],
+    { stroke: C.lineSkin, lw: 1.02 }
+  );
+}
+
 function renderRigFrame(p, rig, skinLook = look, opts = {}) {
   const pal = skinLook.palette;
   const dy = rig.bodyDy;
   const peek = rig.peekBlend ?? 0;
   const nonPeekVis = Math.max(0, 1 - peek * 1.55);
-  const effectiveBaseDesign = resolveSkinBaseDesign(skinLook.id, rig.baseDesign ?? BASE_DESIGN);
+  const bodyX = (rig.bodyX ?? 0) * (1 - peek);
+  const hipSwayX = (rig.hipSwayX ?? 0) * (1 - peek);
+  const torsoTiltDeg = (rig.torsoTiltDeg ?? 0) * (1 - peek);
+  const spineDeg = (rig.spineDeg ?? 0) * (1 - peek);
+  const sideTurnX = (rig.sideTurnX ?? 0) * (1 - peek);
 
+  // 柔和透明落地投影（去掉手办圆盘底座！）
   if (peek < 0.65 && (rig.cushScale ?? 1.0) > 0.04) {
-    drawCozyStarCushion(
+    drawSleekGroundStageV2(
       p,
-      CX,
+      skinLook,
+      CX + bodyX + hipSwayX * 0.4,
       CUSH_Y,
       Math.max(0, dy * 0.6) + (rig.cushPress ?? 0),
       nonPeekVis * (rig.cushScale ?? 1.0),
-      effectiveBaseDesign
+      dy
     );
-    drawStarChairBackrest(p, CX, 147.5 + dy * 0.35, (rig.chairScale ?? 1) * nonPeekVis * (rig.cushScale ?? 1.0));
   }
 
   const wallClipBottom = lerp(220, PEEK_RIM_Y, easeOutCubic(Math.min(1, peek * 1.38)));
@@ -5173,8 +5324,8 @@ function renderRigFrame(p, rig, skinLook = look, opts = {}) {
   }
 
   if (!rig.frontHugTail) {
-    const tailAx = lerp(71, 67, peek);
-    const tailAy = lerp(173 + dy * 0.35, PEEK_RIM_Y + 2, peek);
+    const tailAx = lerp(74 + bodyX + hipSwayX * 0.65, 67, peek);
+    const tailAy = lerp(158 + dy * 0.45, PEEK_RIM_Y + 2, peek);
     drawPlushFoxTail(
       p,
       tailAx,
@@ -5183,90 +5334,80 @@ function renderRigFrame(p, rig, skinLook = look, opts = {}) {
       rig.tailMidShift,
       rig.tailTipShift,
       false,
-      0
+      0,
+      skinLook
     );
   }
 
   if (peek < 0.52) {
-    drawChairSeatedLowerBody(
-      p,
-      CX,
-      169 + dy * 0.45,
-      rig.skirtSwayX,
-      rig.rightFootSwing ?? 0,
+    drawStandingLowerBodyV2(p, CX + bodyX, 161.0, {
+      bodyDy: dy,
+      airborne: (rig.cushScale ?? 1.0) < 0.25,
+      skirtSwayX: rig.skirtSwayX,
+      hipSwayX,
+      rightFootSwing: rig.rightFootSwing ?? 0,
+      leftFootSwing: rig.leftFootSwing ?? null,
       skinLook,
-      rig.leftFootSwing ?? null
-    );
-  }
-
-  const capeGrad = rigCapeGradient(dy, skinLook);
-
-  const capeBotY = lerp(157.4 + dy * 0.5, PEEK_RIM_Y + 6, peek);
-  const yNeck = 119.2 + dy;
-  const yShoulder = 124.0 + dy;
-  const yWaist = lerp(143.2 + dy * 0.85, 146.5 + dy, peek);
-  const waistHalfW = lerp(17.4, 20.2, peek);
-  const hemHalfW = lerp(21.2, 22.6, peek);
-  const capeBody = [
-    { op: 'M', x: CX - 6.4, y: yNeck },
-    { op: 'Q', cx: CX, cy: yNeck - 0.6, x: CX + 6.4, y: yNeck },
-    { op: 'C', c1x: CX + 12.2, c1y: yNeck + 0.8, c2x: CX + 17.2, c2y: yShoulder - 2.1, x: CX + 19.8, y: yShoulder },
-    { op: 'C', c1x: CX + 19.0, c1y: yShoulder + 9.2, c2x: CX + waistHalfW, c2y: yWaist - 3.6, x: CX + waistHalfW, y: yWaist },
-    { op: 'Q', cx: CX + waistHalfW + 1.2, cy: lerp(yWaist, capeBotY, 0.55), x: CX + hemHalfW, y: capeBotY },
-    { op: 'Q', cx: CX, cy: capeBotY + 4.4, x: CX - hemHalfW, y: capeBotY },
-    { op: 'Q', cx: CX - waistHalfW - 1.2, cy: lerp(yWaist, capeBotY, 0.55), x: CX - waistHalfW, y: yWaist },
-    { op: 'C', c1x: CX - waistHalfW, c1y: yWaist - 3.6, c2x: CX - 19.0, c2y: yShoulder + 9.2, x: CX - 19.8, y: yShoulder },
-    { op: 'C', c1x: CX - 17.2, c1y: yShoulder - 2.1, c2x: CX - 12.2, c2y: yNeck + 0.8, x: CX - 6.4, y: yNeck },
-    { op: 'Z' },
-  ];
-
-  p.draw(capeBody, { grad: capeGrad });
-  p.save();
-  p.clip(capeBody);
-  // 左上 35° 丝绸柔光高光带 + 右下体块阴影
-  p.draw(
-    [
-      { op: 'M', x: CX - 19.8, y: yShoulder - 1 },
-      { op: 'Q', cx: CX - 7.5, cy: yShoulder + 3.2, x: CX - 2.0, y: yShoulder + 12.5 },
-      { op: 'Q', cx: CX - 10.5, cy: yWaist + 1.5, x: CX - waistHalfW - 0.5, y: yWaist + 3.5 },
-      { op: 'Z' },
-    ],
-    { blend: 'screen', fill: [255, 255, 255, 0.24] }
-  );
-  p.draw(
-    [
-      { op: 'M', x: CX + 19.8, y: yShoulder + 3.5 },
-      { op: 'C', c1x: CX + 14.0, c1y: yShoulder + 12, c2x: CX + 13.6, c2y: capeBotY - 5, x: CX + 15.8, y: capeBotY },
-      { op: 'L', x: CX + 24, y: capeBotY },
-      { op: 'Z' },
-    ],
-    { blend: 'multiply', fill: [88, 76, 114, 0.16] }
-  );
-  if (peek < 0.5) {
-    p.draw(
-      [
-        { op: 'M', x: CX - 22.5, y: 155.8 + dy * 0.5 },
-        { op: 'Q', cx: CX, cy: 160.2 + dy * 0.5, x: CX + 22.5, y: 155.8 + dy * 0.5 },
-      ],
-      { stroke: pal.collarTop, lw: 1.6 }
-    );
-  } else {
-    p.draw([{ op: 'RRECT', x: CX - 30, y: PEEK_RIM_Y - 4.5, w: 60, h: 6, r: 0 }], {
-      blend: 'multiply',
-      fill: [188, 178, 206, 0.45 * peek],
+      isWalking: Boolean(rig.isWalking),
+      stanceMode: rig.stanceMode ?? 's_curve',
+      leftFootDx: rig.leftFootDx ?? 0,
+      leftFootLift: rig.leftFootLift ?? 0,
+      leftFootRot: rig.leftFootRot ?? 0,
+      rightFootDx: rig.rightFootDx ?? 0,
+      rightFootLift: rig.rightFootLift ?? 0,
+      rightFootRot: rig.rightFootRot ?? 0,
+      frontLeg: rig.frontLeg ?? 0,
+      spineDeg,
     });
   }
-  p.restore();
-  p.draw(capeBody, { stroke: C.lineOuter, lw: 1.34 });
 
-  drawOutfitBodice(p, CX, dy, skinLook, peek);
-  drawSailorCollarAndBow(p, CX, 121.5 + dy, rig.bowSwayX, skinLook);
+  drawSenaNeckUnderCollar(p, rig);
 
-  if (rig.frontHugTail) {
-    drawPlushFoxTail(p, CX - 4, 162 + dy * 0.6, 0, 0, 0, true, dy * 0.5);
+  const capeGrad = rigCapeGradient(dy, skinLook);
+  drawUpperOutfitBodiceAndWaistV2(
+    p,
+    CX + bodyX,
+    dy,
+    skinLook,
+    peek,
+    rig.bowSwayX,
+    hipSwayX,
+    torsoTiltDeg,
+    sideTurnX,
+    spineDeg
+  );
+  if (skinLook.id === 'classic') {
+    const useSpinePivot = Math.abs(spineDeg) > 0.02 && peek < 0.35;
+    if (useSpinePivot) {
+      const clampedHip = Math.max(-2.5, Math.min(2.5, hipSwayX));
+      const hipCx = CX + bodyX + clampedHip;
+      p.save();
+      p.translateRotate(hipCx, 139.4 + dy, spineDeg);
+      drawSailorCollarAndBow(
+        p,
+        hipCx + sideTurnX * 0.6,
+        119.6 + dy,
+        rig.bowSwayX,
+        skinLook
+      );
+      p.restore();
+    } else {
+      const collarShoulderShift = Math.max(-1.2, Math.min(1.2, torsoTiltDeg * 0.22)) * (1 - peek);
+      drawSailorCollarAndBow(
+        p,
+        CX + bodyX + collarShoulderShift + sideTurnX * 0.6,
+        119.6 + dy,
+        rig.bowSwayX,
+        skinLook
+      );
+    }
   }
 
-  const effBolsterScale = (rig.bolsterScale ?? 0) * nonPeekVis;
+  if (rig.frontHugTail) {
+    drawPlushFoxTail(p, CX + bodyX - 4, 156 + dy * 0.6, 0, 0, 0, true, dy * 0.5, skinLook);
+  }
+
+  const effBolsterScale = 0; // 全局禁用挡腰木桌，保持清爽桌宠站姿！
   if (effBolsterScale > 0.04) {
     drawStarlightCloudBolster(
       p,
@@ -5291,20 +5432,7 @@ function renderRigFrame(p, rig, skinLook = look, opts = {}) {
     );
   }
 
-  if (skinLook.id !== 'classic' && peek < 0.42) {
-    drawGuochaoWaistOrnament(
-      p,
-      CX,
-      dy,
-      skinLook,
-      rig.bowSwayX,
-      effBolsterScale > 0.04
-    );
-  }
-
-  if (rig.armOrder === 'before_head') {
-    drawRigArms(p, rig, capeGrad, skinLook);
-  }
+  drawRigArms(p, rig, capeGrad, skinLook, 'before_head');
 
   if (rig.chestStarScale > 0.04) {
     drawFourStarGem(
@@ -5324,10 +5452,13 @@ function renderRigFrame(p, rig, skinLook = look, opts = {}) {
     }
   }
 
-  // 下颌与水手领/交领环境闭塞软阴影（AO），消除头部悬浮剪纸感
-  p.draw([{ op: 'OVAL', cx: rig.headX, cy: 123.6 + dy, rx: 13.8, ry: 4.5 }], {
+  // 下颌与衣领交接处的细腻接触软阴影（跟随下巴旋转切线，不脏污浅色娃娃领/蝴蝶结）
+  const hRadAo = ((rig.headTiltDeg ?? 0) * Math.PI) / 180;
+  const aoCx = rig.headX - 30.4 * Math.sin(hRadAo);
+  const aoCy = rig.headY + dy + 30.4 * Math.cos(hRadAo) + 0.5;
+  p.draw([{ op: 'OVAL', cx: aoCx, cy: aoCy, rx: 9.2, ry: 2.5, rot: hRadAo }], {
     blend: 'multiply',
-    fill: [82, 64, 96, 0.21],
+    fill: [82, 64, 96, 0.15],
   });
 
   drawKawaiiSenaHead(p, rig.headX, rig.headY + dy, {
@@ -5341,12 +5472,11 @@ function renderRigFrame(p, rig, skinLook = look, opts = {}) {
     lookY: rig.lookY,
     extraBlush: rig.extraBlush,
     warmCheekGlow: rig.mugWarmGlow ?? 0,
+    skinLook,
   });
-  drawHairAccessory(p, rig, skinLook);
+  drawHairAccessoryV2(p, rig, skinLook);
 
-  if (rig.armOrder === 'after_head') {
-    drawRigArms(p, rig, capeGrad, skinLook);
-  }
+  drawRigArms(p, rig, capeGrad, skinLook, 'after_head');
 
   if (useWallPeekMode) {
     if (peek > 0.45) {
@@ -5459,10 +5589,12 @@ function renderRigFrame(p, rig, skinLook = look, opts = {}) {
     }
   }
 
-  // 生产精灵带彻底解耦顶星（交由前端 60fps StarCursorController 独立驱动入出场与八大场景响应）；仅静态比对图按需开启
+  // 生产精灵带彻底解耦顶星（交由前端 60fps StarCursorController 独立驱动入出场与八大场景响应）；仅静态比对图按需开启并精确跟随头顶轴线！
   if (opts.includeStaticTopStar && rig.topStarScale > 0.05) {
-    const starY = lerp(19 + dy * 0.6, Math.max(46, rig.headY + dy - 84), peek);
-    drawFourStarGem(p, CX, starY, rig.topStarScale, rig.topStarRgb, 0);
+    const hRadStar = ((rig.headTiltDeg ?? 0) * Math.PI) / 180;
+    const starX = lerp(rig.headX + Math.sin(hRadStar) * 68, CX, peek);
+    const starY = lerp(rig.headY + dy - Math.cos(hRadStar) * 72, Math.max(46, rig.headY + dy - 84), peek);
+    drawFourStarGem(p, starX, starY, rig.topStarScale, rig.topStarRgb, rig.headTiltDeg * 0.65);
   }
 }
 
@@ -5475,6 +5607,7 @@ const SLEEPY_LOOP_FRAMES = 24;
 
 function buildIdleLoopRig(f, total = IDLE_LOOP_FRAMES) {
   const r = makeIdleNeutralRig();
+  r.holdIdleBook = true;
   if (f === 0) return r;
 
   const phase = (f / total) * Math.PI * 2;
@@ -5493,25 +5626,27 @@ function buildIdleLoopRig(f, total = IDLE_LOOP_FRAMES) {
 
   const arms = getPresetArms(
     'idle',
-    breathSleeve * 0.72 + cozyLean * 0.18,
-    breathSleeve * 0.68 + cozyLean * 0.34,
-    scan * 0.25
+    breathSleeve * 0.65,
+    breathSleeve * 0.72,
+    scan * 0.85 + breathSleeve * 0.55,
+    -scan * 0.45 - breathSleeve * 0.35
   );
   r.leftArm = arms.left;
   r.rightArm = arms.right;
 
-  r.headX = CX + scan * 0.48 + cozyLean * 0.45;
-  r.headY = 91 - breathRibbon * 0.22 + cozyLean * 0.82;
-  r.headTiltDeg = 2.6 + scan * 0.85 + cozyLean * 1.35;
-  r.lookX = scan * 1.15;
-  r.lookY = 0.35 + breathChest * 0.28;
-  r.earLDeg = -2.0 + scan * -1.5 - breathRibbon * 0.4;
-  r.earRDeg = 3.5 + scan * 1.5 + cozyLean * 4.8 + breathRibbon * 0.4;
-  r.hairLagX = -scan * 0.52;
-  r.bowSwayX = scan * 0.44 + breathRibbon * 0.36;
-  r.skirtSwayX = scan * 0.46 + breathSkirt * 0.42;
+  r.headX = CX + scan * 0.42;
+  r.headY = 91 - breathRibbon * 0.25;
+  r.headTiltDeg = 1.5 + scan * 0.95 + cozyLean * 0.85;
+  r.lookX = scan * 0.95;
+  r.lookY = 0.25 + breathChest * 0.22;
+  r.earLDeg = -2.4 + scan * -1.4 - breathRibbon * 0.4;
+  r.earRDeg = 3.0 + scan * 1.4 + cozyLean * 3.5 + breathRibbon * 0.4;
+  r.hairLagX = -scan * 0.48;
+  r.bowSwayX = scan * 0.42 + breathRibbon * 0.32;
+  r.skirtSwayX = scan * 0.45 + breathSkirt * 0.38;
 
-  r.rightFootSwing = scan * 1.45 - breathSkirt * 0.52;
+  // 双脚自然微内八稳稳站定，不乱抬单脚！
+  r.rightFootSwing = 0;
   r.tailRootDeg = scan * 4.6 - breathTail * 1.15;
   r.tailMidShift = scan * 1.75 - breathTail * 0.92;
   r.tailTipShift = scan * 2.9 - breathTail * 1.55;
@@ -6013,31 +6148,8 @@ function buildDancingBaseRig() {
   return r;
 }
 
-function buildDancingLoopRig(f, total = 16) {
-  const phase = (f / total) * Math.PI * 2;
-  const bounce = -Math.abs(Math.sin(phase)) * 5.2 - 2.0;
-  const sway = Math.sin(phase);
-  const arms = getPresetArms('dancing', sway * 4.5, -sway * 4.5);
-
-  const r = buildDancingBaseRig();
-  r.bodyDy = bounce;
-  r.skirtSwayX = sway * 3.6;
-  r.rightFootSwing = sway * 2.8;
-  r.bowSwayX = sway * 1.8;
-  r.tailRootDeg = sway * 12.0;
-  r.tailMidShift = Math.sin(phase - 0.8) * 4.5;
-  r.tailTipShift = Math.sin(phase - 1.4) * 7.0;
-  r.headX = CX + sway * 1.8;
-  r.headTiltDeg = sway * 5.2;
-  r.earLDeg = -8 + sway * 5.5;
-  r.earRDeg = 8 + sway * 5.5;
-  r.hairLagX = -sway * 1.4;
-  r.leftArm = arms.left;
-  r.rightArm = arms.right;
-  r.wandLDeg = -22 + sway * 18;
-  r.wandRDeg = 22 + sway * 18;
-  r.eyeMode = f % 8 < 5 ? 'happy_arc' : 'sparkle';
-  return r;
+function buildDancingLoopRig(f, total = 32, skinLookOverride = look) {
+  return buildViralDanceRigV3(buildDancingBaseRig(), skinLookOverride, f, total);
 }
 
 function buildCooldownBaseRig() {
@@ -6386,10 +6498,8 @@ function buildComboCheerSingleRig(f, total = 20) {
   r.leftArm = lerpArm(IDLE_ZERO.leftArm, danceArms.left, env);
   r.rightArm = lerpArm(IDLE_ZERO.rightArm, danceArms.right, env);
   r.armOrder = env > 0.2 ? 'after_head' : 'before_head';
-  r.wandScale = env;
-  r.wandLDeg = -24 + wave * 20;
-  r.wandRDeg = 24 + wave * 20;
-  r.skirtSwayX = wave * 3.2 * env;
+  r.wandScale = 0;
+  r.skirtSwayX = wave * 1.4 * env;
   r.bowSwayX = wave * 1.6 * env;
   r.rightFootSwing = lift * 3.6 + wave * 1.8 * env;
   r.leftFootSwing = lift * 2.8 - wave * 1.8 * env;
@@ -6557,10 +6667,11 @@ function buildWalkLoopRig(f, total = 16) {
   const stride = Math.sin(phase);
   const bounce = Math.abs(Math.sin(phase));
   const r = makeIdleNeutralRig();
-  r.cushScale = 0.0;
+  r.cushScale = 1.0;
   r.bolsterScale = 0.0;
-  r.bodyDy = -2.4 - bounce * 2.15;
-  const arms = getPresetArms('wave_hello', -stride * 2.6 - 1.2, stride * 2.2 + 2.4, stride * 2.5 - 2.0);
+  r.isWalking = true;
+  r.bodyDy = 0.5 - bounce * 2.1;
+  const arms = getPresetArms('walk_swing', -stride * 2.6, stride * 2.6, -stride * 1.8, stride * 1.8);
   r.leftArm = arms.left;
   r.rightArm = arms.right;
   r.armOrder = 'before_head';
@@ -6737,60 +6848,21 @@ function makeCoParentedMugArms(mugCx, mugCy, mugTiltDeg, bodyDy, gripBlend = 1.0
     x: mugCx + lx * cosT - ly * sinT,
     y: mugCy + lx * sinT + ly * cosT - bodyDy,
   });
-  const lHand = rotLocal(-7.3, 1.1);
-  const rHand = rotLocal(7.5, 0.9);
-  const liftRatio = Math.max(0, Math.min(1, (147.8 - mugCy) / 26.2));
+  const lHand = rotLocal(-6.8, 0.9);
+  const rHand = rotLocal(6.9, 0.8);
   const cradleArms = {
     armOrder: 'after_head',
-    left: makeArmSpec({
-      sx: CX - 19.8,
-      sy: 123.8,
-      c1x: CX - 30.8 - liftRatio * 1.2,
-      c1y: lerp(135.2, 132.4, liftRatio),
-      c2x: lHand.x - 16.4,
-      c2y: lHand.y + 8.6,
-      ax: lHand.x - 3.9,
-      ay: lHand.y + 5.8,
-      bx: lHand.x + 0.9,
-      by: lHand.y - 1.6,
-      ic1x: lerp(CX - 13.5, lHand.x - 5.4, 0.55),
-      ic1y: lerp(139.0, lHand.y + 4.8, 0.65),
-      ic2x: CX - 13.8,
-      ic2y: 130.6,
-      isx: CX - 13.0,
-      isy: 126.2,
-      hx: lHand.x,
-      hy: lHand.y,
-      hRot: 18 + mugTiltDeg * 0.45,
-      hScale: 0.95,
-      hPose: 'mug_hug',
-      hSide: 1,
-      handBeforeSleeve: false,
+    left: buildCompactChibiArmSpec(-1, CX - 15.6, 121.2, lHand.x, lHand.y, {
+      elbowOut: 3.0,
+      pose: 'mug_hug',
+      handRot: 18 + mugTiltDeg * 0.45,
+      handSide: 1,
     }),
-    right: makeArmSpec({
-      sx: CX + 19.8,
-      sy: 123.8,
-      c1x: CX + 30.8 + liftRatio * 1.2,
-      c1y: lerp(135.2, 132.4, liftRatio),
-      c2x: rHand.x + 16.4,
-      c2y: rHand.y + 8.6,
-      ax: rHand.x + 3.9,
-      ay: rHand.y + 5.8,
-      bx: rHand.x - 0.9,
-      by: rHand.y - 1.6,
-      ic1x: lerp(CX + 13.5, rHand.x + 5.4, 0.55),
-      ic1y: lerp(139.0, rHand.y + 4.8, 0.65),
-      ic2x: CX + 13.8,
-      ic2y: 130.6,
-      isx: CX + 13.0,
-      isy: 126.2,
-      hx: rHand.x,
-      hy: rHand.y,
-      hRot: -18 + mugTiltDeg * 0.45,
-      hScale: 0.95,
-      hPose: 'mug_hug',
-      hSide: -1,
-      handBeforeSleeve: false,
+    right: buildCompactChibiArmSpec(1, CX + 15.6, 121.2, rHand.x, rHand.y, {
+      elbowOut: 3.0,
+      pose: 'mug_hug',
+      handRot: -18 + mugTiltDeg * 0.45,
+      handSide: -1,
     }),
   };
   if (gripBlend >= 0.999) return cradleArms;
@@ -6960,6 +7032,7 @@ function buildWaitingPerkLoopRig(f, total = 24) {
   const tap = Math.sin(phase * 2);
   const arms = getPresetArms('waiting_perk', 0, tap * 0.7, sway * 1.0);
   const r = makeIdleNeutralRig();
+  r.holdIdleBook = true;
   r.leftArm = arms.left;
   r.rightArm = arms.right;
   r.armOrder = arms.armOrder;
@@ -7043,7 +7116,7 @@ function bakeStrip(filename, frameCount, rigBuilderFn) {
     renderRigFrame(fp, rigs[f]);
     allCmds.push(...fp.cmds);
   }
-  const tmpJson = `/tmp/strip_${stem}.json`;
+  const tmpJson = `/tmp/strip_${activeSkin}_${process.pid}_${stem}.json`;
   const outPng = path.join(OUT_DIR, `${stem}.png`);
   fs.writeFileSync(
     tmpJson,
@@ -7057,6 +7130,87 @@ function bakeStrip(filename, frameCount, rigBuilderFn) {
   execFileSync('/tmp/cg_baker', [tmpJson, outPng]);
   fs.unlinkSync(tmpJson);
   encodeWebpFromPng(outPng, false);
+}
+
+if (previewV2Out) {
+  fs.mkdirSync(previewV2Out, { recursive: true });
+  const danceDir = path.join(previewV2Out, 'dance_frames');
+  fs.mkdirSync(danceDir, { recursive: true });
+  const skinsOrder = ['classic', 'qingci', 'jinli', 'shanhai', 'patissier'];
+  for (const sId of skinsOrder) {
+    const sLook = resolveSkinLook(sId);
+    const poses = [
+      ['idle', () => buildIdleLoopRig(6, IDLE_LOOP_FRAMES)],
+      ['walk', () => buildWalkLoopRig(4, 16)],
+      ['dance', () => buildDancingLoopRig(10, 32, sLook)],
+      ['cocoa', () => buildSipCocoaSingleRig(18, 36)],
+      ['magic', () => buildMagicCastLoopRig(8, 20)],
+      ['peek', () => buildPeekingLoopRig(4, PEEK_LOOP_FRAMES)],
+    ];
+    const cmds = [];
+    poses.forEach(([_, builder], idx) => {
+      const fp = new Painter(idx * 180, 0);
+      renderRigFrame(fp, builder(), sLook, { includeStaticTopStar: true });
+      cmds.push(...fp.cmds);
+    });
+    const tmpJson = `/tmp/v2_row_${sId}.json`;
+    const outPng = path.join(previewV2Out, `v2_row_${sId}.png`);
+    fs.writeFileSync(
+      tmpJson,
+      JSON.stringify({
+        width: FW * poses.length,
+        height: FH,
+        supersample: 2,
+        commands: cmds,
+      })
+    );
+    execFileSync('/tmp/cg_baker', [tmpJson, outPng]);
+    fs.unlinkSync(tmpJson);
+
+    // 渲染完整 24 帧自然呼吸待机序列条（合成实机待机呼吸 GIF 供检视！）
+    const idleCmds = [];
+    for (let inf = 0; inf < IDLE_LOOP_FRAMES; inf++) {
+      const ip = new Painter(inf * 180, 0);
+      renderRigFrame(ip, buildIdleLoopRig(inf, IDLE_LOOP_FRAMES), sLook, { includeStaticTopStar: true });
+      idleCmds.push(...ip.cmds);
+    }
+    const tmpIdleJson = `/tmp/v4_idle_${sId}.json`;
+    const outIdlePng = path.join(danceDir, `idle_strip_${sId}.png`);
+    fs.writeFileSync(
+      tmpIdleJson,
+      JSON.stringify({
+        width: FW * IDLE_LOOP_FRAMES,
+        height: FH,
+        supersample: 2,
+        commands: idleCmds,
+      })
+    );
+    execFileSync('/tmp/cg_baker', [tmpIdleJson, outIdlePng]);
+    fs.unlinkSync(tmpIdleJson);
+
+    // 渲染完整 32 帧爆款热门舞蹈序列条（用于合成实机 20fps 动态 GIF 与 8 拍分镜板！）
+    const danceCmds = [];
+    for (let df = 0; df < 32; df++) {
+      const dp = new Painter(df * 180, 0);
+      renderRigFrame(dp, buildDancingLoopRig(df, 32, sLook), sLook, { includeStaticTopStar: true });
+      danceCmds.push(...dp.cmds);
+    }
+    const tmpDanceJson = `/tmp/v3_dance_${sId}.json`;
+    const outDancePng = path.join(danceDir, `dance_strip_${sId}.png`);
+    fs.writeFileSync(
+      tmpDanceJson,
+      JSON.stringify({
+        width: FW * 32,
+        height: FH,
+        supersample: 2,
+        commands: danceCmds,
+      })
+    );
+    execFileSync('/tmp/cg_baker', [tmpDanceJson, outDancePng]);
+    fs.unlinkSync(tmpDanceJson);
+  }
+  console.log(`Rendered V3 preview rows & 32-frame dance strips -> ${previewV2Out}`);
+  process.exit(0);
 }
 
 if (outfitPreview) {
@@ -7298,7 +7452,7 @@ if (BASE_PREVIEW) {
 
 if (!onlyPeeking && !onlyExpressions && onlyClips.size === 0) {
   for (const oldFile of fs.readdirSync(OUT_DIR)) {
-    if (oldFile.endsWith('.png') || oldFile.endsWith('.webp')) {
+    if ((oldFile.endsWith('.png') || oldFile.endsWith('.webp')) && !oldFile.startsWith('fox_')) {
       fs.unlinkSync(path.join(OUT_DIR, oldFile));
     }
   }
@@ -7306,7 +7460,7 @@ if (!onlyPeeking && !onlyExpressions && onlyClips.size === 0) {
 
 const TYPING_ZERO = buildTypingLoopRig(4, 16);
 const PEEKING_ZERO = buildPeekingLoopRig(0);
-const DANCING_ZERO = buildDancingLoopRig(0, 16);
+const DANCING_ZERO = buildDancingLoopRig(0, 32);
 const COOLDOWN_ZERO = buildCooldownLoopRig(0, 12);
 const BROWSING_ZERO = buildBrowsingLoopRig(0, 16);
 const SLEEPY_ZERO = buildSleepyLoopRig(0, SLEEPY_LOOP_FRAMES);
@@ -7372,7 +7526,7 @@ bakeStrip('peeking_to_dancing.png', 6, (f, n) =>
 bakeStrip('dancing_start.png', 6, (f, n) =>
   lerpRig(IDLE_ZERO, DANCING_ZERO, easeOutCubic(f / (n - 1)))
 );
-bakeStrip('dancing_loop.png', 16, buildDancingLoopRig);
+bakeStrip('dancing_loop.png', 32, buildDancingLoopRig);
 bakeStrip('dancing_end.png', 6, (f, n) =>
   lerpRig(DANCING_ZERO, IDLE_ZERO, easeInOutCubic(f / (n - 1)))
 );
@@ -7460,27 +7614,31 @@ function faceOcclusionBox(rig) {
     bounds = bounds ? [Math.min(bounds[0], b[0]), Math.min(bounds[1], b[1]),
       Math.max(bounds[2], b[2]), Math.max(bounds[3], b[3])] : b;
   }
-  const front = rig.armOrder === 'after_head';
   const rim = rig.peekBlend > 0.45;
   if (rim && (rig.kbScale ?? 0) > 0.04) {
     include(CX - 34, PEEK_RIM_Y - 11.5, CX + 34, PEEK_RIM_Y);
   }
-  for (const a of [rig.leftArm, rig.rightArm]) {
+  for (const [a, isLeft] of [
+    [rig.leftArm, true],
+    [rig.rightArm, false],
+  ]) {
+    const frontSleeve = isRigArmSleeveAfterHead(rig, a, isLeft);
+    const frontHand = isRigArmHandAfterHead(rig, a, isLeft);
     const y = a.hy + rig.bodyDy;
     if (a.hPose === 'pen_hold' && rim) {
       include(a.hx - 14, y - 20, a.hx + 22, y + 10);
-    } else if (front || rim) {
+    } else if (frontHand || rim) {
       include(a.hx - 11, y - 8, a.hx + 11, y + 9);
     }
-    if (front) {
+    if (frontSleeve) {
       const xs = [a.sx, a.c1x, a.c2x, a.ax, a.bx, a.ic1x, a.ic2x, a.isx];
       const ys = [a.sy, a.c1y, a.c2y, a.ay, a.by, a.ic1y, a.ic2y, a.isy];
       include(Math.min(...xs) - 3, rig.bodyDy + Math.min(...ys) - 3,
         Math.max(...xs) + 3, rig.bodyDy + Math.max(...ys) + 3);
-      if (rig.wandScale > 0.04) {
-        include(a.hx - 33 * rig.wandScale, y - 45 * rig.wandScale,
-          a.hx + 33 * rig.wandScale, y + 5 * rig.wandScale);
-      }
+    }
+    if (frontHand && rig.wandScale > 0.04) {
+      include(a.hx - 33 * rig.wandScale, y - 45 * rig.wandScale,
+        a.hx + 33 * rig.wandScale, y + 5 * rig.wandScale);
     }
   }
   if ((rig.magicWandScale ?? 0) > 0.04) {
@@ -7531,7 +7689,7 @@ function bakeExpressions() {
         p.save();
         p.clip([{ op: 'RRECT', x: rig.headX + left * maskScale, y: headY + top * maskScale, w: w * maskScale, h: h * maskScale, r: 0 }]);
         p.translateRotate(rig.headX, headY, -rig.headTiltDeg, maskScale, maskScale);
-        if (rig.armOrder === 'after_head') drawRigArms(p, rig, rigCapeGradient(rig.bodyDy, look), look);
+        drawRigArms(p, rig, rigCapeGradient(rig.bodyDy, look), look, 'after_head');
         if (peek > 0.45) drawRimHands(p, rig, look);
         p.restore();
         for (const cmd of p.cmds) {
@@ -7549,6 +7707,32 @@ function bakeExpressions() {
       }
       return row;
     });
+  }
+  // 为五套皮肤各自独立的爆款热门舞蹈及出入场过渡记录精确逐帧头顶星芒/专家头饰/微表情跟随锚点
+  for (const extraSkinId of ['qingci', 'jinli', 'shanhai', 'patissier']) {
+    const extraLook = resolveSkinLook(extraSkinId);
+    const extraZero = buildDancingLoopRig(0, 32, extraLook);
+    const toRow = (dr) => [round(dr.headX), round(dr.headY + dr.bodyDy), round(dr.headTiltDeg), 220];
+    const extraDanceRows = [];
+    for (let df = 0; df < 32; df++) {
+      extraDanceRows.push(toRow(buildDancingLoopRig(df, 32, extraLook)));
+    }
+    clips[`dancing_loop__${extraSkinId}`] = extraDanceRows;
+    clips[`dancing_start__${extraSkinId}`] = Array.from({ length: 6 }, (_, f) =>
+      toRow(lerpRig(IDLE_ZERO, extraZero, easeOutCubic(f / 5)))
+    );
+    clips[`dancing_end__${extraSkinId}`] = Array.from({ length: 6 }, (_, f) =>
+      toRow(lerpRig(extraZero, IDLE_ZERO, easeInOutCubic(f / 5)))
+    );
+    clips[`typing_to_dancing__${extraSkinId}`] = Array.from({ length: 6 }, (_, f) =>
+      toRow(lerpRig(TYPING_ZERO, extraZero, easeOutCubic(f / 5)))
+    );
+    clips[`peeking_to_dancing__${extraSkinId}`] = Array.from({ length: 6 }, (_, f) =>
+      toRow(lerpRig(PEEKING_ZERO, extraZero, easeOutCubic(f / 5)))
+    );
+    clips[`dancing_to_cooldown__${extraSkinId}`] = Array.from({ length: 6 }, (_, f) =>
+      toRow(lerpRig(extraZero, COOLDOWN_ZERO, easeInOutCubic(f / 5)))
+    );
   }
   const tmp = path.join(OUT_DIR, '.face-atlas-' + process.pid + '.json');
   const tmpFacePng = path.join(OUT_DIR, 'companion_faces.png');

@@ -1,4 +1,4 @@
-export const PET_SKIN_IDS = ['classic', 'qingci', 'jinli', 'shanhai'] as const;
+export const PET_SKIN_IDS = ['classic', 'qingci', 'jinli', 'shanhai', 'patissier'] as const;
 
 export type PetSkinId = (typeof PET_SKIN_IDS)[number];
 
@@ -38,6 +38,13 @@ export const PET_SKINS: readonly PetSkinDefinition[] = [
     labelEn: 'Shanhai Star Atlas',
     accent: '#7FB8C7',
     swatches: ['#274B55', '#D1AE72', '#4A7F8C'],
+  },
+  {
+    id: 'patissier',
+    labelZh: '草莓甜心',
+    labelEn: 'Berry Patissier',
+    accent: '#F4729A',
+    swatches: ['#FFF0F5', '#F4729A', '#6B423A'],
   },
 ] as const;
 

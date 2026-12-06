@@ -66,7 +66,7 @@ test('all 6 built-in temperament presets pass strict CompanionConfig invariants 
 
     // Synthesize across all 3 presence tempos and skins
     for (const tempo of PRESENCE_TEMPOS) {
-      for (const skin of ['classic', 'qingci', 'jinli', 'shanhai']) {
+      for (const skin of ['classic', 'qingci', 'jinli', 'shanhai', 'patissier']) {
         const overlay: CompanionCustomOverlay = {
           ...createDefaultCustomOverlay(),
           activePresetId: preset.id,
@@ -90,9 +90,14 @@ test('4 built-in micro-packs contain exact expected bilingual counts and skin li
   assert.equal(CODER_SHIELD_PACK.dialogue.length, 20);
   assert.equal(EYE_POMODORO_PACK.dialogue.length, 20);
   assert.equal(SEASONAL_ALMANAC_PACK.dialogue.length, 24);
-  assert.equal(Object.keys(SKIN_AUTO_PACK_MAP).length, 3);
+  assert.equal(Object.keys(SKIN_AUTO_PACK_MAP).length, 4);
 
-  // Skin auto-link injects qingci lines when skin=qingci and skinToneLinkEnabled=true
+  // Skin auto-link injects qingci and patissier lines when skinToneLinkEnabled=true
+  const patissierLinked = synthesizeCompanionBundle({
+    rawOverlayJson: JSON.stringify(createDefaultCustomOverlay()),
+    activeSkin: 'patissier',
+  });
+  assert.ok(patissierLinked.config.dialogue.some((l) => l.id === 'pack.patissier.01'));
   const linked = synthesizeCompanionBundle({
     rawOverlayJson: JSON.stringify(createDefaultCustomOverlay()),
     activeSkin: 'qingci',
