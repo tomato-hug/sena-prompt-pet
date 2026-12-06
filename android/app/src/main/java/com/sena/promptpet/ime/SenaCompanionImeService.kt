@@ -25,6 +25,7 @@ import android.widget.TextView
 import com.sena.promptpet.core.PromptCompilerEngine
 import com.sena.promptpet.core.PromptHistoryStore
 import com.sena.promptpet.core.SenaNativePrefs
+import com.sena.promptpet.core.SenaTactileAudioEngine
 import com.sena.promptpet.ui.PeekingSenaView
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -37,8 +38,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  * - Top 48dp Peeking Bar shows Sena gripping the ledge + scrollable expert role chips +
  *   1-tap "✦ 优化" (rewriting the focused input box in place via `InputConnection`) +
  *   an 8-second "↶ 撤回" lossless undo button!
- * - Auxiliary Deck below lets users 1-tap switch right back to their daily Pinyin keyboard
- *   (`🌐 切回原键盘`), paste drafts, insert quick media flags, or trigger Enter/Send.
+ * - Built-in feather-light `HapticFeedback` + `🪨 石子音 / 🎐 八音盒 / 🔇 静音` quick pills synced
+ *   bidirectionally with the Main Workbench.
  */
 class SenaCompanionImeService : InputMethodService() {
 
@@ -57,6 +58,8 @@ class SenaCompanionImeService : InputMethodService() {
     private var statusStrip: TextView? = null
     private var optimizeBtn: TextView? = null
     private var undoBtn: TextView? = null
+    private var soundToggleChip: TextView? = null
+    private var hapticToggleChip: TextView? = null
     private val roleChipMap = mutableMapOf<String, TextView>()
 
     private val clearUndoRunnable = Runnable {
@@ -98,6 +101,11 @@ class SenaCompanionImeService : InputMethodService() {
         val avatar = PeekingSenaView(this, PeekingSenaView.Mode.IME_PEEKING_BAR).apply {
             loadSkinSprite(cfg.skin)
             layoutParams = LinearLayout.LayoutParams(dp(48), dp(44))
+            setOnClickListener {
+                SenaTactileAudioEngine.onLightTap(this@SenaCompanionImeService, this)
+                setCastingPulse(true)
+                postDelayed({ if (!isOptimizingNow) setCastingPulse(false) }, 900L)
+            }
         }
         peekingAvatar = avatar
         topBar.addView(avatar)
@@ -124,6 +132,7 @@ class SenaCompanionImeService : InputMethodService() {
                     ViewGroup.LayoutParams.WRAP_CONTENT
                 ).apply { marginEnd = dp(5) }
                 setOnClickListener {
+                    SenaTactileAudioEngine.onLightTap(this@SenaCompanionImeService, this)
                     selectedRoleId = role.id
                     SenaNativePrefs.setSelectedQuickRole(this@SenaCompanionImeService, role.id)
                     refreshRoleChipStyles()
@@ -149,7 +158,10 @@ class SenaCompanionImeService : InputMethodService() {
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { marginEnd = dp(5) }
-            setOnClickListener { performUndoInPlace() }
+            setOnClickListener {
+                SenaTactileAudioEngine.onActionClick(this@SenaCompanionImeService, this)
+                performUndoInPlace()
+            }
         }
         undoBtn = undoPill
         topBar.addView(undoPill)
@@ -161,7 +173,10 @@ class SenaCompanionImeService : InputMethodService() {
             setTextColor(Color.WHITE)
             background = roundedBg("#0284C7", "#0284C7", cornerDp = 999)
             setPadding(dp(12), dp(7), dp(12), dp(7))
-            setOnClickListener { triggerInPlaceOptimize() }
+            setOnClickListener {
+                SenaTactileAudioEngine.onActionClick(this@SenaCompanionImeService, this)
+                triggerInPlaceOptimize()
+            }
         }
         optimizeBtn = optPill
         topBar.addView(optPill)
@@ -181,7 +196,7 @@ class SenaCompanionImeService : InputMethodService() {
         statusStrip = hintTv
         root.addView(hintTv)
 
-        // 3. Quick Prompt Snippet Chips
+        // 3. Tactile / Sound Quick Toggles + Prompt Snippet Chips
         val quickTokenScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
             layoutParams = LinearLayout.LayoutParams(
@@ -191,7 +206,86 @@ class SenaCompanionImeService : InputMethodService() {
         }
         val quickTokenRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
         }
+
+        // In-Keyboard Pebble / Music-Box / Mute Cycling Pill
+        val soundChip = TextView(this).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            setTypeface(null, Typeface.BOLD)
+            setPadding(dp(9), dp(5), dp(9), dp(5))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = dp(5) }
+            setOnClickListener {
+                val curCfg = SenaNativePrefs.loadConfig(this@SenaCompanionImeService)
+                val nextMode = SenaNativePrefs.cycleTypingSoundMode(curCfg.typingSoundMode)
+                val updated = SenaNativePrefs.updateTactileAndSoundConfig(
+                    context = this@SenaCompanionImeService,
+                    typingSoundMode = nextMode
+                )
+                refreshTactileQuickChips(updated)
+                if (updated.hapticEnabled) {
+                    SenaTactileAudioEngine.performHaptic(
+                        this@SenaCompanionImeService,
+                        this,
+                        SenaTactileAudioEngine.HapticKind.KEY_TICK,
+                        force = true
+                    )
+                }
+                if (nextMode != "off") {
+                    SenaTactileAudioEngine.previewSoundMode(
+                        this@SenaCompanionImeService,
+                        nextMode,
+                        updated.musicBoxPiece
+                    )
+                }
+                statusStrip?.text = when (nextMode) {
+                    "pebble" -> if (updated.isEn) "✦ Sound: 🪨 Warm Pebble" else "✦ 敲击声效已切至：🪨 温润石子音"
+                    "music_box" -> if (updated.isEn) "✦ Sound: 🎐 Crystal Music Box" else "✦ 敲击声效已切至：🎐 清脆八音盒"
+                    else -> if (updated.isEn) "✦ Sound: 🔇 Muted" else "✦ 敲击声效已静音（全局同步）"
+                }
+            }
+        }
+        soundToggleChip = soundChip
+        quickTokenRow.addView(soundChip)
+
+        // In-Keyboard Feather-Light Haptic Toggle Pill
+        val vibChip = TextView(this).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            setTypeface(null, Typeface.BOLD)
+            setPadding(dp(9), dp(5), dp(9), dp(5))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = dp(6) }
+            setOnClickListener {
+                val curCfg = SenaNativePrefs.loadConfig(this@SenaCompanionImeService)
+                val nextVib = !curCfg.hapticEnabled
+                val updated = SenaNativePrefs.updateTactileAndSoundConfig(
+                    context = this@SenaCompanionImeService,
+                    hapticEnabled = nextVib
+                )
+                refreshTactileQuickChips(updated)
+                if (nextVib) {
+                    SenaTactileAudioEngine.performHaptic(
+                        this@SenaCompanionImeService,
+                        this,
+                        SenaTactileAudioEngine.HapticKind.ACTION_CLICK,
+                        force = true
+                    )
+                }
+                statusStrip?.text = if (nextVib) {
+                    if (updated.isEn) "✦ Tactile Haptic: ON" else "✦ 触觉微震动反馈：已开启"
+                } else {
+                    if (updated.isEn) "✦ Tactile Haptic: OFF" else "✦ 触觉微震动反馈：已关闭"
+                }
+            }
+        }
+        hapticToggleChip = vibChip
+        quickTokenRow.addView(vibChip)
+
         val quickSnippets = listOf(
             "--ar 9:16",
             "--ar 16:9",
@@ -211,6 +305,7 @@ class SenaCompanionImeService : InputMethodService() {
                     ViewGroup.LayoutParams.WRAP_CONTENT
                 ).apply { marginEnd = dp(6) }
                 setOnClickListener {
+                    SenaTactileAudioEngine.onKeystroke(this@SenaCompanionImeService, this)
                     currentInputConnection?.commitText(" $snip", 1)
                 }
             }
@@ -229,16 +324,20 @@ class SenaCompanionImeService : InputMethodService() {
             )
         }
 
-        deckRow.addView(makeDeckButton(if (isEn) "🌐 Switch IME" else "🌐 切回原键盘", weight = 1.25f) {
+        deckRow.addView(makeDeckButton(if (isEn) "🌐 Switch IME" else "🌐 切回原键盘", weight = 1.25f) { view ->
+            SenaTactileAudioEngine.onLightTap(this, view)
             switchBackToRegularKeyboard()
         })
-        deckRow.addView(makeDeckButton(if (isEn) "📋 Paste" else "📋 粘贴", weight = 1f) {
+        deckRow.addView(makeDeckButton(if (isEn) "📋 Paste" else "📋 粘贴", weight = 1f) { view ->
+            SenaTactileAudioEngine.onLightTap(this, view)
             pasteClipboardIntoInput()
         })
-        deckRow.addView(makeDeckButton(if (isEn) "Clear" else "清空", weight = 0.85f) {
+        deckRow.addView(makeDeckButton(if (isEn) "Clear" else "清空", weight = 0.85f) { view ->
+            SenaTactileAudioEngine.onLightTap(this, view)
             clearFocusedInputWithUndo()
         })
-        deckRow.addView(makeDeckButton("⌫", weight = 0.75f) {
+        deckRow.addView(makeDeckButton("⌫", weight = 0.75f) { view ->
+            SenaTactileAudioEngine.onKeystroke(this, view)
             currentInputConnection?.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL))
             currentInputConnection?.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL))
         })
@@ -248,7 +347,8 @@ class SenaCompanionImeService : InputMethodService() {
                 weight = 1f,
                 bgHex = "#181B25",
                 textHex = "#FFFFFF"
-            ) {
+            ) { view ->
+                SenaTactileAudioEngine.onActionClick(this, view)
                 val ic = currentInputConnection ?: return@makeDeckButton
                 if (!this@SenaCompanionImeService.sendDefaultEditorAction(true)) {
                     ic.commitText("\n", 1)
@@ -257,6 +357,7 @@ class SenaCompanionImeService : InputMethodService() {
         )
         root.addView(deckRow)
 
+        refreshTactileQuickChips(cfg)
         refreshActionButtons()
         return root
     }
@@ -267,6 +368,7 @@ class SenaCompanionImeService : InputMethodService() {
         peekingAvatar?.loadSkinSprite(cfg.skin)
         selectedRoleId = SenaNativePrefs.getSelectedQuickRole(this)
         refreshRoleChipStyles()
+        refreshTactileQuickChips(cfg)
 
         isPasswordProtected = isPasswordField(info)
         if (isPasswordProtected) {
@@ -283,6 +385,29 @@ class SenaCompanionImeService : InputMethodService() {
             }
         }
         refreshActionButtons()
+    }
+
+    private fun refreshTactileQuickChips(cfg: com.sena.promptpet.core.SyncedConfig) {
+        val normMode = SenaNativePrefs.normalizeTypingSoundMode(cfg.typingSoundMode)
+        soundToggleChip?.apply {
+            text = SenaTactileAudioEngine.soundBadgeLabel(normMode, cfg.isEn)
+            val active = normMode != "off"
+            setTextColor(Color.parseColor(if (active) "#0369A1" else "#686E80"))
+            background = roundedBg(
+                if (active) "#E0F2FE" else "#ECE9E2",
+                if (active) "#0EA5E9" else "#22181B25",
+                cornerDp = 8
+            )
+        }
+        hapticToggleChip?.apply {
+            text = SenaTactileAudioEngine.hapticBadgeLabel(cfg.hapticEnabled, cfg.isEn)
+            setTextColor(Color.parseColor(if (cfg.hapticEnabled) "#047857" else "#686E80"))
+            background = roundedBg(
+                if (cfg.hapticEnabled) "#ECFDF5" else "#ECE9E2",
+                if (cfg.hapticEnabled) "#34D399" else "#22181B25",
+                cornerDp = 8
+            )
+        }
     }
 
     private fun isPasswordField(info: EditorInfo?): Boolean {
@@ -412,6 +537,7 @@ class SenaCompanionImeService : InputMethodService() {
                     mainHandler.postDelayed(clearUndoRunnable, 8000L)
 
                     replaceEntireInputBoxText(liveIc, res.optimizedPrompt)
+                    SenaTactileAudioEngine.onOptimizationSuccess(this@SenaCompanionImeService, optimizeBtn)
                     PromptHistoryStore.recordOptimization(
                         context = this@SenaCompanionImeService,
                         rawDraft = original,
@@ -513,7 +639,7 @@ class SenaCompanionImeService : InputMethodService() {
         weight: Float,
         bgHex: String = "#FFFFFF",
         textHex: String = "#181B25",
-        onTap: () -> Unit,
+        onTap: (View) -> Unit,
     ): TextView {
         return TextView(this).apply {
             text = label
@@ -525,7 +651,7 @@ class SenaCompanionImeService : InputMethodService() {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, weight).apply {
                 marginEnd = dp(5)
             }
-            setOnClickListener { onTap() }
+            setOnClickListener { onTap(this) }
         }
     }
 

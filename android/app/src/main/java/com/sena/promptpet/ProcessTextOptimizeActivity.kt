@@ -24,6 +24,7 @@ import androidx.appcompat.app.AppCompatActivity
 import com.sena.promptpet.core.PromptCompilerEngine
 import com.sena.promptpet.core.PromptHistoryStore
 import com.sena.promptpet.core.SenaNativePrefs
+import com.sena.promptpet.core.SenaTactileAudioEngine
 import com.sena.promptpet.ui.PeekingSenaView
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -146,6 +147,7 @@ class ProcessTextOptimizeActivity : AppCompatActivity() {
             setTextColor(Color.parseColor("#0EA5E9"))
             background = pillBg("#180EA5E9", "#550EA5E9")
             setOnClickListener {
+                SenaTactileAudioEngine.onLightTap(this@ProcessTextOptimizeActivity, this)
                 thinkingMode = if (thinkingMode == "deep") "direct" else "deep"
                 updateModeBtnText(this, isEn)
                 startStreamingCompile()
@@ -193,6 +195,7 @@ class ProcessTextOptimizeActivity : AppCompatActivity() {
                 }
                 setOnClickListener {
                     if (selectedRoleId != role.id) {
+                        SenaTactileAudioEngine.onLightTap(this@ProcessTextOptimizeActivity, this)
                         selectedRoleId = role.id
                         SenaNativePrefs.setSelectedQuickRole(this@ProcessTextOptimizeActivity, role.id)
                         refreshRoleChipStyles()
@@ -252,6 +255,7 @@ class ProcessTextOptimizeActivity : AppCompatActivity() {
                 marginEnd = dp(8)
             }
             setOnClickListener {
+                SenaTactileAudioEngine.onActionClick(this@ProcessTextOptimizeActivity, this)
                 if (latestOptimized.isNotBlank()) {
                     copyText(latestOptimized)
                     Toast.makeText(
@@ -275,6 +279,7 @@ class ProcessTextOptimizeActivity : AppCompatActivity() {
             background = pillBg("#0284C7", "#0284C7", cornerDp = 11)
             layoutParams = LinearLayout.LayoutParams(0, dp(42), 1f)
             setOnClickListener {
+                SenaTactileAudioEngine.onActionClick(this@ProcessTextOptimizeActivity, this)
                 if (latestOptimized.isBlank()) {
                     startActivity(Intent(this@ProcessTextOptimizeActivity, MainActivity::class.java).apply {
                         putExtra("sena_draft", sourceText)
@@ -387,6 +392,7 @@ class ProcessTextOptimizeActivity : AppCompatActivity() {
                 if (outcome.ok) {
                     latestOptimized = outcome.optimizedPrompt
                     outputView.text = outcome.optimizedPrompt
+                    SenaTactileAudioEngine.onOptimizationSuccess(this@ProcessTextOptimizeActivity, primaryActionBtn)
                     PromptHistoryStore.recordOptimization(
                         context = this@ProcessTextOptimizeActivity,
                         rawDraft = sourceText,

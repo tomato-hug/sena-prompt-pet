@@ -40,6 +40,7 @@ import com.sena.promptpet.R
 import com.sena.promptpet.core.PromptCompilerEngine
 import com.sena.promptpet.core.PromptHistoryStore
 import com.sena.promptpet.core.SenaNativePrefs
+import com.sena.promptpet.core.SenaTactileAudioEngine
 import com.sena.promptpet.ui.PeekingSenaView
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -220,6 +221,7 @@ class SenaFloatingBadgeService : Service() {
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     if (!dragged) {
+                        SenaTactileAudioEngine.onLightTap(this@SenaFloatingBadgeService, view)
                         toggleMiniQuickPanel()
                     } else {
                         snapBadgeToNearestEdge()
@@ -348,6 +350,7 @@ class SenaFloatingBadgeService : Service() {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
             setPadding(dp(8), dp(4), dp(8), dp(4))
             setOnClickListener {
+                SenaTactileAudioEngine.onLightTap(this@SenaFloatingBadgeService, this)
                 dismissMiniQuickPanel()
                 startActivity(Intent(this@SenaFloatingBadgeService, MainActivity::class.java).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -398,6 +401,7 @@ class SenaFloatingBadgeService : Service() {
                     LinearLayout.LayoutParams.WRAP_CONTENT
                 ).apply { marginEnd = dp(5) }
                 setOnClickListener {
+                    SenaTactileAudioEngine.onLightTap(this@SenaFloatingBadgeService, this)
                     panelRoleId = role.id
                     SenaNativePrefs.setSelectedQuickRole(this@SenaFloatingBadgeService, role.id)
                     refreshMiniRoleChips()
@@ -467,6 +471,7 @@ class SenaFloatingBadgeService : Service() {
         }
 
         runBtn.setOnClickListener {
+            SenaTactileAudioEngine.onActionClick(this@SenaFloatingBadgeService, runBtn)
             val draft = inputBox.text?.toString().orEmpty().trim()
             if (draft.isEmpty()) return@setOnClickListener
             activeCancel?.set(true)
@@ -500,6 +505,7 @@ class SenaFloatingBadgeService : Service() {
                     if (res.ok) {
                         outTv.text = res.optimizedPrompt
                         writeClipboardText(res.optimizedPrompt)
+                        SenaTactileAudioEngine.onOptimizationSuccess(this@SenaFloatingBadgeService, runBtn)
                         PromptHistoryStore.recordOptimization(
                             context = this@SenaFloatingBadgeService,
                             rawDraft = draft,

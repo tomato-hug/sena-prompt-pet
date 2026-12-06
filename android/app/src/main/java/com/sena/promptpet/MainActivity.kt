@@ -13,8 +13,10 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.speech.RecognizerIntent
+import android.text.Editable
 import android.text.InputType
 import android.text.TextUtils
+import android.text.TextWatcher
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -40,6 +42,7 @@ import com.sena.promptpet.core.RoleShelfEngine
 import com.sena.promptpet.core.RoleShelfState
 import com.sena.promptpet.core.RustPromptBridge
 import com.sena.promptpet.core.SenaNativePrefs
+import com.sena.promptpet.core.SenaTactileAudioEngine
 import com.sena.promptpet.core.SyncedConfig
 import com.sena.promptpet.overlay.SenaFloatingBadgeService
 import com.sena.promptpet.ui.PeekingSenaView
@@ -53,12 +56,14 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.abs
 
 /**
  * Pure Native Android Warm-Porcelain Workbench (`MainActivity`) — Desktop `v2.1.10` Full Parity.
  *
  * Includes:
  * - Single-row 14-day Frecency Adaptive Role Shelf + up to 3 Pins + Transient Active Slot + Custom Roles CRUD
+ * - Feather-light Tactile HapticFeedback + Offline 24 kHz PCM Pebble (`🪨 石子音`) & Music Box (`🎐 八音盒`) Engine
  * - Zero-permission `RecognizerIntent` Speech-to-Draft (`🎤 语音`)
  * - Single-stream `@triage:` oral backtrack summary + Hard-Token Fidelity Audit (`[一键补回]`)
  * - Cross-channel Local Prompt History & Starred Vault (`🕘 历史`)
@@ -75,6 +80,12 @@ class MainActivity : AppCompatActivity() {
     private var triageMode: String = "auto"
     private var providerMode: String = "deepseek"
     private var currentSkin: String = "classic"
+    private var hapticEnabled: Boolean = true
+    private var typingSoundMode: String = "pebble"
+    private var soundVolume: Float = 0.68f
+    private var musicBoxPiece: String = "auto_cycle"
+    private var suppressDraftTypingSfx: Boolean = false
+
     private var customRoles: MutableList<RoleOption> = mutableListOf()
     private var roleShelfState: RoleShelfState = RoleShelfState()
     private var sessionFrozenSlotIds: List<String> = emptyList()
@@ -97,6 +108,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var roleBadgeLabel: TextView
     private lateinit var roleShelfContainer: LinearLayout
     private lateinit var draftInput: EditText
+    private lateinit var toolbarSoundChip: TextView
+    private lateinit var toolbarHapticChip: TextView
     private lateinit var triageModeChip: TextView
     private lateinit var generateBtn: Button
     private lateinit var outputCard: LinearLayout
@@ -115,8 +128,12 @@ class MainActivity : AppCompatActivity() {
     private lateinit var settingsVersionTv: TextView
     private lateinit var settingsUpdateBtn: Button
     private lateinit var customFieldsWrap: LinearLayout
+    private lateinit var settingsHapticChip: TextView
+    private lateinit var musicBoxPieceWrap: HorizontalScrollView
 
     private val skinChipViews = mutableMapOf<String, TextView>()
+    private val soundModeChipViews = mutableMapOf<String, TextView>()
+    private val musicBoxPieceViews = mutableMapOf<String, TextView>()
     private lateinit var directPill: TextView
     private lateinit var deepPill: TextView
     private lateinit var deepseekTab: TextView
@@ -133,8 +150,8 @@ class MainActivity : AppCompatActivity() {
             if (spoken.isNotEmpty() && this::draftInput.isInitialized) {
                 val cur = draftInput.text?.toString().orEmpty().trim()
                 val combined = if (cur.isEmpty()) spoken else "$cur $spoken"
-                draftInput.setText(combined)
-                draftInput.setSelection(draftInput.text.length)
+                setDraftTextSilently(combined)
+                SenaTactileAudioEngine.onActionClick(this, draftInput)
                 bubbleLabel.text = if (isEn) {
                     "✦ Voice draft captured — tap Generate to refine!"
                 } else {
@@ -161,6 +178,10 @@ class MainActivity : AppCompatActivity() {
         triageMode = cfg.triageMode
         providerMode = cfg.providerMode
         currentSkin = cfg.skin
+        hapticEnabled = cfg.hapticEnabled
+        typingSoundMode = cfg.typingSoundMode
+        soundVolume = cfg.soundVolume
+        musicBoxPiece = cfg.musicBoxPiece
         customRoles = cfg.customRoles.toMutableList()
         roleShelfState = SenaNativePrefs.loadRoleShelfState(this)
         recomputeFrozenRoleSlots()
@@ -176,13 +197,19 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        // Freeze session slots freshly when returning from external apps
+        // Sync live preferences & role shelf freshly when returning from external apps / 48dp keyboard
+        val liveCfg = SenaNativePrefs.loadConfig(this)
+        hapticEnabled = liveCfg.hapticEnabled
+        typingSoundMode = liveCfg.typingSoundMode
+        soundVolume = liveCfg.soundVolume
+        musicBoxPiece = liveCfg.musicBoxPiece
         roleShelfState = SenaNativePrefs.loadRoleShelfState(this)
         selectedRoleId = SenaNativePrefs.getSelectedQuickRole(this)
         recomputeFrozenRoleSlots()
         if (this::roleShelfContainer.isInitialized) {
             rebuildAdaptiveRoleRow()
         }
+        refreshTactileAndSoundUi()
         refreshIntegrationButtons()
     }
 
@@ -190,6 +217,17 @@ class MainActivity : AppCompatActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         applyIncomingIntentDraft(intent)
+    }
+
+    private fun setDraftTextSilently(text: String) {
+        if (!this::draftInput.isInitialized) return
+        suppressDraftTypingSfx = true
+        try {
+            draftInput.setText(text)
+            draftInput.setSelection(draftInput.text?.length ?: 0)
+        } finally {
+            suppressDraftTypingSfx = false
+        }
     }
 
     private fun allCurrentRoles(): List<RoleOption> =
@@ -214,8 +252,7 @@ class MainActivity : AppCompatActivity() {
         val incoming = intent.getStringExtra("sena_draft")
             ?: intent.getStringExtra(Intent.EXTRA_TEXT)
         if (!incoming.isNullOrBlank()) {
-            draftInput.setText(incoming.trim())
-            draftInput.setSelection(draftInput.text.length)
+            setDraftTextSilently(incoming.trim())
         }
     }
 
@@ -242,6 +279,7 @@ class MainActivity : AppCompatActivity() {
             loadSkinSprite(currentSkin)
             layoutParams = LinearLayout.LayoutParams(dp(54), dp(48))
             setOnClickListener {
+                SenaTactileAudioEngine.onLightTap(this@MainActivity, this)
                 bubbleLabel.text = if (isEn) {
                     "Hehe ~ select text anywhere or switch to Sena keyboard to summon me ✦"
                 } else {
@@ -296,6 +334,7 @@ class MainActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { marginEnd = dp(5) }
             setOnClickListener {
+                SenaTactileAudioEngine.onLightTap(this@MainActivity, this)
                 currentLocale = if (isEn) "zh-CN" else "en"
                 persistCurrentConfig()
                 recreate()
@@ -314,7 +353,10 @@ class MainActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { marginEnd = dp(5) }
-            setOnClickListener { checkMobileLatestRelease(forceNetwork = false) }
+            setOnClickListener {
+                SenaTactileAudioEngine.onLightTap(this@MainActivity, this)
+                checkMobileLatestRelease(forceNetwork = false)
+            }
         }
         stageCard.addView(topUpdateBtn)
 
@@ -326,6 +368,7 @@ class MainActivity : AppCompatActivity() {
             background = cardBg("#F3F0EA", "#22181B25", 999)
             setPadding(dp(9), dp(6), dp(9), dp(6))
             setOnClickListener {
+                SenaTactileAudioEngine.onLightTap(this@MainActivity, this)
                 settingsExpanded = !settingsExpanded
                 settingsContainer.visibility = if (settingsExpanded) View.VISIBLE else View.GONE
             }
@@ -333,7 +376,7 @@ class MainActivity : AppCompatActivity() {
         stageCard.addView(gearBtn)
         page.addView(stageCard)
 
-        // 2. Model API & Skin Settings Drawer
+        // 2. Model API, Skin & Tactile/Sound Settings Drawer
         settingsContainer = buildSettingsCard(cfg)
         settingsContainer.visibility = if (settingsExpanded) View.VISIBLE else View.GONE
         page.addView(settingsContainer)
@@ -388,7 +431,10 @@ class MainActivity : AppCompatActivity() {
             setTypeface(typeface, Typeface.BOLD)
             background = cardBg("#F3F0EA", "#20181B25", 999)
             setPadding(dp(9), dp(4), dp(9), dp(4))
-            setOnClickListener { showHistoryVaultDialog() }
+            setOnClickListener {
+                SenaTactileAudioEngine.onLightTap(this@MainActivity, this)
+                showHistoryVaultDialog()
+            }
         }
         roleMetaRow.addView(historyBtn)
         mainCard.addView(roleMetaRow)
@@ -409,7 +455,7 @@ class MainActivity : AppCompatActivity() {
         roleScroll.addView(roleShelfContainer)
         mainCard.addView(roleScroll)
 
-        // Draft Input Box
+        // Draft Input Box with Live Pebble / Music Box Keystroke Watcher
         draftInput = EditText(this).apply {
             hint = if (isEn) {
                 "Type, paste, or speak your rough draft (e.g. flash-sale Redis API / rainy neon fox portrait --ar 9:16)…"
@@ -428,10 +474,20 @@ class MainActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = dp(10) }
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                    if (suppressDraftTypingSfx) return
+                    if ((count > 0 || before > 0) && abs(count - before) <= 10) {
+                        SenaTactileAudioEngine.onKeystroke(this@MainActivity, this@apply)
+                    }
+                }
+                override fun afterTextChanged(s: Editable?) {}
+            })
         }
         mainCard.addView(draftInput)
 
-        // Input Toolbar (Paste / Voice / Clear / Triage Mode / Direct vs Deep)
+        // Input Toolbar (Paste / Voice / Clear / Sound Mode / Haptic / Triage Mode / Direct vs Deep)
         val toolbarScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
             layoutParams = LinearLayout.LayoutParams(
@@ -444,24 +500,79 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_VERTICAL
         }
 
-        toolbar.addView(makeSmallToolBtn(if (isEn) "📋 Paste" else "📋 粘贴") {
+        toolbar.addView(makeSmallToolBtn(if (isEn) "📋 Paste" else "📋 粘贴") { view ->
+            SenaTactileAudioEngine.onLightTap(this, view)
             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
             val clip = cm?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty()
             if (clip.isNotBlank()) {
-                draftInput.setText(clip)
-                draftInput.setSelection(draftInput.text.length)
+                setDraftTextSilently(clip)
             }
         })
 
-        toolbar.addView(makeSmallToolBtn(if (isEn) "🎤 Voice" else "🎤 语音") {
+        toolbar.addView(makeSmallToolBtn(if (isEn) "🎤 Voice" else "🎤 语音") { view ->
+            SenaTactileAudioEngine.onLightTap(this, view)
             launchSystemSpeechInput()
         })
 
-        toolbar.addView(makeSmallToolBtn(if (isEn) "Clear" else "清空") {
-            draftInput.setText("")
+        toolbar.addView(makeSmallToolBtn(if (isEn) "Clear" else "清空") { view ->
+            SenaTactileAudioEngine.onLightTap(this, view)
+            setDraftTextSilently("")
             pendingMissingTokens.clear()
             outputCard.visibility = View.GONE
         })
+
+        // Quick Cycling Sound Mode Pill (`🪨 石子音` -> `🎐 八音盒` -> `🔇 静音`)
+        toolbarSoundChip = TextView(this).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            setTypeface(null, Typeface.BOLD)
+            setPadding(dp(9), dp(6), dp(9), dp(6))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = dp(6) }
+            setOnClickListener {
+                typingSoundMode = SenaNativePrefs.cycleTypingSoundMode(typingSoundMode)
+                persistCurrentConfig()
+                refreshTactileAndSoundUi()
+                if (hapticEnabled) {
+                    SenaTactileAudioEngine.performHaptic(
+                        this@MainActivity,
+                        this,
+                        SenaTactileAudioEngine.HapticKind.KEY_TICK,
+                        force = true
+                    )
+                }
+                if (typingSoundMode != "off") {
+                    SenaTactileAudioEngine.previewSoundMode(this@MainActivity, typingSoundMode, musicBoxPiece)
+                }
+            }
+        }
+        toolbar.addView(toolbarSoundChip)
+
+        // Quick Haptic Toggle Pill (`📳 轻震` / `📴 关震`)
+        toolbarHapticChip = TextView(this).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            setTypeface(null, Typeface.BOLD)
+            setPadding(dp(9), dp(6), dp(9), dp(6))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = dp(6) }
+            setOnClickListener {
+                hapticEnabled = !hapticEnabled
+                persistCurrentConfig()
+                refreshTactileAndSoundUi()
+                if (hapticEnabled) {
+                    SenaTactileAudioEngine.performHaptic(
+                        this@MainActivity,
+                        this,
+                        SenaTactileAudioEngine.HapticKind.ACTION_CLICK,
+                        force = true
+                    )
+                }
+            }
+        }
+        toolbar.addView(toolbarHapticChip)
 
         triageModeChip = TextView(this).apply {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
@@ -472,6 +583,7 @@ class MainActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { marginEnd = dp(6) }
             setOnClickListener {
+                SenaTactileAudioEngine.onLightTap(this@MainActivity, this)
                 triageMode = when (triageMode) {
                     "auto" -> "on"
                     "on" -> "off"
@@ -489,6 +601,7 @@ class MainActivity : AppCompatActivity() {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
             setPadding(dp(10), dp(5), dp(10), dp(5))
             setOnClickListener {
+                SenaTactileAudioEngine.onLightTap(this@MainActivity, this)
                 thinkingMode = "direct"
                 persistCurrentConfig()
                 refreshThinkingModePills()
@@ -503,6 +616,7 @@ class MainActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { marginStart = dp(4) }
             setOnClickListener {
+                SenaTactileAudioEngine.onLightTap(this@MainActivity, this)
                 thinkingMode = "deep"
                 persistCurrentConfig()
                 refreshThinkingModePills()
@@ -526,7 +640,10 @@ class MainActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 dp(46)
             ).apply { topMargin = dp(12) }
-            setOnClickListener { triggerWorkbenchOptimize() }
+            setOnClickListener {
+                SenaTactileAudioEngine.onActionClick(this@MainActivity, this)
+                triggerWorkbenchOptimize()
+            }
         }
         mainCard.addView(generateBtn)
 
@@ -554,7 +671,8 @@ class MainActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
 
-        outHead.addView(makeSmallToolBtn(if (isEn) "Share" else "分享") {
+        outHead.addView(makeSmallToolBtn(if (isEn) "Share" else "分享") { view ->
+            SenaTactileAudioEngine.onLightTap(this, view)
             if (latestOptimized.isNotBlank()) {
                 val send = Intent(Intent.ACTION_SEND).apply {
                     type = "text/plain"
@@ -564,7 +682,8 @@ class MainActivity : AppCompatActivity() {
             }
         })
 
-        outHead.addView(makeSmallToolBtn(if (isEn) "📋 Copy" else "📋 复制提示词", primary = true) {
+        outHead.addView(makeSmallToolBtn(if (isEn) "📋 Copy" else "📋 复制提示词", primary = true) { view ->
+            SenaTactileAudioEngine.onActionClick(this, view)
             if (latestOptimized.isNotBlank()) {
                 copyToClipboard(latestOptimized)
             }
@@ -612,6 +731,7 @@ class MainActivity : AppCompatActivity() {
             background = cardBg("#D97706", "#D97706", 7)
             setPadding(dp(9), dp(5), dp(9), dp(5))
             setOnClickListener {
+                SenaTactileAudioEngine.onActionClick(this@MainActivity, this)
                 if (pendingMissingTokens.isNotEmpty() && latestOptimized.isNotBlank()) {
                     val isGen = latestMatchedRoleId == "image_generator" || latestMatchedRoleId == "video_generator"
                     latestOptimized = PromptCompilerEngine.appendMissingHardConstraints(
@@ -646,6 +766,7 @@ class MainActivity : AppCompatActivity() {
         page.addView(mainCard)
         outerScroll.addView(page)
         setContentView(outerScroll)
+        refreshTactileAndSoundUi()
     }
 
     private fun resolveCurrentRoleBadgeText(): String {
@@ -667,11 +788,9 @@ class MainActivity : AppCompatActivity() {
             slotCount = slotCountForScreen(),
         )
 
-        // 1. Permanent First Pill: `✦ 智能` / `✦ Auto`
         val autoRole = SenaNativePrefs.BUILTIN_ROLES.first()
         roleShelfContainer.addView(buildRoleChip(autoRole, isSelected = selectedRoleId == "auto", isPinned = false, isTransient = false))
 
-        // 2. Session-Frozen Top Slots (Pinned -> 14d Frecency -> Cold-Start Defaults, plus Transient Active Slot)
         for (role in resolved.visibleRoles) {
             val isSel = selectedRoleId == role.id
             val isPin = roleShelfState.pinnedIds.contains(role.id)
@@ -679,7 +798,6 @@ class MainActivity : AppCompatActivity() {
             roleShelfContainer.addView(buildRoleChip(role, isSelected = isSel, isPinned = isPin, isTransient = isTrans))
         }
 
-        // 3. `更多 (N) ▾` Role Shelf Popover Trigger
         val moreLabel = if (isEn) {
             "More (${resolved.overflowCount}) ▾"
         } else {
@@ -692,7 +810,10 @@ class MainActivity : AppCompatActivity() {
             setTextColor(Color.parseColor("#4A5060"))
             background = cardBg("#F3F0EA", "#24181B25", 999)
             setPadding(dp(11), dp(7), dp(11), dp(7))
-            setOnClickListener { showAllRolesManagerDialog() }
+            setOnClickListener {
+                SenaTactileAudioEngine.onLightTap(this@MainActivity, this)
+                showAllRolesManagerDialog()
+            }
         }
         roleShelfContainer.addView(moreChip)
     }
@@ -724,6 +845,7 @@ class MainActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { marginEnd = dp(6) }
             setOnClickListener {
+                SenaTactileAudioEngine.onLightTap(this@MainActivity, this)
                 selectedRoleId = role.id
                 SenaNativePrefs.setSelectedQuickRole(this@MainActivity, role.id)
                 roleBadgeLabel.text = resolveCurrentRoleBadgeText()
@@ -731,6 +853,7 @@ class MainActivity : AppCompatActivity() {
             }
             if (role.isCustom) {
                 setOnLongClickListener {
+                    SenaTactileAudioEngine.onActionClick(this@MainActivity, this)
                     showCustomRoleEditorDialog(role)
                     true
                 }
@@ -797,6 +920,7 @@ class MainActivity : AppCompatActivity() {
                     orientation = LinearLayout.VERTICAL
                     layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                     setOnClickListener {
+                        SenaTactileAudioEngine.onLightTap(this@MainActivity, this)
                         selectedRoleId = role.id
                         SenaNativePrefs.setSelectedQuickRole(this@MainActivity, role.id)
                         roleBadgeLabel.text = resolveCurrentRoleBadgeText()
@@ -831,6 +955,7 @@ class MainActivity : AppCompatActivity() {
                             ViewGroup.LayoutParams.WRAP_CONTENT
                         ).apply { marginEnd = dp(6) }
                         setOnClickListener {
+                            SenaTactileAudioEngine.onLightTap(this@MainActivity, this)
                             dialogRef?.dismiss()
                             showCustomRoleEditorDialog(role)
                         }
@@ -848,14 +973,15 @@ class MainActivity : AppCompatActivity() {
                         if (isPin) "#0EA5E9" else "#22181B25",
                         7
                     )
-                    setPadding(dp(8), dp(5), dp(8), dp(5))
                     setOnClickListener {
+                        SenaTactileAudioEngine.onLightTap(this@MainActivity, this)
                         roleShelfState = RoleShelfEngine.toggleRolePin(roleShelfState, role.id)
                         SenaNativePrefs.saveRoleShelfState(this@MainActivity, roleShelfState)
                         recomputeFrozenRoleSlots()
                         rebuildAdaptiveRoleRow()
                         populateRows()
                     }
+                    setPadding(dp(8), dp(5), dp(8), dp(5))
                 }
                 row.addView(pinBtn)
                 container.addView(row)
@@ -944,6 +1070,7 @@ class MainActivity : AppCompatActivity() {
                     marginEnd = dp(10)
                 }
                 setOnClickListener {
+                    SenaTactileAudioEngine.onLightTap(this@MainActivity, this)
                     pickedHex = hex
                     refreshSwatches()
                 }
@@ -1074,6 +1201,7 @@ class MainActivity : AppCompatActivity() {
                     setTypeface(null, Typeface.BOLD)
                     setPadding(dp(6), dp(2), dp(6), dp(2))
                     setOnClickListener {
+                        SenaTactileAudioEngine.onLightTap(this@MainActivity, this)
                         renderEntries(PromptHistoryStore.toggleStar(this@MainActivity, item.id))
                     }
                 }
@@ -1099,14 +1227,16 @@ class MainActivity : AppCompatActivity() {
                         ViewGroup.LayoutParams.WRAP_CONTENT
                     ).apply { topMargin = dp(6) }
                 }
-                btnRow.addView(makeSmallToolBtn(if (isEn) "Load" else "回填工作台") {
-                    draftInput.setText(item.rawDraft)
+                btnRow.addView(makeSmallToolBtn(if (isEn) "Load" else "回填工作台") { view ->
+                    SenaTactileAudioEngine.onLightTap(this, view)
+                    setDraftTextSilently(item.rawDraft)
                     latestOptimized = item.optimizedPrompt
                     outputText.text = item.optimizedPrompt
                     outputCard.visibility = View.VISIBLE
                     dialogRef?.dismiss()
                 })
-                btnRow.addView(makeSmallToolBtn(if (isEn) "📋 Copy" else "📋 复制", primary = true) {
+                btnRow.addView(makeSmallToolBtn(if (isEn) "📋 Copy" else "📋 复制", primary = true) { view ->
+                    SenaTactileAudioEngine.onActionClick(this, view)
                     copyToClipboard(item.optimizedPrompt)
                 })
                 card.addView(btnRow)
@@ -1171,9 +1301,9 @@ class MainActivity : AppCompatActivity() {
         }
         head.addView(TextView(this).apply {
             text = if (isEn) {
-                "Model API & Companion Skin (Synced Across All Channels)"
+                "Model API, Skin & Tactile Sound (Synced Across All Channels)"
             } else {
-                "模型接口与桌宠皮肤配置（全局三通道自动同步）"
+                "模型接口、桌宠皮肤与触感声效（全局同步至伴写键盘）"
             }
             setTextColor(Color.parseColor("#181B25"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
@@ -1199,6 +1329,7 @@ class MainActivity : AppCompatActivity() {
                 marginEnd = dp(6)
             }
             setOnClickListener {
+                SenaTactileAudioEngine.onLightTap(this@MainActivity, this)
                 providerMode = "deepseek"
                 refreshProviderTabs()
             }
@@ -1210,6 +1341,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(10), dp(7), dp(10), dp(7))
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             setOnClickListener {
+                SenaTactileAudioEngine.onLightTap(this@MainActivity, this)
                 providerMode = "custom"
                 refreshProviderTabs()
             }
@@ -1278,6 +1410,7 @@ class MainActivity : AppCompatActivity() {
             "jinli" to (if (isEn) "Koi" else "锦鲤灯会"),
             "shanhai" to (if (isEn) "Shanhai" else "山海星图"),
         )
+        skinChipViews.clear()
         for ((sid, sname) in skins) {
             val chip = TextView(this).apply {
                 text = sname
@@ -1288,6 +1421,7 @@ class MainActivity : AppCompatActivity() {
                     marginEnd = dp(4)
                 }
                 setOnClickListener {
+                    SenaTactileAudioEngine.onLightTap(this@MainActivity, this)
                     currentSkin = sid
                     avatarView.loadSkinSprite(sid)
                     persistCurrentConfig()
@@ -1299,6 +1433,141 @@ class MainActivity : AppCompatActivity() {
         }
         refreshSkinPills()
         card.addView(skinRow)
+
+        // Tactile HapticFeedback & Pebble / Music-Box Typing Sound Section
+        val tactileBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = cardBg("#FAF8F4", "#1A181B25", 12)
+            setPadding(dp(10), dp(9), dp(10), dp(10))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(10) }
+        }
+
+        val tactileHeader = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        tactileHeader.addView(TextView(this).apply {
+            text = if (isEn) "Tactile Haptics & Typing Sound" else "触感微震动与敲击音效（主界面 + 伴写键盘）"
+            setTextColor(Color.parseColor("#181B25"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTypeface(typeface, Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(6)
+            }
+        })
+
+        settingsHapticChip = TextView(this).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            setTypeface(null, Typeface.BOLD)
+            setPadding(dp(9), dp(5), dp(9), dp(5))
+            setOnClickListener {
+                hapticEnabled = !hapticEnabled
+                persistCurrentConfig()
+                refreshTactileAndSoundUi()
+                if (hapticEnabled) {
+                    SenaTactileAudioEngine.performHaptic(
+                        this@MainActivity,
+                        this,
+                        SenaTactileAudioEngine.HapticKind.ACTION_CLICK,
+                        force = true
+                    )
+                }
+            }
+        }
+        tactileHeader.addView(settingsHapticChip)
+        tactileBox.addView(tactileHeader)
+
+        val soundModeRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) }
+        }
+        val soundModes = listOf(
+            "pebble" to (if (isEn) "🪨 Pebble" else "🪨 温润石子音"),
+            "music_box" to (if (isEn) "🎐 Music Box" else "🎐 清脆八音盒"),
+            "off" to (if (isEn) "🔇 Mute" else "🔇 静音"),
+        )
+        soundModeChipViews.clear()
+        for ((mid, mlabel) in soundModes) {
+            val chip = TextView(this).apply {
+                text = mlabel
+                gravity = Gravity.CENTER
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                setPadding(dp(6), dp(7), dp(6), dp(7))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = if (mid != "off") dp(5) else 0
+                }
+                setOnClickListener {
+                    typingSoundMode = mid
+                    persistCurrentConfig()
+                    refreshTactileAndSoundUi()
+                    if (hapticEnabled) {
+                        SenaTactileAudioEngine.performHaptic(
+                            this@MainActivity,
+                            this,
+                            SenaTactileAudioEngine.HapticKind.KEY_TICK,
+                            force = true
+                        )
+                    }
+                    if (mid != "off") {
+                        SenaTactileAudioEngine.previewSoundMode(this@MainActivity, mid, musicBoxPiece)
+                    }
+                }
+            }
+            soundModeChipViews[mid] = chip
+            soundModeRow.addView(chip)
+        }
+        tactileBox.addView(soundModeRow)
+
+        // Repertoire Selector Row (visible when Music Box mode is active)
+        musicBoxPieceWrap = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) }
+        }
+        val pieceRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        musicBoxPieceViews.clear()
+        for (piece in SenaTactileAudioEngine.REPERTOIRE_PIECES) {
+            val pChip = TextView(this).apply {
+                text = if (isEn) piece.titleEn else piece.titleZh
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                setPadding(dp(9), dp(5), dp(9), dp(5))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = dp(5) }
+                setOnClickListener {
+                    musicBoxPiece = piece.id
+                    typingSoundMode = "music_box"
+                    persistCurrentConfig()
+                    refreshTactileAndSoundUi()
+                    if (hapticEnabled) {
+                        SenaTactileAudioEngine.performHaptic(
+                            this@MainActivity,
+                            this,
+                            SenaTactileAudioEngine.HapticKind.KEY_TICK,
+                            force = true
+                        )
+                    }
+                    SenaTactileAudioEngine.previewSoundMode(this@MainActivity, "music_box", piece.id)
+                }
+            }
+            musicBoxPieceViews[piece.id] = pChip
+            pieceRow.addView(pChip)
+        }
+        musicBoxPieceWrap.addView(pieceRow)
+        tactileBox.addView(musicBoxPieceWrap)
+        card.addView(tactileBox)
 
         connStatusTv = TextView(this).apply {
             visibility = View.GONE
@@ -1326,7 +1595,10 @@ class MainActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(0, dp(38), 1f).apply {
                 marginEnd = dp(8)
             }
-            setOnClickListener { testCurrentEndpoint() }
+            setOnClickListener {
+                SenaTactileAudioEngine.onLightTap(this@MainActivity, this)
+                testCurrentEndpoint()
+            }
         }
         val saveBtn = Button(this).apply {
             text = if (isEn) "Save ✓" else "保存配置 ✓"
@@ -1335,6 +1607,7 @@ class MainActivity : AppCompatActivity() {
             background = cardBg("#0284C7", "#0284C7", 10)
             layoutParams = LinearLayout.LayoutParams(0, dp(38), 1f)
             setOnClickListener {
+                SenaTactileAudioEngine.onActionClick(this@MainActivity, this)
                 persistCurrentConfig()
                 Toast.makeText(
                     this@MainActivity,
@@ -1378,7 +1651,10 @@ class MainActivity : AppCompatActivity() {
             setTextColor(Color.parseColor("#0284C7"))
             background = cardBg("#F0F9FF", "#0EA5E9", 9)
             layoutParams = LinearLayout.LayoutParams(dp(98), dp(34))
-            setOnClickListener { checkMobileLatestRelease(forceNetwork = true) }
+            setOnClickListener {
+                SenaTactileAudioEngine.onLightTap(this@MainActivity, this)
+                checkMobileLatestRelease(forceNetwork = true)
+            }
         }
         versionBar.addView(settingsVersionTv)
         versionBar.addView(settingsUpdateBtn)
@@ -1407,6 +1683,7 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setOnClickListener {
+                SenaTactileAudioEngine.onLightTap(this@MainActivity, this)
                 hubExpanded = !hubExpanded
                 bodyWrap.visibility = if (hubExpanded) View.VISIBLE else View.GONE
             }
@@ -1448,6 +1725,7 @@ class MainActivity : AppCompatActivity() {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
             layoutParams = LinearLayout.LayoutParams(dp(94), dp(34))
             setOnClickListener {
+                SenaTactileAudioEngine.onActionClick(this@MainActivity, this)
                 if (!Settings.canDrawOverlays(this@MainActivity)) {
                     val intent = Intent(
                         Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
@@ -1477,6 +1755,7 @@ class MainActivity : AppCompatActivity() {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
             layoutParams = LinearLayout.LayoutParams(dp(94), dp(34))
             setOnClickListener {
+                SenaTactileAudioEngine.onActionClick(this@MainActivity, this)
                 val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
                 val enabled = imm?.enabledInputMethodList?.any { it.packageName == packageName } == true
                 if (!enabled) {
@@ -1489,9 +1768,9 @@ class MainActivity : AppCompatActivity() {
         bodyWrap.addView(buildHubRow(
             title = if (isEn) "③ 48dp Peeking Sena Companion Keyboard" else "③ 48dp 扒沿探头「星奈伴写键盘」",
             subtitle = if (isEn) {
-                "Detects any input box automatically; 1-tap rewrite in place with 8s Undo"
+                "Detects any input box automatically; 1-tap rewrite in place with 8s Undo & Pebble/Music-Box haptics"
             } else {
-                "自动感知任意输入框，点顶栏「✦ 一键优化」原地改写（8秒可撤回，一键切回原输入法）"
+                "自动感知任意输入框，点顶栏「✦ 一键优化」原地改写（自带微震动与石子/八音盒音效开关）"
             },
             rightButton = imeActionBtn
         ))
@@ -1594,16 +1873,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun persistCurrentConfig(): SyncedConfig {
+        val fallback = SenaNativePrefs.loadConfig(this)
         val key = if (this::apiKeyInput.isInitialized) {
             apiKeyInput.text?.toString().orEmpty().trim()
         } else {
-            SenaNativePrefs.loadConfig(this).apiKey
+            fallback.apiKey
         }
         val baseUrl = if (providerMode == "custom") {
             if (this::baseUrlInput.isInitialized) {
                 baseUrlInput.text?.toString().orEmpty().trim().ifEmpty { "https://api.openai.com/v1" }
             } else {
-                SenaNativePrefs.loadConfig(this).apiBaseUrl
+                fallback.apiBaseUrl
             }
         } else {
             "https://api.deepseek.com"
@@ -1612,7 +1892,7 @@ class MainActivity : AppCompatActivity() {
             if (this::modelIdInput.isInitialized) {
                 modelIdInput.text?.toString().orEmpty().trim().ifEmpty { "gpt-4o-mini" }
             } else {
-                SenaNativePrefs.loadConfig(this).modelName
+                fallback.modelName
             }
         } else {
             "deepseek-chat"
@@ -1628,6 +1908,10 @@ class MainActivity : AppCompatActivity() {
             triageMode = triageMode,
             defaultThinkingMode = thinkingMode,
             customRoles = customRoles.toList(),
+            hapticEnabled = hapticEnabled,
+            typingSoundMode = typingSoundMode,
+            soundVolume = soundVolume,
+            musicBoxPiece = musicBoxPiece,
         )
         SenaNativePrefs.saveConfig(this, next)
         return next
@@ -1672,6 +1956,7 @@ class MainActivity : AppCompatActivity() {
                     if (code in 200..299) {
                         connStatusTv.setTextColor(Color.parseColor("#047857"))
                         connStatusTv.text = if (isEn) "✓ Connected (${dt} ms)" else "✓ 连接正常（${dt} ms）"
+                        SenaTactileAudioEngine.onOptimizationSuccess(this@MainActivity, connStatusTv)
                     } else {
                         connStatusTv.setTextColor(Color.parseColor("#B91C1C"))
                         connStatusTv.text = if (isEn) "✕ HTTP $code — check API Key & URL" else "✕ 接口返回 HTTP $code，请检查密钥与地址"
@@ -1906,7 +2191,6 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        // Record 14-day Frecency only for explicit non-auto selections (keeps current session row frozen without jumping!)
         roleShelfState = SenaNativePrefs.recordRoleUsageIfExplicit(this, selectedRoleId)
 
         activeCancel?.set(true)
@@ -1956,6 +2240,7 @@ class MainActivity : AppCompatActivity() {
                     latestOptimized = res.optimizedPrompt
                     latestMatchedRoleId = res.matchedRoleId
                     outputText.text = res.optimizedPrompt
+                    SenaTactileAudioEngine.onOptimizationSuccess(this@MainActivity, outputCard)
                     bubbleLabel.text = if (isEn) {
                         "✦ Done! Saved to local History Vault"
                     } else {
@@ -2010,6 +2295,72 @@ class MainActivity : AppCompatActivity() {
             if (isEn) "Copied to clipboard ✦" else "已复制到剪贴板 ✦",
             Toast.LENGTH_SHORT
         ).show()
+    }
+
+    private fun refreshTactileAndSoundUi() {
+        val normMode = SenaNativePrefs.normalizeTypingSoundMode(typingSoundMode)
+        val normPiece = SenaNativePrefs.normalizeMusicBoxPiece(musicBoxPiece)
+
+        if (this::toolbarSoundChip.isInitialized) {
+            toolbarSoundChip.text = SenaTactileAudioEngine.soundBadgeLabel(normMode, isEn)
+            val soundOn = normMode != "off"
+            toolbarSoundChip.setTextColor(Color.parseColor(if (soundOn) "#0369A1" else "#686E80"))
+            toolbarSoundChip.background = cardBg(
+                if (soundOn) "#F0F9FF" else "#F3F0EA",
+                if (soundOn) "#550EA5E9" else "#22181B25",
+                8
+            )
+        }
+
+        if (this::toolbarHapticChip.isInitialized) {
+            toolbarHapticChip.text = SenaTactileAudioEngine.hapticBadgeLabel(hapticEnabled, isEn)
+            toolbarHapticChip.setTextColor(Color.parseColor(if (hapticEnabled) "#047857" else "#686E80"))
+            toolbarHapticChip.background = cardBg(
+                if (hapticEnabled) "#ECFDF5" else "#F3F0EA",
+                if (hapticEnabled) "#34D399" else "#22181B25",
+                8
+            )
+        }
+
+        if (this::settingsHapticChip.isInitialized) {
+            settingsHapticChip.text = if (hapticEnabled) {
+                if (isEn) "📳 Haptic: ON" else "📳 微震动: 开"
+            } else {
+                if (isEn) "📴 Haptic: OFF" else "📴 微震动: 关"
+            }
+            settingsHapticChip.setTextColor(Color.parseColor(if (hapticEnabled) "#047857" else "#686E80"))
+            settingsHapticChip.background = cardBg(
+                if (hapticEnabled) "#ECFDF5" else "#FFFFFF",
+                if (hapticEnabled) "#34D399" else "#22181B25",
+                999
+            )
+        }
+
+        for ((mid, tv) in soundModeChipViews) {
+            val active = mid == normMode
+            tv.setTypeface(null, if (active) Typeface.BOLD else Typeface.NORMAL)
+            tv.setTextColor(Color.parseColor(if (active) "#0369A1" else "#4A5060"))
+            tv.background = cardBg(
+                if (active) "#E0F2FE" else "#FFFFFF",
+                if (active) "#0EA5E9" else "#1E181B25",
+                9
+            )
+        }
+
+        if (this::musicBoxPieceWrap.isInitialized) {
+            musicBoxPieceWrap.visibility = if (normMode == "music_box") View.VISIBLE else View.GONE
+        }
+
+        for ((pid, tv) in musicBoxPieceViews) {
+            val active = pid == normPiece
+            tv.setTypeface(null, if (active) Typeface.BOLD else Typeface.NORMAL)
+            tv.setTextColor(Color.parseColor(if (active) "#7C3AED" else "#4A5060"))
+            tv.background = cardBg(
+                if (active) "#F3E8FF" else "#FFFFFF",
+                if (active) "#8B5CF6" else "#1C181B25",
+                999
+            )
+        }
     }
 
     private fun refreshTriageChip() {
@@ -2069,7 +2420,7 @@ class MainActivity : AppCompatActivity() {
         customTab.background = cardBg(if (isCustom) "#F0F9FF" else "#F3F0EA", if (isCustom) "#0EA5E9" else "#18181B25", 9)
     }
 
-    private fun makeSmallToolBtn(label: String, primary: Boolean = false, onTap: () -> Unit): TextView {
+    private fun makeSmallToolBtn(label: String, primary: Boolean = false, onTap: (View) -> Unit): TextView {
         return TextView(this).apply {
             text = label
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
@@ -2085,7 +2436,7 @@ class MainActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { marginEnd = dp(6) }
-            setOnClickListener { onTap() }
+            setOnClickListener { onTap(this) }
         }
     }
 

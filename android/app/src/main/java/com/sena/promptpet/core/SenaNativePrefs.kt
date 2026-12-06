@@ -30,6 +30,10 @@ data class SyncedConfig(
     val triageMode: String,
     val defaultThinkingMode: String,
     val customRoles: List<RoleOption>,
+    val hapticEnabled: Boolean = true,
+    val typingSoundMode: String = "pebble",
+    val soundVolume: Float = 0.68f,
+    val musicBoxPiece: String = "auto_cycle",
 ) {
     val isEn: Boolean get() = locale == "en"
     val hasApiKey: Boolean get() = apiKey.isNotBlank() || apiBaseUrl.contains("localhost") || apiBaseUrl.contains("127.0.0.1")
@@ -154,6 +158,32 @@ object SenaNativePrefs {
         ),
     )
 
+    fun normalizeTypingSoundMode(raw: String?): String = when (raw?.trim()?.lowercase()) {
+        "off", "mute", "none" -> "off"
+        "music_box", "musicbox" -> "music_box"
+        else -> "pebble"
+    }
+
+    fun cycleTypingSoundMode(current: String): String = when (normalizeTypingSoundMode(current)) {
+        "pebble" -> "music_box"
+        "music_box" -> "off"
+        else -> "pebble"
+    }
+
+    fun normalizeMusicBoxPiece(raw: String?): String {
+        val clean = raw?.trim()?.lowercase().orEmpty()
+        return if (SenaTactileAudioEngine.REPERTOIRE_PIECES.any { it.id == clean }) {
+            clean
+        } else {
+            "auto_cycle"
+        }
+    }
+
+    fun clampSoundVolume(raw: Double): Float {
+        if (raw.isNaN() || raw.isInfinite()) return 0.68f
+        return raw.toFloat().coerceIn(0.05f, 1.0f)
+    }
+
     fun parseHexColorSafe(hex: String): Pair<String, Int> {
         val clean = hex.trim().ifEmpty { "#0EA5E9" }
         val digits = clean.removePrefix("#")
@@ -195,20 +225,7 @@ object SenaNativePrefs {
         )
     }
 
-    fun saveSyncedConfigJson(context: Context, payloadJson: String): Boolean {
-        return try {
-            JSONObject(payloadJson)
-            context.getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE)
-                .edit()
-                .putString(KEY_SYNCED_JSON, payloadJson)
-                .apply()
-            true
-        } catch (_: Exception) {
-            false
-        }
-    }
-
-    fun saveConfig(context: Context, cfg: SyncedConfig) {
+    fun encodeConfigJson(cfg: SyncedConfig): String {
         val customArr = JSONArray()
         for (c in cfg.customRoles) {
             customArr.put(
@@ -220,7 +237,7 @@ object SenaNativePrefs {
                     .put("accentHex", c.accentHex)
             )
         }
-        val json = JSONObject()
+        return JSONObject()
             .put("locale", cfg.locale)
             .put("skin", cfg.skin)
             .put("providerMode", cfg.providerMode)
@@ -230,25 +247,16 @@ object SenaNativePrefs {
             .put("triageMode", cfg.triageMode)
             .put("defaultThinkingMode", cfg.defaultThinkingMode)
             .put("customRoles", customArr)
+            .put("hapticEnabled", cfg.hapticEnabled)
+            .put("typingSoundMode", normalizeTypingSoundMode(cfg.typingSoundMode))
+            .put("soundVolume", clampSoundVolume(cfg.soundVolume.toDouble()).toDouble())
+            .put("musicBoxPiece", normalizeMusicBoxPiece(cfg.musicBoxPiece))
             .toString()
-        saveSyncedConfigJson(context, json)
     }
 
-    fun loadConfig(context: Context): SyncedConfig {
-        val raw = context.getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE)
-            .getString(KEY_SYNCED_JSON, null)
+    fun decodeConfigJson(raw: String?): SyncedConfig {
         if (raw.isNullOrBlank()) {
-            return SyncedConfig(
-                locale = "zh-CN",
-                skin = "classic",
-                providerMode = "deepseek",
-                apiBaseUrl = "https://api.deepseek.com",
-                modelName = "deepseek-chat",
-                apiKey = "",
-                triageMode = "auto",
-                defaultThinkingMode = "direct",
-                customRoles = emptyList(),
-            )
+            return defaultConfig()
         }
         return try {
             val obj = JSONObject(raw)
@@ -290,20 +298,69 @@ object SenaNativePrefs {
                 triageMode = obj.optString("triageMode", "auto").ifBlank { "auto" },
                 defaultThinkingMode = obj.optString("defaultThinkingMode", "direct").ifBlank { "direct" },
                 customRoles = customList,
+                hapticEnabled = obj.optBoolean("hapticEnabled", true),
+                typingSoundMode = normalizeTypingSoundMode(obj.optString("typingSoundMode", "pebble")),
+                soundVolume = clampSoundVolume(obj.optDouble("soundVolume", 0.68)),
+                musicBoxPiece = normalizeMusicBoxPiece(obj.optString("musicBoxPiece", "auto_cycle")),
             )
         } catch (_: Exception) {
-            SyncedConfig(
-                locale = "zh-CN",
-                skin = "classic",
-                providerMode = "deepseek",
-                apiBaseUrl = "https://api.deepseek.com",
-                modelName = "deepseek-chat",
-                apiKey = "",
-                triageMode = "auto",
-                defaultThinkingMode = "direct",
-                customRoles = emptyList(),
-            )
+            defaultConfig()
         }
+    }
+
+    private fun defaultConfig(): SyncedConfig = SyncedConfig(
+        locale = "zh-CN",
+        skin = "classic",
+        providerMode = "deepseek",
+        apiBaseUrl = "https://api.deepseek.com",
+        modelName = "deepseek-chat",
+        apiKey = "",
+        triageMode = "auto",
+        defaultThinkingMode = "direct",
+        customRoles = emptyList(),
+        hapticEnabled = true,
+        typingSoundMode = "pebble",
+        soundVolume = 0.68f,
+        musicBoxPiece = "auto_cycle",
+    )
+
+    fun saveSyncedConfigJson(context: Context, payloadJson: String): Boolean {
+        return try {
+            JSONObject(payloadJson)
+            context.getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_SYNCED_JSON, payloadJson)
+                .apply()
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun saveConfig(context: Context, cfg: SyncedConfig) {
+        saveSyncedConfigJson(context, encodeConfigJson(cfg))
+    }
+
+    fun loadConfig(context: Context): SyncedConfig {
+        val raw = context.getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE)
+            .getString(KEY_SYNCED_JSON, null)
+        return decodeConfigJson(raw)
+    }
+
+    fun updateTactileAndSoundConfig(
+        context: Context,
+        hapticEnabled: Boolean? = null,
+        typingSoundMode: String? = null,
+        musicBoxPiece: String? = null,
+    ): SyncedConfig {
+        val cur = loadConfig(context)
+        val next = cur.copy(
+            hapticEnabled = hapticEnabled ?: cur.hapticEnabled,
+            typingSoundMode = typingSoundMode?.let { normalizeTypingSoundMode(it) } ?: cur.typingSoundMode,
+            musicBoxPiece = musicBoxPiece?.let { normalizeMusicBoxPiece(it) } ?: cur.musicBoxPiece,
+        )
+        saveConfig(context, next)
+        return next
     }
 
     fun allRoleOptions(cfg: SyncedConfig): List<RoleOption> = BUILTIN_ROLES + cfg.customRoles
