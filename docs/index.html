@@ -1,208 +1,292 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>星奈 Sena Prompt Pet — 按一下 ⌥E，口语草稿原地变专业提示词</title>
-<meta name="description" content="开源提示词优化助手：任何输入框里按 ⌥E 一键优化，跨 Claude Code / Codex / Cursor / 浏览器；附带键盘音乐桌宠，17 首名曲。macOS / Windows 免费下载。">
-<meta property="og:title" content="星奈 Sena Prompt Pet">
-<meta property="og:description" content="按一下 ⌥E，口语草稿在任何输入框里直接变成专业提示词。开源免费，Mac / Windows 双端。">
-<meta property="og:image" content="assets/download/og.png">
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🦊</text></svg>">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>星奈 Sena Prompt Pet — 按一下 ⌥E，大白话原地变成专业提示词</title>
+<meta name="description" content="开源提示词优化工具：在任何输入框打一句大白话，按 ⌥E 原地改写成结构化专业提示词——Claude Code、Cursor、ChatGPT 都能用。附带一只打字弹钢琴的桌宠。Mac / Windows 免费，国内直连下载。">
+<meta property="og:title" content="星奈 Sena Prompt Pet — 按一下 ⌥E，大白话变专业提示词">
+<meta property="og:description" content="在任何输入框按 ⌥E，口语草稿原地变成专业提示词。免费开源，Mac / Windows 双端。">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://tomato-hug.github.io/sena-prompt-pet/">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎹</text></svg>">
 <style>
-  :root{
-    --bg:#0d1117; --bg2:#161b22; --card:#1c2333; --line:#2d3a52;
-    --text:#e8ecf4; --muted:#9aa7bd; --accent:#ffb454; --accent2:#7cc4ff;
-    --star:#ffd75e; --qq:#12b7f5;
-  }
-  *{margin:0;padding:0;box-sizing:border-box}
-  body{background:linear-gradient(180deg,#0b0f1a 0%,var(--bg) 320px);color:var(--text);
-    font-family:-apple-system,"PingFang SC","Microsoft YaHei","Noto Sans SC",sans-serif;line-height:1.65}
-  .wrap{max-width:880px;margin:0 auto;padding:0 20px 80px}
-  .langbar{text-align:right;padding-top:16px;font-size:13.5px}
-  .langbar a{color:var(--accent2);text-decoration:none;border:1px solid var(--line);padding:4px 12px;border-radius:999px;background:rgba(124,196,255,.06)}
-  .langbar a:hover{border-color:var(--accent2)}
-  header{padding:56px 0 8px;text-align:center}
-  .badge{display:inline-block;padding:4px 14px;border:1px solid var(--line);border-radius:999px;
-    color:var(--accent);font-size:13px;background:rgba(255,180,84,.08)}
-  h1{font-size:clamp(30px,5.4vw,46px);line-height:1.25;margin:18px 0 10px;font-weight:800}
-  h1 .hl{color:var(--accent)}
-  .sub{color:var(--muted);font-size:clamp(15px,2.4vw,18px);max-width:640px;margin:0 auto}
-  .demo{margin:34px auto 6px;max-width:760px;border:1px solid var(--line);border-radius:16px;overflow:hidden;
-    box-shadow:0 24px 60px rgba(0,0,0,.45);background:var(--bg2)}
-  .demo img{display:block;width:100%}
-  .demo figcaption{padding:10px 14px;font-size:13px;color:var(--muted);text-align:center;border-top:1px solid var(--line)}
-  .cta{margin:36px auto 0;max-width:760px;background:var(--card);border:1px solid var(--line);
-    border-radius:18px;padding:26px 24px;text-align:center}
-  .cta h2{font-size:21px;margin-bottom:6px}
-  .cta p{color:var(--muted);font-size:14.5px;margin-bottom:18px}
-  .starbtn{display:inline-flex;align-items:center;gap:8px;background:var(--star);color:#3a2c00;
-    font-weight:700;font-size:16px;padding:12px 26px;border-radius:12px;text-decoration:none;
-    box-shadow:0 6px 20px rgba(255,215,94,.25);transition:transform .15s}
-  .starbtn:hover{transform:translateY(-2px)}
-  .starnum{font-weight:600;opacity:.75}
-  .dlrow{display:flex;gap:14px;justify-content:center;flex-wrap:wrap;margin-top:14px}
-  .routebar{display:inline-flex;gap:6px;flex-wrap:wrap;justify-content:center;margin-top:16px;padding:4px;
-    background:var(--bg2);border:1px solid var(--line);border-radius:999px}
-  .routebtn{background:transparent;color:var(--muted);border:none;border-radius:999px;padding:5px 13px;
-    font-size:12.5px;font-weight:700;cursor:pointer;transition:all .15s}
-  .routebtn:hover{color:var(--text)}
-  .routebtn.active{background:rgba(255,180,84,.16);color:var(--accent);box-shadow:inset 0 0 0 1px rgba(255,180,84,.45)}
-  .rdot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#4b5563;margin-left:6px;vertical-align:2px}
-  .rdot.ok{background:#3fb950}
-  .rdot.bad{background:#f85149}
-  .robenote{margin-top:8px;font-size:12.5px;color:var(--muted)}
-  .aicard{margin-top:20px;background:var(--bg2);border:1px dashed rgba(255,180,84,.5);border-radius:14px;padding:18px;text-align:center}
-  .aicard h3{font-size:16px;margin-bottom:6px;color:var(--accent)}
-  .aicard p{font-size:13.5px;color:var(--muted)}
-  .copybtn{margin-top:12px;background:var(--accent);color:#3a2c00;border:none;border-radius:10px;padding:11px 22px;
-    font-size:15px;font-weight:800;cursor:pointer;box-shadow:0 4px 16px rgba(255,180,84,.3)}
-  .copybtn:hover{filter:brightness(1.07)}
-  .promptbox{margin-top:12px;text-align:left}
-  .promptbox summary{cursor:pointer;font-size:12.5px;color:var(--muted);text-align:center}
-  .promptbox pre{margin-top:8px;background:#0b1220;border:1px solid var(--line);border-radius:10px;padding:12px;
-    font-size:12px;line-height:1.55;color:var(--text);white-space:pre-wrap;word-break:break-all;max-height:240px;overflow:auto}
-  .dlbtn{display:inline-flex;flex-direction:column;align-items:center;gap:2px;min-width:210px;
-    background:#238636;color:#fff;padding:13px 22px;border-radius:12px;text-decoration:none;font-weight:700;font-size:16px;
-    box-shadow:0 6px 20px rgba(35,134,54,.3);transition:transform .15s}
-  .dlbtn:hover{transform:translateY(-2px)}
-  .dlbtn small{font-weight:500;font-size:12.5px;opacity:.85}
-  .dlbtn.disabled{background:#374151;box-shadow:none;pointer-events:none}
-  .vernote{margin-top:14px;font-size:13px;color:var(--muted)}
-  .winhint{margin-top:10px;font-size:12.5px;color:var(--muted);background:rgba(255,180,84,.07);border:1px solid rgba(255,180,84,.25);border-radius:10px;padding:9px 12px;text-align:left}
-  .winhint b{color:var(--text)}
-  .machint{margin-top:10px;font-size:13px;color:var(--muted);line-height:1.7;text-align:left}
-  .machint b{color:var(--text)}
-  .vernote a{color:var(--accent2)}
-  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px;margin:36px auto 0;max-width:760px}
-  .feat{background:var(--bg2);border:1px solid var(--line);border-radius:14px;padding:18px}
-  .feat h3{font-size:16px;margin-bottom:6px;color:var(--accent)}
-  .feat p{font-size:14px;color:var(--muted)}
-  .qq{margin:36px auto 0;max-width:760px;background:linear-gradient(135deg,rgba(18,183,245,.12),rgba(124,196,255,.06));
-    border:1px solid rgba(18,183,245,.4);border-radius:18px;padding:24px;text-align:center}
-  .qq h2{font-size:20px;margin-bottom:6px}
-  .qq p{color:var(--muted);font-size:14.5px;margin-bottom:16px}
-  .qqnum{display:inline-flex;align-items:center;gap:12px;background:#0b1220;border:1px dashed rgba(18,183,245,.6);
-    border-radius:12px;padding:10px 18px;font-size:22px;font-weight:800;letter-spacing:2px;color:#fff}
-  .qqnum button{background:var(--qq);color:#fff;border:none;border-radius:8px;padding:7px 14px;
-    font-size:13.5px;font-weight:700;cursor:pointer;letter-spacing:0}
-  .qqnum button:active{transform:scale(.96)}
-  .perks{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:16px;font-size:13px;color:var(--muted)}
-  .perks span{background:rgba(255,255,255,.05);border:1px solid var(--line);padding:4px 12px;border-radius:999px}
-  footer{margin-top:48px;text-align:center;color:var(--muted);font-size:13px}
-  footer a{color:var(--accent2);text-decoration:none}
-  .compare{margin:36px auto 0;max-width:760px}
-  .compare h2{text-align:center;font-size:21px;margin-bottom:14px}
-  .cmp{display:grid;grid-template-columns:1fr 1fr;gap:14px}
-  @media(max-width:640px){.cmp{grid-template-columns:1fr}}
-  .cmp div{border-radius:14px;padding:16px;font-size:14px}
-  .cmp .before{background:#2a1a1a;border:1px solid #5a3030}
-  .cmp .after{background:#14261c;border:1px solid #2c5a3c}
-  .cmp b{display:block;margin-bottom:8px;font-size:13px;letter-spacing:1px}
-  .cmp .before b{color:#ff9c9c}.cmp .after b{color:#8fe3ae}
+:root{--bg:#0a0a10;--bg2:#10101a;--card:#15151f;--card2:#1a1a26;--line:#262635;--txt:#f2f2f7;--mut:#a7a7ba;--dim:#7c7c92;--acc:#ffd75e;--acc2:#ffb347;--vio:#8b7cf6}
+*{box-sizing:border-box;margin:0;padding:0}
+html{scroll-behavior:smooth}
+body{background:var(--bg);color:var(--txt);font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei","Segoe UI",sans-serif;line-height:1.7;-webkit-font-smoothing:antialiased}
+a{color:var(--acc);text-decoration:none}a:hover{text-decoration:underline}
+.wrap{max-width:1080px;margin:0 auto;padding:0 20px}
+.glow{position:absolute;inset:0;overflow:hidden;pointer-events:none}
+.glow::before{content:"";position:absolute;top:-320px;left:50%;transform:translateX(-50%);width:900px;height:600px;background:radial-gradient(ellipse at center,rgba(255,183,71,.16),rgba(139,124,246,.10) 45%,transparent 70%);filter:blur(10px)}
+nav{position:sticky;top:0;z-index:50;background:rgba(10,10,16,.82);backdrop-filter:blur(14px);border-bottom:1px solid var(--line)}
+.navin{display:flex;align-items:center;justify-content:space-between;padding:13px 20px;max-width:1080px;margin:0 auto}
+.logo{font-weight:800;font-size:18px;color:var(--txt)}.logo span{color:var(--acc)}
+.navlinks{display:flex;gap:20px;align-items:center;font-size:14px}
+.navlinks a{color:var(--mut)}.navlinks a:hover{color:var(--txt);text-decoration:none}
+.navstar{background:var(--acc);color:#3a2c00!important;font-weight:700;padding:7px 14px;border-radius:99px}
+header.hero{position:relative;text-align:center;padding:84px 20px 40px}
+.eyebrow{display:inline-block;font-size:12.5px;letter-spacing:.14em;color:var(--acc);border:1px solid rgba(255,215,94,.35);padding:6px 14px;border-radius:99px;background:rgba(255,215,94,.06)}
+h1{font-size:clamp(32px,5.4vw,56px);line-height:1.18;font-weight:800;margin:22px auto 16px;max-width:840px}
+h1 .hl{background:linear-gradient(92deg,var(--acc),var(--acc2) 55%,var(--vio));-webkit-background-clip:text;background-clip:text;color:transparent}
+.sub{font-size:clamp(15.5px,2.2vw,18.5px);color:var(--mut);max-width:700px;margin:0 auto}
+.sub b{color:var(--txt)}
+.cta-row{display:flex;gap:14px;justify-content:center;flex-wrap:wrap;margin-top:30px}
+.btn{display:inline-flex;align-items:center;gap:9px;font-weight:700;font-size:16px;padding:14px 26px;border-radius:13px;transition:transform .15s}
+.btn:hover{text-decoration:none;transform:translateY(-2px)}
+.btn-p{background:linear-gradient(92deg,var(--acc),var(--acc2));color:#3a2c00;box-shadow:0 8px 28px rgba(255,183,71,.28)}
+.btn-s{background:var(--card2);color:var(--txt);border:1px solid var(--line)}
+.stats{display:flex;gap:12px;justify-content:center;flex-wrap:wrap;margin-top:26px;font-size:13.5px;color:var(--dim)}
+.stats span{border:1px solid var(--line);background:rgba(255,255,255,.02);padding:6px 13px;border-radius:99px}
+.stats b{color:var(--txt)}
+.vidbox{max-width:880px;margin:44px auto 0;border-radius:18px;overflow:hidden;border:1px solid var(--line);box-shadow:0 30px 80px rgba(0,0,0,.55);background:#000}
+.vidbox video{display:block;width:100%;height:auto}
+.vidcap{font-size:13px;color:var(--dim);margin-top:12px;text-align:center}
+section{padding:64px 0 8px}
+h2{font-size:clamp(24px,3.4vw,34px);font-weight:800;text-align:center}
+.lead{text-align:center;color:var(--mut);max-width:660px;margin:12px auto 0;font-size:16px}
+.cmp{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:34px}
+@media(max-width:720px){.cmp{grid-template-columns:1fr}}
+.cmp .box{border-radius:16px;padding:22px;font-size:15px;line-height:1.8}
+.cmp .before{background:var(--card);border:1px solid var(--line);color:var(--mut)}
+.cmp .after{background:linear-gradient(160deg,#1d1a10,#15151f 60%);border:1px solid rgba(255,215,94,.45);color:var(--txt)}
+.cmp .tag{display:block;font-size:11.5px;letter-spacing:.12em;font-weight:800;margin-bottom:10px}
+.cmp .before .tag{color:var(--dim)}.cmp .after .tag{color:var(--acc)}
+.demoimg{max-width:760px;margin:30px auto 0;text-align:center}
+.demoimg img{max-width:100%;border-radius:16px;border:1px solid var(--line)}
+.demoimg figcaption{font-size:13px;color:var(--dim);margin-top:10px}
+.steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px;margin-top:34px}
+.step{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:24px}
+.step .n{width:34px;height:34px;border-radius:50%;background:linear-gradient(135deg,var(--acc),var(--acc2));color:#3a2c00;font-weight:800;display:flex;align-items:center;justify-content:center;margin-bottom:14px}
+.step h3{font-size:17px;margin-bottom:6px}
+.step p{color:var(--mut);font-size:14.5px}
+kbd{background:#26262f;border:1px solid #3a3a4a;border-bottom-width:2px;border-radius:6px;padding:1px 7px;font-family:inherit;font-size:.92em;color:var(--txt)}
+.feats{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px;margin-top:34px}
+.feat{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:24px}
+.feat .ic{font-size:26px;margin-bottom:10px}
+.feat h3{font-size:16.5px;margin-bottom:6px}
+.feat p{color:var(--mut);font-size:14.5px}
+.works{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:26px}
+.works span{background:var(--card2);border:1px solid var(--line);border-radius:99px;padding:8px 16px;font-size:14px;color:var(--mut)}
+.works b{color:var(--txt)}
+.starbar{text-align:center;background:linear-gradient(160deg,#1d1a10,#15151f);border:1px solid rgba(255,215,94,.4);border-radius:18px;padding:26px 22px;margin-top:36px}
+.starbtn{display:inline-flex;align-items:center;gap:8px;background:var(--acc);color:#3a2c00;font-weight:800;font-size:16px;padding:13px 24px;border-radius:12px}
+.starbtn:hover{transform:translateY(-2px);text-decoration:none}
+.starnum{font-weight:600;opacity:.75}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px;margin-top:16px;text-align:left}
+.dcard{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:22px}
+.dcard.hot{border:2px solid var(--acc)}
+.dcard h3{font-size:17px}
+.badge{background:var(--acc);color:#3a2c00;font-size:11px;font-weight:800;padding:2px 9px;border-radius:99px;vertical-align:2px;margin-left:6px}
+.dcard p{color:var(--mut);font-size:13.5px;margin:8px 0 14px}
+.dlbtn{display:block;background:linear-gradient(92deg,var(--acc),var(--acc2));color:#3a2c00;font-weight:800;padding:13px 16px;border-radius:12px;text-align:center;margin-bottom:10px}
+.dlbtn:hover{text-decoration:none;transform:translateY(-1px)}
+.dlbtn small{display:block;font-weight:600;font-size:12px;opacity:.75;margin-top:2px}
+.robenote{font-size:12.5px;color:var(--dim);margin-top:6px}
+details{margin-top:10px}
+summary{cursor:pointer;color:var(--mut);font-size:13px}
+.routebar{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.routebtn{background:var(--card2);color:var(--mut);border:1px solid var(--line);border-radius:99px;padding:7px 13px;font-size:12.5px;cursor:pointer}
+.routebtn.active{border-color:var(--acc);color:var(--acc)}
+.rdot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#555;margin-left:7px;vertical-align:1px}
+.copybtn{display:block;width:100%;background:var(--card2);color:var(--txt);border:1px dashed rgba(255,215,94,.6);font-weight:700;font-size:15px;padding:13px 16px;border-radius:12px;cursor:pointer}
+.copybtn:hover{border-color:var(--acc)}
+.promptbox pre{white-space:pre-wrap;font-size:12px;color:var(--mut);background:var(--bg2);border:1px solid var(--line);border-radius:10px;padding:12px;margin-top:10px;max-height:220px;overflow:auto}
+.ghbtn{display:block;text-align:center;background:var(--card2);color:var(--txt);font-weight:700;padding:13px 16px;border-radius:12px;border:1px solid var(--line)}
+.ghbtn:hover{text-decoration:none;border-color:var(--acc)}
+.installnote{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:22px;margin-top:16px;text-align:left}
+.installnote h3{font-size:16px}
+.inote-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:14px;margin-top:14px}
+.inote{background:var(--card2);border-radius:12px;padding:15px}
+.inote ol{margin:8px 0 0;padding-left:18px;color:#c9c9d4;font-size:13.5px;line-height:1.85}
+.inote p{color:var(--dim);font-size:12px;margin:8px 0 0}
+.warn{margin:14px 0 0;font-size:13.5px;color:#f5c542}
+.vernote{text-align:center;color:var(--dim);font-size:13.5px;margin-top:18px}
+.faq{max-width:760px;margin:32px auto 0}
+.faq details{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 20px;margin-bottom:10px}
+.faq summary{color:var(--txt);font-size:15.5px;font-weight:700}
+.faq p{color:var(--mut);font-size:14.5px;margin-top:10px}
+.community{text-align:center}
+.qqbox{max-width:560px;margin:26px auto 0;background:var(--card);border:1px solid var(--line);border-radius:18px;padding:26px}
+.qqnum{font-size:26px;font-weight:800;letter-spacing:.06em;color:var(--acc)}
+.qqcopy{margin-top:14px;background:var(--card2);color:var(--txt);border:1px solid var(--line);font-weight:700;padding:11px 22px;border-radius:11px;cursor:pointer}
+.qqcopy:hover{border-color:var(--acc)}
+.links{display:flex;gap:12px;justify-content:center;flex-wrap:wrap;margin-top:24px}
+.links a{background:var(--card);border:1px solid var(--line);color:var(--txt);padding:12px 20px;border-radius:12px;font-weight:600;font-size:14.5px}
+.links a:hover{border-color:var(--acc);text-decoration:none}
+.perks{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:18px;font-size:13px;color:var(--dim)}
+.perks span{border:1px solid var(--line);padding:5px 12px;border-radius:99px}
+footer{border-top:1px solid var(--line);margin-top:70px;padding:30px 20px 44px;text-align:center;color:var(--dim);font-size:13.5px}
+footer a{color:var(--mut)}
 </style>
 </head>
 <body>
-<div class="wrap">
-  <div class="langbar"><a href="en/">English</a></div>
-  <header>
-    <span class="badge">开源免费 · Apache-2.0 · macOS / Windows</span>
-    <h1>按一下 <span class="hl">⌥E</span>，口语草稿<br>在任何输入框里变成专业提示词</h1>
-    <p class="sub">星奈 Sena Prompt Pet 是贴在输入框边的提示词优化助手：Claude Code、Codex、Cursor、浏览器 ChatGPT 里都能用，不切窗口、不复制粘贴，8 秒内可撤回。打字时她还会跟着节奏弹钢琴。</p>
-  </header>
+<nav><div class="navin">
+  <div class="logo">🎹 星奈 <span>Sena Prompt Pet</span></div>
+  <div class="navlinks">
+    <a href="#how">怎么用</a><a href="#features">功能</a><a href="#download">下载</a><a href="#faq">常见问题</a>
+    <a href="en/">English</a>
+    <a class="navstar" href="https://github.com/tomato-hug/sena-prompt-pet" target="_blank" rel="noopener">⭐ Star</a>
+  </div>
+</div></nav>
 
-  <div class="compare">
+<header class="hero">
+  <div class="glow"></div>
+  <div class="wrap" style="position:relative">
+    <span class="eyebrow">免费开源 · macOS / Windows · 国内直连</span>
+    <h1>提示词写不好，<br>不是你不会，是<span class="hl">懒得打框架。</span></h1>
+    <p class="sub">在<b>任何输入框</b>打一句大白话，按 <kbd>⌥E</kbd>，星奈原地改写成带角色、约束和验收标准的专业提示词。Claude Code、Cursor、ChatGPT、飞书，哪里打字哪里用。</p>
+    <div class="cta-row">
+      <a class="btn btn-p" href="#download">⬇ 免费下载</a>
+      <a class="btn btn-s" href="https://github.com/tomato-hug/sena-prompt-pet" target="_blank" rel="noopener">⭐ GitHub 点 Star</a>
+    </div>
+    <div class="stats">
+      <span><b>700+</b> 次下载</span><span>macOS 已通过 <b>Apple 公证</b></span><span><b>Apache-2.0</b> 开源</span><span><b>零</b>键码留存</span>
+    </div>
+    <div class="vidbox"><video src="sena-promo-zh.mp4" controls playsinline preload="metadata"></video></div>
+    <p class="vidcap">68 秒看懂：大白话进去，专业提示词出来——顺带一只打字弹钢琴的桌宠。</p>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
     <h2>同一句话，两种命运</h2>
+    <p class="lead">你其实知道好提示词长什么样，只是凌晨一点不想为每个随手需求打一遍框架。这活儿，星奈替你打。</p>
     <div class="cmp">
-      <div class="before"><b>优化前</b>「帮我写个接口，要快一点，别出错。」</div>
-      <div class="after"><b>⌥E 优化后</b>「请实现一个 REST 接口：目标为 X；约束：响应 &lt;200ms、输入做参数校验、异常返回结构化错误码；验收：给出 curl 示例与边界用例。」</div>
+      <div class="box before"><span class="tag">改写前 — 你随手打的</span>「帮我写个登录功能，要安全一点，错误处理好一点」</div>
+      <div class="box after"><span class="tag">按 ⌥E 后 — 模型收到的</span>「实现用户登录模块：密码用 bcrypt 加盐哈希存储；JWT 会话（15 分钟 access token + 轮换 refresh token）；统一错误码区分校验失败（400）、密码错误（401）、连续失败 5 次锁定 15 分钟（423）。补齐登录成功、密码错误、账户锁定三种情况的单元测试。」</div>
+    </div>
+    <figure class="demoimg">
+      <img src="assets/screenshots/perch-actions-demo.gif" alt="星奈趴在输入框边跟随打字">
+      <figcaption>切到哪个输入框，她就跟到哪个输入框边上。</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section id="how">
+  <div class="wrap">
+    <h2>怎么用</h2>
+    <div class="steps">
+      <div class="step"><div class="n">1</div><h3>随手打草稿</h3><p>像说话一样打——在 Claude Code、Cursor、ChatGPT、编辑器里，任何能打字的地方。</p></div>
+      <div class="step"><div class="n">2</div><h3>按 <kbd>⌥E</kbd></h3><p>原地改写成专业提示词：角色、背景、约束、示例、验收标准一应俱全。URL、代码、数字有本地保真管线护着，一个不乱改。</p></div>
+      <div class="step"><div class="n">3</div><h3>直接发送</h3><p>改得不满意？8 秒内一键撤回，原文一点不丢。终端窗口硬性排除，命令行绝不误伤。</p></div>
+    </div>
+    <div class="works"><span>适用于 <b>Claude Code</b></span><span><b>Cursor</b></span><span><b>ChatGPT</b></span><span><b>DeepSeek</b></span><span><b>飞书</b></span><span><b>VS Code</b></span><span>任何输入框</span></div>
+  </div>
+</section>
+
+<section id="features">
+  <div class="wrap">
+    <h2>正经工具，有趣灵魂</h2>
+    <p class="lead">先是提示词优化工具——顺带一只会按你的打字节奏弹 17 首钢琴曲的桌宠。</p>
+    <div class="feats">
+      <div class="feat"><div class="ic">🎯</div><h3>9 类专家风格 + 自定义</h3><p>写代码、写文案、做分析、AI 绘画……按场景切换改写风格，也可以自己定义。</p></div>
+      <div class="feat"><div class="ic">🛡️</div><h3>保真管线</h3><p>链接、代码块、文件路径、参数数字原样通过。改的是结构，不是你的事实。</p></div>
+      <div class="feat"><div class="ic">🔒</div><h3>零键码留存</h3><p>桌宠只读系统按键计数器感知节奏，物理上不知道你按了什么键。API Key 存系统钥匙串，不落明文。</p></div>
+      <div class="feat"><div class="ic">🔌</div><h3>模型自己选</h3><p>默认 DeepSeek，支持通义、Kimi 等 OpenAI 兼容接口，也能接本地 Ollama 断网使用。无账号、无订阅。</p></div>
+      <div class="feat"><div class="ic">🎹</div><h3>17 首名曲 · 4 套皮肤</h3><p>《土耳其进行曲》到《卡农》，按你的打字节奏演奏。58 组动作、6 大性格，占屏幕但赚回票价。</p></div>
+      <div class="feat"><div class="ic">⚡</div><h3>原生轻量 · 国内直连</h3><p>Tauri（Rust + React）构建，体积小；四级国内回退源自动更新，不挂梯子也能下载升级，全程签名校验。</p></div>
     </div>
   </div>
+</section>
 
-  <figure class="demo">
-    <img src="assets/screenshots/perch-actions-demo.gif" alt="星奈趴在输入框边跟随打字的演示">
-    <figcaption>点到哪个输入框，她就跟到哪个输入框旁边</figcaption>
-  </figure>
-
-  <section class="cta" id="download">
-    <h2>免费下载</h2>
-    <p>开源项目靠 Star 续命——我们正在冲 <b>50 Star</b> 上 Product Hunt，下载前顺手点个 Star，是对作者最大的支持 ⭐</p>
-    <a class="starbtn" href="https://github.com/tomato-hug/sena-prompt-pet" target="_blank" rel="noopener">⭐ Star on GitHub <span class="starnum" id="starnum"></span></a>
-    <p style="margin-top:18px;font-size:15px"><b>三种下载方式，选顺手的 👇</b></p>
-    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px;margin-top:12px;text-align:left">
-      <div style="background:#1a1a22;border:2px solid #ffd75e;border-radius:16px;padding:18px">
-        <div style="font-weight:700;font-size:17px">① 直接下载 <span style="background:#ffd75e;color:#3a2c00;font-size:11px;padding:2px 8px;border-radius:99px;vertical-align:2px">推荐</span></div>
-        <p style="color:#9a9aa6;font-size:13px;margin:6px 0 12px">选你的系统，点开即下，装好就能用。</p>
-        <div class="dlrow" style="flex-direction:column">
-          <a class="dlbtn" id="dl-mac" href="https://gh-proxy.com/https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.1.9/SenaPromptPet_2.1.9_aarch64.dmg" target="_blank" rel="noopener">🍎 下载 macOS 版<small id="dl-mac-sub">Apple Silicon · .dmg · 国内加速直连</small></a>
-          <a class="dlbtn" id="dl-win" href="https://gh-proxy.com/https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.1.9/SenaPromptPet_2.1.9_x64-setup.exe" target="_blank" rel="noopener">🪟 下载 Windows 版<small id="dl-win-sub">x64 · 安装包 .exe · 国内加速直连</small></a>
-        </div>
-        <p class="robenote" id="robenote">正在为你测速，自动选最快线路…</p>
-        <details style="margin-top:4px">
-          <summary style="cursor:pointer;color:#9a9aa6;font-size:13px">下载慢？手动换线路</summary>
-          <div class="routebar" role="tablist" aria-label="下载线路选择" style="margin-top:10px">
-            <button class="routebtn active" type="button" data-prefix="https://gh-proxy.com/">🚀 国内直连 1<span class="rdot" data-dot></span></button>
-            <button class="routebtn" type="button" data-prefix="https://ghfast.top/">⚡ 国内直连 2<span class="rdot" data-dot></span></button>
-            <button class="routebtn" type="button" data-prefix="https://gh-proxy.org/">国内直连 3<span class="rdot" data-dot></span></button>
-            <button class="routebtn" type="button" data-prefix="https://gh.noki.icu/">国内直连 4<span class="rdot" data-dot></span></button>
-            <button class="routebtn" type="button" data-prefix="https://gh.idayer.com/">国内直连 5<span class="rdot" data-dot></span></button>
-            <button class="routebtn" type="button" data-prefix="">🌍 GitHub 官方源<span class="rdot" data-dot></span></button>
+<section id="download">
+  <div class="wrap">
+    <h2>免费下载星奈</h2>
+    <p class="lead">两分钟后，你凌晨随手打的草稿开始自己变专业。</p>
+    <div class="starbar">
+      <p style="color:var(--mut);margin-bottom:14px">开源项目靠 Star 活着——我们在冲 <b style="color:var(--acc)">50 Star</b> 上 Product Hunt。下载前点个 Star，是给我们最好的支持。</p>
+      <a class="starbtn" href="https://github.com/tomato-hug/sena-prompt-pet" target="_blank" rel="noopener">⭐ GitHub 点 Star <span class="starnum" id="starnum"></span></a>
+    </div>
+    <div class="cards">
+      <div class="dcard hot">
+        <h3>① 直接下载<span class="badge">推荐</span></h3>
+        <p>选系统，点一下，装好就能用。默认国内高速直连线路，不挂梯子。</p>
+        <a class="dlbtn" id="dl-mac" href="https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.1.9/SenaPromptPet_2.1.9_aarch64.dmg" target="_blank" rel="noopener">🍎 下载 macOS 版<small id="dl-mac-sub">Apple Silicon · .dmg</small></a>
+        <a class="dlbtn" id="dl-win" href="https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.1.9/SenaPromptPet_2.1.9_x64-setup.exe" target="_blank" rel="noopener">🪟 下载 Windows 版<small id="dl-win-sub">x64 · 安装包 .exe</small></a>
+        <p class="robenote" id="robenote">正在为你测速选最快线路…</p>
+        <details>
+          <summary>手动切换下载线路</summary>
+          <div class="routebar" role="tablist" aria-label="下载线路">
+            <button class="routebtn active" type="button" data-prefix="https://gh-proxy.com/">线路 1<span class="rdot" data-dot></span></button>
+            <button class="routebtn" type="button" data-prefix="https://ghfast.top/">线路 2<span class="rdot" data-dot></span></button>
+            <button class="routebtn" type="button" data-prefix="https://gh-proxy.org/">线路 3<span class="rdot" data-dot></span></button>
+            <button class="routebtn" type="button" data-prefix="https://gh.noki.icu/">线路 4<span class="rdot" data-dot></span></button>
+            <button class="routebtn" type="button" data-prefix="https://gh.idayer.com/">线路 5<span class="rdot" data-dot></span></button>
+            <button class="routebtn" type="button" data-prefix="">🌍 GitHub 官方<span class="rdot" data-dot></span></button>
           </div>
         </details>
       </div>
-      <div style="background:#14141c;border:1px dashed #ffd75e;border-radius:16px;padding:18px">
-        <div style="font-weight:700;font-size:17px">② 让 AI 帮你装</div>
-        <p style="color:#9a9aa6;font-size:13px;margin:6px 0 12px">不会装、怕装错？复制一句话发给 <b>WorkBuddy、豆包</b>，AI 替你下载安装并教下一步用法。</p>
-        <button class="copybtn" id="copyPrompt" type="button" style="width:100%">📋 一键复制安装提示词</button>
-        <details class="promptbox"><summary>看看提示词长什么样</summary><pre id="promptPreview"></pre></details>
+      <div class="dcard">
+        <h3>② 让 AI 帮你装</h3>
+        <p>怕装不好？复制一段提示词，丢给 <b>Claude、ChatGPT 或任何 AI 助手</b>，它会帮你下载、安装并带你完成首次使用。</p>
+        <button class="copybtn" id="copyPrompt" type="button">📋 复制安装提示词</button>
+        <details class="promptbox"><summary>预览提示词</summary><pre id="promptPreview"></pre></details>
       </div>
-      <div style="background:#14141c;border:1px solid #333;border-radius:16px;padding:18px">
-        <div style="font-weight:700;font-size:17px">③ GitHub 官方下载</div>
-        <p style="color:#9a9aa6;font-size:13px;margin:6px 0 12px">开发者，或想看源码与全部历史版本，从官方仓库下载。</p>
-        <a href="https://github.com/tomato-hug/sena-prompt-pet/releases" target="_blank" rel="noopener" style="display:block;text-align:center;background:#26262f;color:#fff;font-weight:700;padding:12px 16px;border-radius:11px;text-decoration:none;font-size:14px;border:1px solid #444">前往 GitHub Releases</a>
-        <p style="margin-top:10px;font-size:12px;color:#888;text-align:center">顺手点个 ⭐ 支持开源</p>
+      <div class="dcard">
+        <h3>③ GitHub 官方下载</h3>
+        <p>开发者，或想看源码和历史版本的朋友，直接去官方仓库。</p>
+        <a class="ghbtn" href="https://github.com/tomato-hug/sena-prompt-pet/releases" target="_blank" rel="noopener">去 GitHub Releases</a>
+        <p style="margin-top:10px;font-size:12px;color:var(--dim);text-align:center">顺手点个 ⭐ 就更好了</p>
       </div>
     </div>
-    <div style="background:#16161e;border:1px solid #444;border-radius:16px;padding:18px;margin-top:16px;text-align:left">
-      <div style="font-weight:700;font-size:16px">⚙️ 安装注意事项（装之前看一眼，少走弯路）</div>
-      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px;margin-top:12px">
-        <div style="background:#1e1e28;border-radius:12px;padding:14px">
-          <div style="font-weight:700">🪟 Windows</div>
-          <ol style="margin:8px 0 0;padding-left:18px;color:#c9c9d4;font-size:13.5px;line-height:1.8">
-            <li>Chrome 提示「不常下载」→ 点下载条目右侧 <b>⋯ →「保留」</b></li>
-            <li>双击安装弹 SmartScreen → 点<b>「更多信息 → 仍要运行」</b></li>
-          </ol>
-          <p style="color:#888;font-size:12px;margin:8px 0 0">新软件下载量少时的常规提示，不是病毒拦截。</p>
+    <div class="installnote">
+      <h3>⚙️ 安装前看 30 秒，少走弯路</h3>
+      <div class="inote-grid">
+        <div class="inote"><b>🪟 Windows</b>
+          <ol><li>Chrome 提示「不常下载」→ 点下载项的 <b>⋯ → 保留</b></li>
+          <li>SmartScreen 弹出 → 点 <b>「更多信息 → 仍要运行」</b></li></ol>
+          <p>新软件下载量低时的标准提示，不是病毒检测。</p>
         </div>
-        <div style="background:#1e1e28;border-radius:12px;padding:14px">
-          <div style="font-weight:700">🍎 macOS</div>
-          <ol style="margin:8px 0 0;padding-left:18px;color:#c9c9d4;font-size:13.5px;line-height:1.8">
-            <li>打开 DMG，把星奈<b>拖入「应用程序」</b></li>
-            <li>从「应用程序」里启动（已通过 Apple 公证，直接能开）</li>
-          </ol>
-          <p style="color:#888;font-size:12px;margin:8px 0 0">旧安装包若弹验证提示，重新下载本页版本即可。</p>
+        <div class="inote"><b>🍎 macOS</b>
+          <ol><li>打开 DMG，把星奈<b>拖进「应用程序」</b></li>
+          <li>从应用程序启动（已通过 Apple 公证，直接打开）</li></ol>
+          <p>旧版本若弹验证提示，回本页重新下载即可。</p>
         </div>
       </div>
-      <p style="margin:12px 0 0;font-size:13.5px;color:#f5c542">⚠️ 用的是 v2.1.4 或更早版本？旧版自动更新已失效，请直接下载上方新版覆盖安装（设置和数据都在，不会丢）。v2.1.5 起可正常自动更新。</p>
+      <p class="warn">⚠️ 还在用 v2.1.4 或更早版本？那些版本的自动更新已失效——下载上方最新版覆盖安装即可（设置和数据保留）。v2.1.5 起自动更新正常。</p>
     </div>
-    <p class="vernote" id="vernote">最新版本 <span id="ver">v2.1.9</span> · <a href="https://github.com/tomato-hug/sena-prompt-pet/releases" target="_blank" rel="noopener">查看全部版本</a></p>
-    <p style="margin-top:14px"><a href="https://alternativeto.net/software/sena-prompt-pet/about/?utm_source=badge&utm_medium=referral" target="_blank" rel="noopener"><img src="https://alternativeto.net/static/badges/badge-compact-color.svg" alt="星奈 Sena Prompt Pet | AlternativeTo" width="244" height="79" style="width:244px;height:79px" /></a></p>
-  </section>
+    <p class="vernote" id="vernote">最新版本 <span id="ver">v2.1.9</span> · <a href="https://github.com/tomato-hug/sena-prompt-pet/releases" target="_blank" rel="noopener">全部版本</a></p>
+    <p style="text-align:center;margin-top:14px"><a href="https://alternativeto.net/software/sena-prompt-pet/about/?utm_source=badge&utm_medium=referral" target="_blank" rel="noopener"><img src="https://alternativeto.net/static/badges/badge-compact-color.svg" alt="Sena Prompt Pet | AlternativeTo" width="244" height="79" style="width:244px;height:79px"></a></p>
+  </div>
+</section>
 
-  <section class="qq">
-    <h2>加入 QQ 交流群</h2>
-    <p>新皮肤、新曲包、内测版和答疑都在群里，群友点歌优先排进曲库 🎹</p>
-    <div class="qqnum"><span id="qqnum">512365124</span><button id="copyqq" type="button">复制群号</button></div>
-    <div class="perks"><span>🎨 新皮肤抢先</span><span>🎵 曲包点歌</span><span>🧪 内测资格</span><span>💬 作者在线答疑</span></div>
-    <p style="margin-top:14px;font-size:14px">其他联系方式：<a href="https://x.com/senaprompt" target="_blank" rel="noopener">𝕏 @senaprompt</a> · <a href="https://github.com/tomato-hug/sena-prompt-pet/issues" target="_blank" rel="noopener">GitHub Issues</a> · <a href="mailto:wreedeamico@gmail.com">wreedeamico@gmail.com</a></p>
-  </section>
+<section id="faq">
+  <div class="wrap">
+    <h2>常见问题</h2>
+    <div class="faq">
+      <details><summary>星奈会读我打的所有字吗？</summary><p>不会。改写只在你按 ⌥E 时对当前输入框的草稿发生。桌宠靠系统按键计数器感知节奏，物理上不知道你按了哪个键，没有键码记录。</p></details>
+      <details><summary>能用哪些模型？</summary><p>默认 DeepSeek；支持通义、Kimi 等 OpenAI 兼容接口，也能接本地 Ollama 完全断网使用。Key 存在系统钥匙串，不落明文。</p></details>
+      <details><summary>改错了怎么办？</summary><p>8 秒内一键撤回，原文完整恢复。链接、代码、数字有保真管线保护。遇到改坏的案例，欢迎去 GitHub 提 Issue——失败案例对我们最有价值。</p></details>
+      <details><summary>真的免费吗？</summary><p>真免费，Apache-2.0 开源，无账号无订阅。唯一的成本是你自己的模型 API 用量（本地 Ollama 则为零）。好用的话点个 Star，帮我们冲 50 上 Product Hunt。</p></details>
+      <details><summary>国内下载要梯子吗？</summary><p>不用。本页默认就是国内高速直连线路并自动测速选最快；应用内更新也有四级回退源，签名校验齐全。</p></details>
+    </div>
+  </div>
+</section>
 
-  <footer>
-    <p><a href="https://github.com/tomato-hug/sena-prompt-pet" target="_blank" rel="noopener">GitHub 仓库</a> · <a href="https://github.com/tomato-hug/sena-prompt-pet/issues" target="_blank" rel="noopener">反馈问题</a> · <a href="https://github.com/tomato-hug/sena-prompt-pet/releases" target="_blank" rel="noopener">版本历史</a></p>
-    <p style="margin-top:8px">Sena Prompt Pet · Apache-2.0 · 由 tomato-hug 开发维护</p>
-  </footer>
-</div>
+<section class="community">
+  <div class="wrap">
+    <h2>来 QQ 群玩</h2>
+    <p class="lead">新皮肤、新曲子、内测资格和答疑都在群里 🎹</p>
+    <div class="qqbox">
+      <div style="color:var(--mut);font-size:14px">星奈 QQ 交流群</div>
+      <div class="qqnum" id="qqnum">512365124</div>
+      <button class="qqcopy" id="copyqq" type="button">📋 复制群号</button>
+    </div>
+    <div class="links">
+      <a href="https://github.com/tomato-hug/sena-prompt-pet" target="_blank" rel="noopener">⭐ GitHub — tomato-hug/sena-prompt-pet</a>
+      <a href="https://x.com/senaprompt" target="_blank" rel="noopener">𝕏 @senaprompt</a>
+      <a href="https://github.com/tomato-hug/sena-prompt-pet/issues" target="_blank" rel="noopener">🐛 提 Issue</a>
+      <a href="mailto:wreedeamico@gmail.com">✉️ wreedeamico@gmail.com</a>
+    </div>
+    <div class="perks"><span>🎨 新皮肤优先</span><span>🎵 点歌许愿</span><span>🧪 内测资格</span><span>💬 作者答疑</span></div>
+  </div>
+</section>
 
+<footer>
+  <p><a href="https://github.com/tomato-hug/sena-prompt-pet" target="_blank" rel="noopener">GitHub 仓库</a> · <a href="https://github.com/tomato-hug/sena-prompt-pet/issues" target="_blank" rel="noopener">提 Issue</a> · <a href="https://github.com/tomato-hug/sena-prompt-pet/releases" target="_blank" rel="noopener">版本历史</a> · <a href="en/">English</a></p>
+  <p style="margin-top:8px">星奈 Sena Prompt Pet · Apache-2.0 · 由 tomato-hug 开发维护</p>
+</footer>
 <script>
 (function(){
   var API='https://api.github.com/repos/tomato-hug/sena-prompt-pet';
