@@ -7,4 +7,5 @@
     <string name="overlay_channel_name">星奈悬浮微章常驻服务</string>
     <string name="overlay_notification_title">星奈悬浮星芒运行中</string>
     <string name="overlay_notification_text">点击微章随时优化提示词，或在主界面关闭</string>
+    <string name="sena_repo_slug" translatable="false">tomato-hug/sena-prompt-pet</string>
 </resources>

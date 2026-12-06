@@ -24,7 +24,10 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import com.sena.promptpet.core.MobileReleaseParser
+import com.sena.promptpet.core.MobileReleaseSummary
 import com.sena.promptpet.core.PromptCompilerEngine
 import com.sena.promptpet.core.RustPromptBridge
 import com.sena.promptpet.core.SenaNativePrefs
@@ -57,10 +60,13 @@ class MainActivity : AppCompatActivity() {
     private var currentSkin: String = "classic"
     private var settingsExpanded: Boolean = false
     private var hubExpanded: Boolean = true
+    private var checkingRelease: Boolean = false
+    private var cachedNewerRelease: MobileReleaseSummary? = null
     private var latestOptimized: String = ""
 
     private lateinit var avatarView: PeekingSenaView
     private lateinit var bubbleLabel: TextView
+    private lateinit var topUpdateBtn: TextView
     private lateinit var roleBadgeLabel: TextView
     private lateinit var draftInput: EditText
     private lateinit var generateBtn: Button
@@ -74,6 +80,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var baseUrlInput: EditText
     private lateinit var modelIdInput: EditText
     private lateinit var connStatusTv: TextView
+    private lateinit var settingsVersionTv: TextView
+    private lateinit var settingsUpdateBtn: Button
     private lateinit var customFieldsWrap: LinearLayout
 
     private val roleChipViews = mutableMapOf<String, TextView>()
@@ -186,13 +194,28 @@ class MainActivity : AppCompatActivity() {
         stageTextCol.addView(bubbleLabel)
         stageCard.addView(stageTextCol)
 
+        topUpdateBtn = TextView(this).apply {
+            text = "↻ 更新"
+            setTextColor(Color.parseColor("#0369A1"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            setTypeface(typeface, Typeface.BOLD)
+            background = cardBg("#F0F9FF", "#550EA5E9", 999)
+            setPadding(dp(9), dp(7), dp(9), dp(7))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = dp(6) }
+            setOnClickListener { checkMobileLatestRelease(forceNetwork = false) }
+        }
+        stageCard.addView(topUpdateBtn)
+
         val gearBtn = TextView(this).apply {
             text = "⚙️ 设置"
             setTextColor(Color.parseColor("#181B25"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             setTypeface(typeface, Typeface.BOLD)
             background = cardBg("#F3F0EA", "#22181B25", 999)
-            setPadding(dp(11), dp(7), dp(11), dp(7))
+            setPadding(dp(10), dp(7), dp(10), dp(7))
             setOnClickListener {
                 settingsExpanded = !settingsExpanded
                 settingsContainer.visibility = if (settingsExpanded) View.VISIBLE else View.GONE
@@ -614,6 +637,37 @@ class MainActivity : AppCompatActivity() {
         saveRow.addView(saveBtn)
         card.addView(saveRow)
 
+        val versionBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = cardBg("#F7F4EE", "#18181B25", 11)
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(10) }
+        }
+        settingsVersionTv = TextView(this).apply {
+            text = "当前版本：v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})"
+            setTextColor(Color.parseColor("#4A5060"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(8)
+            }
+        }
+        settingsUpdateBtn = Button(this).apply {
+            text = "检查新版本"
+            isAllCaps = false
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            setTextColor(Color.parseColor("#0284C7"))
+            background = cardBg("#F0F9FF", "#0EA5E9", 9)
+            layoutParams = LinearLayout.LayoutParams(dp(94), dp(34))
+            setOnClickListener { checkMobileLatestRelease(forceNetwork = true) }
+        }
+        versionBar.addView(settingsVersionTv)
+        versionBar.addView(settingsUpdateBtn)
+        card.addView(versionBar)
+
         refreshProviderTabs()
         return card
     }
@@ -907,6 +961,192 @@ class MainActivity : AppCompatActivity() {
             } finally {
                 conn?.disconnect()
             }
+        }
+    }
+
+    private fun checkMobileLatestRelease(forceNetwork: Boolean = false) {
+        val localCode = BuildConfig.VERSION_CODE
+        val localName = BuildConfig.VERSION_NAME
+        val cached = cachedNewerRelease
+        if (!forceNetwork && cached != null && MobileReleaseParser.isNewerRelease(localCode, cached)) {
+            showUpdateAvailableDialog(localName, localCode, cached)
+            return
+        }
+
+        if (checkingRelease) return
+        checkingRelease = true
+
+        val slug = getString(R.string.sena_repo_slug)
+        val apiEndpoint = Uri.Builder()
+            .scheme("https")
+            .authority("api.github.com")
+            .appendPath("repos")
+            .appendEncodedPath(slug)
+            .appendPath("releases")
+            .appendPath("tags")
+            .appendPath("mobile-latest")
+            .build()
+            .toString()
+        val webChannelUrl = Uri.Builder()
+            .scheme("https")
+            .authority("github.com")
+            .appendEncodedPath(slug)
+            .appendPath("releases")
+            .appendPath("tag")
+            .appendPath("mobile-latest")
+            .build()
+            .toString()
+
+        topUpdateBtn.text = "检查中…"
+        if (this::settingsUpdateBtn.isInitialized) {
+            settingsUpdateBtn.isEnabled = false
+            settingsUpdateBtn.text = "检查中…"
+        }
+        bubbleLabel.text = "✦ 正在读取 mobile-latest 最新版本信息…"
+
+        worker.execute {
+            var conn: HttpURLConnection? = null
+            try {
+                conn = (URL(apiEndpoint).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    instanceFollowRedirects = true
+                    connectTimeout = 8000
+                    readTimeout = 8000
+                    setRequestProperty("Accept", "application/vnd.github+json")
+                    setRequestProperty("User-Agent", "SenaPromptPet-Mobile/$localName")
+                }
+                val code = conn.responseCode
+                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                val bodyText = stream?.bufferedReader(StandardCharsets.UTF_8)?.use { it.readText() }.orEmpty()
+
+                runOnUiThread {
+                    resetUpdateButtonsIdle()
+                    when {
+                        code in 200..299 -> {
+                            val summary = MobileReleaseParser.parseGitHubTagJson(bodyText, webChannelUrl)
+                            if (summary == null) {
+                                showReleaseFallbackDialog("未能从 mobile-latest 解析出版本号，是否打开浏览器查看？", webChannelUrl)
+                            } else if (MobileReleaseParser.isNewerRelease(localCode, summary)) {
+                                cachedNewerRelease = summary
+                                highlightNewVersionBadge(summary)
+                                showUpdateAvailableDialog(localName, localCode, summary)
+                            } else {
+                                cachedNewerRelease = null
+                                resetUpdateButtonsIdle()
+                                bubbleLabel.text = "✓ 当前已是最新版本（v$localName · Build $localCode）"
+                                if (this::settingsVersionTv.isInitialized) {
+                                    settingsVersionTv.setTextColor(Color.parseColor("#047857"))
+                                    settingsVersionTv.text = "已是最新：v$localName (Build $localCode) ✓"
+                                }
+                                Toast.makeText(this@MainActivity, "当前已是最新版本 ✓", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                        code == 404 -> {
+                            bubbleLabel.text = "✦ 远端尚未发布首个 mobile-latest 预览包"
+                            showReleaseFallbackDialog(
+                                "仓库尚未发布首个 mobile-latest 预览标签，是否前往发布页查看？",
+                                webChannelUrl.substringBeforeLast("/tag/")
+                            )
+                        }
+                        else -> {
+                            showReleaseFallbackDialog(
+                                "接口返回 HTTP $code（可能触发匿名频次限制），可一键拉起手机浏览器直接打开 mobile-latest 页面升级。",
+                                webChannelUrl
+                            )
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    resetUpdateButtonsIdle()
+                    showReleaseFallbackDialog(
+                        "当前网络无法直连检查接口（${e.message ?: "连接超时"}），是否拉起手机浏览器打开 mobile-latest 页面？",
+                        webChannelUrl
+                    )
+                }
+            } finally {
+                conn?.disconnect()
+            }
+        }
+    }
+
+    private fun resetUpdateButtonsIdle() {
+        checkingRelease = false
+        if (cachedNewerRelease != null) {
+            topUpdateBtn.text = "⬆ 新版"
+            topUpdateBtn.setTextColor(Color.WHITE)
+            topUpdateBtn.background = cardBg("#0284C7", "#0284C7", 999)
+        } else {
+            topUpdateBtn.text = "↻ 更新"
+            topUpdateBtn.setTextColor(Color.parseColor("#0369A1"))
+            topUpdateBtn.background = cardBg("#F0F9FF", "#550EA5E9", 999)
+        }
+        if (this::settingsUpdateBtn.isInitialized) {
+            settingsUpdateBtn.isEnabled = true
+            settingsUpdateBtn.text = "检查新版本"
+        }
+    }
+
+    private fun highlightNewVersionBadge(summary: MobileReleaseSummary) {
+        topUpdateBtn.text = "⬆ 新版"
+        topUpdateBtn.setTextColor(Color.WHITE)
+        topUpdateBtn.background = cardBg("#0284C7", "#0284C7", 999)
+        bubbleLabel.text = "✦ 发现新版本 ${summary.tagName}，点击一键拉起浏览器覆盖升级"
+        if (this::settingsVersionTv.isInitialized) {
+            settingsVersionTv.setTextColor(Color.parseColor("#0369A1"))
+            settingsVersionTv.text = "发现新版：${summary.tagName} (Build ${summary.versionCode})"
+        }
+    }
+
+    private fun showUpdateAvailableDialog(
+        localName: String,
+        localCode: Int,
+        summary: MobileReleaseSummary,
+    ) {
+        val sizeTag = if (summary.apkSizeHuman.isNotBlank()) " (${summary.apkSizeHuman})" else ""
+        val notesBlock = if (summary.notesPreview.isNotBlank()) {
+            "\n\n更新内容：\n${summary.notesPreview}"
+        } else {
+            ""
+        }
+        val msg = "当前版本：v$localName (Build $localCode)\n" +
+            "最新版本：v${summary.versionName} (Build ${summary.versionCode})$sizeTag\n\n" +
+            "点击下方按钮将拉起手机浏览器直接下载最新签名包，安装时选择「继续安装 / 更新」即可无损保留全部 API Key 与键盘配置。" +
+            notesBlock
+
+        AlertDialog.Builder(this)
+            .setTitle("✦ 发现新版本 ${summary.tagName}")
+            .setMessage(msg)
+            .setPositiveButton("浏览器下载升级") { _, _ ->
+                openExternalBrowser(summary.targetBrowserUrl)
+            }
+            .setNeutralButton("查看发布页") { _, _ ->
+                openExternalBrowser(summary.releaseWebUrl)
+            }
+            .setNegativeButton("稍后", null)
+            .show()
+    }
+
+    private fun showReleaseFallbackDialog(reason: String, webUrl: String) {
+        bubbleLabel.text = "✦ 可拉起手机浏览器查看最新预览包"
+        AlertDialog.Builder(this)
+            .setTitle("检查新版本")
+            .setMessage(reason)
+            .setPositiveButton("拉起浏览器查看") { _, _ ->
+                openExternalBrowser(webUrl)
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun openExternalBrowser(url: String) {
+        try {
+            val browseIntent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(browseIntent)
+        } catch (_: Exception) {
+            Toast.makeText(this, "未找到可用浏览器打开链接", Toast.LENGTH_SHORT).show()
         }
     }
 

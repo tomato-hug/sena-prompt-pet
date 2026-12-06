@@ -54,6 +54,10 @@ android {
     namespace = "com.sena.promptpet"
     compileSdk = 35
 
+    buildFeatures {
+        buildConfig = true
+    }
+
     defaultConfig {
         applicationId = "com.sena.promptpet"
         minSdk = 26
