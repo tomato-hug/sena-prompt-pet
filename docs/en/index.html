@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Sena Prompt Pet — Press ⌥E in any text field, rough drafts become structured prompts</title>
+<meta name="description" content="Open-source prompt optimizer: press ⌥E in any text field to rewrite a rough draft into a structured prompt in place — works in Claude Code, Codex, Cursor and browser ChatGPT. Bonus: a desktop pet that plays 17 classical piano pieces as you type. Free for macOS / Windows.">
+<meta property="og:title" content="Sena Prompt Pet">
+<meta property="og:description" content="Press ⌥E and your rough draft becomes a structured prompt, right inside any text field. Free & open source for Mac / Windows.">
+<meta property="og:image" content="https://tomato-hug.github.io/sena-prompt-pet/assets/download/og.png">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🦊</text></svg>">
+<style>
+  :root{
+    --bg:#0d1117; --bg2:#161b22; --card:#1c2333; --line:#2d3a52;
+    --text:#e8ecf4; --muted:#9aa7bd; --accent:#ffb454; --accent2:#7cc4ff;
+    --star:#ffd75e;
+  }
+  *{margin:0;padding:0;box-sizing:border-box}
+  body{background:linear-gradient(180deg,#0b0f1a 0%,var(--bg) 320px);color:var(--text);
+    font-family:-apple-system,"Segoe UI","Helvetica Neue",Arial,sans-serif;line-height:1.65}
+  .wrap{max-width:880px;margin:0 auto;padding:0 20px 80px}
+  .langbar{text-align:right;padding-top:16px;font-size:13.5px}
+  .langbar a{color:var(--accent2);text-decoration:none;border:1px solid var(--line);padding:4px 12px;border-radius:999px;background:rgba(124,196,255,.06)}
+  .langbar a:hover{border-color:var(--accent2)}
+  header{padding:40px 0 8px;text-align:center}
+  .badge{display:inline-block;padding:4px 14px;border:1px solid var(--line);border-radius:999px;
+    color:var(--accent);font-size:13px;background:rgba(255,180,84,.08)}
+  h1{font-size:clamp(30px,5.4vw,46px);line-height:1.25;margin:18px 0 10px;font-weight:800}
+  h1 .hl{color:var(--accent)}
+  .sub{color:var(--muted);font-size:clamp(15px,2.4vw,18px);max-width:640px;margin:0 auto}
+  .demo{margin:34px auto 6px;max-width:760px;border:1px solid var(--line);border-radius:16px;overflow:hidden;
+    box-shadow:0 24px 60px rgba(0,0,0,.45);background:var(--bg2)}
+  .demo img{display:block;width:100%}
+  .demo figcaption{padding:10px 14px;font-size:13px;color:var(--muted);text-align:center;border-top:1px solid var(--line)}
+  .cta{margin:36px auto 0;max-width:760px;background:var(--card);border:1px solid var(--line);
+    border-radius:18px;padding:26px 24px;text-align:center}
+  .cta h2{font-size:21px;margin-bottom:6px}
+  .cta p{color:var(--muted);font-size:14.5px;margin-bottom:18px}
+  .starbtn{display:inline-flex;align-items:center;gap:8px;background:var(--star);color:#3a2c00;
+    font-weight:700;font-size:16px;padding:12px 26px;border-radius:12px;text-decoration:none;
+    box-shadow:0 6px 20px rgba(255,215,94,.25);transition:transform .15s}
+  .starbtn:hover{transform:translateY(-2px)}
+  .starnum{font-weight:600;opacity:.75}
+  .dlrow{display:flex;gap:14px;justify-content:center;flex-wrap:wrap;margin-top:14px}
+  .routebar{display:inline-flex;gap:6px;flex-wrap:wrap;justify-content:center;margin-top:16px;padding:4px;
+    background:var(--bg2);border:1px solid var(--line);border-radius:999px}
+  .routebtn{background:transparent;color:var(--muted);border:none;border-radius:999px;padding:5px 13px;
+    font-size:12.5px;font-weight:700;cursor:pointer;transition:all .15s}
+  .routebtn:hover{color:var(--text)}
+  .routebtn.active{background:rgba(255,180,84,.16);color:var(--accent);box-shadow:inset 0 0 0 1px rgba(255,180,84,.45)}
+  .rdot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#4b5563;margin-left:6px;vertical-align:2px}
+  .rdot.ok{background:#3fb950}
+  .rdot.bad{background:#f85149}
+  .robenote{margin-top:8px;font-size:12.5px;color:var(--muted)}
+  .copybtn{margin-top:12px;background:var(--accent);color:#3a2c00;border:none;border-radius:10px;padding:11px 22px;
+    font-size:15px;font-weight:800;cursor:pointer;box-shadow:0 4px 16px rgba(255,180,84,.3)}
+  .copybtn:hover{filter:brightness(1.07)}
+  .promptbox{margin-top:12px;text-align:left}
+  .promptbox summary{cursor:pointer;font-size:12.5px;color:var(--muted);text-align:center}
+  .promptbox pre{margin-top:8px;background:#0b1220;border:1px solid var(--line);border-radius:10px;padding:12px;
+    font-size:12px;line-height:1.55;color:var(--text);white-space:pre-wrap;word-break:break-all;max-height:240px;overflow:auto}
+  .dlbtn{display:inline-flex;flex-direction:column;align-items:center;gap:2px;min-width:210px;
+    background:#238636;color:#fff;padding:13px 22px;border-radius:12px;text-decoration:none;font-weight:700;font-size:16px;
+    box-shadow:0 6px 20px rgba(35,134,54,.3);transition:transform .15s}
+  .dlbtn:hover{transform:translateY(-2px)}
+  .dlbtn small{font-weight:500;font-size:12.5px;opacity:.85}
+  .dlbtn.disabled{background:#374151;box-shadow:none;pointer-events:none}
+  .vernote{margin-top:14px;font-size:13px;color:var(--muted)}
+  .vernote a{color:var(--accent2)}
+  .community{margin:36px auto 0;max-width:760px;background:linear-gradient(135deg,rgba(124,196,255,.10),rgba(255,180,84,.05));
+    border:1px solid rgba(124,196,255,.35);border-radius:18px;padding:24px;text-align:center}
+  .community h2{font-size:20px;margin-bottom:6px}
+  .community p{color:var(--muted);font-size:14.5px;margin-bottom:16px}
+  .community .links{display:flex;gap:12px;justify-content:center;flex-wrap:wrap}
+  .community .links a{display:inline-flex;align-items:center;gap:8px;background:#0b1220;border:1px solid var(--line);
+    color:var(--text);font-weight:700;font-size:14.5px;padding:10px 20px;border-radius:11px;text-decoration:none}
+  .community .links a:hover{border-color:var(--accent2)}
+  .perks{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:16px;font-size:13px;color:var(--muted)}
+  .perks span{background:rgba(255,255,255,.05);border:1px solid var(--line);padding:4px 12px;border-radius:999px}
+  footer{margin-top:48px;text-align:center;color:var(--muted);font-size:13px}
+  footer a{color:var(--accent2);text-decoration:none}
+  .compare{margin:36px auto 0;max-width:760px}
+  .compare h2{text-align:center;font-size:21px;margin-bottom:14px}
+  .cmp{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  @media(max-width:640px){.cmp{grid-template-columns:1fr}}
+  .cmp div{border-radius:14px;padding:16px;font-size:14px}
+  .cmp .before{background:#2a1a1a;border:1px solid #5a3030}
+  .cmp .after{background:#14261c;border:1px solid #2c5a3c}
+  .cmp b{display:block;margin-bottom:8px;font-size:13px;letter-spacing:1px}
+  .cmp .before b{color:#ff9c9c}.cmp .after b{color:#8fe3ae}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="langbar"><a href="../">中文</a></div>
+  <header>
+    <span class="badge">Free &amp; Open Source · Apache-2.0 · macOS / Windows</span>
+    <h1>Press <span class="hl">⌥E</span> and your rough draft<br>becomes a structured prompt, in place</h1>
+    <p class="sub">Sena Prompt Pet is a prompt optimizer that perches beside your text field: Claude Code, Codex, Cursor, ChatGPT in the browser — no window switching, no copy-paste, undo within 8 seconds. As a bonus, she plays piano along with your typing.</p>
+  </header>
+
+  <div class="compare">
+    <h2>Same sentence, two fates</h2>
+    <div class="cmp">
+      <div class="before"><b>BEFORE</b>"write me a login feature, make it secure, handle errors properly"</div>
+      <div class="after"><b>AFTER ⌥E</b>"Implement a user login module: passwords hashed with bcrypt + per-user salt; JWT sessions (15-min access token + rotating refresh token); unified API errors distinguishing validation failures (400), bad credentials (401) and lockout (423 after 5 failed attempts, 15-min lock). Add unit tests for successful login, wrong password and lockout."</div>
+    </div>
+  </div>
+
+  <figure class="demo">
+    <img src="../assets/screenshots/perch-actions-demo.gif" alt="Sena perching beside the text field, following your typing">
+    <figcaption>Whichever text field you click, she follows right beside it</figcaption>
+  </figure>
+
+  <section class="cta" id="download">
+    <h2>Free Download</h2>
+    <p>Open-source projects live on stars — we're aiming for <b>50 stars</b> to launch on Product Hunt. A star before you download is the best support you can give ⭐</p>
+    <a class="starbtn" href="https://github.com/tomato-hug/sena-prompt-pet" target="_blank" rel="noopener">⭐ Star on GitHub <span class="starnum" id="starnum"></span></a>
+    <p style="margin-top:18px;font-size:15px"><b>Three ways to get it — pick yours 👇</b></p>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px;margin-top:12px;text-align:left">
+      <div style="background:#1a1a22;border:2px solid #ffd75e;border-radius:16px;padding:18px">
+        <div style="font-weight:700;font-size:17px">① Direct download <span style="background:#ffd75e;color:#3a2c00;font-size:11px;padding:2px 8px;border-radius:99px;vertical-align:2px">Recommended</span></div>
+        <p style="color:#9a9aa6;font-size:13px;margin:6px 0 12px">Pick your OS, click, install, done. Served straight from GitHub Releases.</p>
+        <div class="dlrow" style="flex-direction:column">
+          <a class="dlbtn" id="dl-mac" href="https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.1.9/SenaPromptPet_2.1.9_aarch64.dmg" target="_blank" rel="noopener">🍎 Download for macOS<small id="dl-mac-sub">Apple Silicon · .dmg · GitHub official</small></a>
+          <a class="dlbtn" id="dl-win" href="https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.1.9/SenaPromptPet_2.1.9_x64-setup.exe" target="_blank" rel="noopener">🪟 Download for Windows<small id="dl-win-sub">x64 · installer .exe · GitHub official</small></a>
+        </div>
+        <p class="robenote" id="robenote">Checking your connection to GitHub…</p>
+        <details style="margin-top:4px">
+          <summary style="cursor:pointer;color:#9a9aa6;font-size:13px">Mirror lines (for slow GitHub connections)</summary>
+          <div class="routebar" role="tablist" aria-label="Download route" style="margin-top:10px">
+            <button class="routebtn active" type="button" data-prefix="">🌍 GitHub official<span class="rdot" data-dot></span></button>
+            <button class="routebtn" type="button" data-prefix="https://gh-proxy.com/">Mirror 1<span class="rdot" data-dot></span></button>
+            <button class="routebtn" type="button" data-prefix="https://ghfast.top/">Mirror 2<span class="rdot" data-dot></span></button>
+            <button class="routebtn" type="button" data-prefix="https://gh-proxy.org/">Mirror 3<span class="rdot" data-dot></span></button>
+            <button class="routebtn" type="button" data-prefix="https://gh.noki.icu/">Mirror 4<span class="rdot" data-dot></span></button>
+            <button class="routebtn" type="button" data-prefix="https://gh.idayer.com/">Mirror 5<span class="rdot" data-dot></span></button>
+          </div>
+        </details>
+      </div>
+      <div style="background:#14141c;border:1px dashed #ffd75e;border-radius:16px;padding:18px">
+        <div style="font-weight:700;font-size:17px">② Let your AI install it</div>
+        <p style="color:#9a9aa6;font-size:13px;margin:6px 0 12px">Not sure about installing? Copy one prompt and hand it to <b>Claude, ChatGPT or any AI assistant</b> — it will download, install and walk you through the first run.</p>
+        <button class="copybtn" id="copyPrompt" type="button" style="width:100%">📋 Copy the install prompt</button>
+        <details class="promptbox"><summary>Preview the prompt</summary><pre id="promptPreview"></pre></details>
+      </div>
+      <div style="background:#14141c;border:1px solid #333;border-radius:16px;padding:18px">
+        <div style="font-weight:700;font-size:17px">③ GitHub Releases</div>
+        <p style="color:#9a9aa6;font-size:13px;margin:6px 0 12px">Developers, or anyone who wants the source and every past version, straight from the official repo.</p>
+        <a href="https://github.com/tomato-hug/sena-prompt-pet/releases" target="_blank" rel="noopener" style="display:block;text-align:center;background:#26262f;color:#fff;font-weight:700;padding:12px 16px;border-radius:11px;text-decoration:none;font-size:14px;border:1px solid #444">Go to GitHub Releases</a>
+        <p style="margin-top:10px;font-size:12px;color:#888;text-align:center">Drop a ⭐ while you're there</p>
+      </div>
+    </div>
+    <div style="background:#16161e;border:1px solid #444;border-radius:16px;padding:18px;margin-top:16px;text-align:left">
+      <div style="font-weight:700;font-size:16px">⚙️ Before you install (30 seconds that save you a detour)</div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px;margin-top:12px">
+        <div style="background:#1e1e28;border-radius:12px;padding:14px">
+          <div style="font-weight:700">🪟 Windows</div>
+          <ol style="margin:8px 0 0;padding-left:18px;color:#c9c9d4;font-size:13.5px;line-height:1.8">
+            <li>Chrome says "isn't commonly downloaded" → click <b>⋯ on the download → "Keep"</b></li>
+            <li>SmartScreen appears → click <b>"More info → Run anyway"</b></li>
+          </ol>
+          <p style="color:#888;font-size:12px;margin:8px 0 0">Standard warnings for new, low-download software — not a virus detection.</p>
+        </div>
+        <div style="background:#1e1e28;border-radius:12px;padding:14px">
+          <div style="font-weight:700">🍎 macOS</div>
+          <ol style="margin:8px 0 0;padding-left:18px;color:#c9c9d4;font-size:13.5px;line-height:1.8">
+            <li>Open the DMG and <b>drag Sena into Applications</b></li>
+            <li>Launch from Applications (notarized by Apple — opens right away)</li>
+          </ol>
+          <p style="color:#888;font-size:12px;margin:8px 0 0">If an old build ever shows a verification prompt, just re-download from this page.</p>
+        </div>
+      </div>
+      <p style="margin:12px 0 0;font-size:13.5px;color:#f5c542">⚠️ On v2.1.4 or earlier? Auto-update no longer works on those builds — download the latest above and install over it (your settings and data are kept). Auto-update works normally from v2.1.5 on.</p>
+    </div>
+    <p class="vernote" id="vernote">Latest version <span id="ver">v2.1.9</span> · <a href="https://github.com/tomato-hug/sena-prompt-pet/releases" target="_blank" rel="noopener">All releases</a></p>
+    <p style="margin-top:14px"><a href="https://alternativeto.net/software/sena-prompt-pet/about/?utm_source=badge&utm_medium=referral" target="_blank" rel="noopener"><img src="https://alternativeto.net/static/badges/badge-compact-color.svg" alt="Sena Prompt Pet | AlternativeTo" width="244" height="79" style="width:244px;height:79px" /></a></p>
+  </section>
+
+  <section class="community">
+    <h2>Follow along &amp; say hi</h2>
+    <p>New skins, new music packs, beta builds and Q&amp;A — the repo and the timeline are where it happens 🎹</p>
+    <div class="links">
+      <a href="https://github.com/tomato-hug/sena-prompt-pet" target="_blank" rel="noopener">⭐ GitHub — tomato-hug/sena-prompt-pet</a>
+      <a href="https://x.com/senaprompt" target="_blank" rel="noopener">𝕏 @senaprompt</a>
+    </div>
+    <div class="perks"><span>🎨 New skins first</span><span>🎵 Music pack requests</span><span>🧪 Beta builds</span><span>💬 Author answers</span></div>
+  </section>
+
+  <footer>
+    <p><a href="https://github.com/tomato-hug/sena-prompt-pet" target="_blank" rel="noopener">GitHub repo</a> · <a href="https://github.com/tomato-hug/sena-prompt-pet/issues" target="_blank" rel="noopener">Report an issue</a> · <a href="https://github.com/tomato-hug/sena-prompt-pet/releases" target="_blank" rel="noopener">Release history</a></p>
+    <p style="margin-top:8px">Sena Prompt Pet · Apache-2.0 · Built &amp; maintained by tomato-hug</p>
+  </footer>
+</div>
+
+<script>
+(function(){
+  var API='https://api.github.com/repos/tomato-hug/sena-prompt-pet';
+  var GH_DL='https://github.com/tomato-hug/sena-prompt-pet/releases/download';
+  var curPrefix='';
+  var rawMacUrl=GH_DL+'/v2.1.9/SenaPromptPet_2.1.9_aarch64.dmg';
+  var rawWinUrl=GH_DL+'/v2.1.9/SenaPromptPet_2.1.9_x64-setup.exe';
+  function applyLinks(){
+    document.getElementById('dl-mac').href=curPrefix+rawMacUrl;
+    document.getElementById('dl-win').href=curPrefix+rawWinUrl;
+  }
+  Array.prototype.forEach.call(document.querySelectorAll('.routebtn'),function(btn){
+    btn.addEventListener('click',function(){
+      Array.prototype.forEach.call(document.querySelectorAll('.routebtn'),function(b){b.classList.remove('active')});
+      btn.classList.add('active');
+      curPrefix=btn.getAttribute('data-prefix')||'';
+      applyLinks();
+      var note=document.getElementById('robenote');
+      if(note) note.textContent='Route switched manually — if it feels slow, try another one';
+    });
+  });
+  // Route check: GitHub official is the default; only fall back to the fastest mirror if GitHub is unreachable
+  var probed=false;
+  function probeRoutes(){
+    if(probed) return; probed=true;
+    var btns=Array.prototype.slice.call(document.querySelectorAll('.routebtn'));
+    if(!btns.length) return;
+    var results=btns.map(function(){return null});
+    var pending=btns.length;
+    function done(){
+      if(--pending>0) return;
+      var note=document.getElementById('robenote');
+      if(results[0]!==null && results[0]!==Infinity){
+        if(note) note.textContent='GitHub official route looks good (responded in ~'+(results[0]/1000).toFixed(1)+'s). Slow download? Mirror lines are under the buttons.';
+        return;
+      }
+      var best=-1,bestT=Infinity;
+      results.forEach(function(t,i){ if(t!==null && t<bestT){bestT=t;best=i;} });
+      if(best>=0 && bestT!==Infinity){
+        btns.forEach(function(b){b.classList.remove('active')});
+        btns[best].classList.add('active');
+        curPrefix=btns[best].getAttribute('data-prefix')||'';
+        applyLinks();
+        if(note) note.textContent='GitHub looks unreachable from your network — switched to the fastest mirror (~'+(bestT/1000).toFixed(1)+'s). You can switch back anytime.';
+      } else if(note){ note.textContent='Route check could not complete — try the mirror lines under the buttons, or use the AI install prompt below.'; }
+    }
+    btns.forEach(function(btn,i){
+      var prefix=btn.getAttribute('data-prefix')||'';
+      var url=prefix+rawWinUrl;
+      var t0=Date.now();
+      var ctrl=('AbortController' in window)?new AbortController():null;
+      var timer=ctrl?setTimeout(function(){ctrl.abort()},7000):null;
+      fetch(url,{headers:{'Range':'bytes=0-1023'},mode:'no-cors',cache:'no-store',signal:ctrl?ctrl.signal:undefined}).then(function(){
+        if(timer)clearTimeout(timer);
+        results[i]=Date.now()-t0;
+        var d=btn.querySelector('[data-dot]'); if(d)d.className='rdot ok';
+        done();
+      }).catch(function(){
+        if(timer)clearTimeout(timer);
+        results[i]=Infinity;
+        var d=btn.querySelector('[data-dot]'); if(d)d.className='rdot bad';
+        done();
+      });
+    });
+  }
+  setTimeout(probeRoutes,2600);
+  // One-click install prompt (hand it to Claude / ChatGPT / any AI assistant)
+  function buildPrompt(){
+    var v=(document.getElementById('ver').textContent||'v2.1.9').trim();
+    var vn=v.replace(/^v/i,'');
+    var mac='SenaPromptPet_'+vn+'_aarch64.dmg';
+    var win='SenaPromptPet_'+vn+'_x64-setup.exe';
+    var base='https://github.com/tomato-hug/sena-prompt-pet/releases/download/'+v+'/';
+    var mirrors=['','https://gh-proxy.com/','https://ghfast.top/','https://gh-proxy.org/','https://gh.noki.icu/','https://gh.idayer.com/'];
+    function urls(f){ return mirrors.map(function(m,i){ return '  '+(i+1)+'. '+(m?m+base+f:base+f+' (GitHub official)'); }).join('\n'); }
+    return 'Please download and install "Sena Prompt Pet" '+v+' for me (an open-source prompt optimizer with a musical desktop pet, Apache-2.0, website https://tomato-hug.github.io/sena-prompt-pet/en/).\n\n'
+      +'Step 1: Detect my operating system and download the matching file (6 routes per OS):\n'
+      +'· macOS (Apple Silicon): '+mac+'\n'+urls(mac)+'\n'
+      +'· Windows 10/11 (x64): '+win+'\n'+urls(win)+'\n\n'
+      +'Step 2: Try the URLs in order and use whichever one works. After downloading, confirm the file size looks sane (several MB, not a tiny error page).\n\n'
+      +'Step 3: Walk me through installation.\n'
+      +'· macOS: open the Apple-notarized .dmg, drag Sena into Applications, then launch it. On first use of the text-field feature, grant Sena the "Accessibility" permission when macOS asks.\n'
+      +'· Windows: if Chrome says the file "isn\'t commonly downloaded", click ⋯ on the download → "Keep"; run the .exe (per-user install, no admin rights needed); if SmartScreen appears, click "More info → Run anyway". These are standard warnings for new, low-download software, not a virus detection.\n\n'
+      +'Step 4: Once installed, show me how it works: type a rough draft in any text field and press ⌥E (Alt+E on Windows) to rewrite it into a structured prompt in place; the pet plays piano as I type. Finally, remind me: Sena is open source — if it saves me time, a star at github.com/tomato-hug/sena-prompt-pet helps (aiming for 50 stars to launch on Product Hunt).\n\n'
+      +'If every URL fails, tell me exactly where it got stuck and what error you saw, and I will switch routes on the website.';
+  }
+  function refreshPrompt(){ var p=document.getElementById('promptPreview'); if(p) p.textContent=buildPrompt(); }
+  refreshPrompt();
+  var cpBtn=document.getElementById('copyPrompt');
+  if(cpBtn) cpBtn.addEventListener('click',function(){
+    var text=buildPrompt();
+    function done(){ cpBtn.textContent='Copied ✓ Paste it to your AI assistant'; setTimeout(function(){cpBtn.textContent='📋 Copy the install prompt'},2200); }
+    if(navigator.clipboard && navigator.clipboard.writeText){ navigator.clipboard.writeText(text).then(done).catch(done); }
+    else{ var t=document.createElement('textarea'); t.value=text; document.body.appendChild(t); t.select(); try{document.execCommand('copy')}catch(e){} document.body.removeChild(t); done(); }
+  });
+  // Prefer the same-origin updates/latest-stable.json (fast, no rate limits)
+  fetch('../updates/latest-stable.json?t='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null}).then(function(m){
+    if(!m || !m.version) return;
+    var v=String(m.version).replace(/^v/i,'');
+    var tag='v'+v;
+    document.getElementById('ver').textContent=tag;
+    rawMacUrl=GH_DL+'/'+tag+'/SenaPromptPet_'+v+'_aarch64.dmg';
+    rawWinUrl=GH_DL+'/'+tag+'/SenaPromptPet_'+v+'_x64-setup.exe';
+    applyLinks();
+    refreshPrompt();
+    probeRoutes();
+  }).catch(function(){});
+  fetch(API).then(function(r){return r.json()}).then(function(d){
+    if(d && typeof d.stargazers_count==='number'){
+      document.getElementById('starnum').textContent='· '+d.stargazers_count+' stars';
+    }
+  }).catch(function(){});
+  fetch(API+'/releases/latest').then(function(r){return r.json()}).then(function(d){
+    if(!d || !d.assets) return;
+    document.getElementById('ver').textContent=d.tag_name;
+    d.assets.forEach(function(a){
+      if(/\.dmg$/i.test(a.name)) rawMacUrl=a.browser_download_url;
+      if(/\.exe$/i.test(a.name)) rawWinUrl=a.browser_download_url;
+    });
+    applyLinks();
+    refreshPrompt();
+    return fetch(API+'/releases?per_page=100');
+  }).then(function(r){ return r ? r.json() : null; }).then(function(rels){
+    if(!rels || !rels.length) return;
+    var dmg=0, exe=0;
+    rels.forEach(function(rel){
+      (rel.assets||[]).forEach(function(a){
+        if(/\.dmg$/i.test(a.name)) dmg+=a.download_count||0;
+        if(/\.exe$/i.test(a.name)) exe+=a.download_count||0;
+      });
+    });
+    document.getElementById('dl-mac-sub').textContent='Apple Silicon · .dmg · '+dmg+' downloads';
+    document.getElementById('dl-win-sub').textContent='x64 · installer · '+exe+' downloads';
+  }).catch(function(){});
+  // Post-download star modal (once per visitor)
+  function showStarBanner(){
+    try{ if(localStorage.getItem('sena-star-modal')) return; localStorage.setItem('sena-star-modal','1'); }catch(e){}
+    if(document.getElementById('starmodal')) return;
+    var wrap=document.createElement('div');
+    wrap.id='starmodal';
+    wrap.style.cssText='position:fixed;inset:0;z-index:120;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;padding:20px';
+    wrap.innerHTML='<div style="background:#1c1c22;color:#fff;border:1px solid #ffd75e;border-radius:18px;padding:26px 24px;max-width:400px;width:100%;text-align:center;box-shadow:0 20px 60px rgba(0,0,0,.5)">'
+      +'<div style="font-size:34px">🎉</div>'
+      +'<h3 style="margin:8px 0 6px;font-size:18px">Your download has started!</h3>'
+      +'<p style="color:#c9c9d4;font-size:14px;line-height:1.7;margin:0 0 16px">Sena is open source and aiming for <b style="color:#ffd75e">50 stars</b> to launch on Product Hunt.<br>If it saves you a few prompt rewrites, a star helps more people find it ⭐</p>'
+      +'<a href="https://github.com/tomato-hug/sena-prompt-pet" target="_blank" rel="noopener" style="display:inline-block;background:#ffd75e;color:#3a2c00;font-weight:700;padding:11px 22px;border-radius:11px;text-decoration:none;font-size:15px">⭐ Star on GitHub</a>'
+      +'<div style="margin-top:12px"><button id="starmodal-x" style="background:none;border:none;color:#9a9aa6;font-size:13px;cursor:pointer;text-decoration:underline">Maybe later</button></div>'
+      +'</div>';
+    document.body.appendChild(wrap);
+    function close(){ wrap.remove(); }
+    document.getElementById('starmodal-x').addEventListener('click',close);
+    wrap.addEventListener('click',function(e){ if(e.target===wrap) close(); });
+  }
+  document.getElementById('dl-mac').addEventListener('click',showStarBanner);
+  document.getElementById('dl-win').addEventListener('click',showStarBanner);
+  var cpBtn2=document.getElementById('copyPrompt');
+  if(cpBtn2) cpBtn2.addEventListener('click',function(){ setTimeout(showStarBanner,600); });
+})();
+</script>
+<!-- Cloudflare Web Analytics --><script type='module' src='https://static.cloudflareinsights.com/beacon.min.js' data-cf-beacon='{"token": "88f0060777984b2a87bcb69c55602b90"}'></script><!-- End Cloudflare Web Analytics -->
+</body>
+</html>
