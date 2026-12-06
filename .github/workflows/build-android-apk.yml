@@ -4,21 +4,65 @@ on:
   push:
     branches:
       - 'feat/mobile*'
+    tags:
+      - 'v*-mobile*'
   pull_request:
     branches:
       - 'feat/mobile*'
   workflow_dispatch:
+    inputs:
+      publish_tag:
+        description: '可选：手动为指定的 v*-mobile* 标签发布/更新 Pre-release（留空则仅构建产物）'
+        required: false
+        default: ''
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-android-apk:
     name: Verify Gates & Build Signed Android APK (arm64-v8a + x86_64)
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
+      - name: Checkout repository with tags
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve Mobile Version & Pre-release Target Tag
+        id: meta
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ github.event.inputs.publish_tag }}
+          RUN_NUM: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          PUBLISH_TAG=""
+          if [ "$REF_TYPE" = "tag" ] && [[ "$REF_NAME" == v*-mobile* ]]; then
+            PUBLISH_TAG="$REF_NAME"
+          elif [ -n "${INPUT_TAG:-}" ]; then
+            if [[ "$INPUT_TAG" != v*-mobile* ]]; then
+              echo "::error::publish_tag 必须匹配 v*-mobile* 格式（例如 v2.1.10-mobile.1）"
+              exit 1
+            fi
+            PUBLISH_TAG="$INPUT_TAG"
+          fi
+
+          if [ -n "$PUBLISH_TAG" ]; then
+            VERSION_NAME="${PUBLISH_TAG#v}"
+            SHOULD_RELEASE="true"
+          else
+            VERSION_NAME="2.1.10-mobile.${RUN_NUM}"
+            SHOULD_RELEASE="false"
+          fi
+
+          VERSION_CODE=$((2011000 + RUN_NUM))
+          echo "publish_tag=${PUBLISH_TAG}" >> "$GITHUB_OUTPUT"
+          echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "should_release=${SHOULD_RELEASE}" >> "$GITHUB_OUTPUT"
+          echo "✦ Resolved versionName=${VERSION_NAME}, versionCode=${VERSION_CODE}, should_release=${SHOULD_RELEASE}"
 
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
@@ -72,12 +116,24 @@ jobs:
       - name: Build Android APK via unified packaging script
         env:
           ANDROID_NDK_HOME: ${{ env.ANDROID_NDK_LATEST_HOME }}
-          SENA_ANDROID_VERSION_CODE: ${{ 2011000 + github.run_number }}
+          SENA_ANDROID_VERSION_NAME: ${{ steps.meta.outputs.version_name }}
+          SENA_ANDROID_VERSION_CODE: ${{ steps.meta.outputs.version_code }}
           SENA_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.SENA_ANDROID_KEYSTORE_PASSWORD }}
           SENA_ANDROID_KEY_ALIAS: ${{ secrets.SENA_ANDROID_KEY_ALIAS }}
           SENA_ANDROID_KEY_PASSWORD: ${{ secrets.SENA_ANDROID_KEY_PASSWORD }}
         run: |
           bash scripts/build_android_apk.sh
+
+      - name: Publish GitHub Pre-release with Direct APK Link & Scannable QR Code
+        if: success() && steps.meta.outputs.should_release == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          TAG_NAME: ${{ steps.meta.outputs.publish_tag }}
+          VERSION_NAME: ${{ steps.meta.outputs.version_name }}
+          VERSION_CODE: ${{ steps.meta.outputs.version_code }}
+        run: |
+          bash scripts/publish_android_prerelease.sh
 
       - name: Publish Signing & Upgrade Readiness Summary
         if: success()
@@ -97,9 +153,10 @@ jobs:
       - name: Upload installable Android APK artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: SenaPromptPet-Android-APK
+          name: SenaPromptPet-Android-APK-${{ steps.meta.outputs.version_name }}
           path: |
             dist-mobile/*.apk
+            dist-mobile/*.png
             dist-mobile/SIGNING_REPORT.txt
           if-no-files-found: error
           retention-days: 14

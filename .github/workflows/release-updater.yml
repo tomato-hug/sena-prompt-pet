@@ -4,6 +4,7 @@ on:
   push:
     tags:
       - 'v*.*.*'
+      - '!v*-mobile*'
   workflow_dispatch:
     inputs:
       target_tag:

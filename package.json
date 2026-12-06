@@ -31,6 +31,7 @@
     "companion:demo": "node --experimental-strip-types scripts/companion-demo.mjs",
     "signing:android": "bash ./scripts/setup_android_signing.sh",
     "build:android": "bash ./scripts/build_android_apk.sh",
+    "release:android": "bash ./scripts/release_android_tag.sh",
     "tauri": "node ./scripts/run_tauri.mjs"
   },
   "dependencies": {
