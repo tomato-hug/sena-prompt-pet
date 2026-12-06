@@ -12,6 +12,7 @@
 [![Tauri v2](https://img.shields.io/badge/Tauri_v2-Rust_%2B_React-F59E0B.svg)](src-tauri/)
 [![Skins & Music](https://img.shields.io/badge/Companion-4_Skins_%2B_17_Piano_Pieces-6366F1.svg)](#1-emotional-value-chromatic-keyboard-music--living-companion)
 [![Discussions](https://img.shields.io/github/discussions/tomato-hug/sena-prompt-pet?color=6366F1)](https://github.com/tomato-hug/sena-prompt-pet/discussions)
+- [Awesome Sena](https://github.com/tomato-hug/awesome-sena): community skins, prompt styles and resources — contributions welcome
 
 **Write a rough draft in a text field, then press `⌥E` on macOS or `Alt+E` on Windows to turn it into a structured AI prompt.**
 

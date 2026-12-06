@@ -208,6 +208,7 @@ tests/                 伴随状态机、预规整保真度、滑轨交互与偏
 ## 💬 社区交流与问题反馈
 
 - **GitHub Discussions（自定义优化风格分享 / 新皮肤与曲目许愿 / 使用交流）**：[进入 Discussions](https://github.com/tomato-hug/sena-prompt-pet/discussions)
+- [Awesome Sena](https://github.com/tomato-hug/awesome-sena)：社区皮肤、提示词风格与资源合集，欢迎投稿
 - **GitHub Issues（提交可复现 Bug 与客户端适配反馈）**：[提交 Issue](https://github.com/tomato-hug/sena-prompt-pet/issues)
 - **问题反馈与开发交流 QQ 群** **`512365124`**，欢迎交流自定义角色、新皮肤与曲包内测。
 - 如果星奈帮你省下了改提示词的时间，欢迎给项目一颗 ⭐。我们希望带着 50 颗 Star 登上 Product Hunt。
