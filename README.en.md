@@ -1,25 +1,25 @@
 # Sena · Prompt Optimizer (Sena Prompt Pet)
 
-[简体中文](README.md) | English
+[简体中文](README.md) | English · [Downloads](#current-releases-and-downloads)
 
 [![CI](https://github.com/tomato-hug/sena-prompt-pet/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/tomato-hug/sena-prompt-pet/actions/workflows/ci.yml)
 [![Windows Native](https://github.com/tomato-hug/sena-prompt-pet/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/tomato-hug/sena-prompt-pet/actions/workflows/windows.yml)
 [![Release Updates](https://github.com/tomato-hug/sena-prompt-pet/actions/workflows/release-updater.yml/badge.svg)](https://github.com/tomato-hug/sena-prompt-pet/actions/workflows/release-updater.yml)
-[![Release](https://img.shields.io/github/v/release/tomato-hug/sena-prompt-pet?include_prereleases&label=Release&color=0D9488)](https://github.com/tomato-hug/sena-prompt-pet/releases/latest)
+[![Desktop release](https://img.shields.io/github/v/release/tomato-hug/sena-prompt-pet?label=Desktop&color=0D9488)](https://github.com/tomato-hug/sena-prompt-pet/releases/latest)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-0D9488.svg)](LICENSE)
 [![Tauri v2](https://img.shields.io/badge/Tauri_v2-Rust_%2B_React-F59E0B.svg)](src-tauri/)
 [![Skins & Music](https://img.shields.io/badge/Companion-4_Skins_%2B_17_Piano_Pieces-6366F1.svg)](#1-emotional-value-chromatic-keyboard-music--living-companion)
 [![Discussions](https://img.shields.io/github/discussions/tomato-hug/sena-prompt-pet?color=6366F1)](https://github.com/tomato-hug/sena-prompt-pet/discussions)
 
-**Press ⌥E in any text field and turn a rough, spoken-style draft into a structured prompt your AI actually understands — cross-app, cross-session, zero copy-paste.**
+**Write a rough draft in a text field, then press `⌥E` on macOS or `Alt+E` on Windows to turn it into a structured AI prompt.**
 
-**Sena Prompt Pet** is an open-source, cross-session AI prompt optimizer (**Tauri v2 + Rust + React + TypeScript**). Type a rough draft in Claude Code, Cursor, ChatGPT, DeepSeek, or any other input box, hit one hotkey, and Sena rewrites it in place into an expert-grade structured prompt — 9 built-in expert styles plus unlimited custom styles, one setup that works everywhere. It also ships with a keyboard-music desktop pet that plays 17 classical pieces as you type, with 4 skins and 6 personalities. Productivity first, companionship as a bonus.
+Sena can write the result back into supported fields, such as a Cursor editor or a ChatGPT conversation. You can also work in a floating panel. Take the same nine built-in expert styles and your own custom styles from one app to the next. The desktop pet plays 17 pieces as you type and comes with four skins and six personalities.
 
 ```text
 You type:
 write me a login feature, make it secure, handle errors properly
 
-After ⌥E (Software Architecture style):
+With the Software Architecture style:
 Implement a user login module: store passwords with bcrypt + per-user
 salt; session via JWT (15-min access token + rotating refresh token);
 unified API error handling distinguishing validation failures (400),
@@ -28,7 +28,17 @@ attempts, 15-min lock). Add unit tests covering successful login,
 wrong password, and lockout paths.
 ```
 
-> **⬇️ Download**: Head to the **[Sena download page](https://tomato-hug.github.io/sena-prompt-pet/)** for one-click macOS (`.dmg`) and Windows 10/11 (`*-setup.exe`) installers (always the latest release), or grab them from [GitHub Releases](https://github.com/tomato-hug/sena-prompt-pet/releases/latest). If Sena helps you, a ⭐ Star is the best support — we are aiming for 50 stars to launch on Product Hunt, and yours helps Sena reach more people. New skins, music packs and beta builds land first in our QQ community **512365124**. You can also run the zero-Rust browser workbench (`npm run dev`) on any OS.
+## Current releases and downloads
+
+| Platform | Release | Installer |
+| --- | --- | --- |
+| macOS 13+ · Apple Silicon | v2.1.10 stable | [Download the Apple-notarized DMG](https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.1.10/SenaPromptPet_2.1.10_aarch64.dmg) |
+| Windows 10 (1809+) / 11 · x64 | v2.1.10 stable | [Download the Windows installer (EXE)](https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.1.10/SenaPromptPet_2.1.10_x64-setup.exe) |
+| Android 8.0+ · arm64-v8a / x86_64 | v2.1.10-mobile.2 preview | [Download the signed APK](https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.1.10-mobile.2/SenaPromptPet_2.1.10-mobile.2_release-signed.apk) · [Scan the QR code on your phone](https://github.com/tomato-hug/sena-prompt-pet/releases/tag/v2.1.10-mobile.2) |
+
+**Desktop v2.1.10** puts frequently used expert styles on the first row of the optimizer. You can pin up to three. Right-click Sena twice to fold her into a small star, then twice again to wake her. Keep typing and three little foxes will peek out one by one. [Full changelog](CHANGELOG.md)
+
+For future releases, bookmark the [desktop download page](https://tomato-hug.github.io/sena-prompt-pet/) or the [latest Android preview APK](https://github.com/tomato-hug/sena-prompt-pet/releases/download/mobile-latest/SenaPromptPet-Android-latest.apk).
 
 ---
 
@@ -63,9 +73,9 @@ Classic desktop pets bring charm without utility, while web-based prompt tools t
 | Daily Pain Point | Classic Desktop Pets | Web Prompt Tools / Single-Thread Prompts | **Sena (Open Source)** |
 | :--- | :--- | :--- | :--- |
 | **Emotional Value & Joy** | Repetitive basic tap loops | Sterile forms with zero companionship | **Keyboard Music × Living Companion**: play 17 chromatic classical pieces as you type, paired with 4 skins, 6 personas & 364 bilingual lines |
-| **Prompting Friction** | No AI productivity features | Write draft → copy → switch tab/chat → optimize → paste back | **1-Key Hotkey Optimization**: press `⌥E` to optimize & replace **in place** (with 8s 1-click undo) or `⌥Space` for the floating panel—**zero copy-paste or session switching** |
+| **Prompting Friction** | No prompt tools | Copy the draft, switch windows, then paste the result back | In supported fields, `⌥E` (macOS) or `Alt+E` (Windows) writes back the result. You have eight seconds to undo. |
 | **Style Control & Fidelity** | — | Rigid templates; rewrites often drop URLs, code, or exact specs | **9 Official Expert Personas + Unlimited Custom Styles**, backed by a **Gated Zero-Drift Fidelity Pipeline** |
-| **Cross-App & Cross-Session** | Static overlay unaware of active inputs | Custom instructions locked inside one app or chat session | **Every App, Every Session**: one hotkey & shared custom style library across IDEs, desktop AI clients, and web chats |
+| **Cross-App & Cross-Session** | Static overlay unaware of active inputs | Custom instructions tied to one app or chat | Reuse the same expert styles across supported editors, desktop clients, and browser fields. |
 | **Privacy & Key Security** | Intrusive hooks may log raw keycodes | Prompts & API keys hosted on third-party clouds | **De-identified by Design**: counts anonymous KPM via `AtomicU32` (zero keycode logging); keeps API keys only in the local config folder (obfuscated, sent only to the model API you configure) |
 
 ---
@@ -83,11 +93,11 @@ Classic desktop pets bring charm without utility, while web-based prompt tools t
 Refine prompts right where you work—no copy-pasting, no switching windows, and no polluting your active coding or chat thread:
 
 ```text
-  [Type a rough draft inside any IDE or chat input box]
+  [Type a rough draft in a supported editor or chat field]
                            │
             ┌──────────────┴──────────────┐
             ▼                             ▼
-  Press ⌥E (Customizable Hotkey)   Press ⌥Space or Click Sena
+  macOS ⌥E / Windows Alt+E         macOS ⌥Space / Windows Alt+S
   [In-Place Magic Mode]            [Floating Workbench Mode]
   ├─ Reads focused input draft     ├─ Pick Official/Custom Style & Direct/Deep mode
   ├─ Stage 0 <1ms lossless clean   ├─ Live SSE streaming + hard-constraint check
@@ -103,34 +113,36 @@ Refine prompts right where you work—no copy-pasting, no switching windows, and
 
 ### 3. Cross-Platform Foundation & Cross-Session Continuity
 
-- **Cross-App & Cross-Session Everywhere**: Sena lives outside any single vendor chat tab. Whether you switch between **Claude Code, Codex, Cursor, Windsurf, VS Code, Antigravity**, browser tabs (**ChatGPT, Claude, DeepSeek**), or team messengers (**Feishu/Lark, Slack, Notion AI**), your hotkeys and custom prompt styles work identically across every session.
+- **Reuse styles across apps.** Apply the same expert style in an editor or a browser chat. If the field does not support in-place editing, open the floating panel and copy the result.
 - **Terminal CLI Safety Isolation**: Actively excludes terminal emulators (Terminal, iTerm2, PTY CLIs) from automatic rim-attachment and keystroke write-back to prevent accidental shell command execution.
 
 ---
 
-## Platform & Capability Matrix (Accurate Disclosure)
+## Platform support
 
-We state clearly what works natively today versus what is planned next so expectations stay accurate:
-
-| Platform / Runtime | Status | Exact Capabilities & Scope |
-| :--- | :---: | :--- |
-| **macOS 13+** (Apple Silicon) | ✅ Ready | **Full Native Experience**: dual transparent always-on-top windows (`32×32` Alpha click-through mask), `AXObserver` external input-rim tracking & rail sliding, `⌥E` in-place magic optimization, `⌥Space` global floating panel, 17-piece keyboard music, 4 skins, local API key storage, Launch at Login, and Ed25519-verified auto-updates. |
-| **Windows 10 (1809+) / 11** (`x86_64`) | ✅ Ready | **Full Native Experience**: per-user NSIS installer (`*-setup.exe`), border-free DWM transparent windows (`WS_EX_NOACTIVATE` focus protection), Per-Monitor DPI v2 multi-screen work-area positioning, left-click tray toggle + Login autostart, fullscreen game/presentation auto-hide & mute, 17-piece `rodio` polyphonic audio, local API key storage, UI Automation input-rim perching, and `Alt+E` one-key optimization (gracefully falls back to clipboard copy for custom non-`ValuePattern` or elevated windows; default panel hotkey is `Alt+S`). |
-| **Cross-Platform Web Workbench** (macOS / Windows / Linux Browsers) | ✅ Ready | Run `npm run dev` and open `http://localhost:1420` with zero Rust build: includes the **full Prompt Optimizer panel (official + custom styles, streaming rewrite, hard-constraint check)**, **all 4 skins & 27 motion previews**, and **Web Audio feedback**. |
-| **Linux Native Desktop** | 🚧 Planned | Frontend, `rodio` audio bank, and keyring store build cross-platform; Linux compositor click-through and window-rim tracking adapters are planned. |
+| Platform | How to use Sena |
+| --- | --- |
+| **macOS** | Sena can perch beside and rewrite text in fields that support Accessibility. Press `⌥Space` to open the floating panel. The release workflow checks the disk image and the app inside the updater archive with Gatekeeper. |
+| **Windows** | Press `Alt+E` in fields that support UI Automation. For custom controls or elevated windows, use the floating panel and copy the result. |
+| **Android preview** | Select text in an app that offers Android’s text-selection menu and tap **✦ 星奈优化**, or share text to Sena. You can also enable the floating star or the companion keyboard in the workbench. |
+| **Web workbench** | Run the prompt optimizer locally in a macOS, Windows, or Linux browser to try the skins and typing sounds. See the commands below. |
+| **Other native platforms** | Linux desktop support is planned. iOS work is at the shared-core stage. Android is the current public mobile build. |
 
 ---
 
 ## 3-Minute Quick Start
 
-### Option 1: Prebuilt Desktop Installers (Zero Compile)
+### First launch
 
-| Platform | Install & First-Run Guide |
-| :--- | :--- |
-| **macOS 13+** | Download the `.dmg` from **[GitHub Latest Release](https://github.com/tomato-hug/sena-prompt-pet/releases/latest)** and drag into `/Applications`. Press **`⌥Space`** for the floating panel or **`⌥E`** for in-place optimization (grant **Accessibility** permission if you enable external input-box perching). |
-| **Windows 10 / 11 (x64)** | Download `SenaPromptPet_*_x64-setup.exe` from **[GitHub Latest Release](https://github.com/tomato-hug/sena-prompt-pet/releases/latest)** and run (per-user install, no UAC admin required). Press **`Alt+S`** (or left-click the tray icon) to toggle the panel, and **`Alt+E`** for one-key optimization.<br>*Note: If Windows SmartScreen warns about an unsigned open-source installer on first launch, click **More info → Run anyway**.* |
+On desktop, the setup wizard walks you through connecting DeepSeek or another OpenAI-compatible model and trying your first prompt.
 
-### Option 2: Cross-Platform Browser Workbench (Requires Only Node.js 22+)
+- **macOS** — Open the DMG, drag Sena into Applications, and launch it from there. Grant Accessibility permission when prompted to use input-field tracking or in-place rewriting.
+- **Windows** — Run the EXE to install Sena for the current user. Press `Alt+S` or click the tray icon to open the optimizer.
+- **Android** — Install the signed APK and enter your model API key in the workbench. Try a draft there first. Then select text in a compatible app and tap **✦ 星奈优化**. The update button in the upper-right corner of the workbench checks for new versions.
+
+If you have desktop v2.1.5 through v2.1.9, choose **Check for updates** in the app. For v2.1.4 and earlier, install the current desktop package over your existing copy once.
+
+### Run the web workbench from source
 
 ```bash
 git clone https://github.com/tomato-hug/sena-prompt-pet.git
@@ -185,6 +197,7 @@ tests/                 Automated tests for companion engine, preprocessing fidel
 
 - **[Companion Behavior, Data Contracts & 108 Bilingual Lines](docs/companion-persona.md)** · **[Character & UI Design Spec](docs/design/character-and-ui-spec.md)** · **[Motion & Visual Polish Spec](docs/design/motion-and-visual-polish-spec.md)**
 - **[Contributing](CONTRIBUTING.md)** · **[Code of Conduct](CODE_OF_CONDUCT.md)** · **[Security & Privacy Policy](SECURITY.md)** · **[Changelog](CHANGELOG.md)**
+- [Android source for the published preview](https://github.com/tomato-hug/sena-prompt-pet/tree/v2.1.10-mobile.2/android)
 
 ---
 
@@ -192,13 +205,14 @@ tests/                 Automated tests for companion engine, preprocessing fidel
 
 - **GitHub Discussions**: [Share custom optimization styles, request skins/music & ask questions](https://github.com/tomato-hug/sena-prompt-pet/discussions)
 - **GitHub Issues**: [Submit reproducible bug reports & app-compatibility feedback](https://github.com/tomato-hug/sena-prompt-pet/issues)
-- **QQ Group**: **`512365124`** (setup Q&A, custom prompt persona sharing & feedback)
+- **QQ group `512365124`** for setup questions, custom styles, and previews of new skins and music packs.
+- If Sena saves you time, a ⭐ helps others find it. We’re aiming for 50 stars before our Product Hunt launch.
 
 ---
 
 ## ☕ Support & Sponsor
 
-Sena Prompt Pet is **Apache-2.0 open source, ad-free, and local-first** (your API keys never leave your own device).
+Sena Prompt Pet is **Apache-2.0 licensed and ad-free**. It stores your model API key on your device and sends it to the API service you choose when it makes a model request.
 
 If Sena's keyboard melodies brighten your coding sessions or one-hotkey prompt optimization saves you daily copy-pasting, feel free to buy the author a cup of hot cocoa via WeChat Pay or Alipay. All tips help cover Apple Developer notarization renewals and new character skin & soundscape assets. Supporters can leave their **GitHub ID / handle** in the payment note to be credited in [SPONSORS.md](SPONSORS.md) (anonymous optional).
 

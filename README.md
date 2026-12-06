@@ -1,26 +1,26 @@
 # 星奈 · 提示词优化助手（Sena Prompt Pet）
 
-简体中文 | [English](README.en.md)
+简体中文 | [English](README.en.md) · [下载与版本](#当前版本与下载)
 
 [![CI](https://github.com/tomato-hug/sena-prompt-pet/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/tomato-hug/sena-prompt-pet/actions/workflows/ci.yml)
 [![Windows Native](https://github.com/tomato-hug/sena-prompt-pet/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/tomato-hug/sena-prompt-pet/actions/workflows/windows.yml)
 [![Release Updates](https://github.com/tomato-hug/sena-prompt-pet/actions/workflows/release-updater.yml/badge.svg)](https://github.com/tomato-hug/sena-prompt-pet/actions/workflows/release-updater.yml)
 [![GitHub Stars](https://img.shields.io/github/stars/tomato-hug/sena-prompt-pet?style=social)](https://github.com/tomato-hug/sena-prompt-pet)
-[![Release](https://img.shields.io/github/v/release/tomato-hug/sena-prompt-pet?include_prereleases&label=Release&color=0D9488)](https://github.com/tomato-hug/sena-prompt-pet/releases/latest)
+[![Desktop release](https://img.shields.io/github/v/release/tomato-hug/sena-prompt-pet?label=Desktop&color=0D9488)](https://github.com/tomato-hug/sena-prompt-pet/releases/latest)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-0D9488.svg)](LICENSE)
 [![Tauri v2](https://img.shields.io/badge/Tauri_v2-Rust_%2B_React-F59E0B.svg)](src-tauri/)
 [![Skins & Music](https://img.shields.io/badge/陪伴体验-4套皮肤_%2B_17首键盘名曲-6366F1.svg)](#1-拉满日常情绪价值指尖键盘音乐--鲜活桌宠陪伴)
-[![QQ 交流群](https://img.shields.io/badge/QQ交流群-512365124-12B7F5.svg)](#社区交流与问题反馈)
+[![QQ 交流群](https://img.shields.io/badge/QQ交流群-512365124-12B7F5.svg)](#-社区交流与问题反馈)
 
-**在任何输入框里按 ⌥E，把随口说的大白话一键变成 AI 读得懂的专业提示词——跨应用、跨会话，零复制粘贴。**
+**在当前输入框写下草稿，按 macOS 的 `⌥E` 或 Windows 的 `Alt+E`，星奈就会把它改写成结构化的 AI 提示词。**
 
-**星奈（Sena Prompt Pet）** 是一款开源的跨会话 AI 提示词优化助手（**Tauri v2 + Rust + React + TypeScript**）：在 Claude Code、Cursor、ChatGPT、豆包、DeepSeek 等任何输入框里写好口语草稿，按一下快捷键，它就原位改写成结构化的专家级提示词，9 大官定专家风格 + 无限自定义风格，一套风格处处可用。附带一只会随打字弹奏 17 首名曲的键盘音乐桌宠，4 套皮肤、6 大性格——生产力是主角，陪伴是加分项。
+在 Cursor 编辑器、ChatGPT 网页等支持的输入框里，你可以直接写回结果，也可以打开独立浮窗编辑。9 种内置专家风格和你创建的自定义风格可以跨应用复用。桌面上的星奈会跟着打字弹奏 17 首曲子，有 4 套皮肤和 6 种性格可选。
 
 ```text
 你输入的大白话：
 帮我写个登录功能，要安全一点，顺便把报错处理好
 
-按 ⌥E 后（架构编程风格）：
+使用「架构编程」风格后：
 实现用户登录模块：密码使用 bcrypt 加盐哈希存储，登录态采用
 JWT（access token 15 分钟过期 + refresh token 轮换）；接口层
 统一异常处理，区分参数校验失败（400）、凭证错误（401）、
@@ -28,7 +28,17 @@ JWT（access token 15 分钟过期 + refresh token 轮换）；接口层
 正常登录、密码错误、锁定触发三条路径。
 ```
 
-> **⬇️ 快速下载**：前往 **[星奈下载页](https://tomato-hug.github.io/sena-prompt-pet/)** 一键获取 macOS（`.dmg`）与 Windows 10/11（`*-setup.exe`）预编译安装包（自动对接最新版本）；也可直接在 [Releases](https://github.com/tomato-hug/sena-prompt-pet/releases/latest) 下载。觉得好用请顺手点个 ⭐ Star 支持作者——我们正在冲 **50 Star** 上 Product Hunt，你的 Star 能帮星奈被更多人看到；新皮肤、新曲包与内测资格都在 QQ 交流群 **512365124**。任意桌面系统亦可通过内置 Web 双窗口工作台（`npm run dev`）零 Rust 编译即刻体验。
+## 当前版本与下载
+
+| 平台 | 发布版本 | 安装包 |
+| --- | --- | --- |
+| macOS 13+ · Apple Silicon | v2.1.10 正式版 | [下载 DMG（已通过 Apple 公证）](https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.1.10/SenaPromptPet_2.1.10_aarch64.dmg) |
+| Windows 10（1809+）/ 11 · x64 | v2.1.10 正式版 | [下载 Windows 安装程序（EXE）](https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.1.10/SenaPromptPet_2.1.10_x64-setup.exe) |
+| Android 8.0+ · arm64-v8a / x86_64 | v2.1.10-mobile.2 预览版 | [下载签名 APK](https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.1.10-mobile.2/SenaPromptPet_2.1.10-mobile.2_release-signed.apk) · [用手机扫码下载](https://github.com/tomato-hug/sena-prompt-pet/releases/tag/v2.1.10-mobile.2) |
+
+**桌面 v2.1.10** 将常用专家放在优化面板首行，最多可置顶三个角色。想留出屏幕空间时，在星奈身上连续点两下鼠标右键，她就会缩成一颗星，再点两下即可唤醒。持续打字时，三只小狐狸会依次探头。[完整更新日志](CHANGELOG.md)
+
+后续版本也可以通过这两个固定入口获取。[桌面下载页](https://tomato-hug.github.io/sena-prompt-pet/) · [最新 Android 预览 APK](https://github.com/tomato-hug/sena-prompt-pet/releases/download/mobile-latest/SenaPromptPet-Android-latest.apk)
 
 ---
 
@@ -63,9 +73,9 @@ JWT（access token 15 分钟过期 + refresh token 轮换）；接口层
 | 高频痛点场景 | 传统娱乐桌面宠物 | 网页工具 / 单一会话调优 | **星奈（Sena 开源方案）** |
 | :--- | :--- | :--- | :--- |
 | **工作流情绪价值** | 仅有单调机械敲击动画 | 冰冷表单界面，枯燥无陪伴感 | **键盘音乐 × 鲜活桌宠双陪伴**：打字即弹奏 17 首半音阶名曲，4 套国潮/学院皮肤 + 6 大性格与 364 条双语台词暖心回应 |
-| **优化提示词的操作摩擦** | 无 AI 提示词能力 | 需「写草稿 → 复制 → 切去优化页 → 再粘回目标框」 | **快捷键一键直达**：按 `⌥E` 原位一键优化并写回当前输入框（8 秒可撤回），或按 `⌥Space` 唤出悬浮窗，**省去复制粘贴与切换会话** |
+| **优化提示词的操作摩擦** | 无 AI 提示词能力 | 需复制草稿、切换窗口再粘回结果 | 在支持的输入框按 `⌥E`（macOS）或 `Alt+E`（Windows）即可写回结果，8 秒内可撤回。 |
 | **优化风格定制与保真度** | — | 风格单一，改写易吞掉 URL、代码或硬约束 | **9 大官定专家 + 无限自定义优化风格**，搭配**门控式零漂移保真流水线**守护只读硬约束 |
-| **跨软件、跨会话复用** | 固定悬浮，不感知当前编辑框 | 提示词模板困在单一平台或单个聊天会话内 | **跨应用、跨会话全局生效**：横跨主流 AI 编程 IDE、桌面客户端与浏览器会话，一套风格处处可用 |
+| **跨软件、跨会话复用** | 固定悬浮，不感知当前编辑框 | 提示词模板通常只在当前会话可用 | 在支持的编辑器、桌面客户端和浏览器输入框之间复用同一套专家风格。 |
 | **按键隐私与密钥安全** | 部分全局 Hook 易触发防毒或记录键码 | API Key 或历史草稿托管在第三方云端 | **物理级去识别化感知**：底层仅统计匿名敲击频率（零键码留存），API Key 仅保存在本机配置目录（混淆存储，只发给你配置的模型接口） |
 
 ---
@@ -83,11 +93,11 @@ JWT（access token 15 分钟过期 + refresh token 轮换）；接口层
 无需打断当前编码或对话心流，无需在多个会话间来回复制粘贴：
 
 ```text
-  [任意 IDE / 聊天软件输入框内写好口语草稿]
+  [在支持的编辑器或聊天输入框内写好草稿]
                      │
        ┌─────────────┴─────────────┐
        ▼                           ▼
-  按下 ⌥E (可自定义快捷键)      按下 ⌥Space 或轻点星奈
+  macOS 按 ⌥E / Windows 按 Alt+E   macOS 按 ⌥Space / Windows 按 Alt+S
   【原位一键魔法优化模式】      【独立悬浮工作台模式】
   ├─ 自动读取当前焦点输入框     ├─ 自由切换官定/自定义风格与直出/思辨深度
   ├─ Stage 0 本地零损耗规整     ├─ 实时 SSE 流式生成与硬约束缺失对账提示
@@ -103,34 +113,36 @@ JWT（access token 15 分钟过期 + refresh token 轮换）；接口层
 
 ### 3. 跨平台技术底座 × 跨应用、跨会话无缝优化
 
-- **跨应用、跨会话一致性体验**：星奈独立于任何单一 AI 聊天窗口运行。无论你今天在 **Claude Code、Codex、Cursor、Windsurf、VS Code、Antigravity** 中写代码，还是在浏览器 **ChatGPT、Claude、DeepSeek** 或 **飞书、Slack、Notion AI** 中开启新会话，同一组快捷键与你沉淀的所有自定义优化风格均可跨应用、跨会话即时调用。
+- **跨应用复用风格**。在编辑器或网页聊天中使用同一套专家风格。如果目标控件无法原位写回，可以打开独立优化浮窗，生成后复制结果。
 - **安全隔离终端 CLI**：在贴框与原位写回时主动识别并隔离 Terminal / iTerm2 等命令行 PTY 窗口，杜绝向 Shell 误注入指令。
 
 ---
 
-## 平台与能力边界准确披露
+## 平台支持
 
-我们如实区分当前各操作系统与运行形态下已就绪的原生能力与规划范围，确保预期清晰透明：
-
-| 运行平台 / 形态 | 当前状态 | 覆盖能力与准确边界说明 |
-| :--- | :---: | :--- |
-| **macOS 13+** (Apple Silicon) | ✅ 已就绪 | **全功能原生支持**：双独立透明置顶窗口（`32×32` Alpha 点击穿透遮罩）、`AXObserver` 外部输入框丝滑贴附与水平滑轨拖动、`⌥E` 原位一键读写优化、`⌥Space` 全局浮窗、17 首键盘音乐、四套皮肤、API Key 本机存储、开机自启与 Ed25519 签名更新。 |
-| **Windows 10 (1809+) / 11** (`x86_64`) | ✅ 已就绪 | **全功能原生支持**：NSIS 免管理员安装包（`*-setup.exe`）、DWM 无描边双透明置顶窗口与无激活防抢焦点、Per-Monitor DPI v2 多屏工作区自适应、托盘左键唤出/右键菜单与开机自启、全屏游戏/演示自动隐身静音、`rodio` 17 首半音阶名曲混音、API Key 本机存储、UI Automation 外部输入框贴附及 `Alt+E` 原位优化（对不支持 `ValuePattern` 或管理员提权窗口自动优雅降级为剪贴板复制提示；唤出面板默认快捷键为 `Alt+S`）。 |
-| **跨平台 Web 交互工作台**（macOS / Windows / Linux 浏览器） | ✅ 已就绪 | 运行 `npm run dev` 打开 `http://localhost:1420` 即可零 Rust 编译使用：完整包含**提示词专业优化浮窗（官定 + 自定义风格、流式优化、保真对账）**、**四套皮肤 27 种状态试演**与**网页端流式音效**。 |
-| **Linux 原生桌面端** | 🚧 规划中 | 核心前端、`rodio` 音频池与凭据模块已支持跨平台编译，Linux 桌面合成器透明穿透与窗口贴框适配规划中。 |
+| 平台 | 可以怎样使用星奈 |
+| --- | --- |
+| **macOS** | 在支持「辅助功能」的编辑框旁贴附桌宠、原位改写，或用 `⌥Space` 打开独立面板。安装镜像和自动更新包中的应用都在发版时通过 Gatekeeper 检查。 |
+| **Windows** | 在支持 UI Automation 的编辑框用 `Alt+E` 原位改写。遇到自绘控件或权限较高的窗口时，可使用独立面板复制结果。 |
+| **Android 预览版** | 在支持系统划词菜单的应用中选中文字，点「✦ 星奈优化」，也可从分享菜单发送文本。工作台里还能按需启用悬浮星标或伴写键盘。 |
+| **Web 工作台** | 在 macOS、Windows 或 Linux 浏览器本地体验提示词优化、皮肤和键盘音效。启动命令见下方。 |
+| **其他原生平台** | Linux 桌面适配仍在规划中，iOS 处于早期核心适配阶段。目前公开的手机安装包为 Android APK。 |
 
 ---
 
 ## 3 分钟快速开始
 
-### 方式一：下载预编译桌面安装包（推荐 · 零编译开箱即用）
+### 安装后第一次使用
 
-| 系统平台 | 安装与首次启动说明 |
-| :--- | :--- |
-| **macOS 13+** | 前往 **[星奈下载页](https://tomato-hug.github.io/sena-prompt-pet/)** 下载 `.dmg` 安装包（默认国内高速直连线路，免代理；也可去 [GitHub Latest Release](https://github.com/tomato-hug/sena-prompt-pet/releases/latest)），拖入 `/Applications` 启动。默认按 **`⌥Space`** 唤出面板、**`⌥E`** 原位一键优化；如需贴附外部输入框，按提示授予「辅助功能」权限即可。 |
-| **Windows 10 / 11 (x64)** | 前往 **[星奈下载页](https://tomato-hug.github.io/sena-prompt-pet/)** 下载 `SenaPromptPet_*_x64-setup.exe` 双击安装（默认国内高速直连线路，免代理；单用户免管理员提权）。默认按 **`Alt+S`** 唤出面板（或左键单击右下角托盘图标）、按 **`Alt+E`** 原位一键优化。<br>*注：首次运行开源未商业签名安装包若遇 Windows SmartScreen 提示，点击「更多信息 → 仍要运行」即可。* |
+桌面版首次启动时，在引导中连接 DeepSeek 或其他兼容 OpenAI 的模型接口，即可试写第一段提示词。
 
-### 方式二：任意系统运行 Web 双窗口预览工作台（无需安装 Rust）
+- **macOS**　打开 DMG，将星奈拖入「应用程序」并从那里启动。首次使用外部输入框贴附或原位优化时，按系统提示授予「辅助功能」权限。
+- **Windows**　双击 EXE，按提示为当前用户安装。按 `Alt+S` 或单击托盘图标可以打开优化面板。
+- **Android**　安装签名 APK，在星奈工作台配置模型 API Key。先在工作台试写一段草稿，再到支持划词的应用中选中文字，试用「✦ 星奈优化」。工作台右上角的「更新」可以检查新版。
+
+桌面用户从 v2.1.5 至 v2.1.9 升级时，可在应用内选择「检查更新」。v2.1.4 及更早版本需要下载安装包覆盖安装一次。
+
+### 从源码启动 Web 工作台
 
 只需本地安装 **Node.js 22+**，30 秒即可启动完整交互工作台：
 
@@ -190,6 +202,7 @@ tests/                 伴随状态机、预规整保真度、滑轨交互与偏
 
 - **[星奈贴墙行为、数据契约与 108 条双语台词矩阵](docs/companion-persona.md)** · **[角色视觉与 UI 设计规范](docs/design/character-and-ui-spec.md)** · **[动效与细节画面专项规范](docs/design/motion-and-visual-polish-spec.md)**
 - **[贡献指南](CONTRIBUTING.md)** · **[社区行为准则](CODE_OF_CONDUCT.md)** · **[安全与隐私边界说明](SECURITY.md)** · **[更新日志](CHANGELOG.md)**
+- [Android 预览版对应源码](https://github.com/tomato-hug/sena-prompt-pet/tree/v2.1.10-mobile.2/android)
 
 ---
 
@@ -197,13 +210,14 @@ tests/                 伴随状态机、预规整保真度、滑轨交互与偏
 
 - **GitHub Discussions（自定义优化风格分享 / 新皮肤与曲目许愿 / 使用交流）**：[进入 Discussions](https://github.com/tomato-hug/sena-prompt-pet/discussions)
 - **GitHub Issues（提交可复现 Bug 与客户端适配反馈）**：[提交 Issue](https://github.com/tomato-hug/sena-prompt-pet/issues)
-- **问题反馈与开发交流 QQ 群**：**`512365124`**（使用答疑、自定义提示词角色交流、实测 Bug 反馈）
+- **问题反馈与开发交流 QQ 群** **`512365124`**，欢迎交流自定义角色、新皮肤与曲包内测。
+- 如果星奈帮你省下了改提示词的时间，欢迎给项目一颗 ⭐。我们希望带着 50 颗 Star 登上 Product Hunt。
 
 ---
 
 ## ☕ 支持与打赏（Support & Sponsor）
 
-星奈（Sena Prompt Pet）坚持 **Apache-2.0 开源、无广告、本地优先隐私安全**（你的大模型 API Key 仅保存在本机设备，不经过任何第三方中转服务器）。
+星奈采用 **Apache-2.0** 许可，应用无广告。模型 API Key 保存在本机配置中，发起模型请求时发送给你选择的 API 服务。
 
 如果星奈的键盘琴音与桌面陪伴给你带来了好心情，或通过一键优化帮你省下了反复切窗口改提示词的时间，欢迎通过微信或支付宝请作者喝杯热可可——所有打赏将全部用于分担 Apple Developer 签名公证年费、新皮肤绘制与音效制作成本；支持者可备注 **GitHub ID 或昵称** 列入 [SPONSORS.md](SPONSORS.md) 鸣谢榜（支持匿名）。
 
