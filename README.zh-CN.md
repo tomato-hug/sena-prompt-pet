@@ -1,19 +1,43 @@
-# 星奈 · 提示词优化助手（Sena Prompt Pet）
+<div align="center">
 
-![Sena Prompt Pet](https://socialify.git.ci/tomato-hug/sena-prompt-pet/image?font=JetBrains+Mono&forks=1&issues=1&language=1&name=1&owner=1&pattern=Brick+Wall&pulls=1&stargazers=1&theme=Auto)
+<img src="docs/assets/hero-banner.png" alt="星奈 Sena Prompt Pet — 按一下 Option+E，口语草稿变专业提示词" width="100%">
 
-简体中文 | [English](README.md) · [下载与版本](#当前版本与下载)
+### 打一句大白话，按一下 `⌥E`，原地变成专业提示词。
 
+**星奈**是开源的提示词优化桌宠：把草稿改写成带约束和验收标准的专业提示词，
+打字时还会跟着你的节奏弹钢琴。
+
+[![下载 macOS 版](https://img.shields.io/badge/下载-macOS_DMG-0D9488?style=for-the-badge&logo=apple&logoColor=white)](https://sena.douqu.online/)
+[![下载 Windows 版](https://img.shields.io/badge/下载-Windows_EXE-2563EB?style=for-the-badge&logo=windows&logoColor=white)](https://sena.douqu.online/)
+[![看演示视频](https://img.shields.io/badge/▶_演示-68秒视频-FF0000?style=for-the-badge&logo=youtube&logoColor=white)](https://youtu.be/QXDlOvP1Ojg)
+
+[![Stars](https://img.shields.io/github/stars/tomato-hug/sena-prompt-pet?style=flat-square&color=F59E0B)](https://github.com/tomato-hug/sena-prompt-pet/stargazers)
+[![Downloads](https://img.shields.io/github/downloads/tomato-hug/sena-prompt-pet/total?style=flat-square&color=0D9488&label=下载量)](https://github.com/tomato-hug/sena-prompt-pet/releases)
+[![最新版本](https://img.shields.io/github/v/release/tomato-hug/sena-prompt-pet?style=flat-square&color=0D9488&label=版本)](https://github.com/tomato-hug/sena-prompt-pet/releases/latest)
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-6366F1?style=flat-square)](LICENSE)
 [![CI](https://github.com/tomato-hug/sena-prompt-pet/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/tomato-hug/sena-prompt-pet/actions/workflows/ci.yml)
-[![Windows Native](https://github.com/tomato-hug/sena-prompt-pet/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/tomato-hug/sena-prompt-pet/actions/workflows/windows.yml)
-[![Release Updates](https://github.com/tomato-hug/sena-prompt-pet/actions/workflows/release-updater.yml/badge.svg)](https://github.com/tomato-hug/sena-prompt-pet/actions/workflows/release-updater.yml)
-[![GitHub Stars](https://img.shields.io/github/stars/tomato-hug/sena-prompt-pet?style=social)](https://github.com/tomato-hug/sena-prompt-pet)
-[![Downloads](https://img.shields.io/github/downloads/tomato-hug/sena-prompt-pet/total?style=flat-square&color=0D9488)](https://github.com/tomato-hug/sena-prompt-pet/releases)
-[![Desktop release](https://img.shields.io/github/v/release/tomato-hug/sena-prompt-pet?label=Desktop&color=0D9488)](https://github.com/tomato-hug/sena-prompt-pet/releases/latest)
-[![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-0D9488.svg)](LICENSE)
-[![Tauri v2](https://img.shields.io/badge/Tauri_v2-Rust_%2B_React-F59E0B.svg)](src-tauri/)
-[![Skins & Music](https://img.shields.io/badge/陪伴体验-5套皮肤_%2B_17首键盘名曲-6366F1.svg)](#1-拉满日常情绪价值指尖键盘音乐--鲜活桌宠陪伴)
-[![QQ 交流群](https://img.shields.io/badge/QQ交流群-512365124-12B7F5.svg)](#-社区交流与问题反馈)
+[![Tauri v2](https://img.shields.io/badge/Tauri_v2-Rust_%2B_React-F59E0B?style=flat-square)](src-tauri/)
+[![QQ 交流群](https://img.shields.io/badge/QQ交流群-512365124-12B7F5?style=flat-square)](#-社区交流与问题反馈)
+
+[简体中文](README.zh-CN.md) · [English](README.md) · [官网下载](https://sena.douqu.online/) · [Discussions](https://github.com/tomato-hug/sena-prompt-pet/discussions) · [Awesome Sena](https://github.com/tomato-hug/awesome-sena)
+
+</div>
+
+---
+
+<div align="center">
+
+<img src="docs/en/option-e-demo.gif" alt="按一下 Option+E，草稿原地变成结构化提示词" width="720">
+
+*一键原地改写，8 秒内可撤回。支持 Cursor、Claude Code、ChatGPT、飞书等输入框。*
+
+</div>
+
+| ⌨️ 一键优化 | 🎹 键盘钢琴 | 🦊 鲜活陪伴 | 🔒 隐私设计 |
+| :--- | :--- | :--- | :--- |
+| `⌥E` / `Alt+E` 原地改写，9 类专家风格 + 无限自定义 | 打字节奏弹奏 17 首古典名曲 | 5 套皮肤带专属舞蹈、6 种性格、364 条双语台词 | 只计按键数、不记录按了什么键；Key 存系统钥匙串 |
+
+---
 
 **在当前输入框写下草稿，按 macOS 的 `⌥E` 或 Windows 的 `Alt+E`，星奈就会把它改写成结构化的 AI 提示词。**
 
