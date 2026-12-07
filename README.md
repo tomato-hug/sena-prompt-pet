@@ -52,7 +52,7 @@ Get the latest macOS and Windows installers from the [desktop download page](htt
     <th align="center">🎨 4 Switchable Skins · Guochao & Academy Outfits</th>
   </tr>
   <tr>
-    <td align="center"><img src="docs/assets/screenshots/optimizer-panel.png" width="420" alt="Sena floating prompt optimizer panel and auto-matched expert persona"></td>
+    <td align="center"><img src="docs/assets/screenshots/optimizer-panel-en.png" width="420" alt="Sena floating prompt optimizer panel and auto-matched expert persona"></td>
     <td align="center"><img src="docs/assets/screenshots/skins-switcher.png" width="420" alt="Sena 5 switchable skins and privacy-first activity settings"></td>
   </tr>
 </table>
