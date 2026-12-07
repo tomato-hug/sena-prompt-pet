@@ -16,7 +16,7 @@
 
 **Write a rough draft in a text field, then press `⌥E` on macOS or `Alt+E` on Windows to turn it into a structured AI prompt.**
 
-Sena can write the result back into supported fields, such as a Cursor editor or a ChatGPT conversation. You can also work in a floating panel. Take the same nine built-in expert styles and your own custom styles from one app to the next. The desktop pet plays 17 pieces as you type and comes with four skins and six personalities.
+Sena can write the result back into supported fields, such as a Cursor editor or a ChatGPT conversation. You can also work in a floating panel. Take the same nine built-in expert styles and your own custom styles from one app to the next. The desktop pet plays 17 pieces as you type and comes with five skins and six personalities.
 
 ```text
 You type:
@@ -53,7 +53,7 @@ Get the latest macOS and Windows installers from the [desktop download page](htt
   </tr>
   <tr>
     <td align="center"><img src="docs/assets/screenshots/optimizer-panel.png" width="420" alt="Sena floating prompt optimizer panel and auto-matched expert persona"></td>
-    <td align="center"><img src="docs/assets/screenshots/skins-switcher.png" width="420" alt="Sena 4 switchable skins and privacy-first activity settings"></td>
+    <td align="center"><img src="docs/assets/screenshots/skins-switcher.png" width="420" alt="Sena 5 switchable skins and privacy-first activity settings"></td>
   </tr>
 </table>
 
@@ -74,7 +74,7 @@ Classic desktop pets bring charm without utility, while web-based prompt tools t
 
 | Daily Pain Point | Classic Desktop Pets | Web Prompt Tools / Single-Thread Prompts | **Sena (Open Source)** |
 | :--- | :--- | :--- | :--- |
-| **Emotional Value & Joy** | Repetitive basic tap loops | Sterile forms with zero companionship | **Keyboard Music × Living Companion**: play 17 chromatic classical pieces as you type, paired with 4 skins, 6 personas & 364 bilingual lines |
+| **Emotional Value & Joy** | Repetitive basic tap loops | Sterile forms with zero companionship | **Keyboard Music × Living Companion**: play 17 chromatic classical pieces as you type, paired with 5 skins, 6 personas & 364 bilingual lines |
 | **Prompting Friction** | No prompt tools | Copy the draft, switch windows, then paste the result back | In supported fields, `⌥E` (macOS) or `Alt+E` (Windows) writes back the result. You have eight seconds to undo. |
 | **Style Control & Fidelity** | — | Rigid templates; rewrites often drop URLs, code, or exact specs | **9 Official Expert Personas + Unlimited Custom Styles**, backed by a **Gated Zero-Drift Fidelity Pipeline** |
 | **Cross-App & Cross-Session** | Static overlay unaware of active inputs | Custom instructions tied to one app or chat | Reuse the same expert styles across supported editors, desktop clients, and browser fields. |
