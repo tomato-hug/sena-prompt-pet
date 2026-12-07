@@ -1,4 +1,4 @@
-name: Build Android Mobile APK (Sena IME + Wall-Cling Companion + Relay Dual-Track)
+name: Build Android Mobile APK (Internal Test Artifact Only - Not Publicly Released)
 
 on:
   push:
@@ -12,16 +12,20 @@ on:
   workflow_dispatch:
     inputs:
       publish_tag:
-        description: '可选：手动为指定的 v*-mobile* 标签发布/更新 Pre-release（留空则仅构建产物）'
+        description: '可选：指定版本号标签（例如 v2.2.0-mobile.1）'
         required: false
         default: ''
+      publish_public_prerelease:
+        description: '是否同时对外发布公开 GitHub Pre-release（内测阶段默认 false，仅产出 Actions 内部构建包）'
+        required: false
+        default: 'false'
 
 permissions:
   contents: write
 
 jobs:
   build-android-apk:
-    name: Verify Gates & Build Signed Sena IME APK (arm64-v8a + x86_64)
+    name: Verify Gates & Build Signed Internal Sena IME APK (arm64-v8a + x86_64)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository with tags
@@ -29,12 +33,13 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Resolve Mobile Version & Pre-release Target Tag
+      - name: Resolve Mobile Internal Build Version
         id: meta
         env:
           REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
           INPUT_TAG: ${{ github.event.inputs.publish_tag }}
+          PUBLIC_OPT_IN: ${{ github.event.inputs.publish_public_prerelease }}
           RUN_NUM: ${{ github.run_number }}
         run: |
           set -euo pipefail
@@ -51,9 +56,14 @@ jobs:
 
           if [ -n "$PUBLISH_TAG" ]; then
             VERSION_NAME="${PUBLISH_TAG#v}"
-            SHOULD_RELEASE="true"
           else
             VERSION_NAME="2.2.0-mobile.${RUN_NUM}"
+          fi
+
+          # 内测保护：默认绝不向公开仓库创建 GitHub Release，仅当手动触发且显式设置 publish_public_prerelease=true 时才发布
+          if [ "${PUBLIC_OPT_IN:-false}" = "true" ] && [ -n "$PUBLISH_TAG" ]; then
+            SHOULD_RELEASE="true"
+          else
             SHOULD_RELEASE="false"
           fi
 
@@ -62,7 +72,7 @@ jobs:
           echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
           echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
           echo "should_release=${SHOULD_RELEASE}" >> "$GITHUB_OUTPUT"
-          echo "✦ Resolved versionName=${VERSION_NAME}, versionCode=${VERSION_CODE}, should_release=${SHOULD_RELEASE}"
+          echo "✦ Resolved internal build versionName=${VERSION_NAME}, versionCode=${VERSION_CODE}, public_release=${SHOULD_RELEASE}"
 
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
@@ -144,7 +154,7 @@ jobs:
         run: |
           bash scripts/build_android_apk.sh
 
-      - name: Publish GitHub Pre-release with Direct APK Link & Scannable QR Code
+      - name: Optional Public GitHub Pre-release (Disabled by Default in Internal Beta)
         if: success() && steps.meta.outputs.should_release == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -155,11 +165,11 @@ jobs:
         run: |
           bash scripts/publish_android_prerelease.sh
 
-      - name: Publish Signing & Upgrade Readiness Summary
+      - name: Publish Internal Build & Signing Summary
         if: success()
         run: |
           {
-            echo "### ✦ 星奈输入法 (Sena IME) Android APK 构建与签名报告"
+            echo "### ✦ 星奈输入法 (Sena IME) Android 内测包构建报告（仅内部 Artifact，未对外公开发布）"
             echo ""
             if [ -f "dist-mobile/SIGNING_REPORT.txt" ]; then
               echo '```text'
@@ -167,16 +177,16 @@ jobs:
               echo '```'
             fi
             echo ""
-            echo "- **推荐真机安装文件**: 优先安装 \`*_release-signed.apk\`（固定证书签名 + 单调递增 \`versionCode\`，后续每次更新直接点击覆盖安装即可保留全部输入法偏好、配额与角色配置）。"
+            echo "- **内测分发方式**: 已关闭公开 GitHub Releases 发布，安装包仅保存在下方 Actions Artifact（需登录仓库账号或通过本地脚本 \`gh run download\` 拉取至 \`dist-mobile/\`）。"
+            echo "- **推荐真机安装文件**: \`*_release-signed.apk\`（固定证书签名 + 单调递增 \`versionCode\`，支持直接覆盖安装保留配置）。"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload installable Android APK artifacts
+      - name: Upload Internal Android APK Artifacts (Private to Logged-in GitHub Account)
         uses: actions/upload-artifact@v4
         with:
-          name: SenaPromptPet-Android-APK-${{ steps.meta.outputs.version_name }}
+          name: SenaPromptPet-Android-Internal-APK
           path: |
             dist-mobile/*.apk
-            dist-mobile/*.png
             dist-mobile/SIGNING_REPORT.txt
           if-no-files-found: error
           retention-days: 14

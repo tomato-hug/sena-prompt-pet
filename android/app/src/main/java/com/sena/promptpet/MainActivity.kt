@@ -1760,14 +1760,24 @@ class MainActivity : AppCompatActivity() {
                             Toast.makeText(this@MainActivity, "当前已是最新版本 (v$localName) ✓", Toast.LENGTH_SHORT).show()
                         }
                     } else {
-                        openExternalBrowser(webChannelUrl)
+                        Toast.makeText(
+                            this@MainActivity,
+                            if (isEn) "Internal beta build (v$localName) — not publicly released ✓"
+                            else "当前为内部测试版 (v$localName)，暂未对外公开发布 ✓",
+                            Toast.LENGTH_SHORT
+                        ).show()
                     }
                 }
             } catch (_: Exception) {
                 runOnUiThread {
                     checkingRelease = false
                     topUpdateBtn.text = if (isEn) "↻" else "↻ 更新"
-                    openExternalBrowser(webChannelUrl)
+                    Toast.makeText(
+                        this@MainActivity,
+                        if (isEn) "Internal beta build (v$localName)"
+                        else "当前为内部测试版 (v$localName)",
+                        Toast.LENGTH_SHORT
+                    ).show()
                 }
             } finally {
                 conn?.disconnect()

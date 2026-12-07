@@ -47,6 +47,29 @@ class SafeInputConnectionController(
             "com.sonelli.juicessh",
             "com.offsec.nethunter",
         )
+
+        fun isPasswordOrTerminalEditor(info: EditorInfo?): Boolean {
+            if (info == null) return false
+            if (info.packageName in TERMINAL_PACKAGES) return true
+            val inputType = info.inputType
+            if (inputType == InputType.TYPE_NULL) return false
+            val cls = inputType and InputType.TYPE_MASK_CLASS
+            val variation = inputType and InputType.TYPE_MASK_VARIATION
+            if (cls == InputType.TYPE_CLASS_TEXT) {
+                if (variation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
+                    variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD ||
+                    variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                ) {
+                    return true
+                }
+            } else if (cls == InputType.TYPE_CLASS_NUMBER &&
+                variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD
+            ) {
+                return true
+            }
+            return (info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0 &&
+                variation == InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
     }
 
     private data class UndoVault(
@@ -252,30 +275,5 @@ class SafeInputConnectionController(
             originalFullText = currentText,
             expiresAtMs = clockMs() + UNDO_WINDOW_MS,
         )
-    }
-
-    companion object Helpers {
-        fun isPasswordOrTerminalEditor(info: EditorInfo?): Boolean {
-            if (info == null) return false
-            if (info.packageName in TERMINAL_PACKAGES) return true
-            val inputType = info.inputType
-            if (inputType == InputType.TYPE_NULL) return false
-            val cls = inputType and InputType.TYPE_MASK_CLASS
-            val variation = inputType and InputType.TYPE_MASK_VARIATION
-            if (cls == InputType.TYPE_CLASS_TEXT) {
-                if (variation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
-                    variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD ||
-                    variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
-                ) {
-                    return true
-                }
-            } else if (cls == InputType.TYPE_CLASS_NUMBER &&
-                variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD
-            ) {
-                return true
-            }
-            return (info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0 &&
-                variation == InputType.TYPE_TEXT_VARIATION_PASSWORD
-        }
     }
 }
