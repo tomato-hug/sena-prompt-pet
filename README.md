@@ -1,18 +1,43 @@
-# Sena · Prompt Optimizer (Sena Prompt Pet)
+<div align="center">
 
-![Sena Prompt Pet](https://socialify.git.ci/tomato-hug/sena-prompt-pet/image?font=JetBrains+Mono&forks=1&issues=1&language=1&name=1&owner=1&pattern=Brick+Wall&pulls=1&stargazers=1&theme=Auto)
+<img src="docs/assets/hero-banner.png" alt="Sena Prompt Pet — press Option+E, rough drafts become structured prompts" width="100%">
 
-[简体中文](README.zh-CN.md) | English · [Downloads](#current-releases-and-downloads)
+### Type a rough draft. Press `⌥E`. Get a structured prompt — right where you type.
 
+**Sena Prompt Pet** is an open-source desktop companion that turns sloppy drafts into professional AI prompts in any text field,
+then stays by your input box playing piano as you type.
+
+[![Download for macOS](https://img.shields.io/badge/Download-macOS_DMG-0D9488?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.2.0/SenaPromptPet_2.2.0_aarch64.dmg)
+[![Download for Windows](https://img.shields.io/badge/Download-Windows_EXE-2563EB?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.2.0/SenaPromptPet_2.2.0_x64-setup.exe)
+[![Watch the demo](https://img.shields.io/badge/▶_Watch-68s_Demo-FF0000?style=for-the-badge&logo=youtube&logoColor=white)](https://youtu.be/QXDlOvP1Ojg)
+
+[![Stars](https://img.shields.io/github/stars/tomato-hug/sena-prompt-pet?style=flat-square&color=F59E0B)](https://github.com/tomato-hug/sena-prompt-pet/stargazers)
+[![Downloads](https://img.shields.io/github/downloads/tomato-hug/sena-prompt-pet/total?style=flat-square&color=0D9488&label=downloads)](https://github.com/tomato-hug/sena-prompt-pet/releases)
+[![Latest release](https://img.shields.io/github/v/release/tomato-hug/sena-prompt-pet?style=flat-square&color=0D9488&label=release)](https://github.com/tomato-hug/sena-prompt-pet/releases/latest)
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-6366F1?style=flat-square)](LICENSE)
 [![CI](https://github.com/tomato-hug/sena-prompt-pet/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/tomato-hug/sena-prompt-pet/actions/workflows/ci.yml)
-[![Windows Native](https://github.com/tomato-hug/sena-prompt-pet/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/tomato-hug/sena-prompt-pet/actions/workflows/windows.yml)
-[![Release Updates](https://github.com/tomato-hug/sena-prompt-pet/actions/workflows/release-updater.yml/badge.svg)](https://github.com/tomato-hug/sena-prompt-pet/actions/workflows/release-updater.yml)
-[![Desktop release](https://img.shields.io/github/v/release/tomato-hug/sena-prompt-pet?label=Desktop&color=0D9488)](https://github.com/tomato-hug/sena-prompt-pet/releases/latest)
-[![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-0D9488.svg)](LICENSE)
-[![Tauri v2](https://img.shields.io/badge/Tauri_v2-Rust_%2B_React-F59E0B.svg)](src-tauri/)
-[![Skins & Music](https://img.shields.io/badge/Companion-4_Skins_%2B_17_Piano_Pieces-6366F1.svg)](#1-emotional-value-chromatic-keyboard-music--living-companion)
-[![Discussions](https://img.shields.io/github/discussions/tomato-hug/sena-prompt-pet?color=6366F1)](https://github.com/tomato-hug/sena-prompt-pet/discussions)
-- [Awesome Sena](https://github.com/tomato-hug/awesome-sena): community skins, prompt styles and resources — contributions welcome
+[![Tauri v2](https://img.shields.io/badge/Tauri_v2-Rust_%2B_React-F59E0B?style=flat-square)](src-tauri/)
+[![Discussions](https://img.shields.io/github/discussions/tomato-hug/sena-prompt-pet?style=flat-square&color=6366F1)](https://github.com/tomato-hug/sena-prompt-pet/discussions)
+
+[English](README.md) · [简体中文](README.zh-CN.md) · [Website](https://sena.douqu.online/en/) · [Demo video](https://youtu.be/QXDlOvP1Ojg) · [Discussions](https://github.com/tomato-hug/sena-prompt-pet/discussions) · [Awesome Sena](https://github.com/tomato-hug/awesome-sena)
+
+</div>
+
+---
+
+<div align="center">
+
+<img src="docs/assets/screenshots/option-e-demo.gif" alt="Pressing Option+E turns a rough draft into a structured prompt in place" width="720">
+
+*One hotkey, in place, with an 8-second undo. Works in Cursor, Claude Code, ChatGPT, Feishu and other supported fields.*
+
+</div>
+
+| ⌨️ One-Key Optimization | 🎹 Keyboard Piano | 🦊 Living Companion | 🔒 Privacy by Design |
+| :--- | :--- | :--- | :--- |
+| `⌥E` / `Alt+E` rewrites your draft in place — 9 expert personas + unlimited custom styles | Your typing rhythm plays 17 classical pieces note by note | 5 skins with signature dances, 6 personalities, 364 bilingual lines | Counts keystrokes, never logs keycodes; API keys stay in your OS keychain |
+
+---
 
 **Write a rough draft in a text field, then press `⌥E` on macOS or `Alt+E` on Windows to turn it into a structured AI prompt.**
 
@@ -49,7 +74,7 @@ Get the latest macOS and Windows installers from the [desktop download page](htt
 <table>
   <tr>
     <th align="center">✨ Floating Prompt Optimizer · Official & Custom Personas</th>
-    <th align="center">🎨 4 Switchable Skins · Guochao & Academy Outfits</th>
+    <th align="center">🎨 5 Switchable Skins · Each with a Signature Dance</th>
   </tr>
   <tr>
     <td align="center"><img src="docs/assets/screenshots/optimizer-panel-en.png" width="420" alt="Sena floating prompt optimizer panel and auto-matched expert persona"></td>
@@ -87,7 +112,7 @@ Classic desktop pets bring charm without utility, while web-based prompt tools t
 ### 1. Emotional Value: Chromatic Keyboard Music & Living Companion
 
 - **Turn Every Keystroke into Music**: Choose from four tactile/musical modes—**Crisp Pebble Switch**, **Classical Grand Piano**, **Celesta Music Box**, and **Floating Chord Flow**—performing **17 world-famous classical pieces** note-by-note in true chromatic pitch (adapts smoothly to 8–12 keys/sec bursts and resets cleanly after a 2s pause).
-- **4 Handcrafted Skins (58 Motion Strips Each)**: Switch instantly between **Starlight Academy**, **Celadon Crane**, **Koi Lantern**, and **Mythic Star Chart** in Settings—each featuring tailored seamless outfits, grounded 2-tier credence desks & daises, a live 60fps spawn/despawn star cursor, and 9 domain-specific expert prop overlays.
+- **5 Handcrafted Skins**: Switch instantly between **Moonlit Academy**, **Celadon Cranes**, **Koi Lantern**, **Shanhai Star Atlas**, and **Berry Patissier** in Settings—each featuring tailored seamless outfits, grounded 2-tier credence desks & daises, a live 60fps spawn/despawn star cursor, and 9 domain-specific expert prop overlays.
 - **Warm, Non-Intrusive Presence & Orthogonal Persona Engine**: Perches gently along your active input rim, strolls safely within desktop bounds, sips steaming tea with gentle steam-blow physics, and responds to zoned head-pats / cheek-pokes / tail-taps plus 3-hit combo cheers; ships with **6 temperament presets + 4 mountable micro-packs (Pomodoro Eye-Care, Late-Night Coder Shield, 24 Solar Terms Almanac, Guochao Elegance) totaling 364 bilingual (`zh-CN` / `en`) lines**, right-click-hold / tray quick switching, 1-hour speech mute, and `.senapack.json` pack sharing.
 
 ### 2. Zero-Friction AI Prompt Optimization: 1-Key Hotkey & Custom Styles
@@ -189,7 +214,7 @@ src-tauri/src/
   ├─ audio_engine.rs     49-key chromatic classical sequencer & low-latency audio synthesizer
   ├─ credential_store.rs local obfuscated credential file (default) & optional OS Keychain
   └─ app_updater.rs      BLAKE2b-512 + Ed25519 (Minisign) verified dual-endpoint updater
-public/sprites/        WebP sprite sheets for all 4 built-in skins
+public/sprites/        WebP sprite sheets for all 5 built-in skins
 docs/                  Companion persona spec, UI design docs, screenshots & sponsor assets
 scripts/               Sprite/SFX bakers, Minisign manifest generator & release helpers
 tests/                 Automated tests for companion engine, preprocessing fidelity & interactions
