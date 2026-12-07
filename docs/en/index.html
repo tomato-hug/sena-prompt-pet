@@ -229,7 +229,7 @@ footer a{color:var(--mut)}
       <div class="feat"><div class="ic">🎯</div><h3>9 expert styles + custom</h3><p>Code, writing, analysis, image prompts and more — or define your own rewrite style per app.</p></div>
       <div class="feat"><div class="ic">🛡️</div><h3>Fidelity pipeline</h3><p>Your URLs, code blocks, file paths and numbers pass through untouched. The rewrite restructures your words, never your facts.</p></div>
       <div class="feat"><div class="ic">🔒</div><h3>Zero keystroke capture</h3><p>The pet senses typing rhythm from OS counters only — it physically cannot know which keys you pressed. API keys are stored locally on your device and only ever sent to the model API you configure.</p></div>
-      <div class="feat"><div class="ic">🔌</div><h3>Bring your own model</h3><p>Any OpenAI-compatible endpoint (DeepSeek, OpenRouter…) or fully local with Ollama. No account, no subscription, no telemetry lock-in.</p></div>
+      <div class="feat"><div class="ic">🔌</div><h3>Works out of the box</h3><p>Works out of the box with the official free relay (100/month), or bring your own model — any OpenAI-compatible endpoint (DeepSeek, OpenRouter…) or fully local with Ollama. No account, no subscription.</p></div>
       <div class="feat"><div class="ic">🎹</div><h3>17 piano pieces, 5 skins</h3><p>Turkish March to Canon in D, played to your typing tempo. Five skins with signature dances, 6 personalities — a pet that earns its screen space.</p></div>
       <div class="feat"><div class="ic">⚡</div><h3>Native &amp; light</h3><p>Built with Tauri (Rust + React). Small footprint, signed auto-updates, macOS notarized so it opens without warnings.</p></div>
     </div>
@@ -263,8 +263,8 @@ footer a{color:var(--mut)}
         <div class="dcard hot">
           <h3>① Direct download<span class="badge">Recommended</span></h3>
           <p>Pick your OS, click, install, done. Served straight from GitHub Releases.</p>
-          <a class="dlbtn" id="dl-mac" href="https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.1.10/SenaPromptPet_2.1.10_aarch64.dmg" target="_blank" rel="noopener">🍎 Download for macOS<small id="dl-mac-sub">Apple Silicon · .dmg · GitHub official</small></a>
-          <a class="dlbtn" id="dl-win" href="https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.1.10/SenaPromptPet_2.1.10_x64-setup.exe" target="_blank" rel="noopener">🪟 Download for Windows<small id="dl-win-sub">x64 · installer .exe · GitHub official</small></a>
+          <a class="dlbtn" id="dl-mac" href="https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.2.1/SenaPromptPet_2.2.1_aarch64.dmg" target="_blank" rel="noopener">🍎 Download for macOS<small id="dl-mac-sub">Apple Silicon · .dmg · GitHub official</small></a>
+          <a class="dlbtn" id="dl-win" href="https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.2.1/SenaPromptPet_2.2.1_x64-setup.exe" target="_blank" rel="noopener">🪟 Download for Windows<small id="dl-win-sub">x64 · installer .exe · GitHub official</small></a>
           <p class="robenote" id="robenote">Checking your connection to GitHub…</p>
           <details>
             <summary>Mirror lines (for slow GitHub connections)</summary>
@@ -308,7 +308,7 @@ footer a{color:var(--mut)}
         <p class="warn">⚠️ On v2.1.4 or earlier? Auto-update no longer works on those builds — download the latest above and install over it (your settings and data are kept). Auto-update works normally from v2.1.5 on.</p>
       </div>
       <p class="rollback" style="background:#12351f;border:1px solid #4ade80;color:#bbf7d0;border-radius:10px;padding:10px 14px;font-size:14px;line-height:1.6">v2.2.0 was withdrawn — please overwrite-install <b>v2.2.1</b> (your data is kept). All five skins are back, and the official free relay is built in.</p>
-      <p class="vernote" id="vernote">Latest version <span id="ver">v2.1.10</span> · <a href="https://github.com/tomato-hug/sena-prompt-pet/releases" target="_blank" rel="noopener">All releases</a></p>
+      <p class="vernote" id="vernote">Latest version <span id="ver">v2.2.1</span> · <a href="https://github.com/tomato-hug/sena-prompt-pet/releases" target="_blank" rel="noopener">All releases</a></p>
       <p style="text-align:center;margin-top:14px"><a href="https://alternativeto.net/software/sena-prompt-pet/about/?utm_source=badge&utm_medium=referral" target="_blank" rel="noopener"><img src="https://alternativeto.net/static/badges/badge-compact-color.svg" alt="Sena Prompt Pet | AlternativeTo" width="244" height="79" style="width:244px;height:79px"></a></p>
     </div>
   </div>
@@ -352,8 +352,8 @@ footer a{color:var(--mut)}
   var API='https://api.github.com/repos/tomato-hug/sena-prompt-pet';
   var GH_DL='https://github.com/tomato-hug/sena-prompt-pet/releases/download';
   var curPrefix='';
-  var rawMacUrl=GH_DL+'/v2.1.10/SenaPromptPet_2.1.10_aarch64.dmg';
-  var rawWinUrl=GH_DL+'/v2.1.10/SenaPromptPet_2.1.10_x64-setup.exe';
+  var rawMacUrl=GH_DL+'/v2.2.1/SenaPromptPet_2.2.1_aarch64.dmg';
+  var rawWinUrl=GH_DL+'/v2.2.1/SenaPromptPet_2.2.1_x64-setup.exe';
   function applyLinks(){
     document.getElementById('dl-mac').href=curPrefix+rawMacUrl;
     document.getElementById('dl-win').href=curPrefix+rawWinUrl;

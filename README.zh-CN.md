@@ -63,7 +63,7 @@ JWT（access token 15 分钟过期 + refresh token 轮换）；接口层
 | macOS 13+ · Apple Silicon | v2.2.1 正式版 | [下载 DMG（已通过 Apple 公证）](https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.2.1/SenaPromptPet_2.2.1_aarch64.dmg) |
 | Windows 10（1809+）/ 11 · x64 | v2.2.1 正式版 | [下载 Windows 安装程序（EXE）](https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.2.1/SenaPromptPet_2.2.1_x64-setup.exe) |
 
-**桌面 v2.2.0** 新增第 5 套皮肤「草莓甜心」，五套皮肤二头身站姿与专属道具重构、五支专属热门舞，9 大专家精绘升级。[完整更新日志](CHANGELOG.md)
+**桌面 v2.2.1** 修复了 v2.2.0 撤回的自动角色路由问题，五套皮肤全部回归（含第 5 套「草莓甜心」，专属道具与舞蹈），官方免费中转已内置（每月 100 次、零配置）。[完整更新日志](CHANGELOG.md)
 
 最新版 macOS 和 Windows 安装包可从[星奈下载页](https://sena.douqu.online/)获取。
 
@@ -78,7 +78,7 @@ JWT（access token 15 分钟过期 + refresh token 轮换）；接口层
   </tr>
   <tr>
     <td align="center"><img src="docs/assets/screenshots/optimizer-panel.png" width="420" alt="星奈提示词专业优化浮窗与角色匹配"></td>
-    <td align="center"><img src="docs/assets/screenshots/skins-switcher.png" width="420" alt="星奈四套皮肤切换与隐私活动设置"></td>
+    <td align="center"><img src="docs/assets/screenshots/skins-switcher.png" width="420" alt="星奈五套皮肤切换与隐私活动设置"></td>
   </tr>
 </table>
 
@@ -219,7 +219,7 @@ src-tauri/src/
   ├─ audio_engine.rs     49 键真半音阶名曲连奏与多音色低延迟音频合成引擎
   ├─ credential_store.rs 本机凭据文件存储（默认）与可选系统 Keychain 封装
   └─ app_updater.rs      BLAKE2b-512 + Ed25519 (Minisign) 双源签名校验自动更新器
-public/sprites/        星月学院、青瓷云鹤、锦鲤灯会、山海星图四套皮肤 WebP 序列帧
+public/sprites/        星月学院、青瓷云鹤、锦鲤灯会、山海星图、草莓甜心五套皮肤 WebP 序列帧
 docs/                  伴随人格规范、设计文档、实机截图与赞助资产
 scripts/               精灵图/音效烘焙、Minisign 更新清单生成与版本发布辅助脚本
 tests/                 伴随状态机、预规整保真度、滑轨交互与偏好设置自动化测试

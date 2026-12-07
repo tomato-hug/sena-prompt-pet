@@ -64,7 +64,7 @@ wrong password, and lockout paths.
 | macOS 13+ · Apple Silicon | v2.2.1 stable | [Download the Apple-notarized DMG](https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.2.1/SenaPromptPet_2.2.1_aarch64.dmg) |
 | Windows 10 (1809+) / 11 · x64 | v2.2.1 stable | [Download the Windows installer (EXE)](https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.2.1/SenaPromptPet_2.2.1_x64-setup.exe) |
 
-**Desktop v2.2.0** adds the 5th skin "Berry Patissier", redraws all five skins with per-skin props and signature dances, and upgrades the 9 expert portraits. [Full changelog](CHANGELOG.md)
+**Desktop v2.2.1** fixes the auto-role routing issue behind the v2.2.0 withdrawal, brings back all five skins (incl. the 5th, "Berry Patissier") with per-skin props and signature dances, and builds in the official free relay (100/month, zero setup). [Full changelog](CHANGELOG.md)
 
 Get the latest macOS and Windows installers from the [desktop download page](https://sena.douqu.online/en/).
 
