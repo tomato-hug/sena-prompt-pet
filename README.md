@@ -10,6 +10,7 @@ then stays by your input box playing piano as you type.
 [![Download for macOS](https://img.shields.io/badge/Download-macOS_DMG-0D9488?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.1.10/SenaPromptPet_2.1.10_aarch64.dmg)
 [![Download for Windows](https://img.shields.io/badge/Download-Windows_EXE-2563EB?style=for-the-badge&logo=data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0id2hpdGUiPjxwYXRoIGQ9Ik0zIDUuNWw4LTEuMXY3LjFIM3pNMTIuNSA0LjJMMjEgM3Y4LjVoLTguNXpNMyAxM2g4djcuMWwtOC0xLjF6TTEyLjUgMTNIMjF2OC41bC04LjUtMS4yeiIvPjwvc3ZnPg==&logoColor=white)](https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.1.10/SenaPromptPet_2.1.10_x64-setup.exe)
 [![Watch the demo](https://img.shields.io/badge/▶_Watch-68s_Demo-FF0000?style=for-the-badge&logo=youtube&logoColor=white)](https://youtu.be/QXDlOvP1Ojg)
+[![Bilibili demo](https://img.shields.io/badge/▶_Bilibili-Demo_Video-00A1D6?style=for-the-badge&logo=bilibili&logoColor=white)](https://www.bilibili.com/video/BV1HRkmzFExi)
 
 [![Stars](https://img.shields.io/github/stars/tomato-hug/sena-prompt-pet?style=flat-square&color=F59E0B)](https://github.com/tomato-hug/sena-prompt-pet/stargazers)
 [![Downloads](https://img.shields.io/github/downloads/tomato-hug/sena-prompt-pet/total?style=flat-square&color=0D9488&label=downloads)](https://github.com/tomato-hug/sena-prompt-pet/releases)
