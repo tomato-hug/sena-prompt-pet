@@ -1,6 +1,9 @@
 package com.sena.promptpet.core
 
 import android.content.Context
+import android.os.Build
+import android.os.UserManager
+import com.sena.promptpet.BuildConfig
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
@@ -20,31 +23,110 @@ data class RoleOption(
     fun displayTitle(isEn: Boolean): String = if (isEn) roleTitleEn else roleTitleZh
 }
 
+data class SkinMeta(
+    val id: String,
+    val nameZh: String,
+    val nameEn: String,
+)
+
+enum class ImeKeyboardLayout(
+    val wireValue: String,
+    val labelZh: String,
+    val labelEn: String,
+    val badgeZh: String,
+    val badgeEn: String,
+) {
+    QWERTY_PINYIN("qwerty_pinyin", "26键全拼", "26-Key Pinyin", "拼", "拼"),
+    T9_PINYIN("t9_pinyin", "九宫格拼音", "9-Key T9 Pinyin", "九键", "T9"),
+    SHUANGPIN_XIAOHE("shuangpin_xiaohe", "小鹤双拼", "Xiaohe Shuangpin", "鹤双", "XH"),
+    SHUANGPIN_ZIRANMA("shuangpin_ziranma", "自然码双拼", "Ziranma Shuangpin", "自双", "ZR"),
+    ENGLISH_QWERTY("english_qwerty", "智能英文", "English QWERTY", "EN", "EN");
+
+    fun displayLabel(isEn: Boolean): String = if (isEn) labelEn else labelZh
+    fun displayBadge(isEn: Boolean): String = if (isEn) badgeEn else badgeZh
+
+    companion object {
+        fun fromWire(raw: String?): ImeKeyboardLayout {
+            val clean = raw?.trim()?.lowercase().orEmpty()
+            return entries.find { it.wireValue == clean } ?: QWERTY_PINYIN
+        }
+
+        fun nextChineseOrEnglishToggle(current: ImeKeyboardLayout, lastChinese: ImeKeyboardLayout): ImeKeyboardLayout {
+            return if (current == ENGLISH_QWERTY) {
+                if (lastChinese == ENGLISH_QWERTY) QWERTY_PINYIN else lastChinese
+            } else {
+                ENGLISH_QWERTY
+            }
+        }
+    }
+}
+
+data class RelayQuotaState(
+    val monthlyLimit: Int = 100,
+    val monthlyUsed: Int = 0,
+    val monthlyRemaining: Int = 100,
+    val dailyLimit: Int = 25,
+    val dailyRemaining: Int = 25,
+    val resetAtIso: String = "",
+    val providerUsed: String = "",
+    val circuitOpen: Boolean = false,
+    val updatedAtMs: Long = 0L,
+)
+
 data class SyncedConfig(
-    val locale: String,
-    val skin: String,
-    val providerMode: String,
-    val apiBaseUrl: String,
-    val modelName: String,
-    val apiKey: String,
-    val triageMode: String,
-    val defaultThinkingMode: String,
-    val customRoles: List<RoleOption>,
+    val locale: String = "zh-CN",
+    val skin: String = "classic",
+    val providerMode: String = "official_relay",
+    val officialRelayUrl: String = "",
+    val installClientId: String = SenaNativePrefs.generateInstallClientId(),
+    val apiBaseUrl: String = "https://api.deepseek.com",
+    val modelName: String = "deepseek-chat",
+    val apiKey: String = "",
+    val triageMode: String = "auto",
+    val defaultThinkingMode: String = "direct",
+    val customRoles: List<RoleOption> = emptyList(),
     val hapticEnabled: Boolean = true,
-    val typingSoundMode: String = "pebble",
-    val soundVolume: Float = 0.68f,
-    val musicBoxPiece: String = "auto_cycle",
+    val imeLayout: String = ImeKeyboardLayout.QWERTY_PINYIN.wireValue,
+    val lastChineseLayout: String = ImeKeyboardLayout.QWERTY_PINYIN.wireValue,
+    val numberRowEnabled: Boolean = true,
+    val idleSuggestEnabled: Boolean = true,
 ) {
     val isEn: Boolean get() = locale == "en"
-    val hasApiKey: Boolean get() = apiKey.isNotBlank() || apiBaseUrl.contains("localhost") || apiBaseUrl.contains("127.0.0.1")
+
+    fun effectiveRelayUrl(): String =
+        officialRelayUrl.trim()
+            .ifEmpty { BuildConfig.OFFICIAL_RELAY_URL.trim() }
+            .ifEmpty { SenaNativePrefs.DEFAULT_OFFICIAL_RELAY_URL }
+
+    val isOfficialRelayMode: Boolean
+        get() = providerMode == "official_relay"
+
+    val isReadyToOptimize: Boolean
+        get() = if (isOfficialRelayMode) {
+            effectiveRelayUrl().isNotEmpty()
+        } else {
+            apiKey.isNotBlank() || apiBaseUrl.contains("localhost") || apiBaseUrl.contains("127.0.0.1")
+        }
 }
 
 object SenaNativePrefs {
+    const val DEFAULT_OFFICIAL_RELAY_URL = "https://relay.douqu.online/v1"
     private const val PREF_FILE = "sena_mobile_native_prefs_v1"
     private const val KEY_SYNCED_JSON = "synced_config_json"
-    private const val KEY_FLOATING_ACTIVE = "floating_badge_active"
     private const val KEY_SELECTED_QUICK_ROLE = "selected_quick_role"
     private const val KEY_ROLE_SHELF_JSON = "role_shelf_v1_json"
+    private const val KEY_RELAY_QUOTA_JSON = "relay_quota_v1_json"
+    private const val KEY_DE_MIGRATED = "de_migrated_v2"
+
+    private val DEVICE_ID_REGEX = Regex("^[a-zA-Z0-9_-]{16,128}$")
+
+    val SKINS_CATALOG: List<SkinMeta> = listOf(
+        SkinMeta("classic", "星月学院", "Classic"),
+        SkinMeta("qingci", "青瓷云鹤", "Celadon"),
+        SkinMeta("jinli", "锦鲤灯会", "Koi"),
+        SkinMeta("shanhai", "山海星图", "Shanhai"),
+        SkinMeta("patissier", "草莓甜心", "Patissier"),
+    )
 
     val CUSTOM_ROLE_SWATCHES: List<String> = listOf(
         "#0EA5E9",
@@ -158,30 +240,56 @@ object SenaNativePrefs {
         ),
     )
 
-    fun normalizeTypingSoundMode(raw: String?): String = when (raw?.trim()?.lowercase()) {
-        "off", "mute", "none" -> "off"
-        "music_box", "musicbox" -> "music_box"
-        else -> "pebble"
+    fun generateInstallClientId(): String =
+        "sena_m_" + UUID.randomUUID().toString().replace("-", "")
+
+    fun sanitizeDeviceId(raw: String?): String {
+        val candidate = raw?.trim().orEmpty()
+        return if (DEVICE_ID_REGEX.matches(candidate)) candidate else generateInstallClientId()
     }
 
-    fun cycleTypingSoundMode(current: String): String = when (normalizeTypingSoundMode(current)) {
-        "pebble" -> "music_box"
-        "music_box" -> "off"
-        else -> "pebble"
+    fun normalizeProviderMode(raw: String?): String = when (raw?.trim()?.lowercase()) {
+        "deepseek" -> "deepseek"
+        "custom" -> "custom"
+        else -> "official_relay"
     }
 
-    fun normalizeMusicBoxPiece(raw: String?): String {
+    fun normalizeSkinId(raw: String?): String {
         val clean = raw?.trim()?.lowercase().orEmpty()
-        return if (SenaTactileAudioEngine.REPERTOIRE_PIECES.any { it.id == clean }) {
-            clean
-        } else {
-            "auto_cycle"
+        return if (SKINS_CATALOG.any { it.id == clean }) clean else "classic"
+    }
+
+    fun isUserUnlocked(context: Context): Boolean {
+        return try {
+            val um = context.getSystemService(Context.USER_SERVICE) as? UserManager
+            um?.isUserUnlocked ?: true
+        } catch (_: Throwable) {
+            true
         }
     }
 
-    fun clampSoundVolume(raw: Double): Float {
-        if (raw.isNaN() || raw.isInfinite()) return 0.68f
-        return raw.toFloat().coerceIn(0.05f, 1.0f)
+    /**
+     * Direct Boot safe storage context: ensures Sena IME renders normally on the lock screen
+     * immediately after reboot before the user enters their PIN/password, while seamlessly
+     * migrating legacy preferences once unlocked.
+     */
+    fun safeStorageContext(context: Context): Context {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return context
+        val deCtx = context.createDeviceProtectedStorageContext() ?: return context
+        if (isUserUnlocked(context)) {
+            try {
+                val dePrefs = deCtx.getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE)
+                if (!dePrefs.getBoolean(KEY_DE_MIGRATED, false)) {
+                    deCtx.moveSharedPreferencesFrom(context, PREF_FILE)
+                    deCtx.getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE)
+                        .edit()
+                        .putBoolean(KEY_DE_MIGRATED, true)
+                        .apply()
+                }
+            } catch (_: Throwable) {
+            }
+        }
+        return deCtx
     }
 
     fun parseHexColorSafe(hex: String): Pair<String, Int> {
@@ -225,7 +333,7 @@ object SenaNativePrefs {
         )
     }
 
-    fun encodeConfigJson(cfg: SyncedConfig): String {
+    fun encodeConfigJson(cfg: SyncedConfig, sealKeyWithKeystore: Boolean = false): String {
         val customArr = JSONArray()
         for (c in cfg.customRoles) {
             customArr.put(
@@ -237,26 +345,34 @@ object SenaNativePrefs {
                     .put("accentHex", c.accentHex)
             )
         }
+        val storedKey = if (sealKeyWithKeystore) {
+            SenaCredentialVault.sealApiKey(cfg.apiKey)
+        } else {
+            cfg.apiKey
+        }
         return JSONObject()
             .put("locale", cfg.locale)
-            .put("skin", cfg.skin)
-            .put("providerMode", cfg.providerMode)
+            .put("skin", normalizeSkinId(cfg.skin))
+            .put("providerMode", normalizeProviderMode(cfg.providerMode))
+            .put("officialRelayUrl", cfg.officialRelayUrl.trim())
+            .put("installClientId", sanitizeDeviceId(cfg.installClientId))
             .put("apiBaseUrl", cfg.apiBaseUrl)
             .put("modelName", cfg.modelName)
-            .put("apiKey", cfg.apiKey)
+            .put("apiKey", storedKey)
             .put("triageMode", cfg.triageMode)
             .put("defaultThinkingMode", cfg.defaultThinkingMode)
             .put("customRoles", customArr)
             .put("hapticEnabled", cfg.hapticEnabled)
-            .put("typingSoundMode", normalizeTypingSoundMode(cfg.typingSoundMode))
-            .put("soundVolume", clampSoundVolume(cfg.soundVolume.toDouble()).toDouble())
-            .put("musicBoxPiece", normalizeMusicBoxPiece(cfg.musicBoxPiece))
+            .put("imeLayout", ImeKeyboardLayout.fromWire(cfg.imeLayout).wireValue)
+            .put("lastChineseLayout", ImeKeyboardLayout.fromWire(cfg.lastChineseLayout).wireValue)
+            .put("numberRowEnabled", cfg.numberRowEnabled)
+            .put("idleSuggestEnabled", cfg.idleSuggestEnabled)
             .toString()
     }
 
-    fun decodeConfigJson(raw: String?): SyncedConfig {
+    fun decodeConfigJson(raw: String?, unsealFromKeystore: Boolean = false): SyncedConfig {
         if (raw.isNullOrBlank()) {
-            return defaultConfig()
+            return SyncedConfig()
         }
         return try {
             val obj = JSONObject(raw)
@@ -288,79 +404,114 @@ object SenaNativePrefs {
                     }
                 }
             }
+            val rawKey = obj.optString("apiKey", "").trim()
+            val plainKey = if (unsealFromKeystore) SenaCredentialVault.unsealApiKey(rawKey) else rawKey
+
             SyncedConfig(
-                locale = obj.optString("locale", "zh-CN"),
-                skin = obj.optString("skin", "classic"),
-                providerMode = obj.optString("providerMode", "deepseek"),
+                locale = obj.optString("locale", "zh-CN").ifBlank { "zh-CN" },
+                skin = normalizeSkinId(obj.optString("skin", "classic")),
+                providerMode = normalizeProviderMode(obj.optString("providerMode", "official_relay")),
+                officialRelayUrl = obj.optString("officialRelayUrl", "").trim(),
+                installClientId = sanitizeDeviceId(obj.optString("installClientId", "")),
                 apiBaseUrl = obj.optString("apiBaseUrl", "https://api.deepseek.com").ifBlank { "https://api.deepseek.com" },
                 modelName = obj.optString("modelName", "deepseek-chat").ifBlank { "deepseek-chat" },
-                apiKey = obj.optString("apiKey", "").trim(),
+                apiKey = plainKey,
                 triageMode = obj.optString("triageMode", "auto").ifBlank { "auto" },
                 defaultThinkingMode = obj.optString("defaultThinkingMode", "direct").ifBlank { "direct" },
                 customRoles = customList,
                 hapticEnabled = obj.optBoolean("hapticEnabled", true),
-                typingSoundMode = normalizeTypingSoundMode(obj.optString("typingSoundMode", "pebble")),
-                soundVolume = clampSoundVolume(obj.optDouble("soundVolume", 0.68)),
-                musicBoxPiece = normalizeMusicBoxPiece(obj.optString("musicBoxPiece", "auto_cycle")),
+                imeLayout = ImeKeyboardLayout.fromWire(obj.optString("imeLayout", "qwerty_pinyin")).wireValue,
+                lastChineseLayout = ImeKeyboardLayout.fromWire(obj.optString("lastChineseLayout", "qwerty_pinyin")).wireValue,
+                numberRowEnabled = obj.optBoolean("numberRowEnabled", true),
+                idleSuggestEnabled = obj.optBoolean("idleSuggestEnabled", true),
             )
         } catch (_: Exception) {
-            defaultConfig()
-        }
-    }
-
-    private fun defaultConfig(): SyncedConfig = SyncedConfig(
-        locale = "zh-CN",
-        skin = "classic",
-        providerMode = "deepseek",
-        apiBaseUrl = "https://api.deepseek.com",
-        modelName = "deepseek-chat",
-        apiKey = "",
-        triageMode = "auto",
-        defaultThinkingMode = "direct",
-        customRoles = emptyList(),
-        hapticEnabled = true,
-        typingSoundMode = "pebble",
-        soundVolume = 0.68f,
-        musicBoxPiece = "auto_cycle",
-    )
-
-    fun saveSyncedConfigJson(context: Context, payloadJson: String): Boolean {
-        return try {
-            JSONObject(payloadJson)
-            context.getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE)
-                .edit()
-                .putString(KEY_SYNCED_JSON, payloadJson)
-                .apply()
-            true
-        } catch (_: Exception) {
-            false
+            SyncedConfig()
         }
     }
 
     fun saveConfig(context: Context, cfg: SyncedConfig) {
-        saveSyncedConfigJson(context, encodeConfigJson(cfg))
+        val unlocked = isUserUnlocked(context)
+        val json = encodeConfigJson(cfg, sealKeyWithKeystore = unlocked)
+        safeStorageContext(context)
+            .getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_SYNCED_JSON, json)
+            .apply()
     }
 
     fun loadConfig(context: Context): SyncedConfig {
-        val raw = context.getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE)
-            .getString(KEY_SYNCED_JSON, null)
-        return decodeConfigJson(raw)
+        val prefs = safeStorageContext(context).getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE)
+        val raw = prefs.getString(KEY_SYNCED_JSON, null)
+        val decoded = decodeConfigJson(raw, unsealFromKeystore = isUserUnlocked(context))
+        // Persist newly generated installClientId on first launch so quota remains bound to device
+        if (raw.isNullOrBlank()) {
+            saveConfig(context, decoded)
+        }
+        return decoded
     }
 
-    fun updateTactileAndSoundConfig(
-        context: Context,
-        hapticEnabled: Boolean? = null,
-        typingSoundMode: String? = null,
-        musicBoxPiece: String? = null,
-    ): SyncedConfig {
+    fun updateImeLayout(context: Context, nextLayout: ImeKeyboardLayout): SyncedConfig {
         val cur = loadConfig(context)
-        val next = cur.copy(
-            hapticEnabled = hapticEnabled ?: cur.hapticEnabled,
-            typingSoundMode = typingSoundMode?.let { normalizeTypingSoundMode(it) } ?: cur.typingSoundMode,
-            musicBoxPiece = musicBoxPiece?.let { normalizeMusicBoxPiece(it) } ?: cur.musicBoxPiece,
+        val nextLastZh = if (nextLayout != ImeKeyboardLayout.ENGLISH_QWERTY) {
+            nextLayout.wireValue
+        } else {
+            cur.lastChineseLayout
+        }
+        val updated = cur.copy(
+            imeLayout = nextLayout.wireValue,
+            lastChineseLayout = nextLastZh,
         )
-        saveConfig(context, next)
-        return next
+        saveConfig(context, updated)
+        return updated
+    }
+
+    fun encodeRelayQuotaJson(q: RelayQuotaState): String =
+        JSONObject()
+            .put("monthlyLimit", q.monthlyLimit)
+            .put("monthlyUsed", q.monthlyUsed)
+            .put("monthlyRemaining", q.monthlyRemaining)
+            .put("dailyLimit", q.dailyLimit)
+            .put("dailyRemaining", q.dailyRemaining)
+            .put("resetAtIso", q.resetAtIso)
+            .put("providerUsed", q.providerUsed)
+            .put("circuitOpen", q.circuitOpen)
+            .put("updatedAtMs", q.updatedAtMs)
+            .toString()
+
+    fun decodeRelayQuotaJson(raw: String?): RelayQuotaState {
+        if (raw.isNullOrBlank()) return RelayQuotaState()
+        return try {
+            val o = JSONObject(raw)
+            RelayQuotaState(
+                monthlyLimit = o.optInt("monthlyLimit", 100).coerceAtLeast(1),
+                monthlyUsed = o.optInt("monthlyUsed", 0).coerceAtLeast(0),
+                monthlyRemaining = o.optInt("monthlyRemaining", 100).coerceAtLeast(0),
+                dailyLimit = o.optInt("dailyLimit", 25).coerceAtLeast(1),
+                dailyRemaining = o.optInt("dailyRemaining", 25).coerceAtLeast(0),
+                resetAtIso = o.optString("resetAtIso", ""),
+                providerUsed = o.optString("providerUsed", ""),
+                circuitOpen = o.optBoolean("circuitOpen", false),
+                updatedAtMs = o.optLong("updatedAtMs", 0L),
+            )
+        } catch (_: Exception) {
+            RelayQuotaState()
+        }
+    }
+
+    fun loadRelayQuota(context: Context): RelayQuotaState {
+        val raw = safeStorageContext(context)
+            .getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE)
+            .getString(KEY_RELAY_QUOTA_JSON, null)
+        return decodeRelayQuotaJson(raw)
+    }
+
+    fun saveRelayQuota(context: Context, quota: RelayQuotaState) {
+        safeStorageContext(context)
+            .getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_RELAY_QUOTA_JSON, encodeRelayQuotaJson(quota))
+            .apply()
     }
 
     fun allRoleOptions(cfg: SyncedConfig): List<RoleOption> = BUILTIN_ROLES + cfg.customRoles
@@ -369,13 +520,15 @@ object SenaNativePrefs {
         RoleShelfEngine.orderRolesForQuickStrip(allRoleOptions(cfg), loadRoleShelfState(context))
 
     fun loadRoleShelfState(context: Context): RoleShelfState {
-        val raw = context.getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE)
+        val raw = safeStorageContext(context)
+            .getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE)
             .getString(KEY_ROLE_SHELF_JSON, null)
         return RoleShelfEngine.fromJsonString(raw)
     }
 
     fun saveRoleShelfState(context: Context, state: RoleShelfState) {
-        context.getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE)
+        safeStorageContext(context)
+            .getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_ROLE_SHELF_JSON, RoleShelfEngine.toJsonString(state))
             .apply()
@@ -390,23 +543,14 @@ object SenaNativePrefs {
         return next
     }
 
-    fun isFloatingBadgeMarkedActive(context: Context): Boolean =
-        context.getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE)
-            .getBoolean(KEY_FLOATING_ACTIVE, false)
-
-    fun setFloatingBadgeMarkedActive(context: Context, active: Boolean) {
-        context.getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE)
-            .edit()
-            .putBoolean(KEY_FLOATING_ACTIVE, active)
-            .apply()
-    }
-
     fun getSelectedQuickRole(context: Context): String =
-        context.getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE)
+        safeStorageContext(context)
+            .getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE)
             .getString(KEY_SELECTED_QUICK_ROLE, "auto") ?: "auto"
 
     fun setSelectedQuickRole(context: Context, roleId: String) {
-        context.getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE)
+        safeStorageContext(context)
+            .getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_SELECTED_QUICK_ROLE, roleId)
             .apply()

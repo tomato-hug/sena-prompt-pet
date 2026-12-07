@@ -43,12 +43,18 @@ val hasFixedReleaseSigning =
 val resolvedVersionCode = System.getenv("SENA_ANDROID_VERSION_CODE")
     ?.trim()
     ?.toIntOrNull()
-    ?: 2011000
+    ?: 2020000
 
 val resolvedVersionName = System.getenv("SENA_ANDROID_VERSION_NAME")
     ?.trim()
     ?.takeIf { it.isNotEmpty() }
-    ?: "2.1.10-mobile.1"
+    ?: "2.2.0-mobile.1"
+
+val resolvedOfficialRelayUrl = (
+    System.getenv("SENA_OFFICIAL_RELAY_URL")?.trim()?.takeIf { it.isNotEmpty() }
+        ?: localKeystoreProps.getProperty("officialRelayUrl")?.trim()?.takeIf { it.isNotEmpty() }
+        ?: "https://relay.douqu.online/v1"
+).replace("\"", "")
 
 android {
     namespace = "com.sena.promptpet"
@@ -64,6 +70,8 @@ android {
         targetSdk = 35
         versionCode = resolvedVersionCode
         versionName = resolvedVersionName
+
+        buildConfigField("String", "OFFICIAL_RELAY_URL", "\"$resolvedOfficialRelayUrl\"")
 
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")

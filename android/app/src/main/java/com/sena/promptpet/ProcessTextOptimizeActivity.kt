@@ -23,18 +23,14 @@ import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import com.sena.promptpet.core.PromptCompilerEngine
 import com.sena.promptpet.core.PromptHistoryStore
+import com.sena.promptpet.core.SenaHapticEngine
 import com.sena.promptpet.core.SenaNativePrefs
-import com.sena.promptpet.core.SenaTactileAudioEngine
 import com.sena.promptpet.ui.PeekingSenaView
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Milestone 1A — System-wide `ACTION_PROCESS_TEXT` ("✦ 星奈优化") & Share Sheet quick sheet.
- *
- * When invoked on editable text (`EXTRA_PROCESS_TEXT_READONLY == false`), tapping
- * "✦ 原地替换回输入框" returns `EXTRA_PROCESS_TEXT` directly to the host app so Android
- * replaces the selected text in place with zero clipboard pollution!
+ * System-wide `ACTION_PROCESS_TEXT` ("✦ 星奈优化") & Share Sheet quick sheet.
  */
 class ProcessTextOptimizeActivity : AppCompatActivity() {
 
@@ -46,7 +42,6 @@ class ProcessTextOptimizeActivity : AppCompatActivity() {
     private var selectedRoleId: String = "auto"
     private var thinkingMode: String = "direct"
     private var latestOptimized: String = ""
-    private var isStreaming: Boolean = false
 
     private lateinit var avatarView: PeekingSenaView
     private lateinit var statusLabel: TextView
@@ -116,14 +111,13 @@ class ProcessTextOptimizeActivity : AppCompatActivity() {
             )
         }
 
-        // Header row: Peeking Sena + Status + Mode switch + Close
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        avatarView = PeekingSenaView(this, PeekingSenaView.Mode.IME_PEEKING_BAR).apply {
+        avatarView = PeekingSenaView(this).apply {
             loadSkinSprite(skinId)
-            layoutParams = LinearLayout.LayoutParams(dp(44), dp(38))
+            layoutParams = LinearLayout.LayoutParams(dp(44), dp(40))
         }
         header.addView(avatarView)
 
@@ -147,7 +141,7 @@ class ProcessTextOptimizeActivity : AppCompatActivity() {
             setTextColor(Color.parseColor("#0EA5E9"))
             background = pillBg("#180EA5E9", "#550EA5E9")
             setOnClickListener {
-                SenaTactileAudioEngine.onLightTap(this@ProcessTextOptimizeActivity, this)
+                SenaHapticEngine.onLightTap(this@ProcessTextOptimizeActivity, this)
                 thinkingMode = if (thinkingMode == "deep") "direct" else "deep"
                 updateModeBtnText(this, isEn)
                 startStreamingCompile()
@@ -168,19 +162,14 @@ class ProcessTextOptimizeActivity : AppCompatActivity() {
         header.addView(closeBtn)
         card.addView(header)
 
-        // Horizontal Role Shelf
         val roleScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply {
-                topMargin = dp(10)
-            }
+            ).apply { topMargin = dp(10) }
         }
-        val roleRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-        }
+        val roleRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val cfg = SenaNativePrefs.loadConfig(this)
         for (role in SenaNativePrefs.orderedQuickRoleOptions(this, cfg)) {
             val chip = TextView(this).apply {
@@ -190,12 +179,10 @@ class ProcessTextOptimizeActivity : AppCompatActivity() {
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply {
-                    marginEnd = dp(6)
-                }
+                ).apply { marginEnd = dp(6) }
                 setOnClickListener {
                     if (selectedRoleId != role.id) {
-                        SenaTactileAudioEngine.onLightTap(this@ProcessTextOptimizeActivity, this)
+                        SenaHapticEngine.onLightTap(this@ProcessTextOptimizeActivity, this)
                         selectedRoleId = role.id
                         SenaNativePrefs.setSelectedQuickRole(this@ProcessTextOptimizeActivity, role.id)
                         refreshRoleChipStyles()
@@ -210,16 +197,13 @@ class ProcessTextOptimizeActivity : AppCompatActivity() {
         roleScroll.addView(roleRow)
         card.addView(roleScroll)
 
-        // Streaming Output Box
         val outScroll = ScrollView(this).apply {
             background = pillBg("#FFFFFF", "#22181B25", cornerDp = 12)
             setPadding(dp(12), dp(10), dp(12), dp(10))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 dp(210)
-            ).apply {
-                topMargin = dp(10)
-            }
+            ).apply { topMargin = dp(10) }
         }
         outputView = TextView(this).apply {
             text = if (isEn) "Structuring expert prompt…" else "正在理解意图并重构结构化指令…"
@@ -231,16 +215,13 @@ class ProcessTextOptimizeActivity : AppCompatActivity() {
         outScroll.addView(outputView)
         card.addView(outScroll)
 
-        // Action Buttons Row
         val actionRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply {
-                topMargin = dp(12)
-            }
+            ).apply { topMargin = dp(12) }
         }
 
         val copySecondaryBtn = Button(this).apply {
@@ -251,11 +232,9 @@ class ProcessTextOptimizeActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 dp(42)
-            ).apply {
-                marginEnd = dp(8)
-            }
+            ).apply { marginEnd = dp(8) }
             setOnClickListener {
-                SenaTactileAudioEngine.onActionClick(this@ProcessTextOptimizeActivity, this)
+                SenaHapticEngine.onActionClick(this@ProcessTextOptimizeActivity, this)
                 if (latestOptimized.isNotBlank()) {
                     copyText(latestOptimized)
                     Toast.makeText(
@@ -279,7 +258,7 @@ class ProcessTextOptimizeActivity : AppCompatActivity() {
             background = pillBg("#0284C7", "#0284C7", cornerDp = 11)
             layoutParams = LinearLayout.LayoutParams(0, dp(42), 1f)
             setOnClickListener {
-                SenaTactileAudioEngine.onActionClick(this@ProcessTextOptimizeActivity, this)
+                SenaHapticEngine.onActionClick(this@ProcessTextOptimizeActivity, this)
                 if (latestOptimized.isBlank()) {
                     startActivity(Intent(this@ProcessTextOptimizeActivity, MainActivity::class.java).apply {
                         putExtra("sena_draft", sourceText)
@@ -355,7 +334,6 @@ class ProcessTextOptimizeActivity : AppCompatActivity() {
         val cfg = SenaNativePrefs.loadConfig(this)
         SenaNativePrefs.recordRoleUsageIfExplicit(this, selectedRoleId)
         latestOptimized = ""
-        isStreaming = true
         avatarView.setCastingPulse(true)
         primaryActionBtn.isEnabled = false
         primaryActionBtn.text = if (cfg.isEn) "Generating…" else "生成中…"
@@ -387,12 +365,14 @@ class ProcessTextOptimizeActivity : AppCompatActivity() {
             )
             runOnUiThread {
                 if (roundCancel.get()) return@runOnUiThread
-                isStreaming = false
                 avatarView.setCastingPulse(false)
+                if (outcome.relayQuota != null) {
+                    SenaNativePrefs.saveRelayQuota(this@ProcessTextOptimizeActivity, outcome.relayQuota)
+                }
                 if (outcome.ok) {
                     latestOptimized = outcome.optimizedPrompt
                     outputView.text = outcome.optimizedPrompt
-                    SenaTactileAudioEngine.onOptimizationSuccess(this@ProcessTextOptimizeActivity, primaryActionBtn)
+                    SenaHapticEngine.onOptimizationSuccess(this@ProcessTextOptimizeActivity, primaryActionBtn)
                     PromptHistoryStore.recordOptimization(
                         context = this@ProcessTextOptimizeActivity,
                         rawDraft = sourceText,
@@ -412,9 +392,9 @@ class ProcessTextOptimizeActivity : AppCompatActivity() {
                     primaryActionBtn.text = primaryLabel(cfg.isEn)
                 } else {
                     outputView.text = outcome.error ?: "Error"
-                    statusLabel.text = if (cfg.isEn) "✦ Action needed" else "✦ 需要检查配置"
+                    statusLabel.text = if (cfg.isEn) "✦ Action needed" else "✦ 需要检查接口配置"
                     primaryActionBtn.isEnabled = true
-                    primaryActionBtn.text = if (cfg.isEn) "Open Sena Settings" else "打开星奈配置密钥"
+                    primaryActionBtn.text = if (cfg.isEn) "Open Sena Settings" else "打开星奈配置接口"
                 }
             }
         }

@@ -1,11 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">星奈提示词</string>
+    <string name="app_name">星奈输入法</string>
     <string name="process_text_action_label">✦ 星奈优化</string>
-    <string name="ime_service_name">星奈 · AI 伴写键盘</string>
-    <string name="ime_subtype_label">AI 提示词伴写与语音重构</string>
-    <string name="overlay_channel_name">星奈悬浮微章常驻服务</string>
-    <string name="overlay_notification_title">星奈悬浮星芒运行中</string>
-    <string name="overlay_notification_text">点击微章随时优化提示词，或在主界面关闭</string>
+    <string name="ime_service_name">星奈输入法 · AI 伴写</string>
+    <string name="ime_subtype_zh_label">中文（全拼 / 九宫格 / 双拼 · 星奈伴写）</string>
+    <string name="ime_subtype_en_label">English (QWERTY · Sena Companion)</string>
     <string name="sena_repo_slug" translatable="false">tomato-hug/sena-prompt-pet</string>
 </resources>

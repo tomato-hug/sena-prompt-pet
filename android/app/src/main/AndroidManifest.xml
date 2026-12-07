@@ -1,10 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- 最小权限原则：仅保留云端提示词优化所需的网络权限与按键轻触线性马达微震动权限 -->
     <uses-permission android:name="android.permission.INTERNET" />
-    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.VIBRATE" />
 
     <application
@@ -16,7 +14,7 @@
         android:theme="@style/Theme.SenaPromptPet"
         android:usesCleartextTraffic="false">
 
-        <!-- 1. 星奈移动端主应用工作台 -->
+        <!-- 1. 星奈输入法设置与提示词工作台 -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -29,7 +27,7 @@
             </intent-filter>
         </activity>
 
-        <!-- 2. 里程碑 1A：系统全局划词菜单「✦ 星奈优化」原地替换 + 分享面板快改抽屉 -->
+        <!-- 2. 系统全局划词菜单「✦ 星奈优化」原地替换 + 分享面板快改抽屉 -->
         <activity
             android:name=".ProcessTextOptimizeActivity"
             android:exported="true"
@@ -50,20 +48,10 @@
             </intent-filter>
         </activity>
 
-        <!-- 3. 里程碑 1B：44dp 贴边磁吸星芒悬浮微章（免抢焦点跨应用快速入口） -->
-        <service
-            android:name=".overlay.SenaFloatingBadgeService"
-            android:enabled="true"
-            android:exported="false"
-            android:foregroundServiceType="specialUse">
-            <property
-                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="User-initiated floating prompt optimization quick-access badge" />
-        </service>
-
-        <!-- 4. 里程碑 2：48dp 扒沿探头「星奈 · AI 伴写辅助键盘」（天然感知任意输入框 + 原地改写 + 8s 撤回） -->
+        <!-- 3. 核心载体：星奈定制中英输入法 + 48dp 趴墙伴写与一键原位优化 (Direct Boot 兼容) -->
         <service
             android:name=".ime.SenaCompanionImeService"
+            android:directBootAware="true"
             android:enabled="true"
             android:exported="true"
             android:label="@string/ime_service_name"

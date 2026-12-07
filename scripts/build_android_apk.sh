@@ -4,24 +4,26 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
-APP_VERSION="${SENA_ANDROID_VERSION_NAME:-2.1.10-mobile.1}"
-APP_VERSION_CODE="${SENA_ANDROID_VERSION_CODE:-2011000}"
+APP_VERSION="${SENA_ANDROID_VERSION_NAME:-2.2.0-mobile.1}"
+APP_VERSION_CODE="${SENA_ANDROID_VERSION_CODE:-2020000}"
 
 echo "========================================================"
-echo "  ✦ 星奈 (SenaPromptPet) · Android APK 一键构建脚本"
+echo "  ✦ 星奈输入法 (Sena IME) · Android APK 一键构建脚本"
 echo "  ✦ 版本: ${APP_VERSION} (versionCode=${APP_VERSION_CODE})"
 echo "========================================================"
 
-# 1. Stage lightweight 4-skin peeking_loop.webp sprites (< 700 KB total) into Android assets
-ASSETS_SPRITES_DIR="$ROOT_DIR/android/app/src/main/assets/www/sprites"
-rm -rf "$ASSETS_SPRITES_DIR"
-for skin in classic qingci jinli shanhai; do
-  if [ -f "$ROOT_DIR/public/sprites/$skin/peeking_loop.webp" ]; then
-    mkdir -p "$ASSETS_SPRITES_DIR/$skin"
-    cp -f "$ROOT_DIR/public/sprites/$skin/peeking_loop.webp" "$ASSETS_SPRITES_DIR/$skin/peeking_loop.webp"
+# 1. Verify pre-baked 5-skin 160x160 wall-cling sprites (or bake if missing and cwebp/dwebp available)
+CLING_ASSETS_DIR="$ROOT_DIR/android/app/src/main/assets/sprites_cling"
+rm -rf "$ROOT_DIR/android/app/src/main/assets/www"
+if [ ! -f "$CLING_ASSETS_DIR/classic/peeking_loop.webp" ]; then
+  if command -v dwebp >/dev/null 2>&1 && command -v cwebp >/dev/null 2>&1; then
+    python3 "$ROOT_DIR/scripts/bake_mobile_cling_sprites.py"
+  else
+    echo "⚠️ 未检测到预烘焙 sprites_cling 资源且缺少 cwebp/dwebp，将自动启用矢量星狐徽标兜底渲染"
   fi
-done
-echo "✦ 已同步四套皮肤扒沿精灵图集至 Android assets"
+else
+  echo "✦ 已就绪五套皮肤 160x160 紧凑趴墙精灵图集 (classic / qingci / jinli / shanhai / patissier)"
+fi
 
 # 2. Detect Fixed Release Signing Status
 SIGNING_MODE="debug-fallback"
@@ -36,7 +38,6 @@ elif [ -f "$ROOT_DIR/android/keystore.properties" ]; then
   echo "✦ 签名模式: 已启用本地 android/keystore.properties 固定 Release 签名 (支持真机直接覆盖升级)"
 else
   echo "⚠️ 签名模式: 未检测到固定 Release Keystore，本次将回退使用临时 Debug 签名"
-  echo "   提示: 运行 npm run signing:android 可一键生成固定签名并同步至 GitHub Secrets"
 fi
 
 # 3. Detect Android SDK & NDK
@@ -70,6 +71,7 @@ if [ -n "$NDK_DIR" ] && [ -d "$NDK_DIR" ]; then
     rustup target add aarch64-linux-android x86_64-linux-android
 
     export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$TOOLCHAIN_BIN/aarch64-linux-android26-clang"
+    export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$TOOLCHAIN_BIN/aarch64-linux-android26-clang"
     export CC_aarch64_linux_android="$TOOLCHAIN_BIN/aarch64-linux-android26-clang"
     export AR_aarch64_linux_android="$TOOLCHAIN_BIN/llvm-ar"
 
@@ -92,7 +94,7 @@ if [ -n "$NDK_DIR" ] && [ -d "$NDK_DIR" ]; then
 fi
 
 # 5. Run Gradle unit tests & assemble APKs
-echo "✦ 正在调用 Gradle 打包 Android APK..."
+echo "✦ 正在调用 Gradle 运行单测并打包 Android APK..."
 gradle -p "$ROOT_DIR/android" testDebugUnitTest assembleDebug assembleRelease
 
 rm -rf "$ROOT_DIR/dist-mobile"

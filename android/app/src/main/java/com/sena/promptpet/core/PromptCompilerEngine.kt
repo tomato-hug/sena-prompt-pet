@@ -1,13 +1,21 @@
 package com.sena.promptpet.core
 
+import com.sena.promptpet.BuildConfig
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
 import java.net.URL
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.atomic.AtomicBoolean
+
+enum class RelayExhaustionKind {
+    MONTHLY_EXHAUSTED,
+    DAILY_LIMIT,
+    BUDGET_CIRCUIT_OPEN,
+}
 
 data class CompileOutcome(
     val ok: Boolean,
@@ -18,19 +26,31 @@ data class CompileOutcome(
     val triageIntent: String? = null,
     val triageAmbiguities: String? = null,
     val missingHardTokens: List<String> = emptyList(),
+    val relayQuota: RelayQuotaState? = null,
+    val relayExhaustion: RelayExhaustionKind? = null,
+    val needsEndpointSetup: Boolean = false,
     val error: String? = null,
 )
 
+data class EndpointPingResult(
+    val ok: Boolean,
+    val latencyMs: Long,
+    val message: String,
+    val relayQuota: RelayQuotaState? = null,
+)
+
 /**
- * Shared prompt compiler powering `MainActivity`, `ProcessTextOptimizeActivity`,
- * `SenaFloatingBadgeService`, and `SenaCompanionImeService`.
+ * Dual-track prompt compiler powering `SenaCompanionImeService`, `MainActivity`,
+ * and `ProcessTextOptimizeActivity`.
  *
- * Combines `< 1ms` Rust JNI Stage-0 preprocessing & D-06 secret protection with:
- * - Zero-extra-RTT single-stream `@role:` & `@triage:` header parsing
- * - Real-time token-by-token SSE streaming (`onPartialUpdate`)
- * - Deterministic post-stream Hard-Token Fidelity Audit (`auditMissingHardTokens` / `appendMissingHardConstraints`)
+ * - Track 1 (`official_relay`): Zero-config out-of-the-box access via `relay-gateway`
+ *   (`https://relay.douqu.online/v1`, `X-Sena-Device-Id`, `X-Sena-Quota-*` live header sync,
+ *   single-channel DeepSeek, 500 RMB/month budget circuit breaker, zero-text logging).
+ * - Track 2 (`deepseek` / `custom`): Unlimited Bring-Your-Own-Key (BYOK) OpenAI-compatible SSE.
  */
 object PromptCompilerEngine {
+
+    private const val MAX_RELAY_BODY_BYTES = 64 * 1024
 
     private val SECRET_PREFIXES = listOf(
         "sk-" to 20,
@@ -110,6 +130,174 @@ object PromptCompilerEngine {
         }
     }
 
+    fun classifyRelayExhaustion(errText: String): RelayExhaustionKind? {
+        val lower = errText.lowercase()
+        return when {
+            lower.contains("relay_budget_circuit_open") || lower.contains("budget cap reached") ->
+                RelayExhaustionKind.BUDGET_CIRCUIT_OPEN
+            lower.contains("relay_daily_limit_reached") || lower.contains("daily anti-abuse") ->
+                RelayExhaustionKind.DAILY_LIMIT
+            lower.contains("relay_quota_exhausted") || lower.contains("monthly free quota") ->
+                RelayExhaustionKind.MONTHLY_EXHAUSTED
+            else -> null
+        }
+    }
+
+    fun formatGentleRelayNudge(kind: RelayExhaustionKind, isEn: Boolean): String = when (kind) {
+        RelayExhaustionKind.BUDGET_CIRCUIT_OPEN -> if (isEn) {
+            "✦ Free relay pool is full this month~ Tap 🔑 to switch to your own Key (unlimited) ✨"
+        } else {
+            "✦ 官方免费体验池本月已满啦～点键盘「🔑 接口」切到自带 Key 继续免费无限用 ✨"
+        }
+        RelayExhaustionKind.DAILY_LIMIT -> if (isEn) {
+            "✦ Today's 25 free uses reached~ Resets tomorrow, or tap 🔑 to use your own Key ✨"
+        } else {
+            "✦ 今日 25 次免费额度已用完～明日自动恢复，或点「🔑 接口」切自带 Key 无限用 ✨"
+        }
+        RelayExhaustionKind.MONTHLY_EXHAUSTED -> if (isEn) {
+            "✦ All 100 free monthly uses spent~ Tap 🔑 to switch to your own API Key ✨"
+        } else {
+            "✦ 本月 100 次免费魔法已用完啦～点「🔑 接口」切到自带 Key 继续无限用 ✨"
+        }
+    }
+
+    fun parseRelayQuotaHeaders(headers: Map<String, String>, nowMs: Long = System.currentTimeMillis()): RelayQuotaState? {
+        val lowerMap = HashMap<String, String>(headers.size)
+        for ((k, v) in headers) {
+            lowerMap[k.lowercase()] = v
+        }
+        val limitStr = lowerMap["x-sena-quota-limit"]
+        val remStr = lowerMap["x-sena-quota-remaining"]
+        if (limitStr == null && remStr == null) return null
+
+        val monthlyLimit = limitStr?.toIntOrNull()?.coerceAtLeast(1) ?: 100
+        val monthlyUsed = lowerMap["x-sena-quota-used"]?.toIntOrNull()?.coerceAtLeast(0) ?: 0
+        val monthlyRem = remStr?.toIntOrNull()?.coerceAtLeast(0) ?: (monthlyLimit - monthlyUsed).coerceAtLeast(0)
+        val dailyLimit = lowerMap["x-sena-quota-daily-limit"]?.toIntOrNull()?.coerceAtLeast(1) ?: 25
+        val dailyRem = lowerMap["x-sena-quota-daily-remaining"]?.toIntOrNull()?.coerceAtLeast(0) ?: dailyLimit
+        val resetIso = lowerMap["x-sena-quota-reset-at"].orEmpty()
+        val provider = lowerMap["x-sena-relay-provider"].orEmpty()
+
+        return RelayQuotaState(
+            monthlyLimit = monthlyLimit,
+            monthlyUsed = monthlyUsed,
+            monthlyRemaining = monthlyRem,
+            dailyLimit = dailyLimit,
+            dailyRemaining = dailyRem,
+            resetAtIso = resetIso,
+            providerUsed = provider,
+            circuitOpen = false,
+            updatedAtMs = nowMs,
+        )
+    }
+
+    private fun extractResponseHeaders(conn: HttpURLConnection): RelayQuotaState? {
+        val map = HashMap<String, String>()
+        for ((key, values) in conn.headerFields) {
+            if (key != null && !values.isNullOrEmpty()) {
+                map[key] = values.firstOrNull().orEmpty()
+            }
+        }
+        return parseRelayQuotaHeaders(map)
+    }
+
+    fun normalizeChatEndpoint(rawBase: String, isOfficialRelay: Boolean): String {
+        val clean = rawBase.trim().trimEnd('/')
+        if (isOfficialRelay) {
+            if (clean.endsWith("/chat/completions")) return clean
+            if (clean.endsWith("/v1")) return "$clean/chat/completions"
+            return "$clean/v1/chat/completions"
+        }
+        val base = clean.ifEmpty { "https://api.deepseek.com" }
+        return if (base.endsWith("/chat/completions")) base else "$base/chat/completions"
+    }
+
+    fun testEndpointConnection(cfg: SyncedConfig): EndpointPingResult {
+        val isEn = cfg.isEn
+        val isRelay = cfg.isOfficialRelayMode
+        val baseUrl = if (isRelay) cfg.effectiveRelayUrl() else cfg.apiBaseUrl
+        if (baseUrl.isBlank()) {
+            return EndpointPingResult(
+                ok = false,
+                latencyMs = 0L,
+                message = if (isEn) {
+                    "Official Relay URL not configured yet — paste Relay URL or switch to BYOK."
+                } else {
+                    "尚未填入官方中转网关 HTTPS 域名，请填入网关地址或切换至「自带 Key」。"
+                }
+            )
+        }
+        if (!isRelay && !cfg.isReadyToOptimize) {
+            return EndpointPingResult(
+                ok = false,
+                latencyMs = 0L,
+                message = if (isEn) "Please paste your API Key first." else "请先填写 API Key。"
+            )
+        }
+
+        val t0 = System.currentTimeMillis()
+        var conn: HttpURLConnection? = null
+        return try {
+            val endpoint = normalizeChatEndpoint(baseUrl, isRelay)
+            conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 6_000
+                readTimeout = 8_000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                if (isRelay) {
+                    val devId = SenaNativePrefs.sanitizeDeviceId(cfg.installClientId)
+                    setRequestProperty("X-Sena-Device-Id", devId)
+                    setRequestProperty("X-Sena-Client-Version", BuildConfig.VERSION_NAME)
+                } else {
+                    setRequestProperty("Authorization", "Bearer ${cfg.apiKey.ifBlank { "ollama" }}")
+                }
+            }
+            // Note: relay-gateway recognizes max_tokens<=4 + single "ping" message and does NOT deduct quota!
+            val pingPayload = JSONObject()
+                .put("model", if (isRelay) "sena-free-flash" else cfg.modelName)
+                .put("stream", false)
+                .put("max_tokens", 1)
+                .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", "ping")))
+                .toString()
+
+            conn.outputStream.use { it.write(pingPayload.toByteArray(StandardCharsets.UTF_8)) }
+            val code = conn.responseCode
+            val dt = System.currentTimeMillis() - t0
+            val quota = extractResponseHeaders(conn)
+            if (code in 200..299) {
+                val quotaSuffix = if (quota != null) {
+                    if (isEn) " · Free left: ${quota.monthlyRemaining}/${quota.monthlyLimit}"
+                    else " · 本月剩余免费 ${quota.monthlyRemaining}/${quota.monthlyLimit} 次"
+                } else ""
+                EndpointPingResult(
+                    ok = true,
+                    latencyMs = dt,
+                    message = (if (isEn) "✓ Connected (${dt} ms)" else "✓ 连接正常（${dt} ms）") + quotaSuffix,
+                    relayQuota = quota,
+                )
+            } else {
+                val errRaw = runCatching {
+                    conn.errorStream?.bufferedReader(StandardCharsets.UTF_8)?.readText().orEmpty()
+                }.getOrDefault("")
+                EndpointPingResult(
+                    ok = false,
+                    latencyMs = dt,
+                    message = "✕ " + formatHttpError(code, errRaw, isEn),
+                    relayQuota = quota,
+                )
+            }
+        } catch (e: Exception) {
+            EndpointPingResult(
+                ok = false,
+                latencyMs = System.currentTimeMillis() - t0,
+                message = "✕ ${e.message ?: "Network error"}",
+            )
+        } finally {
+            runCatching { conn?.disconnect() }
+        }
+    }
+
     private fun extractFallbackMustKeepTokens(text: String): List<String> {
         val found = linkedSetOf<String>()
         for (m in FALLBACK_FLAG_REGEX.findAll(text)) {
@@ -122,12 +310,6 @@ object PromptCompilerEngine {
             if (inner.isNotEmpty()) found.add(inner)
         }
         return found.take(12)
-    }
-
-    private fun normalizeEndpoint(rawBase: String): String {
-        val clean = rawBase.trim().trimEnd('/')
-        val base = clean.ifEmpty { "https://api.deepseek.com" }
-        return if (base.endsWith("/chat/completions")) base else "$base/chat/completions"
     }
 
     fun streamOptimize(
@@ -145,22 +327,38 @@ object PromptCompilerEngine {
             return CompileOutcome(
                 ok = false,
                 optimizedPrompt = "",
-                error = if (cfg.isEn) "Input text is empty." else "请先输入或选中需要优化的内容。",
+                error = if (cfg.isEn) "Input text is empty." else "请先输入或粘贴需要优化的草稿。",
             )
         }
-        if (!cfg.hasApiKey) {
+
+        val isRelay = cfg.isOfficialRelayMode
+        val effectiveBaseUrl = if (isRelay) cfg.effectiveRelayUrl() else cfg.apiBaseUrl
+        if (isRelay && effectiveBaseUrl.isEmpty()) {
             return CompileOutcome(
                 ok = false,
                 optimizedPrompt = "",
+                needsEndpointSetup = true,
                 error = if (cfg.isEn) {
-                    "No API Key configured yet — open Sena app first to paste your key."
+                    "Official Relay URL not set — tap 🔑 to set Relay URL or paste your own Key."
                 } else {
-                    "尚未配置模型 API Key，请先打开「星奈提示词」主应用完成配置。"
+                    "尚未配置官方免费网关域名，点「🔑 接口」填入网关地址或切换自带 Key 即可使用。"
+                },
+            )
+        }
+        if (!isRelay && !cfg.isReadyToOptimize) {
+            return CompileOutcome(
+                ok = false,
+                optimizedPrompt = "",
+                needsEndpointSetup = true,
+                error = if (cfg.isEn) {
+                    "No BYOK API Key yet — tap 🔑 to paste your key or switch to Free Relay."
+                } else {
+                    "尚未填写 API Key，点「🔑 接口」粘贴密钥或切回官方免费通道即可。"
                 },
             )
         }
 
-        // 1. Run Rust JNI Stage-0 lossless preprocessing & D-06 secret scanner when available
+        // 1. Run Rust JNI Stage-0 lossless preprocessing & D-06 secret scanner
         val rustPrep = RustPromptBridge.preprocessDraft(trimmed, cfg.triageMode, cfg.locale)
         val secretBlocked = rustPrep?.optBoolean("secretBlocked", false)
             ?: containsSensitiveSecret(trimmed)
@@ -171,7 +369,7 @@ object PromptCompilerEngine {
                 error = if (cfg.isEn) {
                     "Detected API key or private credential — upload blocked automatically."
                 } else {
-                    "检测到疑似密钥或私钥凭证，已自动拦截上传以保护安全。"
+                    "检测到疑似密钥或私钥凭证，已自动拦截上传以保护安全。",
                 },
             )
         }
@@ -223,47 +421,84 @@ object PromptCompilerEngine {
             isEn = cfg.isEn,
         )
 
+        val reqBodyBytes = JSONObject()
+            .put("model", if (isRelay) "sena-free-flash" else cfg.modelName)
+            .put("stream", true)
+            .put("temperature", 0.35)
+            .put("max_tokens", 2048)
+            .put(
+                "messages",
+                JSONArray()
+                    .put(JSONObject().put("role", "system").put("content", systemPrompt))
+                    .put(JSONObject().put("role", "user").put("content", userPayload))
+            )
+            .toString()
+            .toByteArray(StandardCharsets.UTF_8)
+
+        if (isRelay && reqBodyBytes.size > MAX_RELAY_BODY_BYTES) {
+            return CompileOutcome(
+                ok = false,
+                optimizedPrompt = "",
+                error = if (cfg.isEn) {
+                    "Draft exceeds 64 KB free relay safety limit — shorten text or use BYOK."
+                } else {
+                    "草稿超过官方免费网关 64 KB 上限，请分段优化或切换自带 Key。"
+                }
+            )
+        }
+
         var conn: HttpURLConnection? = null
         try {
-            val url = URL(normalizeEndpoint(cfg.apiBaseUrl))
+            val url = URL(normalizeChatEndpoint(effectiveBaseUrl, isRelay))
             conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
-                connectTimeout = 10_000
-                readTimeout = 45_000
+                connectTimeout = 6_000
+                readTimeout = 20_000
                 doOutput = true
-                setRequestProperty("Content-Type", "application/json")
+                useCaches = false
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
                 setRequestProperty("Accept", "text/event-stream")
-                val authKey = cfg.apiKey.ifBlank { "ollama" }
-                setRequestProperty("Authorization", "Bearer $authKey")
+                if (isRelay) {
+                    val devId = SenaNativePrefs.sanitizeDeviceId(cfg.installClientId)
+                    setRequestProperty("X-Sena-Device-Id", devId)
+                    setRequestProperty("X-Sena-Client-Version", BuildConfig.VERSION_NAME)
+                } else {
+                    val authKey = cfg.apiKey.ifBlank { "ollama" }
+                    setRequestProperty("Authorization", "Bearer $authKey")
+                }
             }
 
-            val reqBody = JSONObject()
-                .put("model", cfg.modelName)
-                .put("stream", true)
-                .put("temperature", 0.35)
-                .put(
-                    "messages",
-                    JSONArray()
-                        .put(JSONObject().put("role", "system").put("content", systemPrompt))
-                        .put(JSONObject().put("role", "user").put("content", userPayload))
-                )
-                .toString()
-
             conn.outputStream.use { os ->
-                os.write(reqBody.toByteArray(StandardCharsets.UTF_8))
+                os.write(reqBodyBytes)
                 os.flush()
             }
 
             val code = conn.responseCode
+            val headerQuota = extractResponseHeaders(conn)
+
             if (code !in 200..299) {
                 val errBody = try {
                     conn.errorStream?.bufferedReader(StandardCharsets.UTF_8)?.readText().orEmpty()
                 } catch (_: Exception) {
                     ""
                 }
+                val exhaustion = classifyRelayExhaustion(errBody)
+                if (exhaustion != null) {
+                    return CompileOutcome(
+                        ok = false,
+                        optimizedPrompt = "",
+                        relayQuota = headerQuota?.copy(
+                            circuitOpen = exhaustion == RelayExhaustionKind.BUDGET_CIRCUIT_OPEN
+                        ),
+                        relayExhaustion = exhaustion,
+                        needsEndpointSetup = true,
+                        error = formatGentleRelayNudge(exhaustion, cfg.isEn),
+                    )
+                }
                 return CompileOutcome(
                     ok = false,
                     optimizedPrompt = "",
+                    relayQuota = headerQuota,
                     error = formatHttpError(code, errBody, cfg.isEn),
                 )
             }
@@ -322,6 +557,7 @@ object PromptCompilerEngine {
                             optimizedPrompt = "",
                             matchedRoleId = matchedRoleId,
                             matchedRoleTitle = matchedTitle,
+                            relayQuota = headerQuota,
                             error = if (cfg.isEn) "Cancelled" else "已取消",
                         )
                     }
@@ -407,7 +643,6 @@ object PromptCompilerEngine {
                 }
             }
 
-            // Post-stream Hard-Token Fidelity Audit
             var missingTokens = auditMissingHardTokens(finalPrompt, mustKeepTokens).toMutableList()
             if (finalPrompt.isNotEmpty() && missingTokens.isNotEmpty()) {
                 if (finalIsGenMedia) {
@@ -433,6 +668,7 @@ object PromptCompilerEngine {
                     optimizedPrompt = "",
                     matchedRoleId = matchedRoleId,
                     matchedRoleTitle = matchedTitle,
+                    relayQuota = headerQuota,
                     error = if (cfg.isEn) "Model returned empty content." else "模型返回内容为空，已保留原文。",
                 )
             } else {
@@ -445,8 +681,15 @@ object PromptCompilerEngine {
                     triageIntent = triageIntent,
                     triageAmbiguities = triageAmbiguities,
                     missingHardTokens = missingTokens,
+                    relayQuota = headerQuota,
                 )
             }
+        } catch (e: SocketTimeoutException) {
+            return CompileOutcome(
+                ok = false,
+                optimizedPrompt = "",
+                error = if (cfg.isEn) "Request timed out — original draft preserved." else "网络响应超时，已完整保留原输入框草稿。",
+            )
         } catch (e: Exception) {
             return CompileOutcome(
                 ok = false,
@@ -454,7 +697,7 @@ object PromptCompilerEngine {
                 error = if (cfg.isEn) "Network error: ${e.message}" else "网络请求失败：${e.message}",
             )
         } finally {
-            conn?.disconnect()
+            runCatching { conn?.disconnect() }
         }
     }
 
@@ -474,11 +717,16 @@ object PromptCompilerEngine {
     }
 
     private fun formatHttpError(code: Int, body: String, isEn: Boolean): String {
+        val parsedMsg = runCatching {
+            JSONObject(body).optJSONObject("error")?.optString("message").orEmpty()
+        }.getOrDefault("").ifBlank { body.take(100) }
+
         return when (code) {
             401 -> if (isEn) "Invalid API Key (401)." else "API Key 无效或未授权 (401)。"
             402 -> if (isEn) "Insufficient API balance (402)." else "API 账户余额不足 (402)。"
             429 -> if (isEn) "Rate limit reached (429), retry shortly." else "请求频率超限 (429)，请稍后重试。"
-            else -> if (isEn) "API error ($code): ${body.take(100)}" else "接口返回错误 ($code)：${body.take(100)}"
+            502, 503 -> if (isEn) "Service busy ($code): $parsedMsg" else "服务繁忙 ($code)：$parsedMsg"
+            else -> if (isEn) "API error ($code): $parsedMsg" else "接口返回错误 ($code)：$parsedMsg"
         }
     }
 

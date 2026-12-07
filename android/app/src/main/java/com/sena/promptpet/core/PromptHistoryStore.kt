@@ -17,11 +17,7 @@ data class PromptHistoryEntry(
 )
 
 /**
- * Zero-telemetry local prompt vault (`sena_mobile_prompt_history_v1`).
- *
- * Captures optimized prompts across all 4 Android channels (Workbench, `PROCESS_TEXT`,
- * 44dp Floating Star Badge, and 48dp Peeking Companion Keyboard) so clipboard overwrites
- * on mobile never lose a crafted prompt. Starred entries are immune to FIFO eviction.
+ * Zero-telemetry local prompt vault (`sena_mobile_prompt_history_v1`) with Direct Boot guard.
  */
 object PromptHistoryStore {
 
@@ -38,6 +34,7 @@ object PromptHistoryStore {
         sourceChannel: String,
         nowMs: Long = System.currentTimeMillis(),
     ) {
+        if (!SenaNativePrefs.isUserUnlocked(context)) return
         val cleanOpt = optimizedPrompt.trim()
         val cleanDraft = rawDraft.trim()
         if (cleanOpt.isEmpty() || PromptCompilerEngine.containsSensitiveSecret(cleanDraft)) {
@@ -61,6 +58,7 @@ object PromptHistoryStore {
     }
 
     fun loadEntries(context: Context): List<PromptHistoryEntry> {
+        if (!SenaNativePrefs.isUserUnlocked(context)) return emptyList()
         val raw = context.getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE)
             .getString(KEY_ENTRIES_JSON, null)
         return deserializeEntries(raw)
@@ -85,6 +83,7 @@ object PromptHistoryStore {
     }
 
     private fun saveEntries(context: Context, entries: List<PromptHistoryEntry>) {
+        if (!SenaNativePrefs.isUserUnlocked(context)) return
         context.getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_ENTRIES_JSON, serializeEntries(entries))
@@ -108,7 +107,6 @@ object PromptHistoryStore {
 
         if (deduped.size <= maxCap) return deduped
 
-        // Preserve starred entries first when trimming to maxCap
         val starred = deduped.filter { it.starred }
         val unstarred = deduped.filter { !it.starred }
         val allowedUnstarred = (maxCap - starred.size).coerceAtLeast(0)

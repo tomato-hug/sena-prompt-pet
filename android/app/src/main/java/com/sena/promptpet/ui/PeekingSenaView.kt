@@ -3,44 +3,55 @@ package com.sena.promptpet.ui
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.BitmapRegionDecoder
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
+import android.os.Build
+import android.view.Choreographer
 import android.view.View
+import com.sena.promptpet.ime.WallClingState
 
 /**
- * Renders Sena's mobile-proportioned sprite (`peeking_loop.webp` 360×440 per frame):
- * - `Mode.IME_PEEKING_BAR` (`x = f*360 + 48, y = 76, w = 264, h = 280`): upper body + fox ears + paws on bottom rim for the 48dp companion keyboard bar.
- * - `Mode.ROUND_STAR_BADGE` (`x = f*360 + 76, y = 84, w = 224, h = 224`): circular avatar badge for the 44dp magnetic edge overlay.
- * Automatically falls back to a crisp vector kawaii star-fox emblem if sprite assets are absent.
+ * Ultra-low-memory Wall-Cling Sena sprite renderer (`160x160` per cell across all 5 v2.2.0 skins:
+ * `classic`, `qingci`, `jinli`, `shanhai`, `patissier`).
+ *
+ * Uses `BitmapRegionDecoder` + dual ping-pong `inBitmap` buffers (`2 x 160 x 160 x 4B ≈ 205 KB` total
+ * heap residency instead of `20.2 MB` full-strip decoding!) driven by `Choreographer` with dynamic
+ * FPS (`0 / 6 / 8 / 10 / 12 / 18 / 24 fps`) and instant zero-CPU sleep when hidden.
  */
 class PeekingSenaView(
     context: Context,
-    private val mode: Mode = Mode.IME_PEEKING_BAR,
-) : View(context) {
+) : View(context), Choreographer.FrameCallback {
 
-    enum class Mode {
-        IME_PEEKING_BAR,
-        ROUND_STAR_BADGE,
+    companion object {
+        private const val CELL_PX = 160
     }
 
-    private var atlasBitmap: Bitmap? = null
+    private var currentSkinId: String = "classic"
+    private var currentState: WallClingState = WallClingState.CLING_LISTENING
+    private var activeAssetPath: String = ""
+
+    private var regionDecoder: BitmapRegionDecoder? = null
     private var frameCount: Int = 1
     private var currentFrame: Int = 0
-    private var animating: Boolean = false
+    private var targetFps: Int = 8
+    private var loopClip: Boolean = true
+    private var lastFrameNs: Long = 0L
+    private var running: Boolean = false
 
+    private val frontBitmap: Bitmap = Bitmap.createBitmap(CELL_PX, CELL_PX, Bitmap.Config.ARGB_8888)
+    private val backBitmap: Bitmap = Bitmap.createBitmap(CELL_PX, CELL_PX, Bitmap.Config.ARGB_8888)
+    private var showingFront: Boolean = true
+    private var hasDecodedFrame: Boolean = false
+
+    private val decodeRect = Rect()
+    private val srcRect = Rect(0, 0, CELL_PX, CELL_PX)
+    private val dstRect = RectF()
     private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFFFCFAF6.toInt()
-        style = Paint.Style.FILL
-    }
-    private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFFF59E0B.toInt()
-        style = Paint.Style.STROKE
-        strokeWidth = context.resources.displayMetrics.density * 1.6f
-    }
+
     private val starPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0xFFFBBF24.toInt()
         style = Paint.Style.FILL
@@ -50,59 +61,179 @@ class PeekingSenaView(
         style = Paint.Style.FILL
     }
 
-    private val srcRect = Rect()
-    private val dstRect = RectF()
-    private val clipPath = Path()
-
-    private val tickRunnable = object : Runnable {
-        override fun run() {
-            if (!animating || !isAttachedToWindow) return
-            currentFrame = (currentFrame + 1) % frameCount.coerceAtLeast(1)
-            invalidate()
-            postDelayed(this, 90L) // ~11 fps gentle peeking breath, ultra-low battery cost
-        }
-    }
+    var onOneShotFinished: (() -> Unit)? = null
 
     init {
-        loadSkinSprite("classic")
+        applySkinAndState("classic", WallClingState.CLING_LISTENING)
     }
 
     fun loadSkinSprite(skinId: String) {
-        val cleanSkin = skinId.ifBlank { "classic" }
-        val assetPath = "www/sprites/$cleanSkin/peeking_loop.webp"
-        try {
-            context.assets.open(assetPath).use { stream ->
-                val bmp = BitmapFactory.decodeStream(stream)
-                if (bmp != null && bmp.width >= 360 && bmp.height >= 360) {
-                    atlasBitmap = bmp
-                    frameCount = (bmp.width / 360).coerceAtLeast(1)
-                }
-            }
-        } catch (_: Exception) {
-            // Fallback vector star-fox emblem will render cleanly
-        }
-        invalidate()
+        val clean = skinId.trim().ifEmpty { "classic" }
+        applySkinAndState(clean, currentState)
     }
 
     fun setCastingPulse(active: Boolean) {
-        if (animating == active) return
-        animating = active
-        removeCallbacks(tickRunnable)
-        if (active) {
-            post(tickRunnable)
+        val target = if (active) WallClingState.CLING_CASTING else WallClingState.CLING_LISTENING
+        applySkinAndState(currentSkinId, target)
+    }
+
+    fun applyWallClingState(state: WallClingState) {
+        applySkinAndState(currentSkinId, state)
+    }
+
+    fun applySkinAndState(skinId: String, state: WallClingState) {
+        currentSkinId = skinId.trim().ifEmpty { "classic" }
+        currentState = state
+
+        if (state == WallClingState.HIDDEN || state.clipFileName.isEmpty()) {
+            stopChoreographer()
+            return
         }
+
+        val assetPath = "sprites_cling/$currentSkinId/${state.clipFileName}"
+        if (assetPath != activeAssetPath) {
+            openRegionDecoder(assetPath)
+        }
+
+        targetFps = state.fps
+        loopClip = state.loop
+        invalidate()
+
+        if (targetFps > 0 && isAttachedToWindow && windowVisibility == VISIBLE) {
+            startChoreographer()
+        } else {
+            stopChoreographer()
+        }
+    }
+
+    private fun openRegionDecoder(assetPath: String) {
+        closeDecoder()
+        try {
+            context.assets.open(assetPath).use { stream ->
+                regionDecoder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    BitmapRegionDecoder.newInstance(stream)
+                } else {
+                    @Suppress("DEPRECATION")
+                    BitmapRegionDecoder.newInstance(stream, false)
+                }
+            }
+            val dec = regionDecoder
+            if (dec != null && dec.width >= CELL_PX && dec.height >= CELL_PX) {
+                activeAssetPath = assetPath
+                frameCount = (dec.width / CELL_PX).coerceAtLeast(1)
+                currentFrame = 0
+                decodeFrame(0)
+            }
+        } catch (_: Throwable) {
+            hasDecodedFrame = false
+        }
+    }
+
+    private fun decodeFrame(index: Int) {
+        val dec = regionDecoder ?: return
+        val safeIdx = index.coerceIn(0, frameCount - 1)
+        decodeRect.set(safeIdx * CELL_PX, 0, (safeIdx + 1) * CELL_PX, CELL_PX)
+        val targetBuf = if (showingFront) backBitmap else frontBitmap
+        val opts = BitmapFactory.Options().apply {
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+            inMutable = true
+            inBitmap = targetBuf
+        }
+        try {
+            val out = dec.decodeRegion(decodeRect, opts)
+            if (out != null) {
+                showingFront = !showingFront
+                hasDecodedFrame = true
+            }
+        } catch (_: Throwable) {
+            // Fallback decode without inBitmap on older quirky OEM decoders
+            try {
+                val fallback = dec.decodeRegion(decodeRect, null)
+                if (fallback != null) {
+                    val canvas = Canvas(targetBuf)
+                    canvas.drawColor(0, android.graphics.PorterDuff.Mode.CLEAR)
+                    canvas.drawBitmap(fallback, 0f, 0f, null)
+                    fallback.recycle()
+                    showingFront = !showingFront
+                    hasDecodedFrame = true
+                }
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    override fun doFrame(frameTimeNanos: Long) {
+        if (!running || targetFps <= 0 || !isAttachedToWindow) return
+        val intervalNs = 1_000_000_000L / targetFps
+        if (lastFrameNs == 0L || frameTimeNanos - lastFrameNs >= intervalNs) {
+            lastFrameNs = frameTimeNanos
+            val next = currentFrame + 1
+            if (next >= frameCount) {
+                if (loopClip) {
+                    currentFrame = 0
+                    decodeFrame(0)
+                    invalidate()
+                } else {
+                    stopChoreographer()
+                    onOneShotFinished?.invoke()
+                    return
+                }
+            } else {
+                currentFrame = next
+                decodeFrame(currentFrame)
+                invalidate()
+            }
+        }
+        Choreographer.getInstance().postFrameCallback(this)
+    }
+
+    private fun startChoreographer() {
+        if (running) return
+        running = true
+        lastFrameNs = 0L
+        Choreographer.getInstance().postFrameCallback(this)
+    }
+
+    fun stopChoreographer() {
+        if (!running) return
+        running = false
+        Choreographer.getInstance().removeFrameCallback(this)
+    }
+
+    fun releaseMemoryOnTrim() {
+        stopChoreographer()
+        closeDecoder()
+    }
+
+    private fun closeDecoder() {
+        activeAssetPath = ""
+        runCatching { regionDecoder?.recycle() }
+        regionDecoder = null
     }
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        if (animating) {
-            removeCallbacks(tickRunnable)
-            post(tickRunnable)
+        if (targetFps > 0 && windowVisibility == VISIBLE) {
+            if (regionDecoder == null && currentState != WallClingState.HIDDEN) {
+                applySkinAndState(currentSkinId, currentState)
+            } else {
+                startChoreographer()
+            }
+        }
+    }
+
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        if (visibility == VISIBLE && targetFps > 0) {
+            startChoreographer()
+        } else {
+            stopChoreographer()
         }
     }
 
     override fun onDetachedFromWindow() {
-        removeCallbacks(tickRunnable)
+        stopChoreographer()
+        closeDecoder()
         super.onDetachedFromWindow()
     }
 
@@ -112,40 +243,12 @@ class PeekingSenaView(
         val h = height.toFloat()
         if (w <= 1f || h <= 1f) return
 
-        if (mode == Mode.ROUND_STAR_BADGE) {
-            val radius = minOf(w, h) * 0.5f - ringPaint.strokeWidth
-            val cx = w * 0.5f
-            val cy = h * 0.5f
-            canvas.drawCircle(cx, cy, radius, bgPaint)
-
-            val bmp = atlasBitmap
-            if (bmp != null) {
-                val fx = (currentFrame % frameCount) * 360
-                srcRect.set(fx + 76, 84, fx + 300, 308)
-                dstRect.set(cx - radius, cy - radius, cx + radius, cy + radius)
-                canvas.save()
-                clipPath.reset()
-                clipPath.addCircle(cx, cy, radius - 1f, Path.Direction.CW)
-                canvas.clipPath(clipPath)
-                canvas.drawBitmap(bmp, srcRect, dstRect, bitmapPaint)
-                canvas.restore()
-            } else {
-                drawFallbackEmblem(canvas, cx, cy, radius * 0.65f)
-            }
-            canvas.drawCircle(cx, cy, radius, ringPaint)
-            return
-        }
-
-        // Mode.IME_PEEKING_BAR: upper body peeking & gripping bottom bar rim
-        val bmp = atlasBitmap
-        if (bmp != null) {
-            val fx = (currentFrame % frameCount) * 360
-            srcRect.set(fx + 48, 76, fx + 312, 356)
-            val aspect = 264f / 280f
-            val targetH = h
-            val targetW = (targetH * aspect).coerceAtMost(w)
-            val left = (w - targetW) * 0.5f
-            dstRect.set(left, 0f, left + targetW, targetH)
+        if (hasDecodedFrame) {
+            val bmp = if (showingFront) frontBitmap else backBitmap
+            val size = minOf(w, h)
+            val left = (w - size) * 0.5f
+            val top = h - size
+            dstRect.set(left, top, left + size, h)
             canvas.drawBitmap(bmp, srcRect, dstRect, bitmapPaint)
         } else {
             drawFallbackEmblem(canvas, w * 0.5f, h * 0.54f, minOf(w, h) * 0.36f)

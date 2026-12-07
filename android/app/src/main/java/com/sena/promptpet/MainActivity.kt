@@ -9,14 +9,11 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.speech.RecognizerIntent
-import android.text.Editable
 import android.text.InputType
 import android.text.TextUtils
-import android.text.TextWatcher
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -32,6 +29,7 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import com.sena.promptpet.core.ImeKeyboardLayout
 import com.sena.promptpet.core.MobileReleaseParser
 import com.sena.promptpet.core.MobileReleaseSummary
 import com.sena.promptpet.core.PromptCompilerEngine
@@ -41,13 +39,10 @@ import com.sena.promptpet.core.RoleOption
 import com.sena.promptpet.core.RoleShelfEngine
 import com.sena.promptpet.core.RoleShelfState
 import com.sena.promptpet.core.RustPromptBridge
+import com.sena.promptpet.core.SenaHapticEngine
 import com.sena.promptpet.core.SenaNativePrefs
-import com.sena.promptpet.core.SenaTactileAudioEngine
 import com.sena.promptpet.core.SyncedConfig
-import com.sena.promptpet.overlay.SenaFloatingBadgeService
 import com.sena.promptpet.ui.PeekingSenaView
-import org.json.JSONArray
-import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.charset.StandardCharsets
@@ -56,18 +51,9 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.math.abs
 
 /**
- * Pure Native Android Warm-Porcelain Workbench (`MainActivity`) — Desktop `v2.1.10` Full Parity.
- *
- * Includes:
- * - Single-row 14-day Frecency Adaptive Role Shelf + up to 3 Pins + Transient Active Slot + Custom Roles CRUD
- * - Feather-light Tactile HapticFeedback + Offline 24 kHz PCM Pebble (`🪨 石子音`) & Music Box (`🎐 八音盒`) Engine
- * - Zero-permission `RecognizerIntent` Speech-to-Draft (`🎤 语音`)
- * - Single-stream `@triage:` oral backtrack summary + Hard-Token Fidelity Audit (`[一键补回]`)
- * - Cross-channel Local Prompt History & Starred Vault (`🕘 历史`)
- * - `mobile-latest` In-App Update Checker (`↻ 更新`) & `中 / EN` bilingual switch
+ * Sena Input Method & Prompt Workbench (`MainActivity`) — v2.2.0 Mobile MVP.
  */
 class MainActivity : AppCompatActivity() {
 
@@ -78,20 +64,18 @@ class MainActivity : AppCompatActivity() {
     private var selectedRoleId: String = "auto"
     private var thinkingMode: String = "direct"
     private var triageMode: String = "auto"
-    private var providerMode: String = "deepseek"
+    private var providerMode: String = "official_relay"
     private var currentSkin: String = "classic"
     private var hapticEnabled: Boolean = true
-    private var typingSoundMode: String = "pebble"
-    private var soundVolume: Float = 0.68f
-    private var musicBoxPiece: String = "auto_cycle"
-    private var suppressDraftTypingSfx: Boolean = false
+    private var imeLayout: String = ImeKeyboardLayout.QWERTY_PINYIN.wireValue
+    private var numberRowEnabled: Boolean = true
+    private var idleSuggestEnabled: Boolean = true
 
     private var customRoles: MutableList<RoleOption> = mutableListOf()
     private var roleShelfState: RoleShelfState = RoleShelfState()
     private var sessionFrozenSlotIds: List<String> = emptyList()
 
     private var settingsExpanded: Boolean = false
-    private var hubExpanded: Boolean = true
     private var checkingRelease: Boolean = false
     private var cachedNewerRelease: MobileReleaseSummary? = null
 
@@ -100,15 +84,11 @@ class MainActivity : AppCompatActivity() {
     private var pendingMissingTokens: MutableList<String> = mutableListOf()
 
     private lateinit var avatarView: PeekingSenaView
-    private lateinit var appTitleTv: TextView
     private lateinit var bubbleLabel: TextView
     private lateinit var topUpdateBtn: TextView
-    private lateinit var langBtn: TextView
-    private lateinit var roleSectionLabel: TextView
     private lateinit var roleBadgeLabel: TextView
     private lateinit var roleShelfContainer: LinearLayout
     private lateinit var draftInput: EditText
-    private lateinit var toolbarSoundChip: TextView
     private lateinit var toolbarHapticChip: TextView
     private lateinit var triageModeChip: TextView
     private lateinit var generateBtn: Button
@@ -117,25 +97,28 @@ class MainActivity : AppCompatActivity() {
     private lateinit var fidelityBannerWrap: LinearLayout
     private lateinit var fidelityBannerTv: TextView
     private lateinit var outputText: TextView
-    private lateinit var hubContainer: LinearLayout
     private lateinit var settingsContainer: LinearLayout
-    private lateinit var overlayActionBtn: Button
-    private lateinit var imeActionBtn: Button
+    private lateinit var imeEnableBtn: Button
+    private lateinit var imeSwitchBtn: Button
+    private lateinit var relayQuotaBannerTv: TextView
+    private lateinit var relayUrlWrap: LinearLayout
+    private lateinit var relayUrlInput: EditText
+    private lateinit var byokKeyWrap: LinearLayout
     private lateinit var apiKeyInput: EditText
+    private lateinit var customFieldsWrap: LinearLayout
     private lateinit var baseUrlInput: EditText
     private lateinit var modelIdInput: EditText
     private lateinit var connStatusTv: TextView
     private lateinit var settingsVersionTv: TextView
     private lateinit var settingsUpdateBtn: Button
-    private lateinit var customFieldsWrap: LinearLayout
-    private lateinit var settingsHapticChip: TextView
-    private lateinit var musicBoxPieceWrap: HorizontalScrollView
+    private lateinit var numberRowChip: TextView
+    private lateinit var idleSuggestChip: TextView
 
     private val skinChipViews = mutableMapOf<String, TextView>()
-    private val soundModeChipViews = mutableMapOf<String, TextView>()
-    private val musicBoxPieceViews = mutableMapOf<String, TextView>()
+    private val imeLayoutChipViews = mutableMapOf<String, TextView>()
     private lateinit var directPill: TextView
     private lateinit var deepPill: TextView
+    private lateinit var relayTab: TextView
     private lateinit var deepseekTab: TextView
     private lateinit var customTab: TextView
 
@@ -150,13 +133,9 @@ class MainActivity : AppCompatActivity() {
             if (spoken.isNotEmpty() && this::draftInput.isInitialized) {
                 val cur = draftInput.text?.toString().orEmpty().trim()
                 val combined = if (cur.isEmpty()) spoken else "$cur $spoken"
-                setDraftTextSilently(combined)
-                SenaTactileAudioEngine.onActionClick(this, draftInput)
-                bubbleLabel.text = if (isEn) {
-                    "✦ Voice draft captured — tap Generate to refine!"
-                } else {
-                    "✦ 语音口语草稿已填入，点下方按钮即可自动消噪重构！"
-                }
+                draftInput.setText(combined)
+                draftInput.setSelection(draftInput.text?.length ?: 0)
+                SenaHapticEngine.onActionClick(this, draftInput)
             }
         }
     }
@@ -179,55 +158,45 @@ class MainActivity : AppCompatActivity() {
         providerMode = cfg.providerMode
         currentSkin = cfg.skin
         hapticEnabled = cfg.hapticEnabled
-        typingSoundMode = cfg.typingSoundMode
-        soundVolume = cfg.soundVolume
-        musicBoxPiece = cfg.musicBoxPiece
+        imeLayout = cfg.imeLayout
+        numberRowEnabled = cfg.numberRowEnabled
+        idleSuggestEnabled = cfg.idleSuggestEnabled
         customRoles = cfg.customRoles.toMutableList()
         roleShelfState = SenaNativePrefs.loadRoleShelfState(this)
         recomputeFrozenRoleSlots()
-        settingsExpanded = !cfg.hasApiKey
+        settingsExpanded = !cfg.isReadyToOptimize
 
         buildWorkbenchUi(cfg)
         applyIncomingIntentDraft(intent)
-
-        if (Settings.canDrawOverlays(this) && SenaNativePrefs.isFloatingBadgeMarkedActive(this)) {
-            startBadgeService(true)
-        }
     }
 
     override fun onResume() {
         super.onResume()
-        // Sync live preferences & role shelf freshly when returning from external apps / 48dp keyboard
         val liveCfg = SenaNativePrefs.loadConfig(this)
+        currentSkin = liveCfg.skin
+        providerMode = liveCfg.providerMode
         hapticEnabled = liveCfg.hapticEnabled
-        typingSoundMode = liveCfg.typingSoundMode
-        soundVolume = liveCfg.soundVolume
-        musicBoxPiece = liveCfg.musicBoxPiece
+        imeLayout = liveCfg.imeLayout
+        numberRowEnabled = liveCfg.numberRowEnabled
+        idleSuggestEnabled = liveCfg.idleSuggestEnabled
         roleShelfState = SenaNativePrefs.loadRoleShelfState(this)
         selectedRoleId = SenaNativePrefs.getSelectedQuickRole(this)
         recomputeFrozenRoleSlots()
-        if (this::roleShelfContainer.isInitialized) {
-            rebuildAdaptiveRoleRow()
-        }
-        refreshTactileAndSoundUi()
-        refreshIntegrationButtons()
+
+        if (this::avatarView.isInitialized) avatarView.loadSkinSprite(currentSkin)
+        if (this::roleShelfContainer.isInitialized) rebuildAdaptiveRoleRow()
+        refreshImeActivationButtons()
+        refreshImePreferenceChips()
+        refreshSkinPills()
+        refreshProviderTabs()
+        refreshRelayQuotaBanner()
+        refreshHapticChip()
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         applyIncomingIntentDraft(intent)
-    }
-
-    private fun setDraftTextSilently(text: String) {
-        if (!this::draftInput.isInitialized) return
-        suppressDraftTypingSfx = true
-        try {
-            draftInput.setText(text)
-            draftInput.setSelection(draftInput.text?.length ?: 0)
-        } finally {
-            suppressDraftTypingSfx = false
-        }
     }
 
     private fun allCurrentRoles(): List<RoleOption> =
@@ -252,7 +221,8 @@ class MainActivity : AppCompatActivity() {
         val incoming = intent.getStringExtra("sena_draft")
             ?: intent.getStringExtra(Intent.EXTRA_TEXT)
         if (!incoming.isNullOrBlank()) {
-            setDraftTextSilently(incoming.trim())
+            draftInput.setText(incoming.trim())
+            draftInput.setSelection(draftInput.text?.length ?: 0)
         }
     }
 
@@ -267,7 +237,6 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(14), dp(14), dp(14), dp(28))
         }
 
-        // 1. Top Peeking Sena Stage Banner + Quick Action Pills
         val stageCard = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -275,18 +244,13 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(10), dp(8), dp(10), dp(8))
         }
 
-        avatarView = PeekingSenaView(this, PeekingSenaView.Mode.IME_PEEKING_BAR).apply {
+        avatarView = PeekingSenaView(this).apply {
             loadSkinSprite(currentSkin)
-            layoutParams = LinearLayout.LayoutParams(dp(54), dp(48))
+            layoutParams = LinearLayout.LayoutParams(dp(52), dp(48))
             setOnClickListener {
-                SenaTactileAudioEngine.onLightTap(this@MainActivity, this)
-                bubbleLabel.text = if (isEn) {
-                    "Hehe ~ select text anywhere or switch to Sena keyboard to summon me ✦"
-                } else {
-                    "嘿嘿～长按划词、点贴边微章或切到伴写键盘都能召唤我 ✦"
-                }
+                SenaHapticEngine.onLightTap(this@MainActivity, this)
                 setCastingPulse(true)
-                postDelayed({ setCastingPulse(false) }, 1100L)
+                postDelayed({ setCastingPulse(false) }, 950L)
             }
         }
         stageCard.addView(avatarView)
@@ -298,21 +262,20 @@ class MainActivity : AppCompatActivity() {
                 marginEnd = dp(6)
             }
         }
-        appTitleTv = TextView(this).apply {
-            text = if (isEn) "Sena · Prompt Optimizer" else "星奈 · 提示词专业优化"
+        stageTextCol.addView(TextView(this).apply {
+            text = if (isEn) "Sena Input Method · AI Companion" else "星奈输入法 · 趴墙伴写与一键优化"
             setTextColor(Color.parseColor("#181B25"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
             setTypeface(typeface, Typeface.BOLD)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-        }
-        stageTextCol.addView(appTitleTv)
+        })
 
         bubbleLabel = TextView(this).apply {
             text = if (isEn) {
-                if (RustPromptBridge.isLoaded) "Rust JNI Core Ready ✦ 3 Cross-App Channels" else "Dual Core Ready ✦ 3 Cross-App Channels"
+                if (RustPromptBridge.isLoaded) "Rust Core Ready ✦ Free Relay + BYOK Dual-Track" else "Sena IME Ready ✦ Free Relay + BYOK Dual-Track"
             } else {
-                if (RustPromptBridge.isLoaded) "Rust 原生引擎就绪 ✦ 划词 / 悬浮微章 / 伴写键盘" else "移动双核就绪 ✦ 划词 / 悬浮微章 / 伴写键盘"
+                if (RustPromptBridge.isLoaded) "Rust 原生引擎就绪 ✦ 免配置免费通道 + 自带 Key 双轨" else "定制输入法就绪 ✦ 免配置免费通道 + 自带 Key 双轨"
             }
             setTextColor(Color.parseColor("#686E80"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
@@ -322,7 +285,7 @@ class MainActivity : AppCompatActivity() {
         stageTextCol.addView(bubbleLabel)
         stageCard.addView(stageTextCol)
 
-        langBtn = TextView(this).apply {
+        stageCard.addView(TextView(this).apply {
             text = if (isEn) "中" else "EN"
             setTextColor(Color.parseColor("#4A5060"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
@@ -334,13 +297,12 @@ class MainActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { marginEnd = dp(5) }
             setOnClickListener {
-                SenaTactileAudioEngine.onLightTap(this@MainActivity, this)
+                SenaHapticEngine.onLightTap(this@MainActivity, this)
                 currentLocale = if (isEn) "zh-CN" else "en"
                 persistCurrentConfig()
                 recreate()
             }
-        }
-        stageCard.addView(langBtn)
+        })
 
         topUpdateBtn = TextView(this).apply {
             text = if (isEn) "↻" else "↻ 更新"
@@ -354,38 +316,453 @@ class MainActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { marginEnd = dp(5) }
             setOnClickListener {
-                SenaTactileAudioEngine.onLightTap(this@MainActivity, this)
+                SenaHapticEngine.onLightTap(this@MainActivity, this)
                 checkMobileLatestRelease(forceNetwork = false)
             }
         }
         stageCard.addView(topUpdateBtn)
 
-        val gearBtn = TextView(this).apply {
-            text = if (isEn) "⚙️" else "⚙️ 设置"
+        stageCard.addView(TextView(this).apply {
+            text = if (isEn) "⚙️" else "⚙️ 接口"
             setTextColor(Color.parseColor("#181B25"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
             setTypeface(typeface, Typeface.BOLD)
             background = cardBg("#F3F0EA", "#22181B25", 999)
             setPadding(dp(9), dp(6), dp(9), dp(6))
             setOnClickListener {
-                SenaTactileAudioEngine.onLightTap(this@MainActivity, this)
+                SenaHapticEngine.onLightTap(this@MainActivity, this)
                 settingsExpanded = !settingsExpanded
                 settingsContainer.visibility = if (settingsExpanded) View.VISIBLE else View.GONE
             }
-        }
-        stageCard.addView(gearBtn)
+        })
         page.addView(stageCard)
 
-        // 2. Model API, Skin & Tactile/Sound Settings Drawer
         settingsContainer = buildSettingsCard(cfg)
         settingsContainer.visibility = if (settingsExpanded) View.VISIBLE else View.GONE
         page.addView(settingsContainer)
 
-        // 3. Cross-App 1-Tap Optimization Modes Hub
-        hubContainer = buildCrossAppHubCard()
-        page.addView(hubContainer)
+        page.addView(buildImeSetupCard())
+        page.addView(buildPromptTestWorkbenchCard())
 
-        // 4. Main Prompt Optimizer Card
+        outerScroll.addView(page)
+        setContentView(outerScroll)
+        refreshHapticChip()
+        refreshImeActivationButtons()
+        refreshImePreferenceChips()
+        refreshRelayQuotaBanner()
+    }
+
+    private fun buildImeSetupCard(): LinearLayout {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = cardBg("#FFFFFF", "#1F0EA5E9", 16)
+            setPadding(dp(14), dp(12), dp(14), dp(13))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(10) }
+        }
+
+        card.addView(TextView(this).apply {
+            text = if (isEn) "⌨️ Enable Sena Input Method & Layout" else "⌨️ 启用星奈输入法与键盘方案定制"
+            setTextColor(Color.parseColor("#181B25"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            setTypeface(typeface, Typeface.BOLD)
+        })
+
+        card.addView(TextView(this).apply {
+            text = if (isEn) {
+                "Full offline Pinyin (26-Key / T9 / Shuangpin) + English QWERTY, with Sena clinging to the top rim for 1-tap in-place optimization (8s Undo)."
+            } else {
+                "内置纯本地 26 键全拼、九宫格、小鹤/自然码双拼与智能英文键盘；日常打字零联网，星奈趴在顶栏随时一键原地改写提示词（8 秒可撤回）。"
+            }
+            setTextColor(Color.parseColor("#686E80"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(4) }
+        })
+
+        val stepBtnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(10) }
+        }
+
+        imeEnableBtn = Button(this).apply {
+            isAllCaps = false
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            layoutParams = LinearLayout.LayoutParams(0, dp(38), 1f).apply { marginEnd = dp(8) }
+            setOnClickListener {
+                SenaHapticEngine.onActionClick(this@MainActivity, this)
+                startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
+            }
+        }
+        imeSwitchBtn = Button(this).apply {
+            isAllCaps = false
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            layoutParams = LinearLayout.LayoutParams(0, dp(38), 1f)
+            setOnClickListener {
+                SenaHapticEngine.onActionClick(this@MainActivity, this)
+                val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                imm?.showInputMethodPicker()
+            }
+        }
+        stepBtnRow.addView(imeEnableBtn)
+        stepBtnRow.addView(imeSwitchBtn)
+        card.addView(stepBtnRow)
+
+        val layoutScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(10) }
+        }
+        val layoutRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        imeLayoutChipViews.clear()
+        for (lay in ImeKeyboardLayout.entries) {
+            val chip = TextView(this).apply {
+                text = lay.displayLabel(isEn)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                setPadding(dp(10), dp(6), dp(10), dp(6))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = dp(6) }
+                setOnClickListener {
+                    SenaHapticEngine.onLightTap(this@MainActivity, this)
+                    imeLayout = lay.wireValue
+                    SenaNativePrefs.updateImeLayout(this@MainActivity, lay)
+                    refreshImePreferenceChips()
+                }
+            }
+            imeLayoutChipViews[lay.wireValue] = chip
+            layoutRow.addView(chip)
+        }
+        layoutScroll.addView(layoutRow)
+        card.addView(layoutScroll)
+
+        val optToggleRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) }
+        }
+        numberRowChip = TextView(this).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            setTypeface(null, Typeface.BOLD)
+            setPadding(dp(10), dp(5), dp(10), dp(5))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = dp(8) }
+            setOnClickListener {
+                SenaHapticEngine.onLightTap(this@MainActivity, this)
+                numberRowEnabled = !numberRowEnabled
+                persistCurrentConfig()
+                refreshImePreferenceChips()
+            }
+        }
+        idleSuggestChip = TextView(this).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            setTypeface(null, Typeface.BOLD)
+            setPadding(dp(10), dp(5), dp(10), dp(5))
+            setOnClickListener {
+                SenaHapticEngine.onLightTap(this@MainActivity, this)
+                idleSuggestEnabled = !idleSuggestEnabled
+                persistCurrentConfig()
+                refreshImePreferenceChips()
+            }
+        }
+        optToggleRow.addView(numberRowChip)
+        optToggleRow.addView(idleSuggestChip)
+        card.addView(optToggleRow)
+
+        return card
+    }
+
+    private fun buildSettingsCard(cfg: SyncedConfig): LinearLayout {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = cardBg("#FFFFFF", "#260EA5E9", 16)
+            setPadding(dp(14), dp(12), dp(14), dp(14))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(10) }
+        }
+
+        card.addView(TextView(this).apply {
+            text = if (isEn) {
+                "Dual-Track AI Engine & 5 Wall-Cling Skins"
+            } else {
+                "模型双轨通道（免配置官方网关 + 自带 Key）与 5 套趴墙皮肤"
+            }
+            setTextColor(Color.parseColor("#181B25"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTypeface(typeface, Typeface.BOLD)
+        })
+
+        relayQuotaBannerTv = TextView(this).apply {
+            setTextColor(Color.parseColor("#6D28D9"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            background = cardBg("#F5F3FF", "#558B5CF6", 10)
+            setPadding(dp(10), dp(7), dp(10), dp(7))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) }
+        }
+        card.addView(relayQuotaBannerTv)
+
+        val tabRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) }
+        }
+        relayTab = TextView(this).apply {
+            text = if (isEn) "🎁 Free Relay" else "🎁 官方免费"
+            gravity = Gravity.CENTER
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            setPadding(dp(6), dp(7), dp(6), dp(7))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(5) }
+            setOnClickListener {
+                SenaHapticEngine.onLightTap(this@MainActivity, this)
+                providerMode = "official_relay"
+                refreshProviderTabs()
+            }
+        }
+        deepseekTab = TextView(this).apply {
+            text = "DeepSeek Key"
+            gravity = Gravity.CENTER
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            setPadding(dp(6), dp(7), dp(6), dp(7))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(5) }
+            setOnClickListener {
+                SenaHapticEngine.onLightTap(this@MainActivity, this)
+                providerMode = "deepseek"
+                refreshProviderTabs()
+            }
+        }
+        customTab = TextView(this).apply {
+            text = if (isEn) "Custom API" else "自定义接口"
+            gravity = Gravity.CENTER
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            setPadding(dp(6), dp(7), dp(6), dp(7))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener {
+                SenaHapticEngine.onLightTap(this@MainActivity, this)
+                providerMode = "custom"
+                refreshProviderTabs()
+            }
+        }
+        tabRow.addView(relayTab)
+        tabRow.addView(deepseekTab)
+        tabRow.addView(customTab)
+        card.addView(tabRow)
+
+        relayUrlWrap = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        relayUrlInput = EditText(this).apply {
+            val builtIn = BuildConfig.OFFICIAL_RELAY_URL.trim()
+            hint = if (builtIn.isNotEmpty()) {
+                "已内置官方网关 ($builtIn)，留空即默认启用"
+            } else {
+                if (isEn) "Official Relay HTTPS URL" else "填入已部署的 relay-gateway 正式 HTTPS 域名"
+            }
+            setText(cfg.officialRelayUrl)
+            setSingleLine(true)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            background = cardBg("#FCFAF6", "#22181B25", 10)
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) }
+        }
+        relayUrlWrap.addView(relayUrlInput)
+        card.addView(relayUrlWrap)
+
+        customFieldsWrap = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        baseUrlInput = EditText(this).apply {
+            hint = "OpenAI-Compatible Base URL"
+            setText(if (cfg.providerMode == "custom") cfg.apiBaseUrl else "")
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setSingleLine(true)
+            background = cardBg("#FCFAF6", "#22181B25", 10)
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) }
+        }
+        modelIdInput = EditText(this).apply {
+            hint = "Model ID (gpt-4o-mini / qwen-plus)"
+            setText(if (cfg.providerMode == "custom") cfg.modelName else "")
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setSingleLine(true)
+            background = cardBg("#FCFAF6", "#22181B25", 10)
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(6) }
+        }
+        customFieldsWrap.addView(baseUrlInput)
+        customFieldsWrap.addView(modelIdInput)
+        card.addView(customFieldsWrap)
+
+        byokKeyWrap = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        apiKeyInput = EditText(this).apply {
+            hint = if (isEn) "Paste API Key (KeyStore AES-256 encrypted)" else "粘贴 API Key（本机 KeyStore 硬件级加密存储）"
+            setText(cfg.apiKey)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setSingleLine(true)
+            background = cardBg("#FCFAF6", "#22181B25", 10)
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) }
+        }
+        byokKeyWrap.addView(apiKeyInput)
+        card.addView(byokKeyWrap)
+
+        val skinScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(10) }
+        }
+        val skinRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        skinChipViews.clear()
+        for (skin in SenaNativePrefs.SKINS_CATALOG) {
+            val chip = TextView(this).apply {
+                text = if (isEn) skin.nameEn else skin.nameZh
+                gravity = Gravity.CENTER
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                setPadding(dp(10), dp(6), dp(10), dp(6))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = dp(6) }
+                setOnClickListener {
+                    SenaHapticEngine.onLightTap(this@MainActivity, this)
+                    currentSkin = skin.id
+                    avatarView.loadSkinSprite(skin.id)
+                    persistCurrentConfig()
+                    refreshSkinPills()
+                }
+            }
+            skinChipViews[skin.id] = chip
+            skinRow.addView(chip)
+        }
+        refreshSkinPills()
+        skinScroll.addView(skinRow)
+        card.addView(skinScroll)
+
+        connStatusTv = TextView(this).apply {
+            visibility = View.GONE
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) }
+        }
+        card.addView(connStatusTv)
+
+        val saveRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(10) }
+        }
+        val testBtn = Button(this).apply {
+            text = if (isEn) "Test Connection" else "测试通道 (不扣次数)"
+            isAllCaps = false
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextColor(Color.parseColor("#0284C7"))
+            background = cardBg("#F0F9FF", "#0EA5E9", 10)
+            layoutParams = LinearLayout.LayoutParams(0, dp(38), 1f).apply { marginEnd = dp(8) }
+            setOnClickListener {
+                SenaHapticEngine.onLightTap(this@MainActivity, this)
+                testCurrentEndpoint()
+            }
+        }
+        val saveBtn = Button(this).apply {
+            text = if (isEn) "Save & Sync ✓" else "保存并同步至键盘 ✓"
+            isAllCaps = false
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextColor(Color.WHITE)
+            background = cardBg("#0284C7", "#0284C7", 10)
+            layoutParams = LinearLayout.LayoutParams(0, dp(38), 1f)
+            setOnClickListener {
+                SenaHapticEngine.onActionClick(this@MainActivity, this)
+                persistCurrentConfig()
+                refreshRelayQuotaBanner()
+                Toast.makeText(
+                    this@MainActivity,
+                    if (isEn) "Synced to Sena IME ✓" else "配置已加密保存并实时同步至星奈输入法 ✓",
+                    Toast.LENGTH_SHORT
+                ).show()
+                settingsExpanded = false
+                settingsContainer.visibility = View.GONE
+            }
+        }
+        saveRow.addView(testBtn)
+        saveRow.addView(saveBtn)
+        card.addView(saveRow)
+
+        val versionBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = cardBg("#F7F4EE", "#18181B25", 11)
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(10) }
+        }
+        settingsVersionTv = TextView(this).apply {
+            text = if (isEn) {
+                "Version: v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})"
+            } else {
+                "当前版本：v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})"
+            }
+            setTextColor(Color.parseColor("#4A5060"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
+        }
+        settingsUpdateBtn = Button(this).apply {
+            text = if (isEn) "Check Update" else "检查更新"
+            isAllCaps = false
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            setTextColor(Color.parseColor("#0284C7"))
+            background = cardBg("#F0F9FF", "#0EA5E9", 9)
+            layoutParams = LinearLayout.LayoutParams(dp(92), dp(34))
+            setOnClickListener {
+                SenaHapticEngine.onLightTap(this@MainActivity, this)
+                checkMobileLatestRelease(forceNetwork = true)
+            }
+        }
+        versionBar.addView(settingsVersionTv)
+        versionBar.addView(settingsUpdateBtn)
+        card.addView(versionBar)
+
+        refreshProviderTabs()
+        return card
+    }
+
+    private fun buildPromptTestWorkbenchCard(): LinearLayout {
         val mainCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = cardBg("#FFFFFF", "#1F181B25", 18)
@@ -396,18 +773,16 @@ class MainActivity : AppCompatActivity() {
             ).apply { topMargin = dp(10) }
         }
 
-        // Role Header Row + History Vault Entry
         val roleMetaRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        roleSectionLabel = TextView(this).apply {
-            text = if (isEn) "Expert Role" else "专业角色"
+        roleMetaRow.addView(TextView(this).apply {
+            text = if (isEn) "IME Test Sandbox & Roles" else "输入法试写沙盒与专家角色管理"
             setTextColor(Color.parseColor("#4A5060"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             setTypeface(typeface, Typeface.BOLD)
-        }
-        roleMetaRow.addView(roleSectionLabel)
+        })
 
         roleBadgeLabel = TextView(this).apply {
             text = resolveCurrentRoleBadgeText()
@@ -424,22 +799,20 @@ class MainActivity : AppCompatActivity() {
         }
         roleMetaRow.addView(roleBadgeLabel)
 
-        val historyBtn = TextView(this).apply {
-            text = if (isEn) "🕘 History" else "🕘 历史"
+        roleMetaRow.addView(TextView(this).apply {
+            text = if (isEn) "🕘 History" else "🕘 历史库"
             setTextColor(Color.parseColor("#4A5060"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
             setTypeface(typeface, Typeface.BOLD)
             background = cardBg("#F3F0EA", "#20181B25", 999)
             setPadding(dp(9), dp(4), dp(9), dp(4))
             setOnClickListener {
-                SenaTactileAudioEngine.onLightTap(this@MainActivity, this)
+                SenaHapticEngine.onLightTap(this@MainActivity, this)
                 showHistoryVaultDialog()
             }
-        }
-        roleMetaRow.addView(historyBtn)
+        })
         mainCard.addView(roleMetaRow)
 
-        // Single-Row 14-Day Frecency Adaptive Role Shelf (`[✦ 智能] + Frozen Slots + [更多 (N) ▾]`)
         val roleScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
             layoutParams = LinearLayout.LayoutParams(
@@ -455,16 +828,15 @@ class MainActivity : AppCompatActivity() {
         roleScroll.addView(roleShelfContainer)
         mainCard.addView(roleScroll)
 
-        // Draft Input Box with Live Pebble / Music Box Keystroke Watcher
         draftInput = EditText(this).apply {
             hint = if (isEn) {
-                "Type, paste, or speak your rough draft (e.g. flash-sale Redis API / rainy neon fox portrait --ar 9:16)…"
+                "Tap here to pop up Sena Input Method and test typing + 1-tap in-place optimization…"
             } else {
-                "输入、粘贴或点下方「🎤 语音」说出草稿（支持口语反悔自动消噪与 --ar 9:16 硬参数保护）…"
+                "点此唤起「星奈输入法」试打字并点击键盘右上角「✦ 一键优化」（也可直接在下方点击生成）…"
             }
             setTextColor(Color.parseColor("#181B25"))
             setHintTextColor(Color.parseColor("#94A3B8"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
             minLines = 4
             maxLines = 8
             gravity = Gravity.TOP or Gravity.START
@@ -474,20 +846,9 @@ class MainActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = dp(10) }
-            addTextChangedListener(object : TextWatcher {
-                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                    if (suppressDraftTypingSfx) return
-                    if ((count > 0 || before > 0) && abs(count - before) <= 10) {
-                        SenaTactileAudioEngine.onKeystroke(this@MainActivity, this@apply)
-                    }
-                }
-                override fun afterTextChanged(s: Editable?) {}
-            })
         }
         mainCard.addView(draftInput)
 
-        // Input Toolbar (Paste / Voice / Clear / Sound Mode / Haptic / Triage Mode / Direct vs Deep)
         val toolbarScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
             layoutParams = LinearLayout.LayoutParams(
@@ -501,55 +862,27 @@ class MainActivity : AppCompatActivity() {
         }
 
         toolbar.addView(makeSmallToolBtn(if (isEn) "📋 Paste" else "📋 粘贴") { view ->
-            SenaTactileAudioEngine.onLightTap(this, view)
+            SenaHapticEngine.onLightTap(this, view)
             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
             val clip = cm?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty()
             if (clip.isNotBlank()) {
-                setDraftTextSilently(clip)
+                draftInput.setText(clip)
+                draftInput.setSelection(draftInput.text?.length ?: 0)
             }
         })
 
         toolbar.addView(makeSmallToolBtn(if (isEn) "🎤 Voice" else "🎤 语音") { view ->
-            SenaTactileAudioEngine.onLightTap(this, view)
+            SenaHapticEngine.onLightTap(this, view)
             launchSystemSpeechInput()
         })
 
         toolbar.addView(makeSmallToolBtn(if (isEn) "Clear" else "清空") { view ->
-            SenaTactileAudioEngine.onLightTap(this, view)
-            setDraftTextSilently("")
+            SenaHapticEngine.onLightTap(this, view)
+            draftInput.setText("")
             pendingMissingTokens.clear()
             outputCard.visibility = View.GONE
         })
 
-        // Quick Cycling Sound Mode Pill (`🪨 石子音` -> `🎐 八音盒` -> `🔇 静音`)
-        toolbarSoundChip = TextView(this).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            setTypeface(null, Typeface.BOLD)
-            setPadding(dp(9), dp(6), dp(9), dp(6))
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { marginEnd = dp(6) }
-            setOnClickListener {
-                typingSoundMode = SenaNativePrefs.cycleTypingSoundMode(typingSoundMode)
-                persistCurrentConfig()
-                refreshTactileAndSoundUi()
-                if (hapticEnabled) {
-                    SenaTactileAudioEngine.performHaptic(
-                        this@MainActivity,
-                        this,
-                        SenaTactileAudioEngine.HapticKind.KEY_TICK,
-                        force = true
-                    )
-                }
-                if (typingSoundMode != "off") {
-                    SenaTactileAudioEngine.previewSoundMode(this@MainActivity, typingSoundMode, musicBoxPiece)
-                }
-            }
-        }
-        toolbar.addView(toolbarSoundChip)
-
-        // Quick Haptic Toggle Pill (`📳 轻震` / `📴 关震`)
         toolbarHapticChip = TextView(this).apply {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
             setTypeface(null, Typeface.BOLD)
@@ -561,14 +894,9 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener {
                 hapticEnabled = !hapticEnabled
                 persistCurrentConfig()
-                refreshTactileAndSoundUi()
+                refreshHapticChip()
                 if (hapticEnabled) {
-                    SenaTactileAudioEngine.performHaptic(
-                        this@MainActivity,
-                        this,
-                        SenaTactileAudioEngine.HapticKind.ACTION_CLICK,
-                        force = true
-                    )
+                    SenaHapticEngine.performHaptic(this@MainActivity, this, SenaHapticEngine.HapticKind.ACTION_CLICK, force = true)
                 }
             }
         }
@@ -583,7 +911,7 @@ class MainActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { marginEnd = dp(6) }
             setOnClickListener {
-                SenaTactileAudioEngine.onLightTap(this@MainActivity, this)
+                SenaHapticEngine.onLightTap(this@MainActivity, this)
                 triageMode = when (triageMode) {
                     "auto" -> "on"
                     "on" -> "off"
@@ -601,7 +929,7 @@ class MainActivity : AppCompatActivity() {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
             setPadding(dp(10), dp(5), dp(10), dp(5))
             setOnClickListener {
-                SenaTactileAudioEngine.onLightTap(this@MainActivity, this)
+                SenaHapticEngine.onLightTap(this@MainActivity, this)
                 thinkingMode = "direct"
                 persistCurrentConfig()
                 refreshThinkingModePills()
@@ -616,7 +944,7 @@ class MainActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { marginStart = dp(4) }
             setOnClickListener {
-                SenaTactileAudioEngine.onLightTap(this@MainActivity, this)
+                SenaHapticEngine.onLightTap(this@MainActivity, this)
                 thinkingMode = "deep"
                 persistCurrentConfig()
                 refreshThinkingModePills()
@@ -628,7 +956,6 @@ class MainActivity : AppCompatActivity() {
         toolbarScroll.addView(toolbar)
         mainCard.addView(toolbarScroll)
 
-        // Primary Generate Button
         generateBtn = Button(this).apply {
             text = if (isEn) "✦ Optimize Prompt" else "✦ 生成优化提示词"
             isAllCaps = false
@@ -641,13 +968,12 @@ class MainActivity : AppCompatActivity() {
                 dp(46)
             ).apply { topMargin = dp(12) }
             setOnClickListener {
-                SenaTactileAudioEngine.onActionClick(this@MainActivity, this)
+                SenaHapticEngine.onActionClick(this@MainActivity, this)
                 triggerWorkbenchOptimize()
             }
         }
         mainCard.addView(generateBtn)
 
-        // Streaming Output Card
         outputCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
@@ -670,9 +996,8 @@ class MainActivity : AppCompatActivity() {
             setTypeface(typeface, Typeface.BOLD)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
-
         outHead.addView(makeSmallToolBtn(if (isEn) "Share" else "分享") { view ->
-            SenaTactileAudioEngine.onLightTap(this, view)
+            SenaHapticEngine.onLightTap(this, view)
             if (latestOptimized.isNotBlank()) {
                 val send = Intent(Intent.ACTION_SEND).apply {
                     type = "text/plain"
@@ -681,16 +1006,14 @@ class MainActivity : AppCompatActivity() {
                 startActivity(Intent.createChooser(send, if (isEn) "Share Prompt" else "分享优化提示词"))
             }
         })
-
         outHead.addView(makeSmallToolBtn(if (isEn) "📋 Copy" else "📋 复制提示词", primary = true) { view ->
-            SenaTactileAudioEngine.onActionClick(this, view)
+            SenaHapticEngine.onActionClick(this, view)
             if (latestOptimized.isNotBlank()) {
                 copyToClipboard(latestOptimized)
             }
         })
         outputCard.addView(outHead)
 
-        // @triage: Oral Denoising Intent Summary Banner
         triageBannerTv = TextView(this).apply {
             visibility = View.GONE
             setTextColor(Color.parseColor("#0369A1"))
@@ -704,7 +1027,6 @@ class MainActivity : AppCompatActivity() {
         }
         outputCard.addView(triageBannerTv)
 
-        // Hard-Token Fidelity Audit & 1-Tap Restore Banner
         fidelityBannerWrap = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -719,9 +1041,7 @@ class MainActivity : AppCompatActivity() {
         fidelityBannerTv = TextView(this).apply {
             setTextColor(Color.parseColor("#B45309"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginEnd = dp(8)
-            }
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
         }
         val appendMissingBtn = TextView(this).apply {
             text = if (isEn) "+ Restore" else "一键补回"
@@ -731,7 +1051,7 @@ class MainActivity : AppCompatActivity() {
             background = cardBg("#D97706", "#D97706", 7)
             setPadding(dp(9), dp(5), dp(9), dp(5))
             setOnClickListener {
-                SenaTactileAudioEngine.onActionClick(this@MainActivity, this)
+                SenaHapticEngine.onActionClick(this@MainActivity, this)
                 if (pendingMissingTokens.isNotEmpty() && latestOptimized.isNotBlank()) {
                     val isGen = latestMatchedRoleId == "image_generator" || latestMatchedRoleId == "video_generator"
                     latestOptimized = PromptCompilerEngine.appendMissingHardConstraints(
@@ -762,11 +1082,82 @@ class MainActivity : AppCompatActivity() {
         }
         outputCard.addView(outputText)
         mainCard.addView(outputCard)
+        return mainCard
+    }
 
-        page.addView(mainCard)
-        outerScroll.addView(page)
-        setContentView(outerScroll)
-        refreshTactileAndSoundUi()
+    private fun refreshImeActivationButtons() {
+        if (!this::imeEnableBtn.isInitialized || !this::imeSwitchBtn.isInitialized) return
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+        val imeEnabled = imm?.enabledInputMethodList?.any { it.packageName == packageName } == true
+        val curIme = Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD).orEmpty()
+        val imeSelected = curIme.startsWith("$packageName/")
+
+        if (imeEnabled) {
+            imeEnableBtn.text = if (isEn) "① Enabled ✓" else "① 已在系统启用 ✓"
+            imeEnableBtn.setTextColor(Color.parseColor("#047857"))
+            imeEnableBtn.background = cardBg("#ECFDF5", "#34D399", 9)
+        } else {
+            imeEnableBtn.text = if (isEn) "① Enable Sena IME" else "① 第一步：去启用输入法"
+            imeEnableBtn.setTextColor(Color.WHITE)
+            imeEnableBtn.background = cardBg("#0284C7", "#0284C7", 9)
+        }
+
+        if (imeSelected) {
+            imeSwitchBtn.text = if (isEn) "② Default Active ✓" else "② 当前正在使用星奈 ✓"
+            imeSwitchBtn.setTextColor(Color.WHITE)
+            imeSwitchBtn.background = cardBg("#059669", "#059669", 9)
+        } else {
+            imeSwitchBtn.text = if (isEn) "② Switch Keyboard" else "② 第二步：切换为星奈"
+            imeSwitchBtn.setTextColor(Color.parseColor("#0284C7"))
+            imeSwitchBtn.background = cardBg("#F0F9FF", "#0EA5E9", 9)
+        }
+    }
+
+    private fun refreshImePreferenceChips() {
+        for ((wire, tv) in imeLayoutChipViews) {
+            val active = wire == imeLayout
+            tv.setTypeface(null, if (active) Typeface.BOLD else Typeface.NORMAL)
+            tv.setTextColor(Color.parseColor(if (active) "#0369A1" else "#4A5060"))
+            tv.background = cardBg(if (active) "#E0F2FE" else "#F3F0EA", if (active) "#0EA5E9" else "#18181B25", 999)
+        }
+        if (this::numberRowChip.isInitialized) {
+            numberRowChip.text = if (numberRowEnabled) {
+                if (isEn) "123 Row: ON" else "顶部数字行: 开"
+            } else {
+                if (isEn) "123 Row: OFF" else "顶部数字行: 关"
+            }
+            numberRowChip.setTextColor(Color.parseColor(if (numberRowEnabled) "#047857" else "#686E80"))
+            numberRowChip.background = cardBg(if (numberRowEnabled) "#ECFDF5" else "#F3F0EA", if (numberRowEnabled) "#34D399" else "#22181B25", 8)
+        }
+        if (this::idleSuggestChip.isInitialized) {
+            idleSuggestChip.text = if (idleSuggestEnabled) {
+                if (isEn) "10s Idle Suggest: ON" else "10秒停笔建议: 开"
+            } else {
+                if (isEn) "10s Idle Suggest: OFF" else "10秒停笔建议: 关"
+            }
+            idleSuggestChip.setTextColor(Color.parseColor(if (idleSuggestEnabled) "#0369A1" else "#686E80"))
+            idleSuggestChip.background = cardBg(if (idleSuggestEnabled) "#E0F2FE" else "#F3F0EA", if (idleSuggestEnabled) "#0EA5E9" else "#22181B25", 8)
+        }
+    }
+
+    private fun refreshRelayQuotaBanner() {
+        if (!this::relayQuotaBannerTv.isInitialized) return
+        val q = SenaNativePrefs.loadRelayQuota(this)
+        val cfg = SenaNativePrefs.loadConfig(this)
+        val hasUrl = cfg.effectiveRelayUrl().isNotEmpty()
+        relayQuotaBannerTv.text = if (hasUrl) {
+            if (isEn) {
+                "🎁 Official Free Relay: ${q.monthlyRemaining}/${q.monthlyLimit} left this month · ${q.dailyRemaining}/${q.dailyLimit} today (DeepSeek · Zero-text logging)"
+            } else {
+                "🎁 官方免费中转额度：本月剩余 ${q.monthlyRemaining}/${q.monthlyLimit} 次 · 今日剩余 ${q.dailyRemaining}/${q.dailyLimit} 次（DeepSeek 通道 · 零文本日志）"
+            }
+        } else {
+            if (isEn) {
+                "🎁 Official Free Relay (100/mo): Enter your deployed relay-gateway HTTPS URL below, or switch to BYOK."
+            } else {
+                "🎁 官方免费通道（100次/月）：请在下方填入已部署的 relay-gateway 正式 HTTPS 域名，或随时切换自带 API Key。"
+            }
+        }
     }
 
     private fun resolveCurrentRoleBadgeText(): String {
@@ -798,20 +1189,15 @@ class MainActivity : AppCompatActivity() {
             roleShelfContainer.addView(buildRoleChip(role, isSelected = isSel, isPinned = isPin, isTransient = isTrans))
         }
 
-        val moreLabel = if (isEn) {
-            "More (${resolved.overflowCount}) ▾"
-        } else {
-            "更多 (${resolved.overflowCount}) ▾"
-        }
         val moreChip = TextView(this).apply {
-            text = moreLabel
+            text = if (isEn) "More (${resolved.overflowCount}) ▾" else "更多 (${resolved.overflowCount}) ▾"
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.parseColor("#4A5060"))
             background = cardBg("#F3F0EA", "#24181B25", 999)
             setPadding(dp(11), dp(7), dp(11), dp(7))
             setOnClickListener {
-                SenaTactileAudioEngine.onLightTap(this@MainActivity, this)
+                SenaHapticEngine.onLightTap(this@MainActivity, this)
                 showAllRolesManagerDialog()
             }
         }
@@ -845,7 +1231,7 @@ class MainActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { marginEnd = dp(6) }
             setOnClickListener {
-                SenaTactileAudioEngine.onLightTap(this@MainActivity, this)
+                SenaHapticEngine.onLightTap(this@MainActivity, this)
                 selectedRoleId = role.id
                 SenaNativePrefs.setSelectedQuickRole(this@MainActivity, role.id)
                 roleBadgeLabel.text = resolveCurrentRoleBadgeText()
@@ -853,7 +1239,7 @@ class MainActivity : AppCompatActivity() {
             }
             if (role.isCustom) {
                 setOnLongClickListener {
-                    SenaTactileAudioEngine.onActionClick(this@MainActivity, this)
+                    SenaHapticEngine.onActionClick(this@MainActivity, this)
                     showCustomRoleEditorDialog(role)
                     true
                 }
@@ -868,59 +1254,29 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(16), dp(10), dp(16), dp(8))
         }
         scroll.addView(container)
-
         var dialogRef: AlertDialog? = null
 
         fun populateRows() {
             container.removeAllViews()
-            val subHint = TextView(this).apply {
-                text = if (isEn) {
-                    "Auto-ranked by 14-day usage frequency. Pin up to 3 favorites (📌), or create custom expert roles:"
-                } else {
-                    "按 14 天使用频次自动进化排序；支持置顶最多 3 个常用角色（📌），以及新建自定义专家："
-                }
-                setTextColor(Color.parseColor("#686E80"))
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-                setPadding(0, 0, 0, dp(8))
-            }
-            container.addView(subHint)
-
             val domainRoles = allCurrentRoles().filter { it.id != "auto" }
             for (role in domainRoles) {
                 val isSel = selectedRoleId == role.id
                 val isPin = roleShelfState.pinnedIds.contains(role.id)
-
                 val row = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
-                    background = cardBg(
-                        if (isSel) "#F0F9FF" else "#F7F4EE",
-                        if (isSel) "#0EA5E9" else "#16181B25",
-                        10
-                    )
+                    background = cardBg(if (isSel) "#F0F9FF" else "#F7F4EE", if (isSel) "#0EA5E9" else "#16181B25", 10)
                     setPadding(dp(10), dp(8), dp(8), dp(8))
                     layoutParams = LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.WRAP_CONTENT
                     ).apply { bottomMargin = dp(6) }
                 }
-
-                val dot = View(this).apply {
-                    background = GradientDrawable().apply {
-                        shape = GradientDrawable.OVAL
-                        setColor(role.accentColor)
-                    }
-                    layoutParams = LinearLayout.LayoutParams(dp(8), dp(8)).apply {
-                        marginEnd = dp(8)
-                    }
-                }
-                row.addView(dot)
-
                 val titleCol = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL
                     layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                     setOnClickListener {
-                        SenaTactileAudioEngine.onLightTap(this@MainActivity, this)
+                        SenaHapticEngine.onLightTap(this@MainActivity, this)
                         selectedRoleId = role.id
                         SenaNativePrefs.setSelectedQuickRole(this@MainActivity, role.id)
                         roleBadgeLabel.text = resolveCurrentRoleBadgeText()
@@ -944,10 +1300,9 @@ class MainActivity : AppCompatActivity() {
                 row.addView(titleCol)
 
                 if (role.isCustom) {
-                    val editBtn = TextView(this).apply {
+                    row.addView(TextView(this).apply {
                         text = "✎"
                         setTextColor(Color.parseColor("#4A5060"))
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                         background = cardBg("#FFFFFF", "#22181B25", 7)
                         setPadding(dp(8), dp(4), dp(8), dp(4))
                         layoutParams = LinearLayout.LayoutParams(
@@ -955,53 +1310,37 @@ class MainActivity : AppCompatActivity() {
                             ViewGroup.LayoutParams.WRAP_CONTENT
                         ).apply { marginEnd = dp(6) }
                         setOnClickListener {
-                            SenaTactileAudioEngine.onLightTap(this@MainActivity, this)
                             dialogRef?.dismiss()
                             showCustomRoleEditorDialog(role)
                         }
-                    }
-                    row.addView(editBtn)
+                    })
                 }
 
-                val pinBtn = TextView(this).apply {
+                row.addView(TextView(this).apply {
                     text = if (isPin) "📌 已置顶" else "📌 置顶"
                     setTextColor(Color.parseColor(if (isPin) "#0369A1" else "#686E80"))
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-                    setTypeface(null, if (isPin) Typeface.BOLD else Typeface.NORMAL)
-                    background = cardBg(
-                        if (isPin) "#E0F2FE" else "#FFFFFF",
-                        if (isPin) "#0EA5E9" else "#22181B25",
-                        7
-                    )
+                    background = cardBg(if (isPin) "#E0F2FE" else "#FFFFFF", if (isPin) "#0EA5E9" else "#22181B25", 7)
+                    setPadding(dp(8), dp(5), dp(8), dp(5))
                     setOnClickListener {
-                        SenaTactileAudioEngine.onLightTap(this@MainActivity, this)
+                        SenaHapticEngine.onLightTap(this@MainActivity, this)
                         roleShelfState = RoleShelfEngine.toggleRolePin(roleShelfState, role.id)
                         SenaNativePrefs.saveRoleShelfState(this@MainActivity, roleShelfState)
                         recomputeFrozenRoleSlots()
                         rebuildAdaptiveRoleRow()
                         populateRows()
                     }
-                    setPadding(dp(8), dp(5), dp(8), dp(5))
-                }
-                row.addView(pinBtn)
+                })
                 container.addView(row)
             }
         }
-
         populateRows()
 
         dialogRef = AlertDialog.Builder(this)
-            .setTitle(if (isEn) "All Expert Roles" else "全部专业角色与排序管理")
+            .setTitle(if (isEn) "All Expert Roles" else "全部专家角色与置顶管理")
             .setView(scroll)
-            .setPositiveButton(if (isEn) "+ New Custom Role" else "+ 新建自定义角色") { _, _ ->
+            .setPositiveButton(if (isEn) "+ Custom Role" else "+ 新建自定义角色") { _, _ ->
                 showCustomRoleEditorDialog(null)
-            }
-            .setNeutralButton(if (isEn) "↺ Reset Order" else "↺ 重置默认排序") { _, _ ->
-                roleShelfState = RoleShelfState()
-                SenaNativePrefs.saveRoleShelfState(this, roleShelfState)
-                recomputeFrozenRoleSlots()
-                rebuildAdaptiveRoleRow()
-                Toast.makeText(this, if (isEn) "Role order reset ✓" else "已重置为默认常用角色排序 ✓", Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton(if (isEn) "Close" else "关闭", null)
             .create()
@@ -1013,9 +1352,8 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(18), dp(12), dp(18), dp(6))
         }
-
         val nameInput = EditText(this).apply {
-            hint = if (isEn) "Role Name (e.g. Legal Reviewer)" else "角色名称（如：跨境电商法务审校）"
+            hint = if (isEn) "Role Name" else "角色名称（如：硬件结构评审师）"
             setText(editing?.roleTitleZh.orEmpty())
             setSingleLine(true)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
@@ -1025,11 +1363,7 @@ class MainActivity : AppCompatActivity() {
         wrap.addView(nameInput)
 
         val specInput = EditText(this).apply {
-            hint = if (isEn) {
-                "Expert instructions & constraints (how target AI should think and structure outputs)…"
-            } else {
-                "专业身份准则与约束规范（例如：严格排查合同漏洞、明确违约责任条款与修改对照表）…"
-            }
+            hint = if (isEn) "Expert system specification…" else "专业准则与输出约束规范…"
             setText(editing?.systemSpecZh.orEmpty())
             minLines = 3
             maxLines = 6
@@ -1044,58 +1378,13 @@ class MainActivity : AppCompatActivity() {
         }
         wrap.addView(specInput)
 
-        var pickedHex = editing?.accentHex ?: SenaNativePrefs.CUSTOM_ROLE_SWATCHES.first()
-        val swatchViews = mutableMapOf<String, View>()
-        fun refreshSwatches() {
-            for ((hex, v) in swatchViews) {
-                val active = hex.equals(pickedHex, ignoreCase = true)
-                v.background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(Color.parseColor(hex))
-                    if (active) setStroke(dp(3), Color.parseColor("#181B25"))
-                }
-            }
-        }
-        val swatchRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(12) }
-        }
-        for (hex in SenaNativePrefs.CUSTOM_ROLE_SWATCHES) {
-            val dot = View(this).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(26), dp(26)).apply {
-                    marginEnd = dp(10)
-                }
-                setOnClickListener {
-                    SenaTactileAudioEngine.onLightTap(this@MainActivity, this)
-                    pickedHex = hex
-                    refreshSwatches()
-                }
-            }
-            swatchViews[hex] = dot
-            swatchRow.addView(dot)
-        }
-        refreshSwatches()
-        wrap.addView(swatchRow)
-
+        val pickedHex = editing?.accentHex ?: SenaNativePrefs.CUSTOM_ROLE_SWATCHES.first()
         val builder = AlertDialog.Builder(this)
-            .setTitle(
-                if (editing != null) {
-                    if (isEn) "Edit Custom Role" else "编辑自定义角色"
-                } else {
-                    if (isEn) "New Custom Role" else "新建自定义专家角色"
-                }
-            )
+            .setTitle(if (editing != null) "编辑自定义角色" else "新建自定义专家角色")
             .setView(wrap)
-            .setPositiveButton(if (isEn) "Save" else "保存角色") { _, _ ->
+            .setPositiveButton(if (isEn) "Save" else "保存并同步键盘") { _, _ ->
                 val rawName = nameInput.text?.toString().orEmpty().trim()
-                if (rawName.isEmpty()) {
-                    Toast.makeText(this, if (isEn) "Role name required" else "请填写角色名称", Toast.LENGTH_SHORT).show()
-                    return@setPositiveButton
-                }
+                if (rawName.isEmpty()) return@setPositiveButton
                 val built = SenaNativePrefs.buildCustomRoleOption(
                     existingId = editing?.id,
                     nameInput = rawName,
@@ -1110,16 +1399,11 @@ class MainActivity : AppCompatActivity() {
                 recomputeFrozenRoleSlots()
                 roleBadgeLabel.text = resolveCurrentRoleBadgeText()
                 rebuildAdaptiveRoleRow()
-                Toast.makeText(
-                    this,
-                    if (isEn) "Custom role synced across all channels ✓" else "角色已保存并同步至划词、悬浮窗与伴写键盘 ✓",
-                    Toast.LENGTH_SHORT
-                ).show()
             }
             .setNegativeButton(if (isEn) "Cancel" else "取消", null)
 
         if (editing != null) {
-            builder.setNeutralButton(if (isEn) "Delete" else "删除角色") { _, _ ->
+            builder.setNeutralButton(if (isEn) "Delete" else "删除") { _, _ ->
                 customRoles.removeAll { it.id == editing.id }
                 if (selectedRoleId == editing.id) {
                     selectedRoleId = "auto"
@@ -1141,76 +1425,52 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(16), dp(10), dp(16), dp(8))
         }
         scroll.addView(container)
-
         var dialogRef: AlertDialog? = null
         val fmt = SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
-
-        fun channelBadge(ch: String): String = when (ch) {
-            "process_text" -> if (isEn) "Selection" else "划词快改"
-            "floating_badge" -> if (isEn) "Badge" else "悬浮微章"
-            "ime_keyboard" -> if (isEn) "Keyboard" else "伴写键盘"
-            else -> if (isEn) "Workbench" else "主工作台"
-        }
 
         fun renderEntries(entries: List<PromptHistoryEntry>) {
             container.removeAllViews()
             if (entries.isEmpty()) {
                 container.addView(TextView(this).apply {
-                    text = if (isEn) {
-                        "No history yet. Prompts optimized in Workbench, Selection Menu, Floating Badge, or Sena Keyboard are automatically saved here locally."
-                    } else {
-                        "暂无历史记录。在主工作台、系统划词、44dp 悬浮微章或 48dp 伴写键盘生成的提示词都会自动归档在本机，防止手机剪贴板被冲掉。"
-                    }
+                    text = "暂无本机优化历史。在星奈输入法、划词菜单或沙盒生成的提示词均会自动保存在本机。"
                     setTextColor(Color.parseColor("#686E80"))
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
                     setPadding(0, dp(8), 0, dp(12))
                 })
                 return
             }
-
             for (item in entries) {
                 val card = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL
-                    background = cardBg(
-                        if (item.starred) "#FFFBEB" else "#F7F4EE",
-                        if (item.starred) "#F59E0B" else "#18181B25",
-                        11
-                    )
+                    background = cardBg(if (item.starred) "#FFFBEB" else "#F7F4EE", if (item.starred) "#F59E0B" else "#18181B25", 11)
                     setPadding(dp(10), dp(8), dp(10), dp(8))
                     layoutParams = LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.WRAP_CONTENT
                     ).apply { bottomMargin = dp(8) }
                 }
-
                 val metaRow = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
                 }
                 metaRow.addView(TextView(this).apply {
-                    text = "${channelBadge(item.sourceChannel)} · ${item.roleTitle} · ${fmt.format(Date(item.createdAtMs))}"
+                    text = "${item.roleTitle} · ${fmt.format(Date(item.createdAtMs))}"
                     setTextColor(Color.parseColor("#686E80"))
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
                     layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                 })
-
-                val starTv = TextView(this).apply {
+                metaRow.addView(TextView(this).apply {
                     text = if (item.starred) "★ 已收藏" else "☆ 收藏"
                     setTextColor(Color.parseColor(if (item.starred) "#D97706" else "#686E80"))
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-                    setTypeface(null, Typeface.BOLD)
                     setPadding(dp(6), dp(2), dp(6), dp(2))
                     setOnClickListener {
-                        SenaTactileAudioEngine.onLightTap(this@MainActivity, this)
                         renderEntries(PromptHistoryStore.toggleStar(this@MainActivity, item.id))
                     }
-                }
-                metaRow.addView(starTv)
+                })
                 card.addView(metaRow)
-
                 card.addView(TextView(this).apply {
-                    text = item.optimizedPrompt.replace('\n', ' ').take(110) +
-                        (if (item.optimizedPrompt.length > 110) "…" else "")
+                    text = item.optimizedPrompt.replace('\n', ' ').take(100)
                     setTextColor(Color.parseColor("#181B25"))
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
                     layoutParams = LinearLayout.LayoutParams(
@@ -1218,7 +1478,6 @@ class MainActivity : AppCompatActivity() {
                         ViewGroup.LayoutParams.WRAP_CONTENT
                     ).apply { topMargin = dp(4) }
                 })
-
                 val btnRow = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.END
@@ -1227,33 +1486,21 @@ class MainActivity : AppCompatActivity() {
                         ViewGroup.LayoutParams.WRAP_CONTENT
                     ).apply { topMargin = dp(6) }
                 }
-                btnRow.addView(makeSmallToolBtn(if (isEn) "Load" else "回填工作台") { view ->
-                    SenaTactileAudioEngine.onLightTap(this, view)
-                    setDraftTextSilently(item.rawDraft)
-                    latestOptimized = item.optimizedPrompt
-                    outputText.text = item.optimizedPrompt
-                    outputCard.visibility = View.VISIBLE
-                    dialogRef?.dismiss()
-                })
-                btnRow.addView(makeSmallToolBtn(if (isEn) "📋 Copy" else "📋 复制", primary = true) { view ->
-                    SenaTactileAudioEngine.onActionClick(this, view)
+                btnRow.addView(makeSmallToolBtn("📋 复制", primary = true) {
                     copyToClipboard(item.optimizedPrompt)
+                    dialogRef?.dismiss()
                 })
                 card.addView(btnRow)
                 container.addView(card)
             }
         }
-
         renderEntries(PromptHistoryStore.loadEntries(this))
 
         dialogRef = AlertDialog.Builder(this)
-            .setTitle(if (isEn) "Prompt History & Starred Vault" else "🕘 本机优化历史与星标收藏")
+            .setTitle("🕘 本机优化历史库")
             .setView(scroll)
-            .setNeutralButton(if (isEn) "Clear Unstarred" else "清空未收藏") { _, _ ->
-                PromptHistoryStore.clearUnstarred(this)
-                Toast.makeText(this, if (isEn) "Cleared unstarred items" else "已清理未收藏记录（星标项已保留）", Toast.LENGTH_SHORT).show()
-            }
-            .setNegativeButton(if (isEn) "Close" else "关闭", null)
+            .setNeutralButton("清空未收藏") { _, _ -> PromptHistoryStore.clearUnstarred(this) }
+            .setNegativeButton("关闭", null)
             .create()
         dialogRef.show()
     }
@@ -1261,619 +1508,22 @@ class MainActivity : AppCompatActivity() {
     private fun launchSystemSpeechInput() {
         try {
             val speechIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                putExtra(
-                    RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                    RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
-                )
-                putExtra(
-                    RecognizerIntent.EXTRA_LANGUAGE,
-                    if (isEn) "en-US" else "zh-CN"
-                )
-                putExtra(
-                    RecognizerIntent.EXTRA_PROMPT,
-                    if (isEn) "Speak your rough prompt idea…" else "请直接说出你的想法（说错反悔也能自动消噪）…"
-                )
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, if (isEn) "en-US" else "zh-CN")
             }
             speechLauncher.launch(speechIntent)
         } catch (_: Exception) {
-            Toast.makeText(
-                this,
-                if (isEn) "System voice recognizer unavailable on this device" else "当前设备未启用系统语音识别服务，可直接用输入法麦克风口述",
-                Toast.LENGTH_SHORT
-            ).show()
-        }
-    }
-
-    private fun buildSettingsCard(cfg: SyncedConfig): LinearLayout {
-        val card = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = cardBg("#FFFFFF", "#260EA5E9", 16)
-            setPadding(dp(14), dp(12), dp(14), dp(14))
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(10) }
-        }
-
-        val head = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        head.addView(TextView(this).apply {
-            text = if (isEn) {
-                "Model API, Skin & Tactile Sound (Synced Across All Channels)"
-            } else {
-                "模型接口、桌宠皮肤与触感声效（全局同步至伴写键盘）"
-            }
-            setTextColor(Color.parseColor("#181B25"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            setTypeface(typeface, Typeface.BOLD)
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        })
-        card.addView(head)
-
-        // Provider Switcher
-        val tabRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(8) }
-        }
-        deepseekTab = TextView(this).apply {
-            text = if (isEn) "DeepSeek" else "默认 DeepSeek"
-            gravity = Gravity.CENTER
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            setPadding(dp(10), dp(7), dp(10), dp(7))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginEnd = dp(6)
-            }
-            setOnClickListener {
-                SenaTactileAudioEngine.onLightTap(this@MainActivity, this)
-                providerMode = "deepseek"
-                refreshProviderTabs()
-            }
-        }
-        customTab = TextView(this).apply {
-            text = if (isEn) "Custom OpenAI API" else "自定义接口"
-            gravity = Gravity.CENTER
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            setPadding(dp(10), dp(7), dp(10), dp(7))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            setOnClickListener {
-                SenaTactileAudioEngine.onLightTap(this@MainActivity, this)
-                providerMode = "custom"
-                refreshProviderTabs()
-            }
-        }
-        tabRow.addView(deepseekTab)
-        tabRow.addView(customTab)
-        card.addView(tabRow)
-
-        customFieldsWrap = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-        baseUrlInput = EditText(this).apply {
-            hint = "Base URL (https://api.openai.com/v1)"
-            setText(if (cfg.providerMode == "custom") cfg.apiBaseUrl else "")
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
-            setSingleLine(true)
-            background = cardBg("#FCFAF6", "#22181B25", 10)
-            setPadding(dp(10), dp(8), dp(10), dp(8))
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(8) }
-        }
-        modelIdInput = EditText(this).apply {
-            hint = "Model ID (gpt-4o-mini / qwen-plus)"
-            setText(if (cfg.providerMode == "custom") cfg.modelName else "")
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
-            setSingleLine(true)
-            background = cardBg("#FCFAF6", "#22181B25", 10)
-            setPadding(dp(10), dp(8), dp(10), dp(8))
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(6) }
-        }
-        customFieldsWrap.addView(baseUrlInput)
-        customFieldsWrap.addView(modelIdInput)
-        card.addView(customFieldsWrap)
-
-        apiKeyInput = EditText(this).apply {
-            hint = if (isEn) "Paste API Key (sk-... stored locally only)" else "粘贴 API Key (如 sk-... 仅保存在本机)"
-            setText(cfg.apiKey)
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
-            setSingleLine(true)
-            background = cardBg("#FCFAF6", "#22181B25", 10)
-            setPadding(dp(10), dp(8), dp(10), dp(8))
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(8) }
-        }
-        card.addView(apiKeyInput)
-
-        // Skin Selector Row
-        val skinRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(10) }
-        }
-        val skins = listOf(
-            "classic" to (if (isEn) "Classic" else "星月学院"),
-            "qingci" to (if (isEn) "Celadon" else "青瓷云鹤"),
-            "jinli" to (if (isEn) "Koi" else "锦鲤灯会"),
-            "shanhai" to (if (isEn) "Shanhai" else "山海星图"),
-        )
-        skinChipViews.clear()
-        for ((sid, sname) in skins) {
-            val chip = TextView(this).apply {
-                text = sname
-                gravity = Gravity.CENTER
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-                setPadding(dp(6), dp(6), dp(6), dp(6))
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    marginEnd = dp(4)
-                }
-                setOnClickListener {
-                    SenaTactileAudioEngine.onLightTap(this@MainActivity, this)
-                    currentSkin = sid
-                    avatarView.loadSkinSprite(sid)
-                    persistCurrentConfig()
-                    refreshSkinPills()
-                }
-            }
-            skinChipViews[sid] = chip
-            skinRow.addView(chip)
-        }
-        refreshSkinPills()
-        card.addView(skinRow)
-
-        // Tactile HapticFeedback & Pebble / Music-Box Typing Sound Section
-        val tactileBox = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = cardBg("#FAF8F4", "#1A181B25", 12)
-            setPadding(dp(10), dp(9), dp(10), dp(10))
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(10) }
-        }
-
-        val tactileHeader = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        tactileHeader.addView(TextView(this).apply {
-            text = if (isEn) "Tactile Haptics & Typing Sound" else "触感微震动与敲击音效（主界面 + 伴写键盘）"
-            setTextColor(Color.parseColor("#181B25"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            setTypeface(typeface, Typeface.BOLD)
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginEnd = dp(6)
-            }
-        })
-
-        settingsHapticChip = TextView(this).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            setTypeface(null, Typeface.BOLD)
-            setPadding(dp(9), dp(5), dp(9), dp(5))
-            setOnClickListener {
-                hapticEnabled = !hapticEnabled
-                persistCurrentConfig()
-                refreshTactileAndSoundUi()
-                if (hapticEnabled) {
-                    SenaTactileAudioEngine.performHaptic(
-                        this@MainActivity,
-                        this,
-                        SenaTactileAudioEngine.HapticKind.ACTION_CLICK,
-                        force = true
-                    )
-                }
-            }
-        }
-        tactileHeader.addView(settingsHapticChip)
-        tactileBox.addView(tactileHeader)
-
-        val soundModeRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(8) }
-        }
-        val soundModes = listOf(
-            "pebble" to (if (isEn) "🪨 Pebble" else "🪨 温润石子音"),
-            "music_box" to (if (isEn) "🎐 Music Box" else "🎐 清脆八音盒"),
-            "off" to (if (isEn) "🔇 Mute" else "🔇 静音"),
-        )
-        soundModeChipViews.clear()
-        for ((mid, mlabel) in soundModes) {
-            val chip = TextView(this).apply {
-                text = mlabel
-                gravity = Gravity.CENTER
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-                setPadding(dp(6), dp(7), dp(6), dp(7))
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    marginEnd = if (mid != "off") dp(5) else 0
-                }
-                setOnClickListener {
-                    typingSoundMode = mid
-                    persistCurrentConfig()
-                    refreshTactileAndSoundUi()
-                    if (hapticEnabled) {
-                        SenaTactileAudioEngine.performHaptic(
-                            this@MainActivity,
-                            this,
-                            SenaTactileAudioEngine.HapticKind.KEY_TICK,
-                            force = true
-                        )
-                    }
-                    if (mid != "off") {
-                        SenaTactileAudioEngine.previewSoundMode(this@MainActivity, mid, musicBoxPiece)
-                    }
-                }
-            }
-            soundModeChipViews[mid] = chip
-            soundModeRow.addView(chip)
-        }
-        tactileBox.addView(soundModeRow)
-
-        // Repertoire Selector Row (visible when Music Box mode is active)
-        musicBoxPieceWrap = HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(8) }
-        }
-        val pieceRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        musicBoxPieceViews.clear()
-        for (piece in SenaTactileAudioEngine.REPERTOIRE_PIECES) {
-            val pChip = TextView(this).apply {
-                text = if (isEn) piece.titleEn else piece.titleZh
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-                setPadding(dp(9), dp(5), dp(9), dp(5))
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { marginEnd = dp(5) }
-                setOnClickListener {
-                    musicBoxPiece = piece.id
-                    typingSoundMode = "music_box"
-                    persistCurrentConfig()
-                    refreshTactileAndSoundUi()
-                    if (hapticEnabled) {
-                        SenaTactileAudioEngine.performHaptic(
-                            this@MainActivity,
-                            this,
-                            SenaTactileAudioEngine.HapticKind.KEY_TICK,
-                            force = true
-                        )
-                    }
-                    SenaTactileAudioEngine.previewSoundMode(this@MainActivity, "music_box", piece.id)
-                }
-            }
-            musicBoxPieceViews[piece.id] = pChip
-            pieceRow.addView(pChip)
-        }
-        musicBoxPieceWrap.addView(pieceRow)
-        tactileBox.addView(musicBoxPieceWrap)
-        card.addView(tactileBox)
-
-        connStatusTv = TextView(this).apply {
-            visibility = View.GONE
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(8) }
-        }
-        card.addView(connStatusTv)
-
-        val saveRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(10) }
-        }
-
-        val testBtn = Button(this).apply {
-            text = if (isEn) "Test API" else "测试连接"
-            isAllCaps = false
-            setTextColor(Color.parseColor("#0284C7"))
-            background = cardBg("#F0F9FF", "#0EA5E9", 10)
-            layoutParams = LinearLayout.LayoutParams(0, dp(38), 1f).apply {
-                marginEnd = dp(8)
-            }
-            setOnClickListener {
-                SenaTactileAudioEngine.onLightTap(this@MainActivity, this)
-                testCurrentEndpoint()
-            }
-        }
-        val saveBtn = Button(this).apply {
-            text = if (isEn) "Save ✓" else "保存配置 ✓"
-            isAllCaps = false
-            setTextColor(Color.WHITE)
-            background = cardBg("#0284C7", "#0284C7", 10)
-            layoutParams = LinearLayout.LayoutParams(0, dp(38), 1f)
-            setOnClickListener {
-                SenaTactileAudioEngine.onActionClick(this@MainActivity, this)
-                persistCurrentConfig()
-                Toast.makeText(
-                    this@MainActivity,
-                    if (isEn) "Saved & synced across all channels ✓" else "配置已保存并同步至划词、悬浮球与伴写键盘 ✓",
-                    Toast.LENGTH_SHORT
-                ).show()
-                settingsExpanded = false
-                settingsContainer.visibility = View.GONE
-            }
-        }
-        saveRow.addView(testBtn)
-        saveRow.addView(saveBtn)
-        card.addView(saveRow)
-
-        val versionBar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = cardBg("#F7F4EE", "#18181B25", 11)
-            setPadding(dp(10), dp(8), dp(10), dp(8))
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(10) }
-        }
-        settingsVersionTv = TextView(this).apply {
-            text = if (isEn) {
-                "Current: v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})"
-            } else {
-                "当前版本：v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})"
-            }
-            setTextColor(Color.parseColor("#4A5060"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginEnd = dp(8)
-            }
-        }
-        settingsUpdateBtn = Button(this).apply {
-            text = if (isEn) "Check Update" else "检查新版本"
-            isAllCaps = false
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-            setTextColor(Color.parseColor("#0284C7"))
-            background = cardBg("#F0F9FF", "#0EA5E9", 9)
-            layoutParams = LinearLayout.LayoutParams(dp(98), dp(34))
-            setOnClickListener {
-                SenaTactileAudioEngine.onLightTap(this@MainActivity, this)
-                checkMobileLatestRelease(forceNetwork = true)
-            }
-        }
-        versionBar.addView(settingsVersionTv)
-        versionBar.addView(settingsUpdateBtn)
-        card.addView(versionBar)
-
-        refreshProviderTabs()
-        return card
-    }
-
-    private fun buildCrossAppHubCard(): LinearLayout {
-        val card = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = cardBg("#FFFFFF", "#1C181B25", 16)
-            setPadding(dp(14), dp(12), dp(14), dp(12))
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(10) }
-        }
-
-        val bodyWrap = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-
-        val head = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setOnClickListener {
-                SenaTactileAudioEngine.onLightTap(this@MainActivity, this)
-                hubExpanded = !hubExpanded
-                bodyWrap.visibility = if (hubExpanded) View.VISIBLE else View.GONE
-            }
-        }
-        head.addView(TextView(this).apply {
-            text = if (isEn) "⚡ Cross-App 1-Tap Optimization Channels" else "⚡ 安卓跨应用「快速一键优化」三通道"
-            setTextColor(Color.parseColor("#181B25"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            setTypeface(typeface, Typeface.BOLD)
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        })
-        head.addView(TextView(this).apply {
-            text = if (isEn) "Toggle" else "点击收展"
-            setTextColor(Color.parseColor("#686E80"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-        })
-        card.addView(head)
-
-        bodyWrap.addView(buildHubRow(
-            title = if (isEn) "① Text Selection Menu (✦ Sena Optimize)" else "① 系统划词菜单「✦ 星奈优化」",
-            subtitle = if (isEn) {
-                "Zero permission: select draft in any app and tap menu to replace in place"
-            } else {
-                "零权限默认开启：在微信/豆包/浏览器任意输入框全选草稿，点菜单即可原地替换"
-            },
-            rightButton = Button(this).apply {
-                text = if (isEn) "Ready ✓" else "默认就绪 ✓"
-                isEnabled = false
-                isAllCaps = false
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-                setTextColor(Color.parseColor("#059669"))
-                background = cardBg("#ECFDF5", "#34D399", 9)
-                layoutParams = LinearLayout.LayoutParams(dp(94), dp(34))
-            }
-        ))
-
-        overlayActionBtn = Button(this).apply {
-            isAllCaps = false
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-            layoutParams = LinearLayout.LayoutParams(dp(94), dp(34))
-            setOnClickListener {
-                SenaTactileAudioEngine.onActionClick(this@MainActivity, this)
-                if (!Settings.canDrawOverlays(this@MainActivity)) {
-                    val intent = Intent(
-                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                        Uri.parse("package:$packageName")
-                    )
-                    startActivity(intent)
-                } else {
-                    val next = !(SenaFloatingBadgeService.isRunning || SenaNativePrefs.isFloatingBadgeMarkedActive(this@MainActivity))
-                    SenaNativePrefs.setFloatingBadgeMarkedActive(this@MainActivity, next)
-                    startBadgeService(next)
-                    window.decorView.postDelayed({ refreshIntegrationButtons() }, 200L)
-                }
-            }
-        }
-        bodyWrap.addView(buildHubRow(
-            title = if (isEn) "② 44dp Magnetic Floating Star Badge" else "② 44dp 贴边磁吸星芒悬浮微章",
-            subtitle = if (isEn) {
-                "Auto-tucks after 3s idle without stealing focus; tap to open quick sheet"
-            } else {
-                "空闲 3 秒贴边半隐不抢焦点，点击在任意应用上方弹出带角色条的快改小窗"
-            },
-            rightButton = overlayActionBtn
-        ))
-
-        imeActionBtn = Button(this).apply {
-            isAllCaps = false
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-            layoutParams = LinearLayout.LayoutParams(dp(94), dp(34))
-            setOnClickListener {
-                SenaTactileAudioEngine.onActionClick(this@MainActivity, this)
-                val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-                val enabled = imm?.enabledInputMethodList?.any { it.packageName == packageName } == true
-                if (!enabled) {
-                    startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
-                } else {
-                    imm?.showInputMethodPicker()
-                }
-            }
-        }
-        bodyWrap.addView(buildHubRow(
-            title = if (isEn) "③ 48dp Peeking Sena Companion Keyboard" else "③ 48dp 扒沿探头「星奈伴写键盘」",
-            subtitle = if (isEn) {
-                "Detects any input box automatically; 1-tap rewrite in place with 8s Undo & Pebble/Music-Box haptics"
-            } else {
-                "自动感知任意输入框，点顶栏「✦ 一键优化」原地改写（自带微震动与石子/八音盒音效开关）"
-            },
-            rightButton = imeActionBtn
-        ))
-
-        card.addView(bodyWrap)
-        refreshIntegrationButtons()
-        return card
-    }
-
-    private fun buildHubRow(title: String, subtitle: String, rightButton: Button): LinearLayout {
-        return LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = cardBg("#F7F4EE", "#14181B25", 11)
-            setPadding(dp(10), dp(8), dp(10), dp(8))
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(8) }
-
-            val col = LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.VERTICAL
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    marginEnd = dp(8)
-                }
-            }
-            col.addView(TextView(this@MainActivity).apply {
-                text = title
-                setTextColor(Color.parseColor("#181B25"))
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-                setTypeface(typeface, Typeface.BOLD)
-            })
-            col.addView(TextView(this@MainActivity).apply {
-                text = subtitle
-                setTextColor(Color.parseColor("#686E80"))
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            })
-            addView(col)
-            addView(rightButton)
-        }
-    }
-
-    private fun refreshIntegrationButtons() {
-        if (!this::overlayActionBtn.isInitialized || !this::imeActionBtn.isInitialized) return
-        val overlayGranted = Settings.canDrawOverlays(this)
-        val badgeActive = overlayGranted && (SenaFloatingBadgeService.isRunning || SenaNativePrefs.isFloatingBadgeMarkedActive(this))
-        when {
-            !overlayGranted -> {
-                overlayActionBtn.text = if (isEn) "Grant" else "授权悬浮窗"
-                overlayActionBtn.setTextColor(Color.parseColor("#0284C7"))
-                overlayActionBtn.background = cardBg("#F0F9FF", "#0EA5E9", 9)
-            }
-            badgeActive -> {
-                overlayActionBtn.text = if (isEn) "Active ✓" else "运行中 ✓"
-                overlayActionBtn.setTextColor(Color.WHITE)
-                overlayActionBtn.background = cardBg("#0284C7", "#0284C7", 9)
-            }
-            else -> {
-                overlayActionBtn.text = if (isEn) "Enable" else "开启微章"
-                overlayActionBtn.setTextColor(Color.parseColor("#181B25"))
-                overlayActionBtn.background = cardBg("#FFFFFF", "#33181B25", 9)
-            }
-        }
-
-        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-        val imeEnabled = imm?.enabledInputMethodList?.any { it.packageName == packageName } == true
-        val curIme = Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD).orEmpty()
-        val imeSelected = curIme.startsWith("$packageName/")
-
-        when {
-            !imeEnabled -> {
-                imeActionBtn.text = if (isEn) "Enable IME" else "去启用键盘"
-                imeActionBtn.setTextColor(Color.parseColor("#0284C7"))
-                imeActionBtn.background = cardBg("#F0F9FF", "#0EA5E9", 9)
-            }
-            imeSelected -> {
-                imeActionBtn.text = if (isEn) "Active ✓" else "使用中 ✓"
-                imeActionBtn.setTextColor(Color.WHITE)
-                imeActionBtn.background = cardBg("#0284C7", "#0284C7", 9)
-            }
-            else -> {
-                imeActionBtn.text = if (isEn) "Switch IME" else "切换体验"
-                imeActionBtn.setTextColor(Color.parseColor("#181B25"))
-                imeActionBtn.background = cardBg("#FFFFFF", "#33181B25", 9)
-            }
-        }
-    }
-
-    private fun startBadgeService(enable: Boolean) {
-        val svc = Intent(this, SenaFloatingBadgeService::class.java)
-        if (enable) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                startForegroundService(svc)
-            } else {
-                startService(svc)
-            }
-        } else {
-            stopService(svc)
+            Toast.makeText(this, "当前设备未安装系统语音识别服务", Toast.LENGTH_SHORT).show()
         }
     }
 
     private fun persistCurrentConfig(): SyncedConfig {
         val fallback = SenaNativePrefs.loadConfig(this)
+        val relayUrl = if (this::relayUrlInput.isInitialized) {
+            relayUrlInput.text?.toString().orEmpty().trim()
+        } else {
+            fallback.officialRelayUrl
+        }
         val key = if (this::apiKeyInput.isInitialized) {
             apiKeyInput.text?.toString().orEmpty().trim()
         } else {
@@ -1881,7 +1531,7 @@ class MainActivity : AppCompatActivity() {
         }
         val baseUrl = if (providerMode == "custom") {
             if (this::baseUrlInput.isInitialized) {
-                baseUrlInput.text?.toString().orEmpty().trim().ifEmpty { "https://api.openai.com/v1" }
+                baseUrlInput.text?.toString().orEmpty().trim().ifEmpty { "https://api.deepseek.com" }
             } else {
                 fallback.apiBaseUrl
             }
@@ -1890,7 +1540,7 @@ class MainActivity : AppCompatActivity() {
         }
         val model = if (providerMode == "custom") {
             if (this::modelIdInput.isInitialized) {
-                modelIdInput.text?.toString().orEmpty().trim().ifEmpty { "gpt-4o-mini" }
+                modelIdInput.text?.toString().orEmpty().trim().ifEmpty { "deepseek-chat" }
             } else {
                 fallback.modelName
             }
@@ -1898,10 +1548,11 @@ class MainActivity : AppCompatActivity() {
             "deepseek-chat"
         }
 
-        val next = SyncedConfig(
+        val next = fallback.copy(
             locale = currentLocale,
             skin = currentSkin,
             providerMode = providerMode,
+            officialRelayUrl = relayUrl,
             apiBaseUrl = baseUrl,
             modelName = model,
             apiKey = key,
@@ -1909,9 +1560,9 @@ class MainActivity : AppCompatActivity() {
             defaultThinkingMode = thinkingMode,
             customRoles = customRoles.toList(),
             hapticEnabled = hapticEnabled,
-            typingSoundMode = typingSoundMode,
-            soundVolume = soundVolume,
-            musicBoxPiece = musicBoxPiece,
+            imeLayout = imeLayout,
+            numberRowEnabled = numberRowEnabled,
+            idleSuggestEnabled = idleSuggestEnabled,
         )
         SenaNativePrefs.saveConfig(this, next)
         return next
@@ -1919,56 +1570,133 @@ class MainActivity : AppCompatActivity() {
 
     private fun testCurrentEndpoint() {
         val cfg = persistCurrentConfig()
-        if (!cfg.hasApiKey) {
-            connStatusTv.visibility = View.VISIBLE
-            connStatusTv.setTextColor(Color.parseColor("#B91C1C"))
-            connStatusTv.text = if (isEn) "Please paste your API Key first" else "请先填写 API Key"
-            return
-        }
         connStatusTv.visibility = View.VISIBLE
         connStatusTv.setTextColor(Color.parseColor("#4A5060"))
-        connStatusTv.text = if (isEn) "Testing connection…" else "正在测试模型连接…"
+        connStatusTv.text = if (isEn) "Testing endpoint…" else "正在探测接口连通性（免费网关 ping 不扣额度）…"
 
         worker.execute {
-            val t0 = System.currentTimeMillis()
-            var conn: HttpURLConnection? = null
-            try {
-                val base = cfg.apiBaseUrl.trimEnd('/')
-                val endpoint = if (base.endsWith("/chat/completions")) base else "$base/chat/completions"
-                conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-                    requestMethod = "POST"
-                    connectTimeout = 8000
-                    readTimeout = 8000
-                    doOutput = true
-                    setRequestProperty("Content-Type", "application/json")
-                    setRequestProperty("Authorization", "Bearer ${cfg.apiKey.ifBlank { "ollama" }}")
+            val res = PromptCompilerEngine.testEndpointConnection(cfg)
+            runOnUiThread {
+                if (res.relayQuota != null) {
+                    SenaNativePrefs.saveRelayQuota(this@MainActivity, res.relayQuota)
+                    refreshRelayQuotaBanner()
                 }
-                val ping = JSONObject()
-                    .put("model", cfg.modelName)
-                    .put("stream", false)
-                    .put("max_tokens", 1)
-                    .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", "ping")))
-                    .toString()
-                conn.outputStream.use { it.write(ping.toByteArray(StandardCharsets.UTF_8)) }
-                val code = conn.responseCode
-                val dt = System.currentTimeMillis() - t0
-                runOnUiThread {
-                    if (code in 200..299) {
-                        connStatusTv.setTextColor(Color.parseColor("#047857"))
-                        connStatusTv.text = if (isEn) "✓ Connected (${dt} ms)" else "✓ 连接正常（${dt} ms）"
-                        SenaTactileAudioEngine.onOptimizationSuccess(this@MainActivity, connStatusTv)
-                    } else {
-                        connStatusTv.setTextColor(Color.parseColor("#B91C1C"))
-                        connStatusTv.text = if (isEn) "✕ HTTP $code — check API Key & URL" else "✕ 接口返回 HTTP $code，请检查密钥与地址"
+                connStatusTv.setTextColor(Color.parseColor(if (res.ok) "#047857" else "#B91C1C"))
+                connStatusTv.text = res.message
+                if (res.ok) {
+                    SenaHapticEngine.onOptimizationSuccess(this@MainActivity, connStatusTv)
+                }
+            }
+        }
+    }
+
+    private fun triggerWorkbenchOptimize() {
+        val raw = draftInput.text?.toString().orEmpty().trim()
+        if (raw.isEmpty()) {
+            Toast.makeText(this, if (isEn) "Enter a draft first" else "请先输入草稿文本", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val cfg = persistCurrentConfig()
+        if (!cfg.isReadyToOptimize) {
+            settingsExpanded = true
+            settingsContainer.visibility = View.VISIBLE
+            Toast.makeText(
+                this,
+                if (cfg.isOfficialRelayMode) "请先在上方填入官方中转网关 HTTPS 地址或切换自带 Key" else "请先在上方粘贴 API Key",
+                Toast.LENGTH_SHORT
+            ).show()
+            return
+        }
+
+        roleShelfState = SenaNativePrefs.recordRoleUsageIfExplicit(this, selectedRoleId)
+        activeCancel?.set(true)
+        val cancel = AtomicBoolean(false)
+        activeCancel = cancel
+
+        latestOptimized = ""
+        pendingMissingTokens.clear()
+        triageBannerTv.visibility = View.GONE
+        fidelityBannerWrap.visibility = View.GONE
+        outputCard.visibility = View.VISIBLE
+        outputText.text = if (isEn) "Structuring expert prompt…" else "正在重构结构化提示词…"
+        generateBtn.isEnabled = false
+        generateBtn.text = if (isEn) "Generating…" else "生成中…"
+        avatarView.setCastingPulse(true)
+
+        worker.execute {
+            val res = PromptCompilerEngine.streamOptimize(
+                rawInput = raw,
+                selectedRoleId = selectedRoleId,
+                thinkingMode = thinkingMode,
+                cfg = cfg,
+                cancelFlag = cancel,
+                autoAppendMissing = false,
+                onRoleMatched = { matchedTitle ->
+                    runOnUiThread {
+                        if (!cancel.get()) {
+                            roleBadgeLabel.text = if (isEn) "Matched: $matchedTitle" else "匹配：$matchedTitle"
+                        }
+                    }
+                },
+                onPartialUpdate = { partial ->
+                    runOnUiThread {
+                        if (!cancel.get()) {
+                            outputText.text = partial
+                        }
                     }
                 }
-            } catch (e: Exception) {
-                runOnUiThread {
-                    connStatusTv.setTextColor(Color.parseColor("#B91C1C"))
-                    connStatusTv.text = "✕ ${e.message}"
+            )
+            runOnUiThread {
+                if (cancel.get()) return@runOnUiThread
+                generateBtn.isEnabled = true
+                generateBtn.text = if (isEn) "✦ Optimize Prompt" else "✦ 生成优化提示词"
+                avatarView.setCastingPulse(false)
+
+                if (res.relayQuota != null) {
+                    SenaNativePrefs.saveRelayQuota(this@MainActivity, res.relayQuota)
+                    refreshRelayQuotaBanner()
                 }
-            } finally {
-                conn?.disconnect()
+
+                if (res.ok) {
+                    latestOptimized = res.optimizedPrompt
+                    latestMatchedRoleId = res.matchedRoleId
+                    outputText.text = res.optimizedPrompt
+                    SenaHapticEngine.onOptimizationSuccess(this@MainActivity, outputCard)
+
+                    if (res.triageTriggered && (!res.triageIntent.isNullOrBlank() || !res.triageAmbiguities.isNullOrBlank())) {
+                        val lines = mutableListOf<String>()
+                        if (!res.triageIntent.isNullOrBlank()) {
+                            lines.add("✦ 终态意图：${res.triageIntent}")
+                        }
+                        if (!res.triageAmbiguities.isNullOrBlank()) {
+                            lines.add("⚠️ 待澄清：${res.triageAmbiguities}")
+                        }
+                        triageBannerTv.text = lines.joinToString("\n")
+                        triageBannerTv.visibility = View.VISIBLE
+                    }
+
+                    if (res.missingHardTokens.isNotEmpty()) {
+                        pendingMissingTokens.clear()
+                        pendingMissingTokens.addAll(res.missingHardTokens)
+                        fidelityBannerTv.text = "⚠️ 遗漏硬约束：" + res.missingHardTokens.joinToString("、") { "`$it`" }
+                        fidelityBannerWrap.visibility = View.VISIBLE
+                    }
+
+                    PromptHistoryStore.recordOptimization(
+                        context = this@MainActivity,
+                        rawDraft = raw,
+                        optimizedPrompt = res.optimizedPrompt,
+                        roleId = res.matchedRoleId,
+                        roleTitle = res.matchedRoleTitle,
+                        sourceChannel = "workbench",
+                    )
+                } else {
+                    outputText.text = res.error ?: "Error"
+                    if (res.needsEndpointSetup) {
+                        settingsExpanded = true
+                        settingsContainer.visibility = View.VISIBLE
+                    }
+                }
             }
         }
     }
@@ -1981,7 +1709,6 @@ class MainActivity : AppCompatActivity() {
             showUpdateAvailableDialog(localName, localCode, cached)
             return
         }
-
         if (checkingRelease) return
         checkingRelease = true
 
@@ -2006,86 +1733,41 @@ class MainActivity : AppCompatActivity() {
             .build()
             .toString()
 
-        topUpdateBtn.text = if (isEn) "…" else "检查中…"
-        if (this::settingsUpdateBtn.isInitialized) {
-            settingsUpdateBtn.isEnabled = false
-            settingsUpdateBtn.text = if (isEn) "Checking…" else "检查中…"
-        }
-        bubbleLabel.text = if (isEn) "✦ Checking mobile-latest release…" else "✦ 正在读取 mobile-latest 最新版本信息…"
-
+        topUpdateBtn.text = "…"
         worker.execute {
             var conn: HttpURLConnection? = null
             try {
                 conn = (URL(apiEndpoint).openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"
-                    instanceFollowRedirects = true
                     connectTimeout = 8000
                     readTimeout = 8000
                     setRequestProperty("Accept", "application/vnd.github+json")
-                    setRequestProperty("User-Agent", "SenaPromptPet-Mobile/$localName")
+                    setRequestProperty("User-Agent", "SenaIME-Mobile/$localName")
                 }
                 val code = conn.responseCode
-                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-                val bodyText = stream?.bufferedReader(StandardCharsets.UTF_8)?.use { it.readText() }.orEmpty()
+                val bodyText = (if (code in 200..299) conn.inputStream else conn.errorStream)
+                    ?.bufferedReader(StandardCharsets.UTF_8)?.use { it.readText() }.orEmpty()
 
                 runOnUiThread {
-                    resetUpdateButtonsIdle()
-                    when {
-                        code in 200..299 -> {
-                            val summary = MobileReleaseParser.parseGitHubTagJson(bodyText, webChannelUrl)
-                            if (summary == null) {
-                                showReleaseFallbackDialog(
-                                    if (isEn) "Could not parse versionCode; open in browser?" else "未能从 mobile-latest 解析出版本号，是否打开浏览器查看？",
-                                    webChannelUrl
-                                )
-                            } else if (MobileReleaseParser.isNewerRelease(localCode, summary)) {
-                                cachedNewerRelease = summary
-                                highlightNewVersionBadge(summary)
-                                showUpdateAvailableDialog(localName, localCode, summary)
-                            } else {
-                                cachedNewerRelease = null
-                                resetUpdateButtonsIdle()
-                                bubbleLabel.text = if (isEn) {
-                                    "✓ Up to date (v$localName · Build $localCode)"
-                                } else {
-                                    "✓ 当前已是最新版本（v$localName · Build $localCode）"
-                                }
-                                if (this::settingsVersionTv.isInitialized) {
-                                    settingsVersionTv.setTextColor(Color.parseColor("#047857"))
-                                    settingsVersionTv.text = if (isEn) {
-                                        "Up to date: v$localName (Build $localCode) ✓"
-                                    } else {
-                                        "已是最新：v$localName (Build $localCode) ✓"
-                                    }
-                                }
-                                Toast.makeText(
-                                    this@MainActivity,
-                                    if (isEn) "Already on latest version ✓" else "当前已是最新版本 ✓",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            }
+                    checkingRelease = false
+                    topUpdateBtn.text = if (isEn) "↻" else "↻ 更新"
+                    if (code in 200..299) {
+                        val summary = MobileReleaseParser.parseGitHubTagJson(bodyText, webChannelUrl)
+                        if (summary != null && MobileReleaseParser.isNewerRelease(localCode, summary)) {
+                            cachedNewerRelease = summary
+                            showUpdateAvailableDialog(localName, localCode, summary)
+                        } else {
+                            Toast.makeText(this@MainActivity, "当前已是最新版本 (v$localName) ✓", Toast.LENGTH_SHORT).show()
                         }
-                        code == 404 -> {
-                            showReleaseFallbackDialog(
-                                if (isEn) "No mobile-latest preview published yet; open Releases?" else "仓库尚未发布 mobile-latest 预览标签，是否前往发布页查看？",
-                                webChannelUrl.substringBeforeLast("/tag/")
-                            )
-                        }
-                        else -> {
-                            showReleaseFallbackDialog(
-                                if (isEn) "GitHub HTTP $code — open mobile-latest in browser?" else "接口返回 HTTP $code（可能触发匿名频次限制），可一键拉起手机浏览器直接打开 mobile-latest 页面升级。",
-                                webChannelUrl
-                            )
-                        }
+                    } else {
+                        openExternalBrowser(webChannelUrl)
                     }
                 }
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 runOnUiThread {
-                    resetUpdateButtonsIdle()
-                    showReleaseFallbackDialog(
-                        if (isEn) "Network timeout (${e.message}); open in browser?" else "当前网络无法直连检查接口（${e.message ?: "连接超时"}），是否拉起手机浏览器打开 mobile-latest 页面？",
-                        webChannelUrl
-                    )
+                    checkingRelease = false
+                    topUpdateBtn.text = if (isEn) "↻" else "↻ 更新"
+                    openExternalBrowser(webChannelUrl)
                 }
             } finally {
                 conn?.disconnect()
@@ -2093,291 +1775,49 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun resetUpdateButtonsIdle() {
-        checkingRelease = false
-        if (cachedNewerRelease != null) {
-            topUpdateBtn.text = if (isEn) "⬆ New" else "⬆ 新版"
-            topUpdateBtn.setTextColor(Color.WHITE)
-            topUpdateBtn.background = cardBg("#0284C7", "#0284C7", 999)
-        } else {
-            topUpdateBtn.text = if (isEn) "↻" else "↻ 更新"
-            topUpdateBtn.setTextColor(Color.parseColor("#0369A1"))
-            topUpdateBtn.background = cardBg("#F0F9FF", "#550EA5E9", 999)
-        }
-        if (this::settingsUpdateBtn.isInitialized) {
-            settingsUpdateBtn.isEnabled = true
-            settingsUpdateBtn.text = if (isEn) "Check Update" else "检查新版本"
-        }
-    }
-
-    private fun highlightNewVersionBadge(summary: MobileReleaseSummary) {
-        topUpdateBtn.text = if (isEn) "⬆ New" else "⬆ 新版"
-        topUpdateBtn.setTextColor(Color.WHITE)
-        topUpdateBtn.background = cardBg("#0284C7", "#0284C7", 999)
-        bubbleLabel.text = if (isEn) {
-            "✦ New build ${summary.tagName} available!"
-        } else {
-            "✦ 发现新版本 ${summary.tagName}，点击一键拉起浏览器覆盖升级"
-        }
-        if (this::settingsVersionTv.isInitialized) {
-            settingsVersionTv.setTextColor(Color.parseColor("#0369A1"))
-            settingsVersionTv.text = "发现新版：${summary.tagName} (Build ${summary.versionCode})"
-        }
-    }
-
-    private fun showUpdateAvailableDialog(
-        localName: String,
-        localCode: Int,
-        summary: MobileReleaseSummary,
-    ) {
-        val sizeTag = if (summary.apkSizeHuman.isNotBlank()) " (${summary.apkSizeHuman})" else ""
-        val notesBlock = if (summary.notesPreview.isNotBlank()) {
-            "\n\n${if (isEn) "Highlights:" else "更新内容："}\n${summary.notesPreview}"
-        } else {
-            ""
-        }
-        val msg = if (isEn) {
-            "Installed: v$localName (Build $localCode)\nLatest: v${summary.versionName} (Build ${summary.versionCode})$sizeTag\n\nDownload in browser and tap Update to preserve all API keys and roles.$notesBlock"
-        } else {
-            "当前版本：v$localName (Build $localCode)\n最新版本：v${summary.versionName} (Build ${summary.versionCode})$sizeTag\n\n点击下方按钮将拉起手机浏览器直接下载最新签名包，安装时选择「继续安装 / 更新」即可无损保留全部 API Key 与键盘配置。$notesBlock"
-        }
-
+    private fun showUpdateAvailableDialog(localName: String, localCode: Int, summary: MobileReleaseSummary) {
         AlertDialog.Builder(this)
-            .setTitle("✦ ${summary.tagName}")
-            .setMessage(msg)
-            .setPositiveButton(if (isEn) "Download in Browser" else "浏览器下载升级") { _, _ ->
-                openExternalBrowser(summary.targetBrowserUrl)
-            }
-            .setNeutralButton(if (isEn) "Release Page" else "查看发布页") { _, _ ->
-                openExternalBrowser(summary.releaseWebUrl)
-            }
-            .setNegativeButton(if (isEn) "Later" else "稍后", null)
-            .show()
-    }
-
-    private fun showReleaseFallbackDialog(reason: String, webUrl: String) {
-        AlertDialog.Builder(this)
-            .setTitle(if (isEn) "Check Update" else "检查新版本")
-            .setMessage(reason)
-            .setPositiveButton(if (isEn) "Open Browser" else "拉起浏览器查看") { _, _ ->
-                openExternalBrowser(webUrl)
-            }
-            .setNegativeButton(if (isEn) "Cancel" else "取消", null)
+            .setTitle("✦ 发现新版 ${summary.tagName}")
+            .setMessage("当前：v$localName (Build $localCode)\n最新：v${summary.versionName} (Build ${summary.versionCode})\n\n下载后直接点击覆盖安装即可保留全部输入法配置与密钥。")
+            .setPositiveButton("浏览器下载覆盖升级") { _, _ -> openExternalBrowser(summary.targetBrowserUrl) }
+            .setNegativeButton("稍后", null)
             .show()
     }
 
     private fun openExternalBrowser(url: String) {
-        try {
-            val browseIntent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            startActivity(browseIntent)
-        } catch (_: Exception) {
-            Toast.makeText(this, if (isEn) "No browser found" else "未找到可用浏览器打开链接", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    private fun triggerWorkbenchOptimize() {
-        val raw = draftInput.text?.toString().orEmpty().trim()
-        if (raw.isEmpty()) {
-            Toast.makeText(this, if (isEn) "Please enter a draft first" else "请先输入、粘贴或语音说出草稿", Toast.LENGTH_SHORT).show()
-            return
-        }
-        val cfg = persistCurrentConfig()
-        if (!cfg.hasApiKey) {
-            settingsExpanded = true
-            settingsContainer.visibility = View.VISIBLE
-            Toast.makeText(this, if (isEn) "Paste your API Key above first" else "请先在上方填写 API Key 后再生成", Toast.LENGTH_SHORT).show()
-            return
-        }
-
-        roleShelfState = SenaNativePrefs.recordRoleUsageIfExplicit(this, selectedRoleId)
-
-        activeCancel?.set(true)
-        val cancel = AtomicBoolean(false)
-        activeCancel = cancel
-
-        latestOptimized = ""
-        pendingMissingTokens.clear()
-        triageBannerTv.visibility = View.GONE
-        fidelityBannerWrap.visibility = View.GONE
-        outputCard.visibility = View.VISIBLE
-        outputText.text = if (isEn) "Structuring expert prompt…" else "正在精炼提示词结构…"
-        generateBtn.isEnabled = false
-        generateBtn.text = if (isEn) "Generating…" else "生成中…"
-        avatarView.setCastingPulse(true)
-        bubbleLabel.text = if (isEn) "✦ Structuring prompt…" else "✦ 正在调用专家角色重构提示词…"
-
-        worker.execute {
-            val res = PromptCompilerEngine.streamOptimize(
-                rawInput = raw,
-                selectedRoleId = selectedRoleId,
-                thinkingMode = thinkingMode,
-                cfg = cfg,
-                cancelFlag = cancel,
-                autoAppendMissing = false,
-                onRoleMatched = { matchedTitle ->
-                    runOnUiThread {
-                        if (!cancel.get()) {
-                            roleBadgeLabel.text = if (isEn) "Matched: $matchedTitle" else "自动匹配：$matchedTitle"
-                        }
-                    }
-                },
-                onPartialUpdate = { partial ->
-                    runOnUiThread {
-                        if (!cancel.get()) {
-                            outputText.text = partial
-                        }
-                    }
-                }
-            )
-            runOnUiThread {
-                if (cancel.get()) return@runOnUiThread
-                generateBtn.isEnabled = true
-                generateBtn.text = if (isEn) "✦ Optimize Prompt" else "✦ 生成优化提示词"
-                avatarView.setCastingPulse(false)
-                if (res.ok) {
-                    latestOptimized = res.optimizedPrompt
-                    latestMatchedRoleId = res.matchedRoleId
-                    outputText.text = res.optimizedPrompt
-                    SenaTactileAudioEngine.onOptimizationSuccess(this@MainActivity, outputCard)
-                    bubbleLabel.text = if (isEn) {
-                        "✦ Done! Saved to local History Vault"
-                    } else {
-                        "✦ 优化完成！已自动归档至本机历史（防剪贴板冲刷）"
-                    }
-
-                    if (res.triageTriggered && (!res.triageIntent.isNullOrBlank() || !res.triageAmbiguities.isNullOrBlank())) {
-                        val lines = mutableListOf<String>()
-                        if (!res.triageIntent.isNullOrBlank()) {
-                            lines.add((if (isEn) "✦ Denoised Intent: " else "✦ 已剔除口语反悔，锁定终态意图：") + res.triageIntent)
-                        }
-                        if (!res.triageAmbiguities.isNullOrBlank()) {
-                            lines.add((if (isEn) "⚠️ Open Ambiguity: " else "⚠️ 待确认歧义：") + res.triageAmbiguities)
-                        }
-                        triageBannerTv.text = lines.joinToString("\n")
-                        triageBannerTv.visibility = View.VISIBLE
-                    }
-
-                    if (res.missingHardTokens.isNotEmpty()) {
-                        pendingMissingTokens.clear()
-                        pendingMissingTokens.addAll(res.missingHardTokens)
-                        val joined = res.missingHardTokens.joinToString(if (isEn) ", " else "、") { "`$it`" }
-                        fidelityBannerTv.text = if (isEn) {
-                            "⚠️ Omitted constraints: $joined"
-                        } else {
-                            "⚠️ 检测到遗漏硬约束参数：$joined"
-                        }
-                        fidelityBannerWrap.visibility = View.VISIBLE
-                    }
-
-                    PromptHistoryStore.recordOptimization(
-                        context = this@MainActivity,
-                        rawDraft = raw,
-                        optimizedPrompt = res.optimizedPrompt,
-                        roleId = res.matchedRoleId,
-                        roleTitle = res.matchedRoleTitle,
-                        sourceChannel = "workbench",
-                    )
-                } else {
-                    outputText.text = res.error ?: "Error"
-                    bubbleLabel.text = if (isEn) "✦ Check network or API settings" else "✦ 遇到一点问题，请检查网络或接口设置"
-                }
-            }
+        runCatching {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }
     }
 
     private fun copyToClipboard(text: String) {
         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         cm?.setPrimaryClip(ClipData.newPlainText("Sena Optimized Prompt", text))
-        Toast.makeText(
-            this,
-            if (isEn) "Copied to clipboard ✦" else "已复制到剪贴板 ✦",
-            Toast.LENGTH_SHORT
-        ).show()
+        Toast.makeText(this, if (isEn) "Copied ✦" else "已复制到剪贴板 ✦", Toast.LENGTH_SHORT).show()
     }
 
-    private fun refreshTactileAndSoundUi() {
-        val normMode = SenaNativePrefs.normalizeTypingSoundMode(typingSoundMode)
-        val normPiece = SenaNativePrefs.normalizeMusicBoxPiece(musicBoxPiece)
-
-        if (this::toolbarSoundChip.isInitialized) {
-            toolbarSoundChip.text = SenaTactileAudioEngine.soundBadgeLabel(normMode, isEn)
-            val soundOn = normMode != "off"
-            toolbarSoundChip.setTextColor(Color.parseColor(if (soundOn) "#0369A1" else "#686E80"))
-            toolbarSoundChip.background = cardBg(
-                if (soundOn) "#F0F9FF" else "#F3F0EA",
-                if (soundOn) "#550EA5E9" else "#22181B25",
-                8
-            )
-        }
-
-        if (this::toolbarHapticChip.isInitialized) {
-            toolbarHapticChip.text = SenaTactileAudioEngine.hapticBadgeLabel(hapticEnabled, isEn)
-            toolbarHapticChip.setTextColor(Color.parseColor(if (hapticEnabled) "#047857" else "#686E80"))
-            toolbarHapticChip.background = cardBg(
-                if (hapticEnabled) "#ECFDF5" else "#F3F0EA",
-                if (hapticEnabled) "#34D399" else "#22181B25",
-                8
-            )
-        }
-
-        if (this::settingsHapticChip.isInitialized) {
-            settingsHapticChip.text = if (hapticEnabled) {
-                if (isEn) "📳 Haptic: ON" else "📳 微震动: 开"
-            } else {
-                if (isEn) "📴 Haptic: OFF" else "📴 微震动: 关"
-            }
-            settingsHapticChip.setTextColor(Color.parseColor(if (hapticEnabled) "#047857" else "#686E80"))
-            settingsHapticChip.background = cardBg(
-                if (hapticEnabled) "#ECFDF5" else "#FFFFFF",
-                if (hapticEnabled) "#34D399" else "#22181B25",
-                999
-            )
-        }
-
-        for ((mid, tv) in soundModeChipViews) {
-            val active = mid == normMode
-            tv.setTypeface(null, if (active) Typeface.BOLD else Typeface.NORMAL)
-            tv.setTextColor(Color.parseColor(if (active) "#0369A1" else "#4A5060"))
-            tv.background = cardBg(
-                if (active) "#E0F2FE" else "#FFFFFF",
-                if (active) "#0EA5E9" else "#1E181B25",
-                9
-            )
-        }
-
-        if (this::musicBoxPieceWrap.isInitialized) {
-            musicBoxPieceWrap.visibility = if (normMode == "music_box") View.VISIBLE else View.GONE
-        }
-
-        for ((pid, tv) in musicBoxPieceViews) {
-            val active = pid == normPiece
-            tv.setTypeface(null, if (active) Typeface.BOLD else Typeface.NORMAL)
-            tv.setTextColor(Color.parseColor(if (active) "#7C3AED" else "#4A5060"))
-            tv.background = cardBg(
-                if (active) "#F3E8FF" else "#FFFFFF",
-                if (active) "#8B5CF6" else "#1C181B25",
-                999
-            )
-        }
+    private fun refreshHapticChip() {
+        if (!this::toolbarHapticChip.isInitialized) return
+        toolbarHapticChip.text = SenaHapticEngine.hapticBadgeLabel(hapticEnabled, isEn)
+        toolbarHapticChip.setTextColor(Color.parseColor(if (hapticEnabled) "#047857" else "#686E80"))
+        toolbarHapticChip.background = cardBg(if (hapticEnabled) "#ECFDF5" else "#F3F0EA", if (hapticEnabled) "#34D399" else "#22181B25", 8)
     }
 
     private fun refreshTriageChip() {
         if (!this::triageModeChip.isInitialized) return
         when (triageMode) {
             "on" -> {
-                triageModeChip.text = if (isEn) "Triage: ON" else "梳理: 开"
+                triageModeChip.text = if (isEn) "Triage: ON" else "消噪: 开"
                 triageModeChip.setTextColor(Color.parseColor("#0369A1"))
                 triageModeChip.background = cardBg("#E0F2FE", "#0EA5E9", 8)
             }
             "off" -> {
-                triageModeChip.text = if (isEn) "Triage: OFF" else "梳理: 关"
+                triageModeChip.text = if (isEn) "Triage: OFF" else "消噪: 关"
                 triageModeChip.setTextColor(Color.parseColor("#686E80"))
                 triageModeChip.background = cardBg("#F3F0EA", "#22181B25", 8)
             }
             else -> {
-                triageModeChip.text = if (isEn) "Triage: Auto" else "梳理: 自动"
+                triageModeChip.text = if (isEn) "Triage: Auto" else "消噪: 自动"
                 triageModeChip.setTextColor(Color.parseColor("#4A5060"))
                 triageModeChip.background = cardBg("#F7F4EE", "#22181B25", 8)
             }
@@ -2389,11 +1829,7 @@ class MainActivity : AppCompatActivity() {
             val active = id == currentSkin
             tv.setTextColor(Color.parseColor(if (active) "#0369A1" else "#4A5060"))
             tv.setTypeface(null, if (active) Typeface.BOLD else Typeface.NORMAL)
-            tv.background = if (active) {
-                cardBg("#1E0EA5E9", "#0EA5E9", 9)
-            } else {
-                cardBg("#F3F0EA", "#18181B25", 9)
-            }
+            tv.background = cardBg(if (active) "#1E0EA5E9" else "#F3F0EA", if (active) "#0EA5E9" else "#18181B25", 999)
         }
     }
 
@@ -2409,15 +1845,23 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun refreshProviderTabs() {
+        val isRelay = providerMode == "official_relay"
+        val isDeepseek = providerMode == "deepseek"
         val isCustom = providerMode == "custom"
-        customFieldsWrap.visibility = if (isCustom) View.VISIBLE else View.GONE
-        deepseekTab.setTypeface(null, if (!isCustom) Typeface.BOLD else Typeface.NORMAL)
-        deepseekTab.setTextColor(Color.parseColor(if (!isCustom) "#0369A1" else "#686E80"))
-        deepseekTab.background = cardBg(if (!isCustom) "#F0F9FF" else "#F3F0EA", if (!isCustom) "#0EA5E9" else "#18181B25", 9)
 
-        customTab.setTypeface(null, if (isCustom) Typeface.BOLD else Typeface.NORMAL)
-        customTab.setTextColor(Color.parseColor(if (isCustom) "#0369A1" else "#686E80"))
-        customTab.background = cardBg(if (isCustom) "#F0F9FF" else "#F3F0EA", if (isCustom) "#0EA5E9" else "#18181B25", 9)
+        relayUrlWrap.visibility = if (isRelay) View.VISIBLE else View.GONE
+        customFieldsWrap.visibility = if (isCustom) View.VISIBLE else View.GONE
+        byokKeyWrap.visibility = if (!isRelay) View.VISIBLE else View.GONE
+
+        fun styleTab(tv: TextView, active: Boolean, activeColor: String, activeFill: String, activeStroke: String) {
+            tv.setTypeface(null, if (active) Typeface.BOLD else Typeface.NORMAL)
+            tv.setTextColor(Color.parseColor(if (active) activeColor else "#686E80"))
+            tv.background = cardBg(if (active) activeFill else "#F3F0EA", if (active) activeStroke else "#18181B25", 9)
+        }
+
+        styleTab(relayTab, isRelay, "#6D28D9", "#F3E8FF", "#8B5CF6")
+        styleTab(deepseekTab, isDeepseek, "#0369A1", "#F0F9FF", "#0EA5E9")
+        styleTab(customTab, isCustom, "#0369A1", "#F0F9FF", "#0EA5E9")
     }
 
     private fun makeSmallToolBtn(label: String, primary: Boolean = false, onTap: (View) -> Unit): TextView {
@@ -2426,11 +1870,7 @@ class MainActivity : AppCompatActivity() {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.parseColor(if (primary) "#FFFFFF" else "#4A5060"))
-            background = cardBg(
-                if (primary) "#0284C7" else "#F3F0EA",
-                if (primary) "#0284C7" else "#22181B25",
-                8
-            )
+            background = cardBg(if (primary) "#0284C7" else "#F3F0EA", if (primary) "#0284C7" else "#22181B25", 8)
             setPadding(dp(9), dp(6), dp(9), dp(6))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
