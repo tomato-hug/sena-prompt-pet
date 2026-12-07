@@ -60,8 +60,8 @@ JWT（access token 15 分钟过期 + refresh token 轮换）；接口层
 
 | 平台 | 发布版本 | 安装包 |
 | --- | --- | --- |
-| macOS 13+ · Apple Silicon | v2.2.0 正式版 | [下载 DMG（已通过 Apple 公证）](https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.2.0/SenaPromptPet_2.2.0_aarch64.dmg) |
-| Windows 10（1809+）/ 11 · x64 | v2.2.0 正式版 | [下载 Windows 安装程序（EXE）](https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.2.0/SenaPromptPet_2.2.0_x64-setup.exe) |
+| macOS 13+ · Apple Silicon | v2.2.0 正式版 | [下载 DMG（已通过 Apple 公证）](https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.1.10/SenaPromptPet_2.1.10_aarch64.dmg) |
+| Windows 10（1809+）/ 11 · x64 | v2.2.0 正式版 | [下载 Windows 安装程序（EXE）](https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.1.10/SenaPromptPet_2.1.10_x64-setup.exe) |
 
 **桌面 v2.2.0** 新增第 5 套皮肤「草莓甜心」，五套皮肤二头身站姿与专属道具重构、五支专属热门舞，9 大专家精绘升级。[完整更新日志](CHANGELOG.md)
 
