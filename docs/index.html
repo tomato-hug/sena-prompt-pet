@@ -39,6 +39,13 @@ h1 .hl{background:linear-gradient(92deg,var(--acc),var(--acc2) 55%,var(--vio));-
 .stats{display:flex;gap:12px;justify-content:center;flex-wrap:wrap;margin-top:26px;font-size:13.5px;color:var(--dim)}
 .stats span{border:1px solid var(--line);background:rgba(255,255,255,.02);padding:6px 13px;border-radius:99px}
 .stats b{color:var(--txt)}
+.heropiano{margin:34px auto 6px;max-width:880px}
+.heropiano img{width:100%;border-radius:20px;box-shadow:0 24px 70px rgba(13,148,136,.35),0 8px 28px rgba(0,0,0,.45);border:1px solid rgba(255,255,255,.08)}
+.heropiano figcaption{margin-top:12px;color:var(--mut);font-size:14px}
+.skinsimg{margin:26px auto 0;max-width:920px}
+.skinsimg img{width:100%;border-radius:20px;box-shadow:0 20px 60px rgba(0,0,0,.4);border:1px solid rgba(255,255,255,.08)}
+.skinrow{display:flex;flex-wrap:wrap;gap:10px;justify-content:center;margin-top:18px}
+.skinrow span{background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.1);border-radius:999px;padding:7px 16px;font-size:14px}
 .vidbox{max-width:880px;margin:44px auto 0;border-radius:18px;overflow:hidden;border:1px solid var(--line);box-shadow:0 30px 80px rgba(0,0,0,.55);background:#000}
 .vidbox video{display:block;width:100%;height:auto}
 .vidcap{font-size:13px;color:var(--dim);margin-top:12px;text-align:center}
@@ -172,6 +179,10 @@ footer a{color:var(--mut)}
     <div class="stats">
       <span><b>800+</b> 次下载</span><span>macOS 已通过 <b>Apple 公证</b></span><span><b>Apache-2.0</b> 开源</span><span><b>零</b>键码留存</span>
     </div>
+    <figure class="heropiano">
+      <img src="en/piano-senas.png" alt="五套皮肤的星奈坐在发光的钢琴键盘上" loading="eager">
+      <figcaption>五只星奈，一台钢琴——她会跟着你的打字节奏弹 17 首名曲。</figcaption>
+    </figure>
     <div class="vidbox"><video src="sena-promo-zh.mp4" poster="poster-zh.jpg" controls playsinline preload="metadata"></video></div>
     <p class="vidcap">68 秒看懂：大白话进去，专业提示词出来——顺带一只打字弹钢琴的桌宠。</p>
   </div>
@@ -213,9 +224,23 @@ footer a{color:var(--mut)}
       <div class="feat"><div class="ic">🛡️</div><h3>保真管线</h3><p>链接、代码块、文件路径、参数数字原样通过。改的是结构，不是你的事实。</p></div>
       <div class="feat"><div class="ic">🔒</div><h3>零键码留存</h3><p>桌宠只读系统按键计数器感知节奏，物理上不知道你按了什么键。API Key 只存本机，不落明文，只发往你自配的模型接口。</p></div>
       <div class="feat"><div class="ic">🔌</div><h3>模型自己选</h3><p>默认 DeepSeek，支持通义、Kimi 等 OpenAI 兼容接口，也能接本地 Ollama 断网使用。无账号、无订阅。</p></div>
-      <div class="feat"><div class="ic">🎹</div><h3>17 首名曲 · 4 套皮肤</h3><p>《土耳其进行曲》到《卡农》，按你的打字节奏演奏。58 组动作、6 大性格，占屏幕但赚回票价。</p></div>
+      <div class="feat"><div class="ic">🎹</div><h3>17 首名曲 · 5 套皮肤</h3><p>《土耳其进行曲》到《卡农》，按你的打字节奏演奏。五套皮肤带专属舞蹈、6 大性格，占屏幕但赚回票价。</p></div>
       <div class="feat"><div class="ic">⚡</div><h3>原生轻量 · 国内直连</h3><p>Tauri（Rust + React）构建，体积小；四级国内回退源自动更新，不挂梯子也能下载升级，全程签名校验。</p></div>
     </div>
+  </div>
+</section>
+
+<section id="skins">
+  <div class="wrap">
+    <h2>认识五只星奈</h2>
+    <p class="lead">星月学院、青瓷云鹤、锦鲤灯会、山海星图，还有新登场的草莓甜心——v2.2.0 五套全部重绘，每套带专属道具和舞蹈。随时换，她照样弹琴陪你。</p>
+    <figure class="skinsimg">
+      <img src="assets/screenshots/skins-switcher.png" alt="星奈五套皮肤：星月学院、青瓷云鹤、锦鲤灯会、山海星图、草莓甜心" loading="lazy">
+    </figure>
+    <div class="skinrow">
+      <span>🌙 星月学院</span><span>🦩 青瓷云鹤</span><span>🏮 锦鲤灯会</span><span>✨ 山海星图</span><span>🍓 草莓甜心</span>
+    </div>
+    <p class="lead" style="margin-top:18px">想做自己的皮肤？导入功能已在路线图上，社区作品收在 <a href="https://github.com/tomato-hug/awesome-sena" target="_blank" rel="noopener">Awesome Sena</a>。</p>
   </div>
 </section>
 
