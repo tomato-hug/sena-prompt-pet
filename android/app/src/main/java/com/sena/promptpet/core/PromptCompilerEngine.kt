@@ -369,7 +369,7 @@ object PromptCompilerEngine {
                 error = if (cfg.isEn) {
                     "Detected API key or private credential — upload blocked automatically."
                 } else {
-                    "检测到疑似密钥或私钥凭证，已自动拦截上传以保护安全。",
+                    "检测到疑似密钥或私钥凭证，已自动拦截上传以保护安全。"
                 },
             )
         }
