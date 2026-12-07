@@ -212,7 +212,7 @@ export const PetWindowApp: React.FC = () => {
         .then(({ invoke }) => invoke('set_pet_dormant_mode', { dormant: next }))
         .catch(() => {});
     } else {
-      triggerInteractionSfx('bubble_pop');
+      triggerInteractionSfx(next ? 'star_shrink' : 'star_bloom');
     }
   };
   const toggleDormantModeRef = useRef(toggleDormantMode);

@@ -1149,6 +1149,7 @@ export interface StarCursorSample {
   strokeHex: string;
   glowRgba: string;
   flashRingProgress: number;
+  secondaryRingProgress?: number;
   emberProgress: number;
   twinkleIntensity?: number;
 }
@@ -1549,8 +1550,12 @@ export class StarCursorController {
     }
 
     const dormantScale = dormantModulation ? dormantModulation.extraScale : 1;
+    const dormantSquashX = dormantModulation?.squashScaleX ?? 1;
+    const dormantSquashY = dormantModulation?.squashScaleY ?? 1;
+    const dormantApproachY = dormantModulation?.approachOffsetY ?? 0;
     const dormantRot = dormantModulation ? dormantModulation.rotOffsetDeg : 0;
     const twinkle = dormantModulation ? dormantModulation.twinkleIntensity : 0;
+    const secondaryRingProgress = dormantModulation?.secondaryRingProgress ?? -1;
     if (dormantModulation && dormantModulation.shockwaveProgress >= 0) {
       flashRingProgress = dormantModulation.shockwaveProgress;
     }
@@ -1567,14 +1572,15 @@ export class StarCursorController {
       phase: this.phase,
       visible: alpha > 0.01 && (envScaleX * dormantScale > 0.02 || emberProgress >= 0),
       x: this.x,
-      y: this.baseY + sceneDy + envDy,
-      scaleX: sceneScaleX * envScaleX * dormantScale,
-      scaleY: sceneScaleY * envScaleY * dormantScale,
+      y: this.baseY + sceneDy + envDy + dormantApproachY,
+      scaleX: sceneScaleX * envScaleX * dormantScale * dormantSquashX,
+      scaleY: sceneScaleY * envScaleY * dormantScale * dormantSquashY,
       rotDeg: sceneRot + envRot + dormantRot + this.vx * 0.08,
       alpha,
       strokeHex,
       glowRgba,
       flashRingProgress,
+      secondaryRingProgress,
       emberProgress,
       twinkleIntensity: twinkle,
     };
@@ -1595,17 +1601,40 @@ export function drawStarCursorLayer(
     ctx.clip();
   }
 
-  // 入场星核闪环
+  // 入场 / 缩星吞吐双层同心星环涟漪
   if (sample.flashRingProgress >= 0 && sample.flashRingProgress <= 1) {
     const p = sample.flashRingProgress;
-    const ringAlpha = Math.sin(p * Math.PI) * 0.72;
-    const ringR = 3.5 + p * 12.5;
+    const ringAlpha = Math.sin(p * Math.PI) * 0.76;
+    const ringR = 3.8 + p * 15.2;
     ctx.save();
     ctx.strokeStyle = `rgba(186, 230, 253, ${ringAlpha.toFixed(3)})`;
-    ctx.lineWidth = 1.25 * (1 - p * 0.55);
+    ctx.lineWidth = 1.35 * (1 - p * 0.52);
     ctx.beginPath();
     ctx.arc(sample.x, sample.y, ringR, 0, Math.PI * 2);
     ctx.stroke();
+    ctx.restore();
+  }
+  if (
+    sample.secondaryRingProgress !== undefined &&
+    sample.secondaryRingProgress >= 0 &&
+    sample.secondaryRingProgress <= 1
+  ) {
+    const sp = sample.secondaryRingProgress;
+    const warmAlpha = Math.sin(sp * Math.PI) * 0.64;
+    const warmR = 5.0 + sp * 20.5;
+    ctx.save();
+    ctx.strokeStyle = `rgba(253, 224, 71, ${warmAlpha.toFixed(3)})`;
+    ctx.lineWidth = 1.15 * (1 - sp * 0.6);
+    ctx.beginPath();
+    ctx.arc(sample.x, sample.y, warmR, 0, Math.PI * 2);
+    ctx.stroke();
+    for (let i = 0; i < 4; i++) {
+      const ang = sp * Math.PI * 0.9 + (i * Math.PI) / 2;
+      const sx = sample.x + Math.cos(ang) * (warmR * 0.92);
+      const sy = sample.y + Math.sin(ang) * (warmR * 0.92);
+      ctx.globalAlpha = warmAlpha * 0.9;
+      drawTinyStar(ctx, sx, sy, 1.45 * (1 - sp * 0.45), i % 2 === 0 ? '#FDE047' : '#7DD3FC');
+    }
     ctx.restore();
   }
 

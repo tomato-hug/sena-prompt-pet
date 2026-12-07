@@ -11,6 +11,12 @@ import { useWorkbenchActivity } from '../../companion/useWorkbenchActivity';
 import { PERCH_HOLD_MS } from '../../shared/perchMotion';
 import { PET_SKINS, petSkinLabel, toUgcPetSkinId } from '../../shared/petSkin';
 import {
+  resolveDormantSafeBubbleText,
+  RightClickDoubleTapDetector,
+  type SenaDormantPhase,
+} from '../../shared/senaDormantMode';
+import { triggerInteractionSfx } from '../../shared/userPreferences';
+import {
   AppLocale,
   ExpertId,
   KeyStrikePayload,
@@ -85,6 +91,9 @@ export const WorkbenchApp: React.FC = () => {
   const [pinned, setPinned] = useState(true);
   const [petAnchorSide, setPetAnchorSide] = useState<'right' | 'left'>('right');
   const [showHitbox, setShowHitbox] = useState(false);
+  const [dormantRequested, setDormantRequested] = useState(false);
+  const [dormantPhase, setDormantPhase] = useState<SenaDormantPhase>('normal');
+  const rightDoubleTapRef = useRef(new RightClickDoubleTapDetector());
   const { skin, ugcSkins, chooseSkin } = usePetSkin();
 
   const manualLockUntilRef = useRef<number>(0);
@@ -469,7 +478,33 @@ export const WorkbenchApp: React.FC = () => {
           </div>
         )}
 
-        <div data-wall-state={companion.state} data-emotion={companion.emotion} data-gesture={companion.pose?.gesture} style={{ alignSelf: 'flex-end', marginBottom: 14 }}>
+        <div
+          data-wall-state={companion.state}
+          data-emotion={companion.emotion}
+          data-gesture={companion.pose?.gesture}
+          style={{ alignSelf: 'flex-end', marginBottom: 14 }}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            const rect = e.currentTarget.getBoundingClientRect();
+            const verdict = rightDoubleTapRef.current.recordTap({
+              nowMs: Date.now(),
+              x: e.clientX - rect.left,
+              y: e.clientY - rect.top,
+              shiftKey: e.shiftKey,
+              metaKey: e.metaKey,
+              altKey: e.altKey,
+              ctrlKey: e.ctrlKey,
+            });
+            if (verdict === 'double_toggle') {
+              setDormantRequested((prev) => {
+                const next = !prev;
+                setDormantPhase(next ? 'retracting' : 'emerging');
+                triggerInteractionSfx(next ? 'star_shrink' : 'star_bloom');
+                return next;
+              });
+            }
+          }}
+        >
           <SenaCharacter
             skin={skin}
             motionState={motionState}
@@ -478,13 +513,21 @@ export const WorkbenchApp: React.FC = () => {
             keyStrike={keyStrike}
             copiedPulseSeq={copiedPulseSeq}
             particleBurst={particleBurst}
+            dormantRequested={dormantRequested}
+            onDormantPhaseChange={setDormantPhase}
             cancelSerial={companion.cancelSerial}
             expression={companion.expression}
             ambient={companion.ambient}
             wallPose={motionState === 'peeking' ? companion.pose : null}
-            bubbleText={bubbleText ?? companion.bubble}
+            bubbleText={resolveDormantSafeBubbleText(
+              dormantPhase,
+              bubbleText ?? companion.bubble
+            )}
             showHitboxGrid={showHitbox}
-            onClickPet={() => setPanelOpen((o) => !o)}
+            onClickPet={() => {
+              if (dormantRequested || dormantPhase !== 'normal') return;
+              setPanelOpen((o) => !o);
+            }}
             onPatHead={() => takeControl('pat', 950, t.bubblePat)}
             onTouchZone={handleTouchZone}
           />

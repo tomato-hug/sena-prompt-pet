@@ -350,6 +350,11 @@ pub enum SfxCue {
     MagicCastStep {
         step: u8,
     },
+    StarShrink,
+    StarBloom,
+    FoxPeek,
+    FoxRetreat,
+    FoxAntic,
     PetPat,
     PetLift,
     PetLand,
@@ -367,6 +372,11 @@ impl SfxCue {
     pub fn from_name(name: &str) -> Option<Self> {
         match name.trim() {
             "magic_suggest" => Some(Self::MagicSuggest),
+            "star_shrink" => Some(Self::StarShrink),
+            "star_bloom" => Some(Self::StarBloom),
+            "fox_peek" => Some(Self::FoxPeek),
+            "fox_retreat" => Some(Self::FoxRetreat),
+            "fox_antic" => Some(Self::FoxAntic),
             "pet_pat" => Some(Self::PetPat),
             "pet_lift" => Some(Self::PetLift),
             "pet_land" => Some(Self::PetLand),
@@ -1775,6 +1785,11 @@ mod macos_av {
                 | super::SfxCue::PreviewToneStep { .. }
                 | super::SfxCue::MagicSuggest
                 | super::SfxCue::MagicCastStep { .. }
+                | super::SfxCue::StarShrink
+                | super::SfxCue::StarBloom
+                | super::SfxCue::FoxPeek
+                | super::SfxCue::FoxRetreat
+                | super::SfxCue::FoxAntic
                 | super::SfxCue::StreamReset
                 | super::SfxCue::StreamChunk { .. } => {}
                 super::SfxCue::PetPat => self.pet_pat.play_variant(0, cfg.interaction_volume, 1.0),
@@ -2288,6 +2303,11 @@ mod portable_audio {
                 | super::SfxCue::PreviewToneStep { .. }
                 | super::SfxCue::MagicSuggest
                 | super::SfxCue::MagicCastStep { .. }
+                | super::SfxCue::StarShrink
+                | super::SfxCue::StarBloom
+                | super::SfxCue::FoxPeek
+                | super::SfxCue::FoxRetreat
+                | super::SfxCue::FoxAntic
                 | super::SfxCue::StreamReset
                 | super::SfxCue::StreamChunk { .. } => true,
                 super::SfxCue::PetPat => {
@@ -2362,9 +2382,12 @@ fn run_audio_worker(
     cadence.sync_piano_piece(cfg.piano_piece);
     let mut stream_tracker = StreamOutputTracker::default();
     let mut deferred_strikes: VecDeque<DeferredStrike> = VecDeque::with_capacity(8);
+    // (due_at, midi_note, gain_scale, harmonic_midi_opt, jade_chime_idx_opt)
+    let mut deferred_celesta: VecDeque<(Instant, i32, f32, Option<i32>, Option<usize>)> =
+        VecDeque::with_capacity(12);
 
     loop {
-        // 先排空已到期的多键微琶音步进（24ms 错峰发声，保证 8~12 键/秒高速爆发零吞音）
+        // 先排空已到期的多键微琶音与缩星/幼狐星铃序列
         let now_drain = Instant::now();
         while let Some(front) = deferred_strikes.front() {
             if now_drain < front.due_at {
@@ -2382,13 +2405,55 @@ fn run_audio_worker(
                 bank.play_articulation(art, cfg.typing_volume);
             }
         }
+        while let Some(front) = deferred_celesta.front() {
+            if now_drain < front.0 {
+                break;
+            }
+            let (_, midi, gain, harm_midi, jade_idx) = deferred_celesta.pop_front().unwrap();
+            if cfg.enabled && cfg.interaction_volume > 0.001 {
+                let primary_slot = clamp_music_box_slot(midi);
+                let secondary = harm_midi.map(|hm| SoundLayer {
+                    bank: TypingBankKind::MusicBoxChromatic,
+                    variant_idx: clamp_music_box_slot(hm),
+                    midi_note: hm as u8,
+                    rate: 1.0,
+                    gain_scale: gain * 0.56,
+                });
+                let tertiary = jade_idx.map(|ji| SoundLayer {
+                    bank: TypingBankKind::StreamPentatonicChime,
+                    variant_idx: ji.min(4),
+                    midi_note: midi as u8,
+                    rate: 1.0,
+                    gain_scale: gain * 0.62,
+                });
+                let art = TypingArticulation {
+                    bank: TypingBankKind::MusicBoxChromatic,
+                    variant_idx: primary_slot,
+                    midi_note: midi as u8,
+                    rate: 1.0,
+                    gain_scale: gain,
+                    secondary,
+                    tertiary,
+                    hand_hint: None,
+                    restarted_from_miss: false,
+                    is_repeat_burst: false,
+                    estimated_kpm: 120,
+                };
+                bank.play_articulation(art, cfg.interaction_volume);
+            }
+        }
 
-        let wait_timeout = deferred_strikes
-            .front()
-            .map(|front| {
-                front
-                    .due_at
-                    .saturating_duration_since(Instant::now())
+        let next_strike_due = deferred_strikes.front().map(|f| f.due_at);
+        let next_celesta_due = deferred_celesta.front().map(|f| f.0);
+        let earliest_due = match (next_strike_due, next_celesta_due) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (Some(a), None) => Some(a),
+            (None, Some(b)) => Some(b),
+            (None, None) => None,
+        };
+        let wait_timeout = earliest_due
+            .map(|due| {
+                due.saturating_duration_since(Instant::now())
                     .min(Duration::from_millis(100))
             })
             .unwrap_or(Duration::from_millis(100));
@@ -2402,12 +2467,16 @@ fn run_audio_worker(
                 {
                     deferred_strikes.clear();
                 }
+                if !next.enabled {
+                    deferred_celesta.clear();
+                }
                 cadence.sync_piano_piece(next.piano_piece);
                 cfg = next;
             }
             Ok(AudioCommand::SetCompanionEnabled(enabled)) => {
                 if !enabled {
                     deferred_strikes.retain(|s| s.local_panel);
+                    deferred_celesta.clear();
                 }
                 companion_enabled = enabled;
             }
@@ -2514,6 +2583,97 @@ fn run_audio_worker(
                                 estimated_kpm: 120,
                             };
                             bank.play_articulation(art, cfg.interaction_volume);
+                        }
+                    }
+                    SfxCue::StarShrink => {
+                        if should_emit_cue(cue, &cfg, companion_enabled, None, now) {
+                            deferred_celesta.clear();
+                            // 晶莹八音盒下行收拢四音琶音 (C6 -> A5 -> G5 -> E5) + 465ms 星核温润玉磬锁扣音 (C5)
+                            let seq: &[(u64, i32, f32, Option<i32>, Option<usize>)] = &[
+                                (0, 84, 0.56, None, None),
+                                (48, 81, 0.52, None, None),
+                                (100, 79, 0.48, None, None),
+                                (156, 76, 0.44, Some(72), None),
+                                (455, 72, 0.40, None, Some(0)),
+                            ];
+                            for &(offset_ms, midi, gain, harm, jade) in seq {
+                                deferred_celesta.push_back((
+                                    now + Duration::from_millis(offset_ms),
+                                    midi,
+                                    gain,
+                                    harm,
+                                    jade,
+                                ));
+                            }
+                            deferred_celesta
+                                .make_contiguous()
+                                .sort_by_key(|entry| entry.0);
+                        }
+                    }
+                    SfxCue::StarBloom => {
+                        if should_emit_cue(cue, &cfg, companion_enabled, None, now) {
+                            deferred_celesta.clear();
+                            // 清澈上行五声破茧绽放琶音 (C5 -> E5 -> G5 -> A5 -> C6+G5 和弦闪耀)
+                            let seq: &[(u64, i32, f32, Option<i32>, Option<usize>)] = &[
+                                (0, 72, 0.46, None, None),
+                                (42, 76, 0.50, None, None),
+                                (86, 79, 0.55, None, None),
+                                (132, 81, 0.58, None, None),
+                                (182, 84, 0.64, Some(79), Some(4)),
+                            ];
+                            for &(offset_ms, midi, gain, harm, jade) in seq {
+                                deferred_celesta.push_back((
+                                    now + Duration::from_millis(offset_ms),
+                                    midi,
+                                    gain,
+                                    harm,
+                                    jade,
+                                ));
+                            }
+                            deferred_celesta
+                                .make_contiguous()
+                                .sort_by_key(|entry| entry.0);
+                        }
+                    }
+                    SfxCue::FoxPeek => {
+                        if should_emit_cue(cue, &cfg, companion_enabled, None, now) {
+                            // 幼狐探头轻巧双音小星铃 (A5 -> C6，低音量克制陪伴不抢打字主音)
+                            deferred_celesta.push_back((now, 81, 0.28, None, None));
+                            deferred_celesta.push_back((
+                                now + Duration::from_millis(38),
+                                84,
+                                0.32,
+                                None,
+                                None,
+                            ));
+                            deferred_celesta
+                                .make_contiguous()
+                                .sort_by_key(|entry| entry.0);
+                        }
+                    }
+                    SfxCue::FoxRetreat => {
+                        if should_emit_cue(cue, &cfg, companion_enabled, None, now) {
+                            // 幼狐告别轻柔下行双铃 (A5 -> E5)
+                            deferred_celesta.push_back((now, 81, 0.24, None, None));
+                            deferred_celesta.push_back((
+                                now + Duration::from_millis(44),
+                                76,
+                                0.20,
+                                None,
+                                None,
+                            ));
+                            deferred_celesta
+                                .make_contiguous()
+                                .sort_by_key(|entry| entry.0);
+                        }
+                    }
+                    SfxCue::FoxAntic => {
+                        if should_emit_cue(cue, &cfg, companion_enabled, None, now) {
+                            // 调皮小动作微铃轻响 (G5)
+                            deferred_celesta.push_back((now, 79, 0.22, None, None));
+                            deferred_celesta
+                                .make_contiguous()
+                                .sort_by_key(|entry| entry.0);
                         }
                     }
                     SfxCue::StreamReset => {

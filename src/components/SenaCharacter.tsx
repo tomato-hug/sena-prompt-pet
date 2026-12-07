@@ -74,6 +74,7 @@ import {
   SenaDormantController,
   SenaDormantPhase,
 } from '../shared/senaDormantMode';
+import { triggerInteractionSfx } from '../shared/userPreferences';
 import { createCharacterPainter } from './senaExpression';
 
 export interface SenaStagePointerEvent {
@@ -1399,7 +1400,11 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
         reduced
       );
       if (dormantEnv.phase !== lastReportedDormantPhaseRef.current) {
+        const prevDormantPhase = lastReportedDormantPhaseRef.current;
         lastReportedDormantPhaseRef.current = dormantEnv.phase;
+        if (prevDormantPhase === 'emerging' && dormantEnv.phase === 'normal') {
+          springBounceRef.current = Math.max(springBounceRef.current, 0.016);
+        }
         onDormantPhaseChangeRef.current?.(dormantEnv.phase);
       }
 
@@ -1416,6 +1421,12 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
         liveKpm: liveKpmRef.current,
         reducedMotion: reduced,
       });
+      const foxAudioEvents = foxSistersRef.current.consumeAudioEvents();
+      if (!dormantEnv.hideCompanionsAndProps && foxAudioEvents.length > 0) {
+        for (const ev of foxAudioEvents) {
+          triggerInteractionSfx(ev);
+        }
+      }
       const anyFoxVisible = foxSamples.some((s) => s.visible);
 
       const hasPhysicsTransform =
@@ -1516,6 +1527,33 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
         dormantModulation: dormantEnv.starModulation,
       });
 
+      if (
+        !reduced &&
+        dormantEnv.stardustTrailIntensity > 0.15 &&
+        sparklesRef.current.length < 26 &&
+        Math.random() < dormantEnv.stardustTrailIntensity * 0.72
+      ) {
+        const bodyOriginY = sheetPerched ? 132 : 118;
+        const p = dormantEnv.pullToStarProgress;
+        const curX = 94 + (starSample.x - 94) * p + dormantEnv.pullArcOffsetX;
+        const curY =
+          bodyOriginY +
+          dormantEnv.landingOffsetY +
+          (starSample.y - bodyOriginY) * p;
+        const upDir = dormantEnv.phase === 'retracting' ? -1 : 1;
+        sparklesRef.current.push({
+          x: curX + (Math.random() - 0.5) * 16 * Math.max(0.25, 1 - p),
+          y: curY + (Math.random() - 0.5) * 18 * Math.max(0.25, 1 - p),
+          vx: (Math.random() - 0.5) * 26 - dormantEnv.pullArcOffsetX * 1.4,
+          vy: upDir * (14 + Math.random() * 22),
+          size: 1.3 + Math.random() * 1.15,
+          life: 0,
+          maxLife: 0.36 + Math.random() * 0.16,
+          color: Math.random() > 0.42 ? '#FDE047' : '#7DD3FC',
+          star: true,
+        });
+      }
+
       const showBodyLayer =
         dormantEnv.bodyAlpha > 0.01 &&
         dormantEnv.bodyScaleX > 0.01 &&
@@ -1545,21 +1583,59 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
       }
 
       if (showBodyLayer) {
+        const bodyOriginY = sheetPerched ? 132 : 118;
+        const dormantTx =
+          (starSample.x - 94) * dormantEnv.pullToStarProgress +
+          dormantEnv.pullArcOffsetX;
+        const dormantTy =
+          (starSample.y - bodyOriginY) * dormantEnv.pullToStarProgress +
+          dormantEnv.landingOffsetY;
+
+        // 化光升腾 / 破茧下落时的柔美星光彗尾光束，消除硬边缘剪纸缩小感
+        if (dormantEnv.starlightGlowAlpha > 0.04) {
+          ctx.save();
+          const beamCx = 94 + dormantTx;
+          const beamCy = bodyOriginY + dormantTy;
+          const beamRx = Math.max(7, 30 * dormantEnv.bodyScaleX);
+          const beamRy = Math.max(12, 46 * dormantEnv.bodyScaleY);
+          ctx.translate(beamCx, beamCy);
+          ctx.rotate((dormantEnv.bodySpinDeg * Math.PI) / 180);
+          ctx.scale(1, beamRy / Math.max(1, beamRx));
+          const aura = ctx.createRadialGradient(0, 0, 1.5, 0, 0, beamRx * 1.35);
+          aura.addColorStop(
+            0,
+            `rgba(254, 249, 195, ${(dormantEnv.starlightGlowAlpha * 0.72).toFixed(3)})`
+          );
+          aura.addColorStop(
+            0.52,
+            `rgba(125, 211, 252, ${(dormantEnv.starlightGlowAlpha * 0.42).toFixed(3)})`
+          );
+          aura.addColorStop(1, 'rgba(125, 211, 252, 0)');
+          ctx.fillStyle = aura;
+          ctx.beginPath();
+          ctx.arc(0, 0, beamRx * 1.35, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+
         ctx.save();
-        if (sheetPerched && dormantEnv.pullToStarProgress < 0.02) {
+        if (
+          sheetPerched &&
+          dormantEnv.pullToStarProgress < 0.02 &&
+          Math.abs(dormantEnv.landingOffsetY) < 0.2
+        ) {
           ctx.beginPath();
           ctx.rect(0, 0, LOGICAL_W, 178);
           ctx.clip();
         }
         if (
           dormantEnv.pullToStarProgress > 0.001 ||
+          Math.abs(dormantEnv.pullArcOffsetX) > 0.01 ||
+          Math.abs(dormantEnv.landingOffsetY) > 0.01 ||
           Math.abs(dormantEnv.bodyScaleX - 1) > 0.001 ||
           Math.abs(dormantEnv.bodyScaleY - 1) > 0.001
         ) {
-          const bodyOriginY = sheetPerched ? 132 : 118;
-          const tx = (starSample.x - 94) * dormantEnv.pullToStarProgress;
-          const ty = (starSample.y - bodyOriginY) * dormantEnv.pullToStarProgress;
-          ctx.translate(94 + tx, bodyOriginY + ty);
+          ctx.translate(94 + dormantTx, bodyOriginY + dormantTy);
           if (Math.abs(dormantEnv.bodySpinDeg) > 0.05) {
             ctx.rotate((dormantEnv.bodySpinDeg * Math.PI) / 180);
           }

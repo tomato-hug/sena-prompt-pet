@@ -622,6 +622,11 @@ export async function markNativeOnboardingMilestone(
 
 export type InteractionSfxName =
   | 'magic_suggest'
+  | 'star_shrink'
+  | 'star_bloom'
+  | 'fox_peek'
+  | 'fox_retreat'
+  | 'fox_antic'
   | 'pet_pat'
   | 'pet_lift'
   | 'pet_land'
@@ -635,8 +640,96 @@ export type InteractionSfxName =
   | 'prompt_copied'
   | 'typing_key_local';
 
+let webCelestaCtx: AudioContext | null = null;
+
+function playWebCelestaFallback(cue: InteractionSfxName): void {
+  if (typeof window === 'undefined') return;
+  const AudioCtx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!AudioCtx) return;
+
+  const prefs = loadLocalUserPrefsMirror();
+  if (!prefs.audio.enabled || prefs.audio.interactionVolume <= 0.01) return;
+
+  const seqMap: Partial<Record<InteractionSfxName, Array<[number, number, number]>>> = {
+    // [delaySec, midiNote, gainScale]
+    star_shrink: [
+      [0.0, 84, 0.42],
+      [0.048, 81, 0.38],
+      [0.100, 79, 0.35],
+      [0.156, 76, 0.32],
+      [0.455, 72, 0.30],
+    ],
+    star_bloom: [
+      [0.0, 72, 0.34],
+      [0.042, 76, 0.38],
+      [0.086, 79, 0.42],
+      [0.132, 81, 0.45],
+      [0.182, 84, 0.50],
+    ],
+    fox_peek: [
+      [0.0, 81, 0.22],
+      [0.038, 84, 0.25],
+    ],
+    fox_retreat: [
+      [0.0, 81, 0.18],
+      [0.044, 76, 0.15],
+    ],
+    fox_antic: [[0.0, 79, 0.17]],
+  };
+
+  const notes = seqMap[cue];
+  if (!notes) return;
+
+  try {
+    if (!webCelestaCtx) webCelestaCtx = new AudioCtx();
+    if (webCelestaCtx.state === 'suspended') {
+      void webCelestaCtx.resume().catch(() => {});
+    }
+    const baseNow = webCelestaCtx.currentTime;
+    const masterVol = Math.min(0.85, prefs.audio.interactionVolume);
+    for (const [delay, midi, scale] of notes) {
+      const freq = 440 * Math.pow(2, (midi - 69) / 12);
+      const t0 = baseNow + delay;
+      const osc = webCelestaCtx.createOscillator();
+      const overtone = webCelestaCtx.createOscillator();
+      const gain = webCelestaCtx.createGain();
+      const overGain = webCelestaCtx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, t0);
+      overtone.type = 'triangle';
+      overtone.frequency.setValueAtTime(freq * 2.0, t0);
+
+      const peak = Math.max(0.001, masterVol * scale * 0.28);
+      gain.gain.setValueAtTime(0.0001, t0);
+      gain.gain.exponentialRampToValueAtTime(peak, t0 + 0.008);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.34);
+
+      overGain.gain.setValueAtTime(0.0001, t0);
+      overGain.gain.exponentialRampToValueAtTime(peak * 0.22, t0 + 0.005);
+      overGain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.12);
+
+      osc.connect(gain);
+      gain.connect(webCelestaCtx.destination);
+      overtone.connect(overGain);
+      overGain.connect(webCelestaCtx.destination);
+
+      osc.start(t0);
+      osc.stop(t0 + 0.36);
+      overtone.start(t0);
+      overtone.stop(t0 + 0.14);
+    }
+  } catch {
+    // ignore browser autoplay policy errors
+  }
+}
+
 export function triggerInteractionSfx(cue: InteractionSfxName): void {
-  if (!inTauri()) return;
+  if (!inTauri()) {
+    playWebCelestaFallback(cue);
+    return;
+  }
   void import('@tauri-apps/api/core')
     .then(({ invoke }) => invoke('play_interaction_sfx', { cue }))
     .catch(() => {});

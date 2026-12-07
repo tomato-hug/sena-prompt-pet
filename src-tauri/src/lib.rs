@@ -2179,7 +2179,12 @@ pub(crate) fn dispatch_toggle_pet_dormant(app: &AppHandle) {
     if is_pet_click_suppressed_by_recent_drag(&state, Instant::now()) {
         return;
     }
-    state.audio.trigger(SfxCue::BubblePop);
+    let entering_dormant = !state.pet_dormant_atomic.load(Ordering::Acquire);
+    state.audio.trigger(if entering_dormant {
+        SfxCue::StarShrink
+    } else {
+        SfxCue::StarBloom
+    });
     let _ = app.emit("sena://pet-toggle-dormant", ());
     let opt_visible = state.optimizer_visible_atomic.load(Ordering::Acquire);
     if !opt_visible {

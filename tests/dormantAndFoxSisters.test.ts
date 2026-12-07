@@ -13,6 +13,7 @@ import {
   FOX_ATLAS_SRC_H,
   FOX_ATLAS_SRC_W,
   FoxSistersController,
+  SISTER_SIGNATURE_ANTICS,
   drawFoxSistersLayer,
   resolveFoxAtlasFrameCol,
   resolveFoxAtlasRow,
@@ -236,4 +237,87 @@ test('Mochi Kitsune Pups redesign keeps all 3 sisters safely inside [0, 180] vie
     assert.ok(sx >= 0 && sx <= 4 * FOX_ATLAS_SRC_W);
     assert.ok(sy >= 0 && sy <= 2 * FOX_ATLAS_SRC_H);
   }
+});
+
+test('Natural Star-Shrink & Star-Bloom curves include star descent greeting, elongated comet stretch, spiral arc, and soft landing cushion', () => {
+  const ctrl = new SenaDormantController();
+  const t0 = 50_000;
+  ctrl.toggle(t0);
+
+  // Stage 1 (95ms): anticipation crouch + overhead star actively dips down (>7px) to greet Sena
+  const crouch = ctrl.step(t0 + 95, false);
+  assert.ok(crouch.bodyScaleX > 1.04 && crouch.bodyScaleY < 0.94);
+  assert.ok(crouch.landingOffsetY > 1.5);
+  assert.ok((crouch.starModulation?.approachOffsetY ?? 0) > 7);
+
+  // Stage 2 (260ms): fluid comet stretch (longitudinal scaleY > transverse scaleX) along S-curve arc
+  const beam = ctrl.step(t0 + 260, false);
+  assert.ok(beam.bodyScaleY > beam.bodyScaleX);
+  assert.ok(Math.abs(beam.pullArcOffsetX) > 2.5);
+  assert.ok(beam.starlightGlowAlpha > 0.4);
+  assert.ok(beam.stardustTrailIntensity > 0.5);
+
+  // Stage 3 (520ms): star catch cushion + dual concentric ripple
+  const caught = ctrl.step(t0 + 520, false);
+  assert.equal(caught.bodyAlpha, 0);
+  assert.ok((caught.starModulation?.secondaryRingProgress ?? -1) >= 0);
+
+  // Settle dormant, then wake -> verify mid-air unfurl & soft landing cushion (435ms)
+  ctrl.step(t0 + DORMANT_RETRACT_MS + 20, false);
+  const wakeAt = t0 + 2000;
+  ctrl.toggle(wakeAt);
+  const landing = ctrl.step(wakeAt + 435, false);
+  assert.equal(landing.phase, 'emerging');
+  assert.ok(landing.bodyScaleX > 1.03 && landing.bodyScaleY < 0.96);
+  assert.ok(landing.landingOffsetY > 1.8);
+});
+
+test('Fox sisters exhibit paw-first entrance, distinct farewell exits, audio events, and unique signature mischievous antics', () => {
+  const ctrl = new FoxSistersController(DEFAULT_FOX_SISTERS_CONFIG);
+  let now = 300_000;
+  for (let i = 0; i < 47 * 4; i++) {
+    now += 250;
+    ctrl.notifyKeyStrike(now, 64, 1);
+    ctrl.step({ nowMs: now, blocked: false, liveKpm: 64 });
+  }
+
+  // All 3 sisters spawned and emitted 3 'fox_peek' audio events
+  const peekEvents = ctrl.consumeAudioEvents().filter((e) => e === 'fox_peek');
+  assert.equal(peekEvents.length, 3);
+
+  // Advance past spawnDurationMs so all 3 sisters are settled in 'peeking'
+  now += 800;
+  ctrl.notifyKeyStrike(now, 64, 1);
+  ctrl.step({ nowMs: now, blocked: false, liveKpm: 64 });
+
+  // Trigger and verify each sister's unique signature mischievous antics
+  for (const id of ['kohina', 'koyuki', 'koruri'] as const) {
+    const [anticA, anticB] = SISTER_SIGNATURE_ANTICS[id];
+    assert.notEqual(anticA, anticB);
+    assert.equal(ctrl.triggerPlayfulAntic(id, now, anticA), true);
+    const midA = ctrl
+      .step({ nowMs: now + 600, blocked: false, liveKpm: 64 })
+      .find((s) => s.id === id)!;
+    assert.equal(midA.anticKind, anticA);
+    assert.ok(midA.x >= 2 && midA.x <= 178);
+
+    assert.equal(ctrl.triggerPlayfulAntic(id, now + 700, anticB), true);
+    const midB = ctrl
+      .step({ nowMs: now + 1200, blocked: false, liveKpm: 64 })
+      .find((s) => s.id === id)!;
+    assert.equal(midB.anticKind, anticB);
+    assert.ok(midB.x >= 2 && midB.x <= 178);
+  }
+
+  // Verify distinct farewell exit details: Kohina waves paw, Koyuki bows with closed eyes, Koruri hangs paws last
+  ctrl.forceRetreatAll(now + 2000, false);
+  const exitEarly = ctrl.step({ nowMs: now + 2120, blocked: false, liveKpm: 0 });
+  const kohinaExit = exitEarly.find((s) => s.id === 'kohina')!;
+  const koyukiExit = exitEarly.find((s) => s.id === 'koyuki')!;
+  assert.ok(kohinaExit.pawRightLiftPx > 2 && kohinaExit.happyCheer);
+  assert.equal(koyukiExit.blinkClosed, true);
+
+  const exitLate = ctrl.step({ nowMs: now + 2340, blocked: false, liveKpm: 0 });
+  const koruriLate = exitLate.find((s) => s.id === 'koruri')!;
+  assert.ok(koruriLate.rimPawGripAlpha > 0.5);
 });
