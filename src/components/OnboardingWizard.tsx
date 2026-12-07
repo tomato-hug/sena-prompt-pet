@@ -16,6 +16,7 @@ import type { UiDictionary } from '../shared/i18n';
 import {
   DEFAULT_DEEPSEEK_MODEL,
   loadRelayQuotaSnapshot,
+  looksReadyForAutoTest,
 } from '../shared/promptService';
 import type {
   AppLocale,
@@ -24,6 +25,7 @@ import type {
   ModelProviderMode,
   ModelSettings,
   PerchSettingsStatus,
+  RelayQuotaSnapshot,
   TypingToneMode,
 } from '../shared/types';
 
@@ -57,21 +59,7 @@ export function formatShortcutForDisplay(raw: string, isMac: boolean): string {
   return parts.map((p) => map[p.toLowerCase()] ?? p.toUpperCase()).join('');
 }
 
-/** 粘贴的内容看起来像完整配置时才自动测连接，避免半截 Key 也发请求。 */
-export function looksReadyForAutoTest(settings: ModelSettings): boolean {
-  if (settings.providerMode === 'official_relay') {
-    return Boolean((settings.relayBaseUrl ?? '').trim());
-  }
-  if (settings.providerMode === 'custom') {
-    return Boolean(
-      settings.customBaseUrl.trim() &&
-        settings.customModelName.trim() &&
-        settings.customApiKey.trim()
-    );
-  }
-  const key = settings.deepseekApiKey.trim();
-  return key.startsWith('sk-') && key.length >= 20;
-}
+export { looksReadyForAutoTest };
 
 export function visibleWizardSteps(isMac: boolean): WizardStep[] {
   return isMac
@@ -86,6 +74,7 @@ export interface OnboardingWizardProps {
   isMac: boolean;
   magicShortcut: string;
   settings: ModelSettings;
+  relayQuota?: RelayQuotaSnapshot;
   hasModelConfig: boolean;
   audio: AudioSettings;
   perchStatus: PerchSettingsStatus;
@@ -111,6 +100,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
   isMac,
   magicShortcut,
   settings,
+  relayQuota,
   hasModelConfig,
   audio,
   perchStatus,
@@ -318,7 +308,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                 </span>
                 <span className="sena-relay-quota-pill">
                   {(() => {
-                    const q = loadRelayQuotaSnapshot();
+                    const q = relayQuota ?? loadRelayQuotaSnapshot();
                     return t.officialRelayQuotaBadge
                       .replace('{remaining}', String(q.monthlyRemaining))
                       .replace('{limit}', String(q.monthlyLimit));
@@ -334,6 +324,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                   onChange={(e) =>
                     onUpdateModelSettings({ relayBaseUrl: e.target.value })
                   }
+                  onPaste={scheduleAutoTest}
                   placeholder={t.officialRelayEndpointPlaceholder}
                   className="sena-text-input"
                 />

@@ -352,6 +352,7 @@ footer a{color:var(--mut)}
   var curPrefix='https://gh-proxy.com/';
   var rawMacUrl=GH_DL+'/v2.2.1/SenaPromptPet_2.2.1_aarch64.dmg';
   var rawWinUrl=GH_DL+'/v2.2.1/SenaPromptPet_2.2.1_x64-setup.exe';
+  var rawProbeUrl=GH_DL+'/v2.2.1/latest-stable.json';
   function applyLinks(){
     document.getElementById('dl-mac').href=curPrefix+rawMacUrl;
     document.getElementById('dl-win').href=curPrefix+rawWinUrl;
@@ -389,12 +390,13 @@ footer a{color:var(--mut)}
     }
     btns.forEach(function(btn,i){
       var prefix=btn.getAttribute('data-prefix')||'';
-      var url=prefix+rawWinUrl;
+      var url=prefix+rawProbeUrl;
       var t0=Date.now();
       var ctrl=('AbortController' in window)?new AbortController():null;
       var timer=ctrl?setTimeout(function(){ctrl.abort()},7000):null;
-      fetch(url,{headers:{'Range':'bytes=0-1023'},mode:'no-cors',cache:'no-store',signal:ctrl?ctrl.signal:undefined}).then(function(){
+      fetch(url,{mode:'no-cors',cache:'no-store',signal:ctrl?ctrl.signal:undefined}).then(function(){
         if(timer)clearTimeout(timer);
+        if(ctrl)ctrl.abort();
         results[i]=Date.now()-t0;
         var d=btn.querySelector('[data-dot]'); if(d)d.className='rdot ok';
         done();
@@ -409,7 +411,7 @@ footer a{color:var(--mut)}
   setTimeout(probeRoutes,2600);
   // 一键复制安装提示词（发给 WorkBuddy / 豆包等 AI 助手）
   function buildPrompt(){
-    var v=(document.getElementById('ver').textContent||'v2.1.9').trim();
+    var v=(document.getElementById('ver').textContent||'v2.2.1').trim();
     var vn=v.replace(/^v/i,'');
     var mac='SenaPromptPet_'+vn+'_aarch64.dmg';
     var win='SenaPromptPet_'+vn+'_x64-setup.exe';
@@ -444,6 +446,7 @@ footer a{color:var(--mut)}
     document.getElementById('ver').textContent=tag;
     rawMacUrl=GH_DL+'/'+tag+'/SenaPromptPet_'+v+'_aarch64.dmg';
     rawWinUrl=GH_DL+'/'+tag+'/SenaPromptPet_'+v+'_x64-setup.exe';
+    rawProbeUrl=GH_DL+'/'+tag+'/latest-stable.json';
     applyLinks();
     refreshPrompt();
     probeRoutes();

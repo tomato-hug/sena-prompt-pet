@@ -310,6 +310,7 @@ pub fn is_allowed_download_url(url: &str) -> bool {
 const TRUSTED_RELEASE_PAGE_PREFIXES: &[&str] = &[
     "https://github.com/tomato-hug/sena-prompt-pet/",
     "https://tomato-hug.github.io/sena-prompt-pet/",
+    "https://sena.douqu.online/",
 ];
 
 fn https_origin(url: &str) -> Option<String> {
@@ -1663,5 +1664,23 @@ mod tests {
         assert!(matches!(rejected, Err((ref code, _)) if code == "SIGNATURE_INVALID"));
 
         let _ = fs::remove_dir_all(&tmp_stage);
+    }
+
+    #[test]
+    fn trusted_release_page_allowlist_accepts_custom_domain_and_blocks_external_hosts() {
+        let gh_ep = DEFAULT_REPO_RELEASES_LATEST;
+        let mirror_ep = PUBLIC_GITHUB_MIRROR_PREFIXES[0];
+        assert!(is_trusted_release_page_url(
+            "https://sena.douqu.online/",
+            gh_ep
+        ));
+        assert!(is_trusted_release_page_url(
+            "https://sena.douqu.online/en/",
+            mirror_ep
+        ));
+        assert!(!is_trusted_release_page_url(
+            "https://external.example.org/page",
+            mirror_ep
+        ));
     }
 }

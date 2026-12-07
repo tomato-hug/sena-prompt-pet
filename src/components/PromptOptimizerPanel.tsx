@@ -56,16 +56,20 @@ import {
   type RoleShelfState,
 } from '../shared/roleShelf';
 import {
+  applyRelayExhaustionToQuotaSnapshot,
   classifyRelayExhaustionError,
   DEFAULT_DEEPSEEK_MODEL,
   formatGentleRelayNudgeBubble,
   loadModelSettings,
   loadRelayQuotaSnapshot,
   loadThinkingDepthMap,
+  recordLocalRelaySuccessQuota,
+  type RelayExhaustionKind,
   resolveActiveEndpoint,
   resolveThinkingDepthMode,
   runRolePromptOptimization,
   saveModelSettings,
+  saveRelayQuotaSnapshot,
   saveThinkingDepthMap,
   testModelConnection,
   thinkingBucketKeyForRole,
@@ -443,6 +447,8 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
     let unlistenUpdateAvail: (() => void) | undefined;
     let unlistenUpdateProg: (() => void) | undefined;
     let unlistenCompanionSettings: (() => void) | undefined;
+    let unlistenRelayQuota: (() => void) | undefined;
+    let unlistenRelayDecrement: (() => void) | undefined;
     if (isTauriRuntime()) {
       void getAppUpdateConfig().then((cfg) => {
         if (alive && cfg?.currentVersion) {
@@ -451,10 +457,20 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
       });
       void import('@tauri-apps/api/event')
         .then(async ({ listen }) => {
-          const u1 = await listen<{ step?: string } | null>(
+          const u1 = await listen<{
+            step?: string;
+            exhaustion?: Exclude<RelayExhaustionKind, null>;
+          } | null>(
             'sena://open-onboarding',
             (ev) => {
               if (alive) {
+                if (ev.payload?.exhaustion) {
+                  const syncedQ = applyRelayExhaustionToQuotaSnapshot(
+                    ev.payload.exhaustion
+                  );
+                  setRelayQuota(syncedQ);
+                  petBridge.emit({ type: 'RELAY_QUOTA_UPDATED', relayQuota: syncedQ });
+                }
                 setOnboardingEntry(ev.payload?.step === 'key' ? 'key' : 'full');
                 setShowSettings(false);
                 setShowOnboarding(true);
@@ -484,10 +500,29 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
               setShowSettings(true);
             }
           });
+          const u5 = await listen<RelayQuotaSnapshot>(
+            'sena://relay-quota-updated',
+            (ev) => {
+              if (alive && ev.payload) {
+                const cleanQ = saveRelayQuotaSnapshot(ev.payload);
+                setRelayQuota(cleanQ);
+                petBridge.emit({ type: 'RELAY_QUOTA_UPDATED', relayQuota: cleanQ });
+              }
+            }
+          );
+          const u6 = await listen('sena://relay-local-decrement', () => {
+            if (alive) {
+              const nextQ = recordLocalRelaySuccessQuota();
+              setRelayQuota(nextQ);
+              petBridge.emit({ type: 'RELAY_QUOTA_UPDATED', relayQuota: nextQ });
+            }
+          });
           unlistenOnboarding = u1;
           unlistenUpdateAvail = u2;
           unlistenUpdateProg = u3;
           unlistenCompanionSettings = u4;
+          unlistenRelayQuota = u5;
+          unlistenRelayDecrement = u6;
         })
         .catch(() => {});
     }
@@ -497,6 +532,8 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
       unlistenUpdateAvail?.();
       unlistenUpdateProg?.();
       unlistenCompanionSettings?.();
+      unlistenRelayQuota?.();
+      unlistenRelayDecrement?.();
     };
   }, []);
 
@@ -1117,19 +1154,13 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
         ok: false,
         latencyMs: 0,
         message:
-          settings.providerMode === 'custom'
-            ? t.missingCustomFieldsHint
-            : t.missingDeepseekKeyHint,
-      });
-      return;
-    }
-    if (ep.apiBaseUrl === 'builtin://official-relay') {
-      setConnTestResult({
-        ok: false,
-        latencyMs: 0,
-        message: locale === 'en'
-          ? 'Set the relay gateway URL or select your own model in Settings.'
-          : '请在设置中填写中转网关地址或选择自带 Key。',
+          settings.providerMode === 'official_relay'
+            ? locale === 'en'
+              ? 'Set the relay gateway URL or select your own model in Settings.'
+              : '请在设置中填写中转网关地址或选择自带 Key。'
+            : settings.providerMode === 'custom'
+              ? t.missingCustomFieldsHint
+              : t.missingDeepseekKeyHint,
       });
       return;
     }
@@ -1141,6 +1172,10 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
         locale,
         userPrefs.installClientId
       );
+      if (res.relayQuota) {
+        setRelayQuota(res.relayQuota);
+        petBridge.emit({ type: 'RELAY_QUOTA_UPDATED', relayQuota: res.relayQuota });
+      }
       setConnTestResult(res);
       if (res.ok && !latestMirrorRef.current.userPrefs.onboarding?.keyVerifiedAtMs) {
         recordOnboardingMilestone('key_verified');
@@ -1720,7 +1755,10 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
           isMac={isMac}
           magicShortcut={userPrefs.magicOptimize.shortcut || magicShortcutInput}
           settings={settings}
-          hasModelConfig={resolveActiveEndpoint(settings).isComplete}
+          relayQuota={relayQuota}
+          hasModelConfig={
+            resolveActiveEndpoint(settings, userPrefs.installClientId).isComplete
+          }
           audio={userPrefs.audio}
           perchStatus={perchStatus}
           isTestingConn={isTestingConn}

@@ -877,7 +877,7 @@ fn build_optimize_request_from_prefs(
         let model = ms["deepseekModel"]
             .as_str()
             .filter(|s| !s.trim().is_empty())
-            .unwrap_or("deepseek-chat")
+            .unwrap_or("deepseek-flash")
             .to_string();
         ("https://api.deepseek.com".to_string(), key, model)
     };
@@ -1914,7 +1914,9 @@ async fn run_magic_cast_pipeline(app: AppHandle) {
     emit_magic_state(&app);
     update_stats_and_persist(&app, |s| s.triggered = s.triggered.saturating_add(1));
 
-    // 3) 执行流式 LLM 优化（实时更新 @role 角色徽章，支持按 Option+E 中途取消）
+    // 3) 执行流式 LLM 优化（实时更新 @role 角色徽章与官方中转配额，支持按 Option+E 中途取消）
+    let is_official_relay = opt_req.model_name.trim() == prompt_engine::OFFICIAL_RELAY_MODEL_ID;
+    let mut saw_server_relay_quota = false;
     let mut accumulated = String::new();
     let mut effective_role_id = opt_req.role_id.clone();
     let mut missing_hard_tokens: Vec<String> = Vec::new();
@@ -1924,6 +1926,10 @@ async fn run_magic_cast_pipeline(app: AppHandle) {
     let stream_res = prompt_engine::execute_streaming_optimization(opt_req, |chunk: OptimizeStreamChunk| {
         if CAST_GENERATION.load(Ordering::Acquire) != my_gen {
             return;
+        }
+        if let Some(ref quota) = chunk.relay_quota {
+            saw_server_relay_quota = true;
+            let _ = app_for_stream.emit("sena://relay-quota-updated", quota);
         }
         if let Some(rid) = chunk.matched_role_id.as_ref() {
             if !rid.trim().is_empty() {
@@ -1972,17 +1978,27 @@ async fn run_magic_cast_pipeline(app: AppHandle) {
             || lower_err.contains("relay_daily_limit_reached")
             || lower_err.contains("relay_budget_circuit_open")
         {
+            let exhaustion_kind = if lower_err.contains("relay_budget_circuit_open") {
+                "budget_circuit_open"
+            } else if lower_err.contains("relay_daily_limit_reached") {
+                "daily_limit"
+            } else {
+                "monthly_exhausted"
+            };
             let _ = app.emit(
                 "sena://open-onboarding",
-                serde_json::json!({ "step": "key" }),
+                serde_json::json!({
+                    "step": "key",
+                    "exhaustion": exhaustion_kind,
+                }),
             );
-            let gentle = if lower_err.contains("relay_budget_circuit_open") {
+            let gentle = if exhaustion_kind == "budget_circuit_open" {
                 if is_en {
                     "✦ Free relay pool is full this month~ Click Sena to switch to your own Key ✨".to_string()
                 } else {
                     "✦ 官方免费体验池本月已满啦～点我切到「自带 Key」继续免费无限用 ✨".to_string()
                 }
-            } else if lower_err.contains("relay_daily_limit_reached") {
+            } else if exhaustion_kind == "daily_limit" {
                 if is_en {
                     "✦ Today’s free uses are spent~ Resets tomorrow, or click Sena to use your own Key ✨".to_string()
                 } else {
@@ -1998,6 +2014,10 @@ async fn run_magic_cast_pipeline(app: AppHandle) {
         }
         show_transient_failure(&app, format!("✦ {err}"));
         return;
+    }
+
+    if is_official_relay && !saw_server_relay_quota {
+        let _ = app.emit("sena://relay-local-decrement", ());
     }
 
     let mut optimized = accumulated.trim().to_string();
@@ -2430,5 +2450,45 @@ mod tests {
             .0,
             "software_architect"
         );
+    }
+
+    #[test]
+    fn build_optimize_request_uses_deepseek_flash_for_byok_and_install_id_for_official_relay() {
+        let mut byok_prefs = StoredUserPreferences::default();
+        byok_prefs.client_profile = serde_json::json!({
+            "locale": "zh-CN",
+            "modelSettings": {
+                "providerMode": "deepseek",
+                "deepseekApiKey": "sk-test-deepseek-v4-key"
+            }
+        });
+        let (byok_req, _) = build_optimize_request_from_prefs(
+            "帮我排查 Rust 异步死锁".to_string(),
+            &byok_prefs,
+            false,
+        )
+        .expect("BYOK DeepSeek request should build");
+        assert_eq!(byok_req.model_name, "deepseek-flash");
+        assert_eq!(byok_req.api_key, "sk-test-deepseek-v4-key");
+
+        let mut relay_prefs = StoredUserPreferences::default();
+        relay_prefs.install_client_id = "device_relay_uuid_2026_0001_valid".to_string();
+        relay_prefs.client_profile = serde_json::json!({
+            "locale": "zh-CN",
+            "modelSettings": {
+                "providerMode": "official_relay",
+                "relayBaseUrl": "https://relay.example.org/v1",
+                "deepseekApiKey": "sk-must-not-leak"
+            }
+        });
+        let (relay_req, _) = build_optimize_request_from_prefs(
+            "帮我优化产品周报提示词".to_string(),
+            &relay_prefs,
+            false,
+        )
+        .expect("Official relay request should build");
+        assert_eq!(relay_req.model_name, "sena-free-flash");
+        assert_eq!(relay_req.api_key, "device_relay_uuid_2026_0001_valid");
+        assert_eq!(relay_req.api_base_url, "https://relay.example.org/v1");
     }
 }

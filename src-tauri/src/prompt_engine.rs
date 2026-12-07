@@ -311,12 +311,174 @@ pub struct ConnectionTestRequest {
     pub ui_locale: String,
 }
 
+pub const OFFICIAL_RELAY_MODEL_ID: &str = "sena-free-flash";
+pub const FREE_RELAY_MONTHLY_LIMIT: u32 = 100;
+pub const FREE_RELAY_DAILY_LIMIT: u32 = 25;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RelayQuotaSnapshot {
+    pub monthly_limit: u32,
+    pub monthly_used: u32,
+    pub monthly_remaining: u32,
+    pub daily_limit: u32,
+    pub daily_remaining: u32,
+    pub reset_at_iso: String,
+    pub circuit_open: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provider_used: Option<String>,
+    pub updated_at_ms: u64,
+}
+
+pub fn parse_relay_quota_from_headers(
+    headers: &reqwest::header::HeaderMap,
+    now_ms: u64,
+) -> Option<RelayQuotaSnapshot> {
+    let get_str = |name: &str| -> Option<&str> {
+        headers
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    };
+    let limit_raw = get_str("x-sena-quota-limit");
+    let rem_raw = get_str("x-sena-quota-remaining");
+    if limit_raw.is_none() && rem_raw.is_none() {
+        return None;
+    }
+    let monthly_limit = limit_raw
+        .and_then(|s| s.parse::<u32>().ok())
+        .filter(|&v| v > 0)
+        .unwrap_or(FREE_RELAY_MONTHLY_LIMIT);
+    let monthly_used = get_str("x-sena-quota-used")
+        .and_then(|s| s.parse::<u32>().ok())
+        .unwrap_or(0);
+    let monthly_remaining = rem_raw
+        .and_then(|s| s.parse::<u32>().ok())
+        .unwrap_or_else(|| monthly_limit.saturating_sub(monthly_used));
+    let daily_limit = get_str("x-sena-quota-daily-limit")
+        .and_then(|s| s.parse::<u32>().ok())
+        .filter(|&v| v > 0)
+        .unwrap_or(FREE_RELAY_DAILY_LIMIT);
+    let daily_remaining = get_str("x-sena-quota-daily-remaining")
+        .and_then(|s| s.parse::<u32>().ok())
+        .unwrap_or(daily_limit);
+    let reset_at_iso = get_str("x-sena-quota-reset-at")
+        .unwrap_or("")
+        .to_string();
+    let provider_used = get_str("x-sena-relay-provider").map(str::to_string);
+
+    Some(RelayQuotaSnapshot {
+        monthly_limit,
+        monthly_used,
+        monthly_remaining,
+        daily_limit,
+        daily_remaining,
+        reset_at_iso,
+        circuit_open: false,
+        provider_used,
+        updated_at_ms: now_ms,
+    })
+}
+
+pub fn parse_relay_quota_from_json_body(
+    body: &str,
+    header_fallback: Option<RelayQuotaSnapshot>,
+    now_ms: u64,
+) -> Option<RelayQuotaSnapshot> {
+    let parsed = serde_json::from_str::<serde_json::Value>(body).ok();
+    let err_code = parsed
+        .as_ref()
+        .and_then(|v| v["error"]["code"].as_str())
+        .unwrap_or("");
+    let is_circuit_err = err_code.eq_ignore_ascii_case("relay_budget_circuit_open");
+
+    if let Some(q) = parsed
+        .as_ref()
+        .and_then(|v| v.get("quota"))
+        .filter(|q| q.is_object())
+    {
+        let monthly_limit = q["monthlyLimit"]
+            .as_u64()
+            .map(|n| n as u32)
+            .filter(|&n| n > 0)
+            .or_else(|| header_fallback.as_ref().map(|h| h.monthly_limit))
+            .unwrap_or(FREE_RELAY_MONTHLY_LIMIT);
+        let monthly_used = q["monthlyUsed"]
+            .as_u64()
+            .map(|n| n as u32)
+            .or_else(|| header_fallback.as_ref().map(|h| h.monthly_used))
+            .unwrap_or(0);
+        let monthly_remaining = q["monthlyRemaining"]
+            .as_u64()
+            .map(|n| n as u32)
+            .or_else(|| header_fallback.as_ref().map(|h| h.monthly_remaining))
+            .unwrap_or_else(|| monthly_limit.saturating_sub(monthly_used));
+        let daily_limit = q["dailyLimit"]
+            .as_u64()
+            .map(|n| n as u32)
+            .filter(|&n| n > 0)
+            .or_else(|| header_fallback.as_ref().map(|h| h.daily_limit))
+            .unwrap_or(FREE_RELAY_DAILY_LIMIT);
+        let daily_remaining = q["dailyRemaining"]
+            .as_u64()
+            .map(|n| n as u32)
+            .or_else(|| header_fallback.as_ref().map(|h| h.daily_remaining))
+            .unwrap_or(daily_limit);
+        let reset_at_iso = q["resetAtIso"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .or_else(|| header_fallback.as_ref().map(|h| h.reset_at_iso.clone()))
+            .unwrap_or_default();
+        let circuit_open = q["circuitOpen"].as_bool().unwrap_or(false) || is_circuit_err;
+        let provider_used = header_fallback.and_then(|h| h.provider_used);
+
+        return Some(RelayQuotaSnapshot {
+            monthly_limit,
+            monthly_used,
+            monthly_remaining,
+            daily_limit,
+            daily_remaining,
+            reset_at_iso,
+            circuit_open,
+            provider_used,
+            updated_at_ms: now_ms,
+        });
+    }
+
+    header_fallback.map(|mut h| {
+        if is_circuit_err {
+            h.circuit_open = true;
+        }
+        h
+    })
+}
+
+fn attach_client_auth_headers(
+    builder: reqwest::RequestBuilder,
+    model_name: &str,
+    api_key: &str,
+) -> reqwest::RequestBuilder {
+    let trimmed_key = api_key.trim();
+    let req = builder.bearer_auth(trimmed_key);
+    if model_name.trim() == OFFICIAL_RELAY_MODEL_ID {
+        req.header("X-Sena-Device-Id", trimmed_key)
+            .header("X-Sena-Client-Version", env!("CARGO_PKG_VERSION"))
+    } else {
+        req
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConnectionTestResult {
     pub ok: bool,
     pub latency_ms: u64,
     pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub relay_quota: Option<RelayQuotaSnapshot>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -335,6 +497,8 @@ pub struct OptimizeStreamChunk {
     pub triage_ambiguities: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub missing_hard_tokens: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub relay_quota: Option<RelayQuotaSnapshot>,
 }
 
 impl OptimizeStreamChunk {
@@ -417,14 +581,6 @@ pub async fn test_model_connection(
     req: ConnectionTestRequest,
 ) -> Result<ConnectionTestResult, String> {
     let is_en = req.ui_locale == "en";
-    if req.api_key.trim().is_empty() {
-        return Err(if is_en {
-            "API Key is required.".to_string()
-        } else {
-            "请填写 API Key。".to_string()
-        });
-    }
-    let endpoint = normalize_chat_completions_url(&req.api_base_url);
     let model = req.model_name.trim();
     if model.is_empty() {
         return Err(if is_en {
@@ -433,6 +589,20 @@ pub async fn test_model_connection(
             "请填写模型名称。".to_string()
         });
     }
+    if req.api_key.trim().is_empty() {
+        return Err(if model == OFFICIAL_RELAY_MODEL_ID {
+            if is_en {
+                "Missing anonymous device identifier. Please restart Sena and retry.".to_string()
+            } else {
+                "缺少匿名设备标识，请重启应用后重试。".to_string()
+            }
+        } else if is_en {
+            "API Key is required.".to_string()
+        } else {
+            "请填写 API Key。".to_string()
+        });
+    }
+    let endpoint = normalize_chat_completions_url(&req.api_base_url);
 
     let client = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(6))
@@ -441,9 +611,7 @@ pub async fn test_model_connection(
         .map_err(|e| e.to_string())?;
 
     let t0 = Instant::now();
-    let resp = client
-        .post(&endpoint)
-        .bearer_auth(req.api_key.trim())
+    let resp = attach_client_auth_headers(client.post(&endpoint), model, &req.api_key)
         .json(&serde_json::json!({
             "model": model,
             "stream": false,
@@ -467,24 +635,40 @@ pub async fn test_model_connection(
         })?;
 
     let latency_ms = t0.elapsed().as_millis() as u64;
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let body = resp
-            .bytes()
-            .await
-            .map(|b| decode_utf8_response_bytes(&b))
-            .unwrap_or_default();
+    let now_ms = crate::user_settings::now_unix_ms();
+    let header_quota = parse_relay_quota_from_headers(resp.headers(), now_ms);
+    let status = resp.status();
+    let body = resp
+        .bytes()
+        .await
+        .map(|b| decode_utf8_response_bytes(&b))
+        .unwrap_or_default();
+    if !status.is_success() {
         return Err(format_concise_api_error(status, &body, is_en));
     }
+    let relay_quota = parse_relay_quota_from_json_body(&body, header_quota, now_ms);
 
     Ok(ConnectionTestResult {
         ok: true,
         latency_ms,
-        message: if is_en {
+        message: if let Some(ref q) = relay_quota {
+            if is_en {
+                format!(
+                    "Connected ({} ms) · {}/{} left this month",
+                    latency_ms, q.monthly_remaining, q.monthly_limit
+                )
+            } else {
+                format!(
+                    "连接正常（{} ms）· 本月剩余 {}/{} 次",
+                    latency_ms, q.monthly_remaining, q.monthly_limit
+                )
+            }
+        } else if is_en {
             format!("Connected ({} ms)", latency_ms)
         } else {
             format!("连接正常（{} ms）", latency_ms)
         },
+        relay_quota,
     })
 }
 
@@ -756,8 +940,19 @@ where
     F: FnMut(OptimizeStreamChunk),
 {
     let is_en = req.ui_locale == "en";
+    let model = if req.model_name.trim().is_empty() {
+        "deepseek-flash"
+    } else {
+        req.model_name.trim()
+    };
     if req.api_key.trim().is_empty() {
-        return Err(if is_en {
+        return Err(if model == OFFICIAL_RELAY_MODEL_ID {
+            if is_en {
+                "Missing anonymous device identifier. Please restart Sena and retry.".to_string()
+            } else {
+                "缺少匿名设备标识，请重启应用后重试。".to_string()
+            }
+        } else if is_en {
             "Please enter your API Key first.".to_string()
         } else {
             "请先填写 API Key。".to_string()
@@ -765,11 +960,6 @@ where
     }
 
     let endpoint = normalize_chat_completions_url(&req.api_base_url);
-    let model = if req.model_name.trim().is_empty() {
-        "deepseek-flash"
-    } else {
-        req.model_name.trim()
-    };
     let is_deep = req.thinking_mode.trim() == "deep";
     let mut effective_role_id = req.role_id.trim().to_string();
 
@@ -861,9 +1051,7 @@ where
         .build()
         .map_err(|e| e.to_string())?;
 
-    let send_fut = client
-        .post(&endpoint)
-        .bearer_auth(req.api_key.trim())
+    let send_fut = attach_client_auth_headers(client.post(&endpoint), model, &req.api_key)
         .json(&serde_json::json!({
             "model": model,
             "stream": true,
@@ -892,6 +1080,9 @@ where
             }
         })?;
 
+    let now_ms = crate::user_settings::now_unix_ms();
+    let header_quota = parse_relay_quota_from_headers(resp.headers(), now_ms);
+
     if !resp.status().is_success() {
         let status = resp.status();
         let body = resp
@@ -899,7 +1090,20 @@ where
             .await
             .map(|b| decode_utf8_response_bytes(&b))
             .unwrap_or_default();
+        if let Some(err_quota) = parse_relay_quota_from_json_body(&body, header_quota, now_ms) {
+            on_chunk(OptimizeStreamChunk {
+                relay_quota: Some(err_quota),
+                ..Default::default()
+            });
+        }
         return Err(format_concise_api_error(status, &body, is_en));
+    }
+
+    if let Some(ref q) = header_quota {
+        on_chunk(OptimizeStreamChunk {
+            relay_quota: Some(q.clone()),
+            ..Default::default()
+        });
     }
 
     let content_type = resp
@@ -957,9 +1161,11 @@ where
                         .as_ref()
                         .and_then(|t| t.ambiguities.clone()),
                     missing_hard_tokens: None,
+                    relay_quota: None,
                 });
             }
         }
+        let body_quota = parse_relay_quota_from_json_body(&text, header_quota, now_ms);
         let missing =
             prompt_preprocess::audit_hard_token_fidelity(&prep.must_keep_tokens, &full_final_body);
         on_chunk(OptimizeStreamChunk {
@@ -972,6 +1178,7 @@ where
             triage_intent: None,
             triage_ambiguities: None,
             missing_hard_tokens: (!missing.is_empty()).then_some(missing),
+            relay_quota: body_quota,
         });
         return Ok(());
     }
@@ -1008,6 +1215,7 @@ where
                 .as_ref()
                 .and_then(|t| t.ambiguities.clone()),
             missing_hard_tokens: None,
+            relay_quota: None,
         });
     };
 
@@ -1056,6 +1264,7 @@ where
                     triage_intent: None,
                     triage_ambiguities: None,
                     missing_hard_tokens: (!missing.is_empty()).then_some(missing),
+                    relay_quota: header_quota,
                 });
                 return Ok(());
             }
@@ -1133,6 +1342,7 @@ where
         triage_intent: None,
         triage_ambiguities: None,
         missing_hard_tokens: (!missing.is_empty()).then_some(missing),
+        relay_quota: header_quota,
     });
     Ok(())
 }
@@ -1400,5 +1610,37 @@ mod tests {
         let sref_url = ["https", "://", "example.org/ref.png"].concat();
         let mj_prompt = format!("Midjourney 赛博少女海报 --sref {sref_url} --ar 3:4");
         assert!(!prompt_preprocess::should_exclude_generative_media_in_auto_role(&mj_prompt));
+    }
+
+    #[test]
+    fn parse_relay_quota_extracts_headers_and_json_error_snapshots_accurately() {
+        let mut headers = reqwest::header::HeaderMap::new();
+        headers.insert("x-sena-quota-limit", "100".parse().unwrap());
+        headers.insert("x-sena-quota-used", "37".parse().unwrap());
+        headers.insert("x-sena-quota-remaining", "63".parse().unwrap());
+        headers.insert("x-sena-quota-daily-limit", "25".parse().unwrap());
+        headers.insert("x-sena-quota-daily-remaining", "18".parse().unwrap());
+        headers.insert(
+            "x-sena-quota-reset-at",
+            "2027-01-01T00:00:00+08:00".parse().unwrap(),
+        );
+        headers.insert("x-sena-relay-provider", "deepseek".parse().unwrap());
+
+        let hq = parse_relay_quota_from_headers(&headers, 1_796_000_000_000).expect("header quota");
+        assert_eq!(hq.monthly_limit, 100);
+        assert_eq!(hq.monthly_used, 37);
+        assert_eq!(hq.monthly_remaining, 63);
+        assert_eq!(hq.daily_limit, 25);
+        assert_eq!(hq.daily_remaining, 18);
+        assert_eq!(hq.reset_at_iso, "2027-01-01T00:00:00+08:00");
+        assert_eq!(hq.provider_used.as_deref(), Some("deepseek"));
+        assert!(!hq.circuit_open);
+
+        let circuit_body = r#"{"error":{"code":"relay_budget_circuit_open","message":"cap"},"quota":{"monthlyLimit":100,"monthlyUsed":12,"monthlyRemaining":88,"dailyLimit":25,"dailyRemaining":20,"resetAtIso":"2027-01-01T00:00:00+08:00","circuitOpen":true}}"#;
+        let merged = parse_relay_quota_from_json_body(circuit_body, Some(hq), 1_796_000_000_999)
+            .expect("merged circuit quota");
+        assert!(merged.circuit_open);
+        assert_eq!(merged.monthly_remaining, 88);
+        assert_eq!(merged.daily_remaining, 20);
     }
 }
