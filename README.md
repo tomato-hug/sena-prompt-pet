@@ -27,7 +27,7 @@ then stays by your input box playing piano as you type.
 
 <div align="center">
 
-<img src="docs/assets/screenshots/option-e-demo.gif" alt="Pressing Option+E turns a rough draft into a structured prompt in place" width="720">
+<img src="docs/en/option-e-demo.gif" alt="Pressing Option+E turns a rough draft into a structured prompt in place" width="720">
 
 *One hotkey, in place, with an 8-second undo. Works in Cursor, Claude Code, ChatGPT, Feishu and other supported fields.*
 
