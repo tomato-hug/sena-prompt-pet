@@ -244,10 +244,14 @@ export function buildOnboardingChecklist(params: {
 }): OnboardingChecklistItem[] {
   const { prefs, hasModelConfig, isMac, accessibilityTrusted } = params;
   const stats = prefs.magicOptimize?.stats;
+  const usingOfficialRelay =
+    prefs.clientProfile?.modelSettings?.providerMode === 'official_relay';
   const items: OnboardingChecklistItem[] = [
     {
       id: 'model',
-      done: hasModelConfig && (prefs.onboarding?.keyVerifiedAtMs ?? 0) > 0,
+      done:
+        usingOfficialRelay ||
+        (hasModelConfig && (prefs.onboarding?.keyVerifiedAtMs ?? 0) > 0),
     },
   ];
   if (isMac) {
@@ -285,6 +289,15 @@ export function hasConfiguredApiKey(
     Boolean(ms.deepseekApiKey && ms.deepseekApiKey.trim().length > 0) ||
     Boolean(ms.customApiKey && ms.customApiKey.trim().length > 0)
   );
+}
+
+export function hasReadyModelChannel(
+  profile?: ClientProfileMirror | null
+): boolean {
+  const ms = profile?.modelSettings;
+  if (!ms) return false;
+  if (ms.providerMode === 'official_relay') return true;
+  return hasConfiguredApiKey(profile);
 }
 
 export function sanitizeUserPreferences(

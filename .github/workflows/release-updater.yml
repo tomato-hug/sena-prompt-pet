@@ -57,6 +57,7 @@ jobs:
         env:
           CN_CDN_BASE_URL: ${{ vars.SENA_CN_CDN_BASE_URL }}
           CUSTOM_PUBKEY: ${{ vars.SENA_UPDATER_PUBKEY }}
+          OFFICIAL_RELAY_URL: ${{ vars.SENA_OFFICIAL_RELAY_URL }}
         run: |
           if [ -n "${CN_CDN_BASE_URL:-}" ]; then
             CLEAN_CN="${CN_CDN_BASE_URL%/}"
@@ -64,6 +65,10 @@ jobs:
           fi
           if [ -n "${CUSTOM_PUBKEY:-}" ]; then
             export SENA_BUILD_UPDATER_PUBKEY="$CUSTOM_PUBKEY"
+          fi
+          if [ -n "${OFFICIAL_RELAY_URL:-}" ]; then
+            export VITE_SENA_RELAY_URL="${OFFICIAL_RELAY_URL}"
+            export SENA_BUILD_OFFICIAL_RELAY_URL="${OFFICIAL_RELAY_URL}"
           fi
           npm run tauri -- build --no-bundle --target aarch64-apple-darwin
 
@@ -151,6 +156,7 @@ jobs:
         env:
           CN_CDN_BASE_URL: ${{ vars.SENA_CN_CDN_BASE_URL }}
           CUSTOM_PUBKEY: ${{ vars.SENA_UPDATER_PUBKEY }}
+          OFFICIAL_RELAY_URL: ${{ vars.SENA_OFFICIAL_RELAY_URL }}
         run: |
           if [ -n "${CN_CDN_BASE_URL:-}" ]; then
             CLEAN_CN="${CN_CDN_BASE_URL%/}"
@@ -158,6 +164,10 @@ jobs:
           fi
           if [ -n "${CUSTOM_PUBKEY:-}" ]; then
             export SENA_BUILD_UPDATER_PUBKEY="$CUSTOM_PUBKEY"
+          fi
+          if [ -n "${OFFICIAL_RELAY_URL:-}" ]; then
+            export VITE_SENA_RELAY_URL="${OFFICIAL_RELAY_URL}"
+            export SENA_BUILD_OFFICIAL_RELAY_URL="${OFFICIAL_RELAY_URL}"
           fi
           npm run tauri -- build --bundles nsis --target x86_64-pc-windows-msvc
 
@@ -323,8 +333,10 @@ jobs:
             gh release upload channel-beta "dist-manifests/github/latest-beta.json" --clobber
           fi
 
+      # The v2.2.1 download-page handoff promotes its manifest after acceptance.
       - name: Sync Mainland-reachable manifest feed to GitHub Pages (docs/updates/)
         if: >-
+          steps.compose.outputs.tag_name != 'v2.2.1' &&
           (startsWith(github.ref, 'refs/tags/v') || github.event.inputs.target_tag != '') &&
           steps.compose.outputs.manifests_ready == 'true'
         env:

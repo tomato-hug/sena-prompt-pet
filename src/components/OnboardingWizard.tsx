@@ -13,7 +13,10 @@ import {
   Wand2,
 } from 'lucide-react';
 import type { UiDictionary } from '../shared/i18n';
-import { DEFAULT_DEEPSEEK_MODEL } from '../shared/promptService';
+import {
+  DEFAULT_DEEPSEEK_MODEL,
+  loadRelayQuotaSnapshot,
+} from '../shared/promptService';
 import type {
   AppLocale,
   AudioSettings,
@@ -56,6 +59,9 @@ export function formatShortcutForDisplay(raw: string, isMac: boolean): string {
 
 /** 粘贴的内容看起来像完整配置时才自动测连接，避免半截 Key 也发请求。 */
 export function looksReadyForAutoTest(settings: ModelSettings): boolean {
+  if (settings.providerMode === 'official_relay') {
+    return Boolean((settings.relayBaseUrl ?? '').trim());
+  }
   if (settings.providerMode === 'custom') {
     return Boolean(
       settings.customBaseUrl.trim() &&
@@ -287,6 +293,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
           <div className="sena-segmented-tabs">
             {(
               [
+                ['official_relay', t.modeOfficialRelayLabel],
                 ['deepseek', t.modeDeepseekLabel],
                 ['custom', t.modeCustomLabel],
               ] as Array<[ModelProviderMode, string]>
@@ -302,19 +309,55 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
             ))}
           </div>
 
-          {settings.providerMode === 'deepseek' ? (
-            <div className="sena-field-group">
-              <label>API Key ({DEFAULT_DEEPSEEK_MODEL})</label>
-              <input
-                type="password"
-                autoFocus
-                value={settings.deepseekApiKey}
-                onChange={(e) => onUpdateModelSettings({ deepseekApiKey: e.target.value })}
-                onPaste={scheduleAutoTest}
-                placeholder={t.apiKeyPlaceholder}
-                className="sena-text-input"
-              />
+          {settings.providerMode === 'official_relay' ? (
+            <div className="sena-relay-ready-box">
+              <div className="sena-relay-ready-head">
+                <span className="sena-relay-ready-title">
+                  <ShieldCheck size={13} color="var(--role-accent)" />
+                  <span>{t.officialRelayCardTitle}</span>
+                </span>
+                <span className="sena-relay-quota-pill">
+                  {(() => {
+                    const q = loadRelayQuotaSnapshot();
+                    return t.officialRelayQuotaBadge
+                      .replace('{remaining}', String(q.monthlyRemaining))
+                      .replace('{limit}', String(q.monthlyLimit));
+                  })()}
+                </span>
+              </div>
+              <p className="sena-helper-note">{t.officialRelayCardSub}</p>
+              <div className="sena-field-group">
+                <label>{t.officialRelayEndpointLabel}</label>
+                <input
+                  type="text"
+                  value={settings.relayBaseUrl ?? ''}
+                  onChange={(e) =>
+                    onUpdateModelSettings({ relayBaseUrl: e.target.value })
+                  }
+                  placeholder={t.officialRelayEndpointPlaceholder}
+                  className="sena-text-input"
+                />
+              </div>
+              <p className="sena-privacy-highlight">
+                🛡️ {t.officialRelayPrivacyStatement}
+              </p>
             </div>
+          ) : settings.providerMode === 'deepseek' ? (
+            <>
+              <div className="sena-field-group">
+                <label>API Key ({DEFAULT_DEEPSEEK_MODEL})</label>
+                <input
+                  type="password"
+                  autoFocus
+                  value={settings.deepseekApiKey}
+                  onChange={(e) => onUpdateModelSettings({ deepseekApiKey: e.target.value })}
+                  onPaste={scheduleAutoTest}
+                  placeholder={t.apiKeyPlaceholder}
+                  className="sena-text-input"
+                />
+              </div>
+              <p className="sena-helper-note">{t.onboardingKeyAutoTestHint}</p>
+            </>
           ) : (
             <>
               <div className="sena-grid-2">
@@ -350,10 +393,9 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                   className="sena-text-input"
                 />
               </div>
+              <p className="sena-helper-note">{t.onboardingKeyAutoTestHint}</p>
             </>
           )}
-
-          <p className="sena-helper-note">{t.onboardingKeyAutoTestHint}</p>
 
           {connTestResult && (
             <div className={`sena-conn-status ${connTestResult.ok ? 'is-ok' : 'is-err'}`}>
@@ -430,17 +472,30 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
               type="button"
               className="sena-mini-btn is-primary sena-onboarding-next-btn"
               onClick={() => {
+                onUpdateModelSettings({ providerMode: 'official_relay' });
                 setShowGetKey(false);
-                setStep('key');
+                setStep('practice');
               }}
             >
-              <span>{t.onboardingWelcomeHaveKey}</span>
+              <span>{t.onboardingWelcomeFreeStart}</span>
               <ArrowRight size={12} />
             </button>
             <button
               type="button"
               className="sena-mini-btn"
               onClick={() => {
+                onUpdateModelSettings({ providerMode: 'deepseek' });
+                setShowGetKey(false);
+                setStep('key');
+              }}
+            >
+              <span>{t.onboardingWelcomeHaveKey}</span>
+            </button>
+            <button
+              type="button"
+              className="sena-mini-btn"
+              onClick={() => {
+                onUpdateModelSettings({ providerMode: 'deepseek' });
                 setShowGetKey(true);
                 setStep('key');
               }}

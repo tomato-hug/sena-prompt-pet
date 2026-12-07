@@ -263,8 +263,8 @@ footer a{color:var(--mut)}
         <div class="dcard hot">
           <h3>① Direct download<span class="badge">Recommended</span></h3>
           <p>Pick your OS, click, install, done. Served straight from GitHub Releases.</p>
-          <a class="dlbtn" id="dl-mac" href="https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.1.9/SenaPromptPet_2.1.9_aarch64.dmg" target="_blank" rel="noopener">🍎 Download for macOS<small id="dl-mac-sub">Apple Silicon · .dmg · GitHub official</small></a>
-          <a class="dlbtn" id="dl-win" href="https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.1.9/SenaPromptPet_2.1.9_x64-setup.exe" target="_blank" rel="noopener">🪟 Download for Windows<small id="dl-win-sub">x64 · installer .exe · GitHub official</small></a>
+          <a class="dlbtn" id="dl-mac" href="https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.1.10/SenaPromptPet_2.1.10_aarch64.dmg" target="_blank" rel="noopener">🍎 Download for macOS<small id="dl-mac-sub">Apple Silicon · .dmg · GitHub official</small></a>
+          <a class="dlbtn" id="dl-win" href="https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.1.10/SenaPromptPet_2.1.10_x64-setup.exe" target="_blank" rel="noopener">🪟 Download for Windows<small id="dl-win-sub">x64 · installer .exe · GitHub official</small></a>
           <p class="robenote" id="robenote">Checking your connection to GitHub…</p>
           <details>
             <summary>Mirror lines (for slow GitHub connections)</summary>
@@ -352,8 +352,8 @@ footer a{color:var(--mut)}
   var API='https://api.github.com/repos/tomato-hug/sena-prompt-pet';
   var GH_DL='https://github.com/tomato-hug/sena-prompt-pet/releases/download';
   var curPrefix='';
-  var rawMacUrl=GH_DL+'/v2.1.9/SenaPromptPet_2.1.9_aarch64.dmg';
-  var rawWinUrl=GH_DL+'/v2.1.9/SenaPromptPet_2.1.9_x64-setup.exe';
+  var rawMacUrl=GH_DL+'/v2.1.10/SenaPromptPet_2.1.10_aarch64.dmg';
+  var rawWinUrl=GH_DL+'/v2.1.10/SenaPromptPet_2.1.10_x64-setup.exe';
   function applyLinks(){
     document.getElementById('dl-mac').href=curPrefix+rawMacUrl;
     document.getElementById('dl-win').href=curPrefix+rawWinUrl;
@@ -459,17 +459,7 @@ footer a{color:var(--mut)}
       document.getElementById('starnum').textContent='· '+d.stargazers_count+' stars';
     }
   }).catch(function(){});
-  fetch(API+'/releases/latest').then(function(r){return r.json()}).then(function(d){
-    if(!d || !d.assets) return;
-    document.getElementById('ver').textContent=d.tag_name;
-    d.assets.forEach(function(a){
-      if(/\.dmg$/i.test(a.name)) rawMacUrl=a.browser_download_url;
-      if(/\.exe$/i.test(a.name)) rawWinUrl=a.browser_download_url;
-    });
-    applyLinks();
-    refreshPrompt();
-    return fetch(API+'/releases?per_page=100');
-  }).then(function(r){ return r ? r.json() : null; }).then(function(rels){
+  fetch(API+'/releases?per_page=100').then(function(r){return r.ok?r.json():null}).then(function(rels){
     if(!rels || !rels.length) return;
     var dmg=0, exe=0;
     rels.forEach(function(rel){

@@ -56,8 +56,11 @@ import {
   type RoleShelfState,
 } from '../shared/roleShelf';
 import {
+  classifyRelayExhaustionError,
   DEFAULT_DEEPSEEK_MODEL,
+  formatGentleRelayNudgeBubble,
   loadModelSettings,
+  loadRelayQuotaSnapshot,
   loadThinkingDepthMap,
   resolveActiveEndpoint,
   resolveThinkingDepthMode,
@@ -93,6 +96,7 @@ import {
   PerchSettingsStatus,
   PianoPieceId,
   PointerSide,
+  RelayQuotaSnapshot,
   ReleaseChannel,
   RepertoireCategory,
   StarPromptAction,
@@ -121,7 +125,7 @@ import {
   DEFAULT_STAR_PROMPT_STATE,
   dispatchNativeStarPromptAction,
   fetchStarPromptRuntimeStatus,
-  hasConfiguredApiKey,
+  hasReadyModelChannel,
   hydrateOrMigrateNativePreferences,
   loadLocalUserPrefsMirror,
   markNativeOnboardingMilestone,
@@ -212,6 +216,9 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
 
   const [settings, setSettings] = useState<ModelSettings>(() =>
     loadModelSettings()
+  );
+  const [relayQuota, setRelayQuota] = useState<RelayQuotaSnapshot>(() =>
+    loadRelayQuotaSnapshot()
   );
   const [showSettings, setShowSettings] = useState(false);
   const [showOnboarding, setShowOnboarding] = useState(false);
@@ -377,8 +384,11 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
         setUserPrefs(preferences);
         setMirrorInput(preferences.customUpdateEndpoint ?? '');
         const hasModelConfig =
-          hasConfiguredApiKey(preferences.clientProfile) ||
-          resolveActiveEndpoint(latestMirrorRef.current.settings).isComplete;
+          hasReadyModelChannel(preferences.clientProfile) ||
+          resolveActiveEndpoint(
+            latestMirrorRef.current.settings,
+            preferences.installClientId
+          ).isComplete;
         if (shouldAutoOpenOnboarding(preferences, { hasModelConfig })) {
           setOnboardingEntry('full');
           setShowOnboarding(true);
@@ -651,6 +661,8 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
         setLocale(msg.locale);
       } else if (msg.type === 'PERSONAS_UPDATED') {
         setCustomRoles(loadCustomPersonas());
+      } else if (msg.type === 'RELAY_QUOTA_UPDATED' && msg.relayQuota) {
+        setRelayQuota(msg.relayQuota);
       } else if (msg.type === 'OPEN_COMPANION_SETTINGS') {
         setShowOnboarding(false);
         setSettingsTab('pet');
@@ -1099,7 +1111,7 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
   };
 
   const handleTestConnection = async () => {
-    const ep = resolveActiveEndpoint(settings);
+    const ep = resolveActiveEndpoint(settings, userPrefs.installClientId);
     if (!ep.isComplete) {
       setConnTestResult({
         ok: false,
@@ -1111,10 +1123,24 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
       });
       return;
     }
+    if (ep.apiBaseUrl === 'builtin://official-relay') {
+      setConnTestResult({
+        ok: false,
+        latencyMs: 0,
+        message: locale === 'en'
+          ? 'Set the relay gateway URL or select your own model in Settings.'
+          : '请在设置中填写中转网关地址或选择自带 Key。',
+      });
+      return;
+    }
     setIsTestingConn(true);
     setConnTestResult(null);
     try {
-      const res = await testModelConnection(settings, locale);
+      const res = await testModelConnection(
+        settings,
+        locale,
+        userPrefs.installClientId
+      );
       setConnTestResult(res);
       if (res.ok && !latestMirrorRef.current.userPrefs.onboarding?.keyVerifiedAtMs) {
         recordOnboardingMilestone('key_verified');
@@ -1213,7 +1239,7 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
       return;
     }
 
-    const ep = resolveActiveEndpoint(settings);
+    const ep = resolveActiveEndpoint(settings, userPrefs.installClientId);
     if (!ep.isComplete) {
       // 用户正要用功能：只弹“填密钥”这一步，填好测通后回到原输入。
       setErrorMsg(null);
@@ -1258,6 +1284,11 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
         allRoles,
         locale,
         settings,
+        clientId: userPrefs.installClientId,
+        onRelayQuotaUpdated: (q) => {
+          setRelayQuota(q);
+          petBridge.emit({ type: 'RELAY_QUOTA_UPDATED', relayQuota: q });
+        },
         onRoleMatched: (roleId, roleTitle) => {
           const resolved = resolvePersona(roleId, customRoles);
           finalExpertId = resolved.id;
@@ -1293,7 +1324,20 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
         recordOnboardingMilestone('first_optimize');
       }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
+      const rawErr = err instanceof Error ? err.message : String(err);
+      const exhaustion = classifyRelayExhaustionError(rawErr);
+      if (exhaustion) {
+        const gentle = formatGentleRelayNudgeBubble(exhaustion, locale);
+        setErrorMsg(gentle);
+        const refreshed = loadRelayQuotaSnapshot();
+        setRelayQuota(refreshed);
+        petBridge.emit({
+          type: 'COMPANION_GREET_FLASH',
+          bubbleText: gentle,
+        });
+      } else {
+        setErrorMsg(rawErr);
+      }
     } finally {
       generatingRef.current = false;
       setIsGenerating(false);
@@ -1319,6 +1363,11 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
         allRoles,
         locale,
         settings,
+        clientId: userPrefs.installClientId,
+        onRelayQuotaUpdated: (q) => {
+          setRelayQuota(q);
+          petBridge.emit({ type: 'RELAY_QUOTA_UPDATED', relayQuota: q });
+        },
         onUpdate,
       });
       triggerInteractionSfx('optimize_done');
@@ -1476,7 +1525,7 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
     onHeaderDragStart?.(e);
   };
 
-  const activeEndpoint = resolveActiveEndpoint(settings);
+  const activeEndpoint = resolveActiveEndpoint(settings, userPrefs.installClientId);
   const activeAccent = effectiveRole.accentHex;
   const activeBorder = effectiveRole.accentBorder;
   const activeSoftBg = effectiveRole.accentSoftBg;
@@ -1512,9 +1561,11 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
   ]);
 
   const activeModelDisplay =
-    settings.providerMode === 'custom'
-      ? settings.customModelName.trim() || t.modeCustomLabel
-      : DEFAULT_DEEPSEEK_MODEL;
+    settings.providerMode === 'official_relay'
+      ? `${t.modeOfficialRelayLabel} · ${relayQuota.monthlyRemaining}/${relayQuota.monthlyLimit}`
+      : settings.providerMode === 'custom'
+        ? settings.customModelName.trim() || t.modeCustomLabel
+        : DEFAULT_DEEPSEEK_MODEL;
 
   const masterVolumePct = Math.round(userPrefs.audio.interactionVolume * 100);
   const currentToneMode: TypingToneMode =
@@ -2138,6 +2189,15 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
                   <button
                     type="button"
                     className={`sena-seg-tab ${
+                      settings.providerMode === 'official_relay' ? 'is-active' : ''
+                    }`}
+                    onClick={() => handleSwitchProviderMode('official_relay')}
+                  >
+                    {t.modeOfficialRelayLabel}
+                  </button>
+                  <button
+                    type="button"
+                    className={`sena-seg-tab ${
                       settings.providerMode === 'deepseek' ? 'is-active' : ''
                     }`}
                     onClick={() => handleSwitchProviderMode('deepseek')}
@@ -2155,7 +2215,59 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
                   </button>
                 </div>
 
-                {settings.providerMode === 'deepseek' ? (
+                {settings.providerMode === 'official_relay' ? (
+                  <div className="sena-relay-ready-box">
+                    <div className="sena-relay-ready-head">
+                      <span className="sena-relay-ready-title">
+                        <span>{t.officialRelayCardTitle}</span>
+                      </span>
+                      <span className="sena-relay-quota-pill">
+                        {t.officialRelayQuotaBadge
+                          .replace('{remaining}', String(relayQuota.monthlyRemaining))
+                          .replace('{limit}', String(relayQuota.monthlyLimit))}
+                      </span>
+                    </div>
+                    <div className="sena-relay-quota-bar" aria-hidden="true">
+                      <span
+                        style={{
+                          width: `${Math.max(
+                            0,
+                            Math.min(
+                              100,
+                              Math.round(
+                                (relayQuota.monthlyRemaining /
+                                  Math.max(1, relayQuota.monthlyLimit)) *
+                                  100
+                              )
+                            )
+                          )}%`,
+                        }}
+                      />
+                    </div>
+                    <p className="sena-helper-note">{t.officialRelayCardSub}</p>
+                    <div className="sena-field-group">
+                      <label>{t.officialRelayEndpointLabel}</label>
+                      <input
+                        type="text"
+                        value={settings.relayBaseUrl ?? ''}
+                        onChange={(e) =>
+                          updateAndPersistSettings({
+                            relayBaseUrl: e.target.value,
+                          })
+                        }
+                        placeholder={t.officialRelayEndpointPlaceholder}
+                        className="sena-text-input"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      className="sena-mini-btn"
+                      onClick={() => handleSwitchProviderMode('deepseek')}
+                    >
+                      {t.officialRelaySwitchByokBtn}
+                    </button>
+                  </div>
+                ) : settings.providerMode === 'deepseek' ? (
                   <div className="sena-field-group">
                     <label>API Key ({DEFAULT_DEEPSEEK_MODEL})</label>
                     <input
@@ -2218,6 +2330,10 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
                     </div>
                   </>
                 )}
+
+                <p className="sena-privacy-highlight">
+                  🛡️ {t.officialRelayPrivacyStatement}
+                </p>
 
                 {connTestResult && (
                   <div
@@ -2570,7 +2686,10 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
                     <ul className="sena-onboarding-checklist">
                       {buildOnboardingChecklist({
                         prefs: userPrefs,
-                        hasModelConfig: resolveActiveEndpoint(settings).isComplete,
+                        hasModelConfig: resolveActiveEndpoint(
+                          settings,
+                          userPrefs.installClientId
+                        ).isComplete,
                         isMac,
                         accessibilityTrusted: perchStatus.accessibilityTrusted,
                       }).map((item) => (
@@ -3206,6 +3325,20 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
           {errorMsg && (
             <div className="sena-error-bar">
               <div>{errorMsg}</div>
+              {settings.providerMode === 'official_relay' && (
+                <button
+                  type="button"
+                  className="sena-mini-btn sena-error-switch-key-btn"
+                  onClick={() => {
+                    handleSwitchProviderMode('deepseek');
+                    setErrorMsg(null);
+                    setOnboardingEntry('key');
+                    setShowOnboarding(true);
+                  }}
+                >
+                  {t.officialRelaySwitchByokBtn}
+                </button>
+              )}
             </div>
           )}
 

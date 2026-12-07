@@ -121,7 +121,7 @@ export interface ExpertPersona {
   customRules?: string;
 }
 
-export type ModelProviderMode = 'deepseek' | 'custom';
+export type ModelProviderMode = 'official_relay' | 'deepseek' | 'custom';
 
 export type ThinkingDepthMode = 'direct' | 'deep';
 
@@ -135,12 +135,25 @@ export interface TriageResolutionMeta {
   ambiguities?: string | null;
 }
 
+export interface RelayQuotaSnapshot {
+  monthlyLimit: number;
+  monthlyUsed: number;
+  monthlyRemaining: number;
+  dailyLimit: number;
+  dailyRemaining: number;
+  resetAtIso: string;
+  circuitOpen?: boolean;
+  providerUsed?: string;
+  updatedAtMs: number;
+}
+
 export interface ModelSettings {
   providerMode: ModelProviderMode;
   deepseekApiKey: string;
   customBaseUrl: string;
   customModelName: string;
   customApiKey: string;
+  relayBaseUrl?: string;
 }
 
 export type TypingToneMode = 'pebble' | 'piano' | 'music_box' | 'chord_flow';
@@ -381,6 +394,7 @@ export interface SharedPetBusMessage {
     | 'COMPANION_OVERLAY_UPDATED'
     | 'COMPANION_GREET_FLASH'
     | 'OPEN_COMPANION_SETTINGS'
+    | 'RELAY_QUOTA_UPDATED'
     | 'STAR_PROMPT_UPDATED'
     | 'LOCALE_CHANGED';
   motionState?: PetMotionState;
@@ -388,5 +402,6 @@ export interface SharedPetBusMessage {
   locale?: AppLocale;
   bubbleText?: string;
   skinId?: import('./petSkin').PetSkinId;
+  relayQuota?: RelayQuotaSnapshot;
   starPrompt?: StarPromptState;
 }

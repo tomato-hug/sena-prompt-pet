@@ -14,7 +14,9 @@ import type {
   CandidateRoleItem,
   ConnectionTestResult,
   ExpertPersona,
+  ModelProviderMode,
   ModelSettings,
+  RelayQuotaSnapshot,
   ThinkingDepthMode,
   TriageMode,
   TriageResolutionMeta,
@@ -37,9 +39,214 @@ export {
 
 export const DEFAULT_DEEPSEEK_BASE_URL = 'https://api.deepseek.com';
 export const DEFAULT_DEEPSEEK_MODEL = 'deepseek-flash';
+export const DEFAULT_OFFICIAL_RELAY_BASE_URL = 'builtin://official-relay';
+export const DEFAULT_OFFICIAL_RELAY_MODEL = 'sena-free-flash';
+export const FREE_RELAY_MONTHLY_LIMIT = 100;
+export const FREE_RELAY_DAILY_LIMIT = 25;
+
+export type RelayExhaustionKind =
+  | 'monthly_exhausted'
+  | 'daily_limit'
+  | 'budget_circuit_open'
+  | null;
+
+export function currentChinaMonthNextResetIso(nowMs = Date.now()): string {
+  const utc8 = new Date(nowMs + 8 * 3600 * 1000);
+  const year = utc8.getUTCFullYear();
+  const month = utc8.getUTCMonth() + 1;
+  const nextYear = month === 12 ? year + 1 : year;
+  const nextMonth = month === 12 ? 1 : month + 1;
+  return `${nextYear}-${String(nextMonth).padStart(2, '0')}-01T00:00:00+08:00`;
+}
+
+export function createDefaultRelayQuotaSnapshot(
+  nowMs = Date.now()
+): RelayQuotaSnapshot {
+  return {
+    monthlyLimit: FREE_RELAY_MONTHLY_LIMIT,
+    monthlyUsed: 0,
+    monthlyRemaining: FREE_RELAY_MONTHLY_LIMIT,
+    dailyLimit: FREE_RELAY_DAILY_LIMIT,
+    dailyRemaining: FREE_RELAY_DAILY_LIMIT,
+    resetAtIso: currentChinaMonthNextResetIso(nowMs),
+    circuitOpen: false,
+    updatedAtMs: 0,
+  };
+}
+
+export function sanitizeRelayQuotaSnapshot(
+  raw?: Partial<RelayQuotaSnapshot> | null,
+  nowMs = Date.now()
+): RelayQuotaSnapshot {
+  const def = createDefaultRelayQuotaSnapshot(nowMs);
+  if (!raw || typeof raw !== 'object') return def;
+  const monthlyLimit =
+    typeof raw.monthlyLimit === 'number' && raw.monthlyLimit > 0
+      ? Math.floor(raw.monthlyLimit)
+      : FREE_RELAY_MONTHLY_LIMIT;
+  const monthlyUsed =
+    typeof raw.monthlyUsed === 'number' && raw.monthlyUsed >= 0
+      ? Math.floor(raw.monthlyUsed)
+      : 0;
+  const monthlyRemaining =
+    typeof raw.monthlyRemaining === 'number' && raw.monthlyRemaining >= 0
+      ? Math.floor(raw.monthlyRemaining)
+      : Math.max(0, monthlyLimit - monthlyUsed);
+  const dailyLimit =
+    typeof raw.dailyLimit === 'number' && raw.dailyLimit > 0
+      ? Math.floor(raw.dailyLimit)
+      : FREE_RELAY_DAILY_LIMIT;
+  const dailyRemaining =
+    typeof raw.dailyRemaining === 'number' && raw.dailyRemaining >= 0
+      ? Math.floor(raw.dailyRemaining)
+      : dailyLimit;
+  const resetAtIso =
+    typeof raw.resetAtIso === 'string' && raw.resetAtIso.trim().length > 0
+      ? raw.resetAtIso.trim()
+      : def.resetAtIso;
+  const resetMs = Date.parse(resetAtIso);
+  if (Number.isFinite(resetMs) && nowMs >= resetMs) {
+    return createDefaultRelayQuotaSnapshot(nowMs);
+  }
+  return {
+    monthlyLimit,
+    monthlyUsed,
+    monthlyRemaining,
+    dailyLimit,
+    dailyRemaining,
+    resetAtIso,
+    circuitOpen: Boolean(raw.circuitOpen),
+    providerUsed:
+      typeof raw.providerUsed === 'string' && raw.providerUsed.trim()
+        ? raw.providerUsed.trim()
+        : undefined,
+    updatedAtMs:
+      typeof raw.updatedAtMs === 'number' && Number.isFinite(raw.updatedAtMs)
+        ? raw.updatedAtMs
+        : 0,
+  };
+}
+
+export function parseRelayQuotaFromHeaders(
+  headers: Headers,
+  nowMs = Date.now()
+): RelayQuotaSnapshot | null {
+  const limitRaw = headers.get('x-sena-quota-limit');
+  const remRaw = headers.get('x-sena-quota-remaining');
+  if (limitRaw === null && remRaw === null) return null;
+  const monthlyLimit = Math.max(1, Number(limitRaw) || FREE_RELAY_MONTHLY_LIMIT);
+  const monthlyUsed = Math.max(
+    0,
+    Number(headers.get('x-sena-quota-used') ?? 0) || 0
+  );
+  const monthlyRemaining =
+    remRaw !== null
+      ? Math.max(0, Number(remRaw) || 0)
+      : Math.max(0, monthlyLimit - monthlyUsed);
+  const dailyLimit = Math.max(
+    1,
+    Number(headers.get('x-sena-quota-daily-limit')) || FREE_RELAY_DAILY_LIMIT
+  );
+  const dailyRemRaw = headers.get('x-sena-quota-daily-remaining');
+  const dailyRemaining =
+    dailyRemRaw !== null ? Math.max(0, Number(dailyRemRaw) || 0) : dailyLimit;
+  const resetAtIso =
+    headers.get('x-sena-quota-reset-at') || currentChinaMonthNextResetIso(nowMs);
+  const providerUsed = headers.get('x-sena-relay-provider') || undefined;
+  return sanitizeRelayQuotaSnapshot(
+    {
+      monthlyLimit,
+      monthlyUsed,
+      monthlyRemaining,
+      dailyLimit,
+      dailyRemaining,
+      resetAtIso,
+      providerUsed,
+      updatedAtMs: nowMs,
+    },
+    nowMs
+  );
+}
+
+const RELAY_QUOTA_STORAGE_KEY = 'sena_relay_quota_v1';
+
+export function loadRelayQuotaSnapshot(): RelayQuotaSnapshot {
+  if (typeof localStorage === 'undefined') {
+    return createDefaultRelayQuotaSnapshot();
+  }
+  try {
+    const raw = localStorage.getItem(RELAY_QUOTA_STORAGE_KEY);
+    if (!raw) return createDefaultRelayQuotaSnapshot();
+    return sanitizeRelayQuotaSnapshot(JSON.parse(raw));
+  } catch {
+    return createDefaultRelayQuotaSnapshot();
+  }
+}
+
+export function saveRelayQuotaSnapshot(
+  snap: RelayQuotaSnapshot
+): RelayQuotaSnapshot {
+  const clean = sanitizeRelayQuotaSnapshot(snap);
+  if (typeof localStorage !== 'undefined') {
+    try {
+      localStorage.setItem(RELAY_QUOTA_STORAGE_KEY, JSON.stringify(clean));
+    } catch {
+      // ignore storage quota errors
+    }
+  }
+  return clean;
+}
+
+export function classifyRelayExhaustionError(
+  errText: string
+): RelayExhaustionKind {
+  const lower = (errText || '').toLowerCase();
+  if (
+    lower.includes('relay_budget_circuit_open') ||
+    lower.includes('体验池已满') ||
+    lower.includes('budget cap reached')
+  ) {
+    return 'budget_circuit_open';
+  }
+  if (
+    lower.includes('relay_daily_limit_reached') ||
+    lower.includes('今日免费体验次数') ||
+    lower.includes('daily anti-abuse')
+  ) {
+    return 'daily_limit';
+  }
+  if (
+    lower.includes('relay_quota_exhausted') ||
+    lower.includes('100 次免费魔法已用完') ||
+    lower.includes('monthly free quota')
+  ) {
+    return 'monthly_exhausted';
+  }
+  return null;
+}
+
+export function formatGentleRelayNudgeBubble(
+  kind: RelayExhaustionKind,
+  locale: AppLocale
+): string {
+  const isEn = locale === 'en';
+  if (kind === 'budget_circuit_open') {
+    return isEn
+      ? '✦ Free relay pool is full this month~ Switch to Bring-Your-Own-Key for unlimited free use ✨'
+      : '✦ 官方免费体验池本月已满啦～切到「自带 Key」可继续免费无限用 ✨';
+  }
+  if (kind === 'daily_limit') {
+    return isEn
+      ? '✦ Today’s free uses are spent~ Resets tomorrow, or switch to your own Key ✨'
+      : '✦ 今日免费体验次数用完啦～明天自动恢复，或切到「自带 Key」无限用 ✨';
+  }
+  return isEn
+    ? '✦ All 100 free monthly uses are spent~ Switch to your own API Key for unlimited use ✨'
+    : '✦ 本月 100 次免费魔法已用完啦～切到「自带 Key」继续免费无限用吧 ✨';
+}
 
 export const DEFAULT_MODEL_SETTINGS: ModelSettings = {
-  providerMode: 'deepseek',
+  providerMode: 'official_relay',
   deepseekApiKey: '',
   customBaseUrl: '',
   customModelName: '',
@@ -55,11 +262,48 @@ export interface ActiveEndpointConfig {
   modelName: string;
   apiKey: string;
   isComplete: boolean;
+  isOfficialRelay?: boolean;
+}
+
+export function recordLocalRelaySuccessQuota(
+  current?: RelayQuotaSnapshot | null,
+  nowMs = Date.now()
+): RelayQuotaSnapshot {
+  const base = sanitizeRelayQuotaSnapshot(current ?? loadRelayQuotaSnapshot(), nowMs);
+  const nextUsed = Math.min(base.monthlyLimit, base.monthlyUsed + 1);
+  const nextSnap: RelayQuotaSnapshot = {
+    ...base,
+    monthlyUsed: nextUsed,
+    monthlyRemaining: Math.max(0, base.monthlyLimit - nextUsed),
+    dailyRemaining: Math.max(0, base.dailyRemaining - 1),
+    updatedAtMs: nowMs,
+  };
+  return saveRelayQuotaSnapshot(nextSnap);
 }
 
 export function resolveActiveEndpoint(
-  settings: ModelSettings
+  settings: ModelSettings,
+  clientId?: string
 ): ActiveEndpointConfig {
+  if (settings.providerMode === 'official_relay') {
+    const envUrl =
+      typeof import.meta !== 'undefined'
+        ? (import.meta as unknown as { env?: Record<string, string> }).env
+            ?.VITE_SENA_RELAY_URL
+        : undefined;
+    const relayBase =
+      (settings.relayBaseUrl || '').trim() ||
+      (envUrl || '').trim() ||
+      DEFAULT_OFFICIAL_RELAY_BASE_URL;
+    const cid = (clientId || '').trim();
+    return {
+      apiBaseUrl: relayBase,
+      modelName: DEFAULT_OFFICIAL_RELAY_MODEL,
+      apiKey: cid,
+      isComplete: true,
+      isOfficialRelay: true,
+    };
+  }
   if (settings.providerMode === 'custom') {
     const apiBaseUrl = settings.customBaseUrl.trim();
     const modelName = settings.customModelName.trim();
@@ -69,6 +313,7 @@ export function resolveActiveEndpoint(
       modelName,
       apiKey,
       isComplete: Boolean(apiBaseUrl && modelName && apiKey),
+      isOfficialRelay: false,
     };
   }
   const apiKey = settings.deepseekApiKey.trim();
@@ -77,6 +322,7 @@ export function resolveActiveEndpoint(
     modelName: DEFAULT_DEEPSEEK_MODEL,
     apiKey,
     isComplete: Boolean(apiKey),
+    isOfficialRelay: false,
   };
 }
 
@@ -86,8 +332,14 @@ export function loadModelSettings(): ModelSettings {
     const rawV3 = localStorage.getItem(SETTINGS_STORAGE_KEY_V3);
     if (rawV3) {
       const p = JSON.parse(rawV3);
+      const mode: ModelProviderMode =
+        p?.providerMode === 'official_relay'
+          ? 'official_relay'
+          : p?.providerMode === 'custom'
+            ? 'custom'
+            : 'deepseek';
       return {
-        providerMode: p?.providerMode === 'custom' ? 'custom' : 'deepseek',
+        providerMode: mode,
         deepseekApiKey:
           typeof p?.deepseekApiKey === 'string' ? p.deepseekApiKey.trim() : '',
         customBaseUrl:
@@ -98,6 +350,10 @@ export function loadModelSettings(): ModelSettings {
             : '',
         customApiKey:
           typeof p?.customApiKey === 'string' ? p.customApiKey.trim() : '',
+        relayBaseUrl:
+          typeof p?.relayBaseUrl === 'string'
+            ? p.relayBaseUrl.trim()
+            : undefined,
       };
     }
 
@@ -147,6 +403,7 @@ export function loadModelSettings(): ModelSettings {
       const p1 = JSON.parse(rawV1);
       const migrated: ModelSettings = {
         ...DEFAULT_MODEL_SETTINGS,
+        providerMode: 'deepseek',
         deepseekApiKey:
           typeof p1?.apiKey === 'string' ? p1.apiKey.trim() : '',
       };
@@ -176,9 +433,10 @@ function normalizeEndpoint(rawBase: string): string {
 
 export async function testModelConnection(
   settings: ModelSettings,
-  locale: AppLocale
+  locale: AppLocale,
+  clientId?: string
 ): Promise<ConnectionTestResult> {
-  const ep = resolveActiveEndpoint(settings);
+  const ep = resolveActiveEndpoint(settings, clientId);
   if (isTauriRuntime()) {
     const { invoke } = await import('@tauri-apps/api/core');
     return invoke<ConnectionTestResult>('test_llm_connection', {
@@ -364,10 +622,12 @@ export async function runRolePromptOptimization(params: {
   allRoles: ExpertPersona[];
   locale: AppLocale;
   settings: ModelSettings;
+  clientId?: string;
   onUpdate: (partialText: string) => void;
   onRoleMatched?: (roleId: string, roleTitle: string) => void;
   onTriageResolved?: (meta: TriageResolutionMeta) => void;
   onFidelityAudit?: (missingTokens: string[]) => void;
+  onRelayQuotaUpdated?: (quota: RelayQuotaSnapshot) => void;
 }): Promise<string> {
   const {
     rawInput,
@@ -378,13 +638,20 @@ export async function runRolePromptOptimization(params: {
     allRoles,
     locale,
     settings,
+    clientId,
     onUpdate,
     onRoleMatched,
     onTriageResolved,
     onFidelityAudit,
+    onRelayQuotaUpdated,
   } = params;
 
-  const ep = resolveActiveEndpoint(settings);
+  const ep = resolveActiveEndpoint(settings, clientId);
+  if (ep.apiBaseUrl === DEFAULT_OFFICIAL_RELAY_BASE_URL) {
+    throw new Error(locale === 'en'
+      ? 'The official relay URL is missing. Set the gateway URL or select your own model in Settings.'
+      : '缺少官方中转地址，请在设置中填写网关地址或选择自带 Key。');
+  }
   const prep = analyzePromptPreprocess(rawInput, triageMode);
   const roleTitle = getPersonaRoleTitle(role, locale);
   const roleSystemSpec = getPersonaSystemSpec(role, locale);
@@ -404,6 +671,7 @@ export async function runRolePromptOptimization(params: {
     const { listen } = await import('@tauri-apps/api/event');
 
     let accumulated = '';
+    let sawRelayQuotaEvent = false;
     const unlisten = await listen<{
       delta: string;
       done: boolean;
@@ -414,7 +682,13 @@ export async function runRolePromptOptimization(params: {
       triageIntent?: string | null;
       triageAmbiguities?: string | null;
       missingHardTokens?: string[] | null;
+      relayQuota?: RelayQuotaSnapshot | null;
     }>('sena://optimize-stream', (ev) => {
+      if (ep.isOfficialRelay && ev.payload.relayQuota) {
+        sawRelayQuotaEvent = true;
+        const quota = saveRelayQuotaSnapshot(ev.payload.relayQuota);
+        onRelayQuotaUpdated?.(quota);
+      }
       if (ev.payload.matchedRoleId && onRoleMatched) {
         const safeRoleId = normalizeMatchedAutoRoleId(
           ev.payload.matchedRoleId,
@@ -459,6 +733,25 @@ export async function runRolePromptOptimization(params: {
           modelName: ep.modelName,
         },
       });
+      if (ep.isOfficialRelay && !sawRelayQuotaEvent) {
+        const nextQ = recordLocalRelaySuccessQuota();
+        onRelayQuotaUpdated?.(nextQ);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const relayKind = classifyRelayExhaustionError(msg);
+      if (relayKind) {
+        if (relayKind === 'monthly_exhausted') {
+          const zeroQ = saveRelayQuotaSnapshot({
+            ...loadRelayQuotaSnapshot(),
+            monthlyRemaining: 0,
+            updatedAtMs: Date.now(),
+          });
+          onRelayQuotaUpdated?.(zeroQ);
+        }
+        throw new Error(`${relayKind}: ${formatGentleRelayNudgeBubble(relayKind, locale)}`);
+      }
+      throw err;
     } finally {
       unlisten();
     }
@@ -535,8 +828,17 @@ export async function runRolePromptOptimization(params: {
     }),
   });
 
+  const headerQuota = parseRelayQuotaFromHeaders(resp.headers);
+  if (headerQuota) {
+    onRelayQuotaUpdated?.(headerQuota);
+  }
+
   if (!resp.ok || !resp.body) {
     const errText = await resp.text().catch(() => '');
+    const relayKind = classifyRelayExhaustionError(errText);
+    if (relayKind) {
+      throw new Error(`${relayKind}: ${formatGentleRelayNudgeBubble(relayKind, locale)}`);
+    }
     throw new Error(
       locale === 'en'
         ? `API Error (${resp.status}): ${errText}`
