@@ -42,9 +42,12 @@ credentials.vault.json
 .env
 .env.*
 !.env.example
+.dev.vars
+!.dev.vars.example
 
 # Maintainer Local Scripts & Internal Drafts
 一键推送至GitHub.command
+一键部署官方中转网关.command
 启动星奈桌面版.command
 啟動星奈桌面版.command
 可行性分析報告與執行方案.md

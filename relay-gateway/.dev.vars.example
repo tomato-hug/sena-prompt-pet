@@ -1,0 +1,6 @@
+# 本地 `wrangler dev` 联调环境变量模板
+# 使用方式：复制为 `relay-gateway/.dev.vars`（已被 .gitignore 忽略，绝不会提交至仓库）并填入真实密钥
+
+DEEPSEEK_API_KEY=your_deepseek_key_here
+BAILIAN_API_KEY=your_optional_bailian_key_here
+SENA_DEVICE_PEPPER=replace_with_32_byte_random_hex_pepper

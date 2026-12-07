@@ -1,0 +1,12 @@
+{
+  "name": "sena-official-relay",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "SenaPromptPet zero-text-logging official free relay gateway (Cloudflare Workers & Node.js)",
+  "scripts": {
+    "start": "node ./server.mjs",
+    "dev": "npx --prefix /tmp/sena-wrangler-cli --yes wrangler@3 dev --config wrangler.toml",
+    "deploy": "bash ./deploy_cloudflare.sh"
+  }
+}

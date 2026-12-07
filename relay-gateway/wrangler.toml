@@ -1,0 +1,30 @@
+#:schema node_modules/wrangler/config-schema.json
+name = "sena-official-relay"
+main = "worker.mjs"
+compatibility_date = "2025-02-01"
+workers_dev = true
+
+# 基础设施层强制关闭日志采样与观测落盘，严格兑现「官方中转不存储文本」红线
+[observability]
+enabled = false
+
+[vars]
+SENA_PRIMARY_PROVIDER = "deepseek"
+SENA_FREE_MONTHLY_LIMIT = "100"
+SENA_FREE_DAILY_LIMIT = "25"
+SENA_MONTHLY_BUDGET_RMB = "5000"
+SENA_EST_COST_PER_CALL_RMB = "0.0045"
+DEEPSEEK_MODEL = "deepseek-chat"
+BAILIAN_MODEL = "qwen3.8-flash"
+
+# ── KV 持久化配额存储绑定 ──────────────────────────────────────────
+# 运行 `bash relay-gateway/deploy_cloudflare.sh` 或双击「一键部署官方中转网关.command」时，
+# 脚本会自动创建 SENA_QUOTA_KV 命名空间并将真实 id 写入下方配置块：
+# [[kv_namespaces]]
+# binding = "SENA_QUOTA_KV"
+# id = "REPLACE_WITH_KV_NAMESPACE_ID"
+
+# ── 生产环境机密变量（通过 `wrangler secret put` 加密注入，切勿明文写入此文件）──
+# - DEEPSEEK_API_KEY   : 主通道 DeepSeek API 密钥
+# - BAILIAN_API_KEY    : 备通道阿里云百炼 API 密钥（可选，配置后自动启用故障转移）
+# - SENA_DEVICE_PEPPER : 匿名设备指纹不可逆 SHA-256 哈希盐值（一键脚本会自动生成随机 32 字节密钥）
