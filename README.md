@@ -8,7 +8,7 @@
 then stays by your input box playing piano as you type.
 
 [![Download for macOS](https://img.shields.io/badge/Download-macOS_DMG-0D9488?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.2.0/SenaPromptPet_2.2.0_aarch64.dmg)
-[![Download for Windows](https://img.shields.io/badge/Download-Windows_EXE-2563EB?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.2.0/SenaPromptPet_2.2.0_x64-setup.exe)
+[![Download for Windows](https://img.shields.io/badge/Download-Windows_EXE-2563EB?style=for-the-badge&logo=data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0id2hpdGUiPjxwYXRoIGQ9Ik0zIDUuNWw4LTEuMXY3LjFIM3pNMTIuNSA0LjJMMjEgM3Y4LjVoLTguNXpNMyAxM2g4djcuMWwtOC0xLjF6TTEyLjUgMTNIMjF2OC41bC04LjUtMS4yeiIvPjwvc3ZnPg==&logoColor=white)](https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.2.0/SenaPromptPet_2.2.0_x64-setup.exe)
 [![Watch the demo](https://img.shields.io/badge/▶_Watch-68s_Demo-FF0000?style=for-the-badge&logo=youtube&logoColor=white)](https://youtu.be/QXDlOvP1Ojg)
 
 [![Stars](https://img.shields.io/github/stars/tomato-hug/sena-prompt-pet?style=flat-square&color=F59E0B)](https://github.com/tomato-hug/sena-prompt-pet/stargazers)
@@ -35,7 +35,7 @@ then stays by your input box playing piano as you type.
 
 | ⌨️ One-Key Optimization | 🎹 Keyboard Piano | 🦊 Living Companion | 🔒 Privacy by Design |
 | :--- | :--- | :--- | :--- |
-| `⌥E` / `Alt+E` rewrites your draft in place — 9 expert personas + unlimited custom styles | Your typing rhythm plays 17 classical pieces note by note | 5 skins with signature dances, 6 personalities, 364 bilingual lines | Counts keystrokes, never logs keycodes; API keys stay in your OS keychain |
+| `⌥E` / `Alt+E` rewrites your draft in place — 9 expert personas + unlimited custom styles | Your typing rhythm plays 17 classical pieces note by note | 5 skins with signature dances, 6 personalities, 364 bilingual lines | Counts keystrokes, never logs keycodes; keys stay local, sent only to your chosen API |
 
 ---
 
