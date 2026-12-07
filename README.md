@@ -213,17 +213,7 @@ tests/                 Automated tests for companion engine, preprocessing fidel
 
 Sena Prompt Pet is **Apache-2.0 licensed and ad-free**. It stores your model API key on your device and sends it to the API service you choose when it makes a model request.
 
-If Sena's keyboard melodies brighten your coding sessions or one-hotkey prompt optimization saves you daily copy-pasting, feel free to buy the author a cup of hot cocoa via WeChat Pay or Alipay. All tips help cover Apple Developer notarization renewals and new character skin & soundscape assets. Supporters can leave their **GitHub ID / handle** in the payment note to be credited in [SPONSORS.md](SPONSORS.md) (anonymous optional).
-
-<details>
-<summary><b>👉 Expand WeChat Pay / Alipay QR Codes</b></summary>
-<br>
-
-| WeChat Pay | Alipay |
-| :---: | :---: |
-| <img src="docs/assets/sponsor/wechat-reward.png" width="220" alt="WeChat Pay QR"> | <img src="docs/assets/sponsor/alipay-reward.png" width="220" alt="Alipay QR"> |
-
-</details>
+If Sena's keyboard melodies brighten your coding sessions or one-hotkey prompt optimization saves you daily copy-pasting, a ⭐ on GitHub is the best support right now — it helps more people find the project. Tips via WeChat Pay / Alipay are available in the [Chinese README](README.zh-CN.md).
 
 ---
 
