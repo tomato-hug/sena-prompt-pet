@@ -60,8 +60,8 @@ JWT（access token 15 分钟过期 + refresh token 轮换）；接口层
 
 | 平台 | 发布版本 | 安装包 |
 | --- | --- | --- |
-| macOS 13+ · Apple Silicon | v2.2.0 正式版 | [下载 DMG（已通过 Apple 公证）](https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.1.10/SenaPromptPet_2.1.10_aarch64.dmg) |
-| Windows 10（1809+）/ 11 · x64 | v2.2.0 正式版 | [下载 Windows 安装程序（EXE）](https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.1.10/SenaPromptPet_2.1.10_x64-setup.exe) |
+| macOS 13+ · Apple Silicon | v2.2.1 正式版 | [下载 DMG（已通过 Apple 公证）](https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.2.1/SenaPromptPet_2.2.1_aarch64.dmg) |
+| Windows 10（1809+）/ 11 · x64 | v2.2.1 正式版 | [下载 Windows 安装程序（EXE）](https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.2.1/SenaPromptPet_2.2.1_x64-setup.exe) |
 
 **桌面 v2.2.0** 新增第 5 套皮肤「草莓甜心」，五套皮肤二头身站姿与专属道具重构、五支专属热门舞，9 大专家精绘升级。[完整更新日志](CHANGELOG.md)
 
@@ -103,7 +103,7 @@ JWT（access token 15 分钟过期 + refresh token 轮换）；接口层
 | **优化提示词的操作摩擦** | 无 AI 提示词能力 | 需复制草稿、切换窗口再粘回结果 | 在支持的输入框按 `⌥E`（macOS）或 `Alt+E`（Windows）即可写回结果，8 秒内可撤回。 |
 | **优化风格定制与保真度** | — | 风格单一，改写易吞掉 URL、代码或硬约束 | **9 大官定专家 + 无限自定义优化风格**，搭配**门控式零漂移保真流水线**守护只读硬约束 |
 | **跨软件、跨会话复用** | 固定悬浮，不感知当前编辑框 | 提示词模板通常只在当前会话可用 | 在支持的编辑器、桌面客户端和浏览器输入框之间复用同一套专家风格。 |
-| **按键隐私与密钥安全** | 部分全局 Hook 易触发防毒或记录键码 | API Key 或历史草稿托管在第三方云端 | **物理级去识别化感知**：底层仅统计匿名敲击频率（零键码留存），API Key 仅保存在本机配置目录（混淆存储，只发给你配置的模型接口） |
+| **按键隐私与密钥安全** | 部分全局 Hook 易触发防毒或记录键码 | API Key 或历史草稿托管在第三方云端 | **物理级去识别化感知**：底层仅统计匿名敲击频率（零键码留存），API Key 仅保存在本机配置目录（混淆存储，只发给你配置的模型接口）。v2.2.1 起稳定版内置官方免费中转（每月 100 次、零配置）；自带 Key 仍免费不限。 |
 
 ---
 
