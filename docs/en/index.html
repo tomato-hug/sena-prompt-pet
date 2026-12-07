@@ -125,6 +125,25 @@ summary{cursor:pointer;color:var(--mut);font-size:13px}
 footer{border-top:1px solid var(--line);margin-top:70px;padding:30px 20px 44px;text-align:center;color:var(--dim);font-size:13.5px}
 footer a{color:var(--mut)}
 </style>
+<script>
+(function(){try{
+  var pref=localStorage.getItem('sena-lang');
+  var isEn=location.pathname.indexOf('/en/')!==-1;
+  if(!pref){
+    var l=(navigator.language||'zh').toLowerCase();
+    pref=l.indexOf('zh')===0?'zh':'en';
+  }
+  if(pref==='en'&&!isEn){location.replace('en/'+location.search+location.hash);}
+  if(pref==='zh'&&isEn){location.replace('../'+location.search+location.hash);}
+  document.addEventListener('click',function(e){
+    var a=e.target.closest&&e.target.closest('a[href]');
+    if(!a)return;
+    var h=a.getAttribute('href')||'';
+    if(h.indexOf('en/')===0||h==='/en/'||h.endsWith('/en/'))localStorage.setItem('sena-lang','en');
+    if(h==='../'||h==='./'||h==='/')localStorage.setItem('sena-lang','zh');
+  });
+}catch(e){}})();
+</script>
 </head>
 <body>
 <nav><div class="navin">
