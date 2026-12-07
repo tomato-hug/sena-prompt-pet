@@ -47,6 +47,16 @@ h2{font-size:clamp(24px,3.4vw,34px);font-weight:800;text-align:center}
 .lead{text-align:center;color:var(--mut);max-width:660px;margin:12px auto 0;font-size:16px}
 .cmp{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:34px}
 @media(max-width:720px){.cmp{grid-template-columns:1fr}}
+@media(max-width:720px){
+  .navin{flex-wrap:wrap;gap:8px;padding:10px 14px}
+  .navlinks{gap:12px;font-size:13px;flex-wrap:wrap}
+  .navlinks a:not(.navstar):not(.langsw){display:none}
+  header.hero{padding:52px 16px 28px}
+  .wrap{padding:0 14px}
+  section{padding:44px 0 4px}
+  .btn{padding:12px 20px;font-size:15px}
+}
+
 .cmp .box{border-radius:16px;padding:22px;font-size:15px;line-height:1.8}
 .cmp .before{background:var(--card);border:1px solid var(--line);color:var(--mut)}
 .cmp .after{background:linear-gradient(160deg,#1d1a10,#15151f 60%);border:1px solid rgba(255,215,94,.45);color:var(--txt)}
@@ -144,7 +154,7 @@ footer a{color:var(--mut)}
   <div class="logo">🎹 星奈 <span>Sena Prompt Pet</span></div>
   <div class="navlinks">
     <a href="#how">怎么用</a><a href="#features">功能</a><a href="#download">下载</a><a href="#faq">常见问题</a>
-    <a href="en/">English</a>
+    <a href="en/" class="langsw">English</a>
     <a class="navstar" href="https://github.com/tomato-hug/sena-prompt-pet" target="_blank" rel="noopener">⭐ Star</a>
   </div>
 </div></nav>
@@ -160,9 +170,9 @@ footer a{color:var(--mut)}
       <a class="btn btn-s" href="https://github.com/tomato-hug/sena-prompt-pet" target="_blank" rel="noopener">⭐ GitHub 点 Star</a>
     </div>
     <div class="stats">
-      <span><b>700+</b> 次下载</span><span>macOS 已通过 <b>Apple 公证</b></span><span><b>Apache-2.0</b> 开源</span><span><b>零</b>键码留存</span>
+      <span><b>800+</b> 次下载</span><span>macOS 已通过 <b>Apple 公证</b></span><span><b>Apache-2.0</b> 开源</span><span><b>零</b>键码留存</span>
     </div>
-    <div class="vidbox"><video src="sena-promo-zh.mp4" controls playsinline preload="metadata"></video></div>
+    <div class="vidbox"><video src="sena-promo-zh.mp4" poster="poster-zh.jpg" controls playsinline preload="metadata"></video></div>
     <p class="vidcap">68 秒看懂：大白话进去，专业提示词出来——顺带一只打字弹钢琴的桌宠。</p>
   </div>
 </header>

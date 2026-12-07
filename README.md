@@ -35,10 +35,10 @@ wrong password, and lockout paths.
 
 | Platform | Release | Installer |
 | --- | --- | --- |
-| macOS 13+ · Apple Silicon | v2.1.10 stable | [Download the Apple-notarized DMG](https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.1.10/SenaPromptPet_2.1.10_aarch64.dmg) |
-| Windows 10 (1809+) / 11 · x64 | v2.1.10 stable | [Download the Windows installer (EXE)](https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.1.10/SenaPromptPet_2.1.10_x64-setup.exe) |
+| macOS 13+ · Apple Silicon | v2.2.0 stable | [Download the Apple-notarized DMG](https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.2.0/SenaPromptPet_2.2.0_aarch64.dmg) |
+| Windows 10 (1809+) / 11 · x64 | v2.2.0 stable | [Download the Windows installer (EXE)](https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.2.0/SenaPromptPet_2.2.0_x64-setup.exe) |
 
-**Desktop v2.1.10** puts frequently used expert styles on the first row of the optimizer. You can pin up to three. Right-click Sena twice to fold her into a small star, then twice again to wake her. Keep typing and three little foxes will peek out one by one. [Full changelog](CHANGELOG.md)
+**Desktop v2.2.0** adds the 5th skin "Berry Patissier", redraws all five skins with per-skin props and signature dances, and upgrades the 9 expert portraits. [Full changelog](CHANGELOG.md)
 
 Get the latest macOS and Windows installers from the [desktop download page](https://sena.douqu.online/en/).
 
