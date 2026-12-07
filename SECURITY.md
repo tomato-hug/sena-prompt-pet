@@ -25,7 +25,6 @@ Use GitHub's private vulnerability reporting interface (**Security → Report a 
    - 在 macOS 上开启「跟随外部输入框」或使用 `⌥E` 原位一键优化时，应用通过系统标准辅助功能（`AXUIElement` / `AXObserver`）读取当前焦点编辑框几何边界或仅在用户主动触发魔法优化时读写当前编辑框草稿，并保留 8 秒本地内存原稿撤回槽（`OriginalTextVault`）。
    - 为防范命令行误注入风险，应用**主动隔离终端模拟器（Terminal / iTerm2 / PTY CLI）的自动吸附与按键注入**。
 3. **本地大模型 API Key 存储边界（Local API Key Storage）**
-   - 用户的 DeepSeek 或自定义 OpenAI 兼容接口密钥默认优先存入操作系统原生安全凭据库（如 macOS Keychain `com.sena.promptpet.credentials`）。
-   - 当系统钥匙串不可用或用户关闭系统凭据库开关时，本地 `credentials.vault.json` 采用的字节掩码仅用于防止明文裸露，**不等同于主密码派生的强密码学磁盘加密**。请妥善保护本机账户安全，且切勿将 `credentials.vault.json` 提交或分享给他人。
+   - 用户的 DeepSeek 或自定义 OpenAI 兼容接口密钥默认存入本机 `credentials.vault.json` 混淆保险库（字节掩码防明文裸露，非加密）；macOS 上可通过环境变量 `SENA_USE_OS_KEYCHAIN=1` 可选启用系统钥匙串后端。密钥只发往用户自选的模型接口。
 4. **自动更新签名校验（Signed Updates）**
    - 客户端内置基于 `BLAKE2b-512 + Ed25519`（Minisign）的更新归档验签逻辑（验签公钥见 `src-tauri/src/app_updater.rs`），拒绝安装未经有效私钥签名的更新包。发版签名私钥仅保存在受保护的离线环境与 GitHub Actions Secrets 中，严禁进入代码仓库。
