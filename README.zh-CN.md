@@ -10,6 +10,7 @@
 [![下载 macOS 版](https://img.shields.io/badge/下载-macOS_DMG-0D9488?style=for-the-badge&logo=apple&logoColor=white)](https://sena.douqu.online/)
 [![下载 Windows 版](https://img.shields.io/badge/下载-Windows_EXE-2563EB?style=for-the-badge&logo=windows&logoColor=white)](https://sena.douqu.online/)
 [![看演示视频](https://img.shields.io/badge/▶_演示-68秒视频-FF0000?style=for-the-badge&logo=youtube&logoColor=white)](https://youtu.be/QXDlOvP1Ojg)
+[![B站演示](https://img.shields.io/badge/▶_B站-演示视频-00A1D6?style=for-the-badge&logo=bilibili&logoColor=white)](https://www.bilibili.com/video/BV1HRkmzFExi)
 
 [![Stars](https://img.shields.io/github/stars/tomato-hug/sena-prompt-pet?style=flat-square&color=F59E0B)](https://github.com/tomato-hug/sena-prompt-pet/stargazers)
 [![Downloads](https://img.shields.io/github/downloads/tomato-hug/sena-prompt-pet/total?style=flat-square&color=0D9488&label=下载量)](https://github.com/tomato-hug/sena-prompt-pet/releases)
