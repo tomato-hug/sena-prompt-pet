@@ -191,6 +191,29 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: Sync Private Draft Vault for Local Pull (Strictly Draft - Invisible to Public)
+        if: success() && steps.meta.outputs.should_release != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          VER: ${{ steps.meta.outputs.version_name }}
+        run: |
+          set -euo pipefail
+          DRAFT_TAG="mobile-internal-draft"
+          EXISTING_ID="$(gh api "repos/${REPO}/releases" --jq ".[] | select(.tag_name == \"${DRAFT_TAG}\" and .draft == true) | .id" | head -n 1 || true)"
+          if [ -n "$EXISTING_ID" ]; then
+            gh api -X DELETE "repos/${REPO}/releases/${EXISTING_ID}" >/dev/null 2>&1 || true
+          fi
+          gh release create "$DRAFT_TAG" \
+            dist-mobile/*.apk \
+            dist-mobile/SIGNING_REPORT.txt \
+            --repo "$REPO" \
+            --target "${{ github.sha }}" \
+            --title "[Internal Draft Only - Do Not Publish] Sena IME ${VER}" \
+            --notes "Internal test draft artifact (${VER}). Invisible to public visitors." \
+            --draft \
+            --prerelease
+
       - name: Wipe temporary Release Keystore from runner
         if: always()
         run: |

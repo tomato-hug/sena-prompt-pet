@@ -243,15 +243,45 @@ class SenaPinyinImeEngine {
             pos += matchedLen
         }
 
+        val directT9Phrases = ArrayList<Pair<PhraseEntry, Int>>()
+        for (p in PHRASE_TABLE) {
+            if (locked != null && !p.pinyinSpaced.startsWith("$locked'") && p.pinyinSpaced != locked) {
+                continue
+            }
+            val boost = (userBoostMap[p.word] ?: 0) * 500
+            when {
+                p.t9Digits == cleanDigits ->
+                    directT9Phrases.add(p to (p.weight + 2500 + boost))
+                cleanDigits.length >= 2 && p.t9Initials == cleanDigits ->
+                    directT9Phrases.add(p to (p.weight + 900 + boost))
+                cleanDigits.length >= 3 && p.t9Digits.startsWith(cleanDigits) ->
+                    directT9Phrases.add(p to (p.weight + 400 + boost))
+            }
+        }
+        directT9Phrases.sortByDescending { it.second }
+        val topExactT9Phrase = if (locked == null) {
+            directT9Phrases.firstOrNull { it.first.t9Digits == cleanDigits }?.first
+        } else {
+            null
+        }
+        val effectiveComposing = topExactT9Phrase?.pinyinSpaced ?: bestSyllables.joinToString("'")
+
         val candidates = ArrayList<ImeCandidate>()
-        candidates.addAll(
-            buildChineseCandidates(
-                rawLen = rawDigits.length,
-                rawClean = bestSyllables.joinToString(""),
-                syllables = bestSyllables,
-                rawPerSyllable = accLengths.toIntArray(),
-            )
-        )
+        for ((p, _) in directT9Phrases.take(8)) {
+            if (candidates.none { it.text == p.word }) {
+                candidates.add(ImeCandidate(p.word, rawDigits.length, true))
+            }
+        }
+        for (c in buildChineseCandidates(
+            rawLen = rawDigits.length,
+            rawClean = bestSyllables.joinToString(""),
+            syllables = bestSyllables,
+            rawPerSyllable = accLengths.toIntArray(),
+        )) {
+            if (candidates.none { it.text == c.text }) {
+                candidates.add(c)
+            }
+        }
 
         // Also surface single-character top picks from alternative T9 syllables on the same digits
         if (locked == null && cleanDigits.length <= 6) {
@@ -269,7 +299,7 @@ class SenaPinyinImeEngine {
 
         return DecodeSnapshot(
             rawBuffer = rawDigits,
-            displayComposing = bestSyllables.joinToString("'"),
+            displayComposing = effectiveComposing,
             candidates = candidates.take(28),
             t9SidebarSyllables = sidebar.take(10),
         )
@@ -473,6 +503,8 @@ class SenaPinyinImeEngine {
             val pinyinSpaced: String,
             val pinyinCompact: String,
             val initials: String,
+            val t9Digits: String,
+            val t9Initials: String,
             val weight: Int,
         )
 
@@ -704,6 +736,7 @@ class SenaPinyinImeEngine {
             Triple("提示词", "ti'shi'ci", 1200),
             Triple("一键优化", "yi'jian'you'hua", 1200),
             Triple("星奈", "xing'nai", 1200),
+            Triple("双拼", "shuang'pin", 1160),
             Triple("帮我", "bang'wo", 1150),
             Triple("帮我写个", "bang'wo'xie'ge", 1180),
             Triple("帮我写一份", "bang'wo'xie'yi'fen", 1180),
@@ -801,11 +834,15 @@ class SenaPinyinImeEngine {
         private val PHRASE_TABLE: List<PhraseEntry> by lazy {
             RAW_PHRASES.map { (word, spaced, weight) ->
                 val parts = spaced.split("'")
+                val compact = parts.joinToString("")
+                val inits = parts.mapNotNull { it.firstOrNull() }.joinToString("")
                 PhraseEntry(
                     word = word,
                     pinyinSpaced = spaced,
-                    pinyinCompact = parts.joinToString(""),
-                    initials = parts.mapNotNull { it.firstOrNull() }.joinToString(""),
+                    pinyinCompact = compact,
+                    initials = inits,
+                    t9Digits = pinyinToT9Digits(compact),
+                    t9Initials = pinyinToT9Digits(inits),
                     weight = weight,
                 )
             }
