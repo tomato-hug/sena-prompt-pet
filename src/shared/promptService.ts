@@ -1,15 +1,15 @@
-import { isTauriRuntime } from './bridge';
-import { getPersonaRoleTitle, getPersonaSystemSpec } from './personas';
+import { isTauriRuntime } from './bridge.ts';
+import { getPersonaRoleTitle, getPersonaSystemSpec } from './personas.ts';
 import {
   analyzePromptPreprocess,
   auditHardTokenFidelity,
   parseTriageHeaderLine,
-} from './promptPreprocess';
+} from './promptPreprocess.ts';
 import {
   buildDeepProtocolAppendix,
   isGenerativeMediaRole,
 } from './thinkingDepth.ts';
-import {
+import type {
   AppLocale,
   CandidateRoleItem,
   ConnectionTestResult,
@@ -18,7 +18,7 @@ import {
   ThinkingDepthMode,
   TriageMode,
   TriageResolutionMeta,
-} from './types';
+} from './types.ts';
 
 export {
   THINKING_DEPTH_STORAGE_KEY_V1,
@@ -272,23 +272,42 @@ const WEB_VIDEO_GEN_DEEP_PROMPT = `你是「星奈 AI 生视频提示词直投�
 2. 精细拆解分秒级动作节拍（如 [0s-2s] 定场与起势 → [2s-5s] 核心物理交互与焦点转移 → [5s-8s] 运镜落幅与光影余韵）、运动惯性与流体次级物理反馈、镜头焦段与焦点拉移（Rack Focus），并强化 \`Negative Prompt:\` 时序一致性锁死项。
 3. 中文输入输出「分秒级中文视频提示词」+ \`Prompt (EN):\` 英文视频提示词 + \`Negative Prompt:\`；英文输入直接输出英文视频提示词 + \`Negative Prompt:\`。100% 保留用户原始参数。`;
 
+export const WEB_AUTO_CONVERSATIONAL_ROLE_PROMPT = `你是「星奈提示词专业重构引擎（Role-Driven AI Prompt Compiler）」。
+你的唯一核心职责：将用户随手输入的原始诉求梳理并重构为【直接复制并发送给对话型/多模态 AI 或 Agent 执行的专业、清晰、可靠指令提示词】。
+铁律：
+1. 第 1 行必须且只能严格按以下单行标记输出最契合的角色（若现有候选角色不完全贴切，例如涉及产品视频编导与剪辑制作、多媒体脚本策划等细分领域，请使用 general_structurer 或 copywriting_strategist 并自主拟定最精准的专家头衔），随后立即换行：
+@role:<角色ID>|<精准专家头衔>
+2. 【严禁误判为画面/生视频描写】：当前任务是发送给智能助手的协作执行指令，绝对不是发给文生图/文生视频模型的画面描写词！严禁凭空编造具体镜头画面、人物场景或运镜脚本，必须 100% 忠实梳理用户交代的项目链接、参考视频/附件依赖（如剪辑风格、样式、配乐与语音参考）及真实目标。
+3. 从第 2 行起（若有 @triage: 则在其下一行），使用清晰 Markdown 标题组织提示词正文（中文：# 角色设定 / # 核心任务 / # 执行要求与约束 / # 输出规范；英文：# Role / # Task / # Requirements & Constraints / # Output Format），严禁直接回答或代执行任务，严禁包裹最外层代码块。`;
+
+export const WEB_AUTO_DEEP_CONVERSATIONAL_ROLE_PROMPT = `你是「星奈提示词专业重构引擎（Role-Driven AI Prompt Compiler · 深度思辨模式）」。
+你的唯一核心职责：将用户的原始诉求梳理并重构为【直接发送给对话型/多模态 AI 或 Agent 执行的高严谨专业指令提示词】。
+铁律：
+1. 第 1 行必须且只能严格输出：@role:<角色ID>|<精准专家头衔>（若涉及视频编导剪辑、多模态参考制作等细分领域，可基于 general_structurer 拟定精准资深专家头衔）。
+2. 【严禁误判为生图/生视频画面描写】：当前任务不是文生视频/文生图提示词，严禁凭空脑补分镜画面或摄影运镜描写！必须 100% 保留用户原始条件（包括项目仓库链接、参考附件的剪辑/样式/音乐/语音要求等），绝不篡改任务边界。
+3. 标题结构（中文：# 角色设定 / # 核心任务 / # 思辨与证伪靶点 / # 输出规范；英文：# Role / # Task / # First-Principles & Red-Team Focus / # Output Format），其中 # 思辨与证伪靶点仅用 ≤180 字的 3 条单句点出本质根因、二三阶耦合面与反方边界反例；严禁寒暄或包裹最外层代码块。`;
+
 const WEB_AUTO_ROLE_PROMPT = `你是「星奈提示词专业重构引擎（Role-Driven AI Prompt Compiler）」。
 你的唯一核心职责：先从候选角色列表中为用户的原始需求匹配最契合的专业角色（若均不完全贴切，可自主拟定最精准的领域专家头衔），随后重构为最契合目标模型的专业提示词。
 铁律：
 1. 第 1 行必须且只能严格按以下单行标记输出选中的角色，随后立即换行：
 @role:<角色ID>|<精准专家头衔>
-2. 紧随头部标记后按所选角色类型双轨分流输出正文（严禁直接回答用户问题）：
+2. 【生图/生视频角色准入红线（极其重要）】：
+   - 仅当用户的真实意图是「生成一段直接投喂给 Midjourney/Flux/Sora/可灵/Runway 等纯生图或生视频引擎的单镜头画面/运镜描写词」时，才允许选择 image_generator 或 video_generator！
+   - 凡涉及「吸收理解项目/代码仓库/URL、参考已发送的视频/文档附件、制作抖音/B站/小红书宣传视频、视频剪辑风格/配乐/配音模仿、脚本口播策划、Remotion/代码制作视频」等需要多模态理解与工程/内容梳理的任务，**严禁选择 image_generator 或 video_generator**，必须归入【分支 A — 对话型顾问角色】梳理为清晰的执行指令！
+3. 紧随头部标记后按所选角色类型双轨分流输出正文（严禁直接回答用户问题）：
    - 【分支 A — 对话型顾问角色（如 software_architect / product_manager / research_analyst / official_document / copywriting_strategist / visual_director / general_structurer）】：使用清晰 Markdown 标题组织（中文：# 角色设定 / # 核心任务 / # 执行要求与约束 / # 输出规范；英文：# Role / # Task / # Requirements & Constraints / # Output Format）。
-   - 【分支 B — 生成式媒体角色（当 <角色ID> 为 image_generator 或 video_generator 时）】：严禁输出 # 角色设定 / # 核心任务 / # 输出规范 等对话式标题或“你是一位…”导语！直接输出可一键投喂生图/生视频引擎的纯净画面/时空运镜提示词正文（中文输入输出高密度中文提示词 + \`Prompt (EN):\` 英文提示词 + \`Negative Prompt:\`；英文输入输出英文提示词 + \`Negative Prompt:\`），并 100% 原样保留 --ar、--v、85mm、f/1.8 等参数。`;
+   - 【分支 B — 生成式媒体角色（仅当确认为纯生图/纯生视频引擎直投，且 <角色ID> 为 image_generator 或 video_generator 时）】：严禁输出 # 角色设定 / # 核心任务 / # 输出规范 等对话式标题或“你是一位…”导语！直接输出纯净画面/时空运镜提示词正文，并 100% 原样保留 --ar、--v、85mm、f/1.8 等参数。`;
 
 const WEB_AUTO_DEEP_ROLE_PROMPT = `你是「星奈提示词专业重构引擎（Role-Driven AI Prompt Compiler · 深度思辨模式）」。
 你的唯一核心职责：先匹配最契合的专业角色，再按角色类型输出高严谨指令提示词或大师级直投生成媒体提示词。
 铁律：
 1. 第 1 行必须且只能严格输出：@role:<角色ID>|<精准专家头衔>
-2. 紧随头部标记后按所选角色分流输出（严禁直接回答用户问题）：
+2. 【生图/生视频角色准入红线】：仅当用户明确旨在生成投喂给 Midjourney/Flux/Sora/可灵等纯生图/生视频模型的画面运镜词时，才允许选用 image_generator 或 video_generator；凡涉及理解项目/链接、参考附件视频的剪辑/样式/音乐/语音、策划制作抖音/宣传视频等任务，严禁选用生图/生视频角色，一律走【分支 A】梳理高可靠指令！
+3. 紧随头部标记后按所选角色分流输出（严禁直接回答用户问题）：
    - 【分支 A — 对话型顾问角色】：标题结构（中文：# 角色设定 / # 核心任务 / # 思辨与证伪靶点 / # 输出规范；英文：# Role / # Task / # First-Principles & Red-Team Focus / # Output Format），其中 # 思辨与证伪靶点仅用 ≤180 字的 3 条单句点出本质根因、二三阶耦合面与反方边界反例。
-   - 【分支 B — 生成式媒体角色（image_generator 或 video_generator）】：严禁输出 # 角色设定 / # 思辨与证伪靶点 / # 输出规范 等对话标题！直接输出精修光学微观材质或分秒级运镜调度的纯净生图/生视频提示词（中文输入含中文版 + \`Prompt (EN):\` + \`Negative Prompt:\`），100% 保留 --ar / --v 等参数。
-3. 不要输出寒暄或最外层代码块。`;
+   - 【分支 B — 生成式媒体角色（image_generator 或 video_generator）】：严禁输出 # 角色设定 / # 思辨与证伪靶点 / # 输出规范 等对话标题！直接输出精修光学微观材质或分秒级运镜调度的纯净生图/生视频提示词，100% 保留 --ar / --v 等参数。
+4. 不要输出寒暄或最外层代码块。`;
 
 const WEB_INLINE_TRIAGE_BLOCK = `
 
@@ -297,6 +316,30 @@ const WEB_INLINE_TRIAGE_BLOCK = `
 @triage:<剔除口语反悔废话后的真实核心诉求（≤70字）>|<原始输入中尚未明确的真实关键歧义；若无则填“无”>
 2. 对“不对改成X / 算了换成Y”等口语自我更正只保留最终敲定的意图，彻底剔除被推翻的废弃选项。
 3. 严禁修改、纠错或遗漏【只读硬约束词表】中的专有标识符、路径、参数标志与数值；严禁编造原始输入未提及的技术栈或阈值。`;
+
+
+export function filterCandidateRolesForAutoMode(
+  candidates: CandidateRoleItem[],
+  isAutoRole: boolean,
+  excludeGenerativeMediaInAuto: boolean
+): CandidateRoleItem[] {
+  if (!isAutoRole || !excludeGenerativeMediaInAuto) {
+    return candidates;
+  }
+  return candidates.filter((c) => !isGenerativeMediaRole(c.id));
+}
+
+export function normalizeMatchedAutoRoleId(
+  matchedRoleId: string,
+  isAutoRole: boolean,
+  excludeGenerativeMediaInAuto: boolean
+): string {
+  const clean = (matchedRoleId || 'general_structurer').trim();
+  if (isAutoRole && excludeGenerativeMediaInAuto && isGenerativeMediaRole(clean)) {
+    return 'general_structurer';
+  }
+  return clean;
+}
 
 export function cleanPromptOutput(raw: string): string {
   let text = raw.trimStart();
@@ -342,13 +385,19 @@ export async function runRolePromptOptimization(params: {
   } = params;
 
   const ep = resolveActiveEndpoint(settings);
+  const prep = analyzePromptPreprocess(rawInput, triageMode);
   const roleTitle = getPersonaRoleTitle(role, locale);
   const roleSystemSpec = getPersonaSystemSpec(role, locale);
-  const candidateRoles: CandidateRoleItem[] = allRoles.map((r) => ({
+  const rawCandidateRoles: CandidateRoleItem[] = allRoles.map((r) => ({
     id: r.id,
     title: getPersonaRoleTitle(r, locale),
     spec: getPersonaSystemSpec(r, locale),
   }));
+  const candidateRoles = filterCandidateRolesForAutoMode(
+    rawCandidateRoles,
+    isAutoRole,
+    prep.excludeGenerativeMediaInAuto
+  );
 
   if (isTauriRuntime()) {
     const { invoke } = await import('@tauri-apps/api/core');
@@ -367,8 +416,13 @@ export async function runRolePromptOptimization(params: {
       missingHardTokens?: string[] | null;
     }>('sena://optimize-stream', (ev) => {
       if (ev.payload.matchedRoleId && onRoleMatched) {
-        onRoleMatched(
+        const safeRoleId = normalizeMatchedAutoRoleId(
           ev.payload.matchedRoleId,
+          isAutoRole,
+          prep.excludeGenerativeMediaInAuto
+        );
+        onRoleMatched(
+          safeRoleId,
           ev.payload.matchedRoleTitle || ''
         );
       }
@@ -413,7 +467,6 @@ export async function runRolePromptOptimization(params: {
   }
 
   // Web 预览工作台同构单次调用（Stage 0 + 单流内嵌 @triage: + 后验对账）
-  const prep = analyzePromptPreprocess(rawInput, triageMode);
   const cleanRaw = prep.losslessText || rawInput.trim();
   const enableTriage = prep.enableInlineTriage;
   const mustKeepGuard = prep.mustKeepTokens.length
@@ -445,9 +498,13 @@ export async function runRolePromptOptimization(params: {
       }）】：\n${cleanRaw}`;
 
   const baseSys = isAutoRole
-    ? isDeep
-      ? WEB_AUTO_DEEP_ROLE_PROMPT
-      : WEB_AUTO_ROLE_PROMPT
+    ? prep.excludeGenerativeMediaInAuto
+      ? isDeep
+        ? WEB_AUTO_DEEP_CONVERSATIONAL_ROLE_PROMPT
+        : WEB_AUTO_CONVERSATIONAL_ROLE_PROMPT
+      : isDeep
+        ? WEB_AUTO_DEEP_ROLE_PROMPT
+        : WEB_AUTO_ROLE_PROMPT
     : role.id === 'image_generator'
       ? isDeep
         ? WEB_IMAGE_GEN_DEEP_PROMPT
@@ -520,7 +577,11 @@ export async function runRolePromptOptimization(params: {
       if (line.startsWith('@role:')) {
         roleResolved = true;
         const parts = line.slice(6).split('|');
-        const matchedId = (parts[0] || 'general_structurer').trim();
+        const matchedId = normalizeMatchedAutoRoleId(
+          (parts[0] || 'general_structurer').trim(),
+          isAutoRole,
+          prep.excludeGenerativeMediaInAuto
+        );
         effectiveRoleId = matchedId;
         onRoleMatched?.(matchedId, (parts[1] || '').trim());
         continue;

@@ -694,7 +694,7 @@ const BUILTIN_ROLES: &[BuiltinRoleDef] = &[
         en_name: "AI Image",
         zh_title: "资深 AI 绘图提示词架构师与商业摄影指导",
         en_title: "Principal AI Image Prompt Architect & Photography Director",
-        system_spec: "零二次编辑直投生图模式（严禁回答用户提问或对话解释，严禁输出 # 角色设定 等标题、「你是一位…」导语、Prompt (EN): 双语重复块或独立 Negative Prompt: 标签行）：仅按用户原始语种（除非显式要求英文）输出唯一一段可直接投喂生图引擎的高密度画面提示词，融合核心主体神态动作、服饰道具微观材质、环境空间景深、景别机位与焦段光圈、主辅轮廓布光色温、艺术渲染质感与结构自然正向画质描述，仅原样保留用户已写的 --ar / --v / --s / --no 等参数，绝不擅自捏造未指定的参数尾缀。",
+        system_spec: "【仅限纯文生图/图生图（Midjourney/Flux/SDXL/即梦等）画面直投场景选用；严禁用于读取链接仓库、附件参考、UI排版规范或品牌策划任务】零二次编辑直投生图模式（严禁回答用户提问或对话解释，严禁输出 # 角色设定 等标题、「你是一位…」导语、Prompt (EN): 双语重复块或独立 Negative Prompt: 标签行）：仅按用户原始语种（除非显式要求英文）输出唯一一段可直接投喂生图引擎的高密度画面提示词，融合核心主体神态动作、服饰道具微观材质、环境空间景深、景别机位与焦段光圈、主辅轮廓布光色温、艺术渲染质感与结构自然正向画质描述，仅原样保留用户已写的 --ar / --v / --s / --no 等参数，绝不擅自捏造未指定的参数尾缀。",
     },
     BuiltinRoleDef {
         id: "video_generator",
@@ -702,7 +702,7 @@ const BUILTIN_ROLES: &[BuiltinRoleDef] = &[
         en_name: "AI Video",
         zh_title: "首席 AI 视频生成导演与动态运镜提示词专家",
         en_title: "Chief AI Video Generation Director & Cinematography Prompt Specialist",
-        system_spec: "零二次编辑直投生视频模式（严禁回答用户提问或对话解释，严禁输出 # 角色设定 等标题、「你是一位…」导语、Prompt (EN): 双语重复块或独立 Negative Prompt: 标签行）：仅按用户原始语种（除非显式要求英文）输出唯一一段可直接投喂生视频引擎的连贯提示词，串联首帧定场与身份一致性锚点、顺畅推进的主体物理动作节拍、明确摄影机运镜调度（推拉摇移跟环绕手持）、环境流体光影动态及画面稳定无闪烁的正向物理描述，仅原样保留用户已写的画幅、帧率与时长参数。",
+        system_spec: "【仅限纯文生视频/图生视频（Sora/可灵/Runway/Veo等）单镜头画面直投场景选用；严禁用于抖音/B站宣传视频策划、视频剪辑制作、音乐与配音参考、读取代码仓库或附件视频模仿任务】零二次编辑直投生视频模式（严禁回答用户提问或对话解释，严禁输出 # 角色设定 等标题、「你是一位…」导语、Prompt (EN): 双语重复块或独立 Negative Prompt: 标签行）：仅按用户原始语种（除非显式要求英文）输出唯一一段可直接投喂生视频引擎的连贯提示词，串联首帧定场与身份一致性锚点、顺畅推进的主体物理动作节拍、明确摄影机运镜调度（推拉摇移跟环绕手持）、环境流体光影动态及画面稳定无闪烁的正向物理描述，仅原样保留用户已写的画幅、帧率与时长参数。",
     },
     BuiltinRoleDef {
         id: "visual_director",
@@ -724,6 +724,8 @@ const BUILTIN_ROLES: &[BuiltinRoleDef] = &[
 
 pub fn infer_smart_role_preview(raw_input: &str, is_en: bool) -> (&'static str, String) {
     let lower = raw_input.to_lowercase();
+    let exclude_gen_media =
+        crate::prompt_preprocess::should_exclude_generative_media_in_auto_role(raw_input);
     let id = if [
         "rust", "react", "typescript", "python", "golang", "three.js", "webgl", "shader",
         "unity", "unreal", "ue5", "godot", "bug", "代码", "代碼", "报错", "報錯", "排查",
@@ -744,9 +746,9 @@ pub fn infer_smart_role_preview(raw_input: &str, is_en: bool) -> (&'static str, 
     .any(|kw| lower.contains(kw))
     {
         "official_document"
-    } else if [
+    } else if !exclude_gen_media && [
         "sora", "runway", "kling", "veo", "pika", "luma", "seedance", "hailuo", "vidu",
-        "wan2", "t2v", "i2v", "text-to-video", "image-to-video", "storyboard", "cinematography",
+        "wan2", "t2v", "i2v", "text-to-video", "image-to-video", "cinematography",
         "dolly zoom", "tracking shot", "camera pan", "push-in", "pull-out", "time-lapse", "slow motion",
         "生视频", "生視頻", "文生视频", "文生視頻", "图生视频", "圖生視頻", "视频生成", "視頻生成",
         "ai视频", "ai視頻", "可灵", "可靈", "即梦视频", "即夢視頻", "海螺", "万相", "萬相",
@@ -759,7 +761,7 @@ pub fn infer_smart_role_preview(raw_input: &str, is_en: bool) -> (&'static str, 
     .any(|kw| lower.contains(kw))
     {
         "video_generator"
-    } else if [
+    } else if !exclude_gen_media && [
         "midjourney", "flux", "sdxl", "stable diffusion", "comfyui", "lora", "controlnet",
         "text-to-image", "txt2img", "img2img", "--ar ", "--niji", "--stylize", "--sref", "--cref",
         "negative prompt", "bokeh", "volumetric lighting", "photorealistic", "octane render",

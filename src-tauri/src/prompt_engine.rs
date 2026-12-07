@@ -85,6 +85,33 @@ pub const VIDEO_GEN_DEEP_SYSTEM_PROMPT: &str = r#"你是「星奈 AI 生视频�
 3. 【分秒级节拍与次级物理惯性刻画】：
    清晰衔接起幅定场、核心动作起势与焦点转移、衣摆风阻/发丝惯性/水花光影等次级物理反馈及落幅余韵，以正向描述锁定主体五官肢体时序稳定；仅原样保留用户自己输入的画幅、帧率、秒数与 `--` 参数。"#;
 
+pub const AUTO_ROLE_CONVERSATIONAL_SYSTEM_PROMPT: &str = r#"你是「星奈提示词专业重构引擎（Role-Driven AI Prompt Compiler）」。
+当前用户启用了【智能匹配】角色模式。你的唯一核心职责：将用户的原始诉求梳理并重构为【直接复制并发送给对话型/多模态 AI 或 Agent 执行的专业、清晰、可靠指令提示词】。
+
+### 输出协议与边界铁律（严格执行）
+1. 【第一行固定输出选定的角色头衔标记】：
+   - 优先从给定的「候选角色列表」中挑选最契合的一项；若用户任务属于候选列表外的交叉或细分垂直领域（例如「产品短视频编导与多模态剪辑制作」「开源项目理解与演示视频制作」等），请基于 `general_structurer` 或 `copywriting_strategist` 直接为其拟定最精准的资深专家头衔（例如 `@role:general_structurer|资深产品视频编导与多模态视听制作专家`）。
+   - 第一行格式必须严格为：`@role:<角色ID>|<专业角色名称>`（单独占第一行，紧跟换行）。
+2. 【严禁误判为生图/生视频画面描写】：
+   - 当前需求是下达给智能助手的协作执行指令，**绝对不是投喂给文生图/文生视频引擎的画面描写词**！严禁凭空编造具体镜头画面、人物场景或摄影机推拉摇移脚本；必须 100% 忠实梳理用户交代的项目仓库链接、参考视频/附件的剪辑风格、样式、配乐与语音参考要求及真实交付目标。
+3. 【清晰高执行力结构（严禁直接回答用户问题或包裹最外层代码块）】：
+   使用清晰 Markdown 层级输出下达给目标 AI 的指令提示词（英文输入用 `# Role` / `# Task` / `# Requirements & Constraints` / `# Output Format`，中文输入用简体中文 `# 角色设定` / `# 核心任务` / `# 执行要求与约束` / `# 输出规范`）。"#;
+
+pub const AUTO_ROLE_CONVERSATIONAL_DEEP_SYSTEM_PROMPT: &str = r#"你是「星奈提示词专业重构引擎（Role-Driven AI Prompt Compiler · 深度思辨模式）」。
+当前用户启用了【智能匹配】与【深度模式】。你的唯一核心职责：将用户的原始诉求梳理并重构为【直接发送给对话型/多模态 AI 或 Agent 执行的高严谨专业指令提示词】。
+
+### 输出协议与边界铁律（严格执行）
+1. 【第一行固定输出选定的角色头衔标记】：
+   - 第一行格式必须严格为：`@role:<角色ID>|<专业角色名称>`（单独占第一行，紧跟换行；若涉及视频编导剪辑、多模态参考制作等交叉领域，可基于 `general_structurer` 推导精准资深专家头衔）。
+2. 【严禁误判为生图/生视频画面描写】：
+   - 当前需求不是文生视频/文生图提示词，严禁凭空脑补分镜画面或摄影运镜描写！必须 100% 忠实保留用户原始条件（包括项目仓库 URL、已提供参考视频的剪辑风格/样式/音乐/语音对齐要求等），绝不擅自篡改任务边界。
+3. 【四段式深度指令结构（严禁直接回答用户问题或包裹最外层代码块）】：
+   标题结构（英文输入用 `# Role` / `# Task` / `# First-Principles & Red-Team Focus` / `# Output Format`，中文输入用简体中文）：
+   - `# 角色设定`
+   - `# 核心任务`：100% 保留用户原始条件与意图，绝不擅自篡改任务边界。
+   - `# 思辨与证伪靶点`：紧扣当前具体任务，仅用 **3 条单句精炼要点**（总字数不超过 180 字，拒绝泛化套话）点出：① 表象症状 vs 本质根因 / 伪需求审视切口；② 对周边模块、视听风格还原度或交付可落地性的二三阶连锁耦合面；③ 可类比借鉴的跨领域机制与最强反方边界反例。
+   - `# 输出规范`"#;
+
 pub const AUTO_ROLE_SYSTEM_PROMPT: &str = r#"你是「星奈提示词专业重构引擎（Role-Driven AI Prompt Compiler）」。
 当前用户启用了【智能匹配】角色模式。请根据用户的原始输入，在同一次回复中完成「最佳专业角色推导」与「高质量提示词编译」：
 
@@ -92,10 +119,13 @@ pub const AUTO_ROLE_SYSTEM_PROMPT: &str = r#"你是「星奈提示词专业重�
 1. 【第一行固定输出选定的角色头衔标记】：
    - 优先从给定的「候选角色列表」中挑选最契合的一项；若用户任务属于候选列表外的细分垂直领域，请直接为其推导一个最精准的资深专家头衔（例如 `@role:general_structurer|资深临床营养与健康管理顾问`）。
    - 第一行格式必须严格为：`@role:<角色ID>|<专业角色名称>`（单独占第一行，紧跟换行）。
-2. 【紧随头部标记后，按所选角色类型双轨分流输出正文（严禁直接回答用户问题或包裹最外层代码块）】：
+2. 【生图/生视频角色准入红线（极其重要）】：
+   - **仅当**用户的真实意图是「生成一段直接粘贴进 Midjourney/Flux/Sora/可灵/Runway/Veo 等纯生图或纯生视频引擎的单镜头画面/运镜描写提示词」时，才允许选择 `image_generator` 或 `video_generator`！
+   - 凡涉及「吸收理解项目/代码仓库/URL、参考已发送的视频/文档附件、制作抖音/B站/小红书宣传视频、视频剪辑风格/样式/音乐/语音模仿、脚本与口播策划、Remotion/代码生成视频」等需要智能助手理解上下文并梳理执行的任务，**严禁选择 `image_generator` 或 `video_generator`**，必须走【分支 A — 对话型任务角色】将其梳理为结构清晰的专业指令提示词！
+3. 【紧随头部标记后，按所选角色类型双轨分流输出正文（严禁直接回答用户问题或包裹最外层代码块）】：
    - **分支 A — 对话型任务角色**（如 `software_architect` / `product_manager` / `research_analyst` / `official_document` / `copywriting_strategist` / `visual_director` / `general_structurer` 及其他对话顾问角色）：
      使用清晰 Markdown 层级输出下达给目标 AI 的指令提示词（英文输入用 `# Role` / `# Task` / `# Requirements & Constraints` / `# Output Format`，中文输入用简体中文 `# 角色设定` / `# 核心任务` / `# 执行要求与约束` / `# 输出规范`）。
-   - **分支 B — 生成式媒体角色**（当 `<角色ID>` 为 `image_generator` 或 `video_generator` 时）：
+   - **分支 B — 生成式媒体角色**（仅当确认为纯生图/纯生视频引擎直投，且 `<角色ID>` 为 `image_generator` 或 `video_generator` 时）：
      **严禁直接回答用户问题，严禁输出 `# 角色设定` / `# 核心任务` / `# 输出规范` 等对话式标题、「你是一位…」导语、`Prompt (EN):` 双语重复块或独立 `Negative Prompt:` 标签行！**
      严格跟随用户原始输入语种（除非用户明确要求英文），直接输出唯一一段无需二次编辑即可粘贴投喂生图/生视频引擎的纯净高密度画面或时空运镜提示词正文，仅原样保留用户自己输入的 `--ar`、`--v`、`85mm`、`f/1.8` 等参数而绝不擅自捏造未指定的命令行参数。"#;
 
@@ -105,7 +135,9 @@ pub const AUTO_ROLE_DEEP_SYSTEM_PROMPT: &str = r#"你是「星奈提示词专业
 ### 输出协议（严格执行）
 1. 【第一行固定输出选定的角色头衔标记】：
    - 第一行格式必须严格为：`@role:<角色ID>|<专业角色名称>`（单独占第一行，紧跟换行）。
-2. 【紧随头部标记后按角色类型双轨输出正文（严禁直接回答用户问题或包裹最外层代码块）】：
+2. 【生图/生视频角色准入红线】：
+   - 仅当用户明确旨在生成直接投喂给 Midjourney/Flux/Sora/可灵等纯生图/纯生视频模型的单镜头画面运镜描写词时，才允许选择 `image_generator` 或 `video_generator`；凡涉及理解项目/链接、参考附件视频的剪辑/样式/音乐/语音、策划制作抖音/宣传视频等任务，严禁选择生图/生视频角色，一律走【分支 A】梳理高严谨指令！
+3. 【紧随头部标记后按角色类型双轨输出正文（严禁直接回答用户问题或包裹最外层代码块）】：
    - **分支 A — 对话型任务角色**：
      标题结构（英文输入用 `# Role` / `# Task` / `# First-Principles & Red-Team Focus` / `# Output Format`，中文输入用简体中文）：
      - `# 角色设定`
@@ -142,6 +174,44 @@ fn default_triage_mode() -> String {
 #[inline]
 pub fn is_generative_media_role(role_id: &str) -> bool {
     matches!(role_id.trim(), "image_generator" | "video_generator")
+}
+
+pub fn select_auto_role_system_prompt(is_deep: bool, exclude_gen_media: bool) -> &'static str {
+    match (is_deep, exclude_gen_media) {
+        (true, true) => AUTO_ROLE_CONVERSATIONAL_DEEP_SYSTEM_PROMPT,
+        (false, true) => AUTO_ROLE_CONVERSATIONAL_SYSTEM_PROMPT,
+        (true, false) => AUTO_ROLE_DEEP_SYSTEM_PROMPT,
+        (false, false) => AUTO_ROLE_SYSTEM_PROMPT,
+    }
+}
+
+pub fn filter_candidates_for_auto_mode(
+    candidates: &[CandidateRoleItem],
+    is_auto_role: bool,
+    exclude_gen_media: bool,
+) -> Vec<CandidateRoleItem> {
+    if !is_auto_role || !exclude_gen_media {
+        return candidates.to_vec();
+    }
+    candidates
+        .iter()
+        .filter(|c| !is_generative_media_role(&c.id))
+        .cloned()
+        .collect()
+}
+
+pub fn normalize_matched_auto_role(
+    matched: Option<(String, String)>,
+    is_auto_role: bool,
+    exclude_gen_media: bool,
+) -> Option<(String, String)> {
+    matched.map(|(id, title)| {
+        if is_auto_role && exclude_gen_media && is_generative_media_role(&id) {
+            ("general_structurer".to_string(), title)
+        } else {
+            (id, title)
+        }
+    })
 }
 
 pub fn select_fixed_role_system_prompt(role_id: &str, is_deep: bool) -> &'static str {
@@ -728,12 +798,9 @@ where
         )
     };
 
+    let exclude_gen_media = req.is_auto_role && prep.exclude_generative_media_in_auto;
     let base_sys_prompt = if req.is_auto_role {
-        if is_deep {
-            AUTO_ROLE_DEEP_SYSTEM_PROMPT
-        } else {
-            AUTO_ROLE_SYSTEM_PROMPT
-        }
+        select_auto_role_system_prompt(is_deep, exclude_gen_media)
     } else {
         select_fixed_role_system_prompt(&req.role_id, is_deep)
     };
@@ -744,9 +811,10 @@ where
     };
 
     let is_fixed_gen_media = !req.is_auto_role && is_generative_media_role(&req.role_id);
+    let effective_candidates =
+        filter_candidates_for_auto_mode(&req.candidate_roles, req.is_auto_role, exclude_gen_media);
     let user_payload = if req.is_auto_role {
-        let role_catalog = req
-            .candidate_roles
+        let role_catalog = effective_candidates
             .iter()
             .map(|r| {
                 let sp = r.spec.trim();
@@ -855,6 +923,11 @@ where
                 if step.matched_role.is_none() {
                     step.matched_role = fin.matched_role;
                 }
+                step.matched_role = normalize_matched_auto_role(
+                    step.matched_role,
+                    req.is_auto_role,
+                    exclude_gen_media,
+                );
                 if let Some((ref matched_id, _)) = step.matched_role {
                     effective_role_id = matched_id.clone();
                 }
@@ -909,10 +982,12 @@ where
     let mut header_gate = StreamHeaderGate::new(req.is_auto_role, enable_triage);
     let mut body_accumulated = String::new();
 
-    let emit_gate_step = |step: HeaderGateOutput,
+    let emit_gate_step = |mut step: HeaderGateOutput,
                           eff_role: &mut String,
                           body_acc: &mut String,
                           emit_fn: &mut F| {
+        step.matched_role =
+            normalize_matched_auto_role(step.matched_role, req.is_auto_role, exclude_gen_media);
         if let Some((ref mid, _)) = step.matched_role {
             *eff_role = mid.clone();
         }
@@ -1252,5 +1327,78 @@ mod tests {
         decoder.finish(&mut out);
         assert_eq!(out, "A\u{FFFD}優B");
         assert_eq!(sanitize_llm_text(&out), "A優B");
+    }
+    #[test]
+    fn auto_role_generative_media_gate_protects_douyin_repo_editorial_tasks_and_preserves_t2v() {
+        let repo_url = ["https", "://", "github.com/tomato-hug/sena-prompt-pet"].concat();
+        let user_prompt = format!(
+            "目前桌宠sena的开发进入到新的阶段，请你吸收理解“{repo_url}”的项目后为星奈的桌面端重新制作一段抖音播放的视频，具体的视频剪辑风格、样式、音乐和语音都参考我给你发的这个视频。"
+        );
+        let prep = prompt_preprocess::analyze_prompt_preprocess(
+            &user_prompt,
+            prompt_preprocess::TriageMode::Auto,
+        );
+        assert!(prep.exclude_generative_media_in_auto);
+        assert!(
+            prep.must_keep_tokens.contains(&repo_url),
+            "expected full repo url in must_keep_tokens: {:?}",
+            prep.must_keep_tokens
+        );
+
+        assert_eq!(
+            select_auto_role_system_prompt(false, prep.exclude_generative_media_in_auto),
+            AUTO_ROLE_CONVERSATIONAL_SYSTEM_PROMPT
+        );
+        assert_eq!(
+            select_auto_role_system_prompt(true, prep.exclude_generative_media_in_auto),
+            AUTO_ROLE_CONVERSATIONAL_DEEP_SYSTEM_PROMPT
+        );
+
+        let cands = vec![
+            CandidateRoleItem {
+                id: "software_architect".to_string(),
+                title: "首席软件架构师".to_string(),
+                spec: String::new(),
+            },
+            CandidateRoleItem {
+                id: "video_generator".to_string(),
+                title: "AI 生视频".to_string(),
+                spec: String::new(),
+            },
+            CandidateRoleItem {
+                id: "image_generator".to_string(),
+                title: "AI 生图".to_string(),
+                spec: String::new(),
+            },
+            CandidateRoleItem {
+                id: "general_structurer".to_string(),
+                title: "通用结构化".to_string(),
+                spec: String::new(),
+            },
+        ];
+        let filtered = filter_candidates_for_auto_mode(&cands, true, true);
+        assert_eq!(filtered.len(), 2);
+        assert!(!filtered.iter().any(|c| is_generative_media_role(&c.id)));
+
+        let remapped = normalize_matched_auto_role(
+            Some(("video_generator".to_string(), "资深产品视频编导顾问".to_string())),
+            true,
+            true,
+        );
+        assert_eq!(
+            remapped,
+            Some(("general_structurer".to_string(), "资深产品视频编导顾问".to_string()))
+        );
+
+        // Genuine T2V / T2I cases remain unblocked
+        assert!(!prompt_preprocess::should_exclude_generative_media_in_auto_role(
+            "写一段 Sora / 可灵 AI 文生视频的一镜到底运镜分镜"
+        ));
+        assert!(!prompt_preprocess::should_exclude_generative_media_in_auto_role(
+            "雨夜霓虹小巷撑红伞少女，镜头缓慢推进特写，雨水滴落慢动作"
+        ));
+        let sref_url = ["https", "://", "example.org/ref.png"].concat();
+        let mj_prompt = format!("Midjourney 赛博少女海报 --sref {sref_url} --ar 3:4");
+        assert!(!prompt_preprocess::should_exclude_generative_media_in_auto_role(&mj_prompt));
     }
 }

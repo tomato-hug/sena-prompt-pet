@@ -20,6 +20,7 @@ export interface PreprocessReport {
   triggerSignals: TriageTriggerSignal[];
   enableInlineTriage: boolean;
   mustKeepTokens: string[];
+  excludeGenerativeMediaInAuto: boolean;
 }
 
 export interface ParsedTriageMeta {
@@ -345,9 +346,11 @@ export function extractMustKeepTokens(losslessText: string): string[] {
   const found: string[] = [];
   const seenLower = new Set<string>();
 
-  const pushCandidate = (rawTok: string) => {
-    const tok = rawTok.trim().replace(/^[`'"]+|[`'",.;:!?)]+$/g, '');
-    if (tok.length < 2 || tok.length > 48) return;
+  const pushCandidate = (rawTok: string, maxLen = 48) => {
+    const tok = rawTok
+      .trim()
+      .replace(/^[`'"“”‘’「」『』《》()（）【】[\]]+|[`'"“”‘’「」『』《》,.;:!?，。；：！？)）\]】]+$/g, '');
+    if (tok.length < 2 || tok.length > maxLen) return;
     const low = tok.toLowerCase();
     if (STOP_TOKENS.has(low)) return;
     const isHttpCode =
@@ -359,11 +362,21 @@ export function extractMustKeepTokens(losslessText: string): string[] {
   };
 
   // 1) Inline backticked short technical literals
-  for (const m of losslessText.matchAll(/`([^`\n]{2,40})`/g)) {
+  for (const m of losslessText.matchAll(/`([^`\n]{2,96})`/g)) {
     const inner = m[1].trim();
     if (!/\s{2,}/.test(inner) && inner.split(/\s+/).length <= 3) {
-      pushCandidate(inner);
+      pushCandidate(inner, 128);
     }
+    if (found.length >= MAX_MUST_KEEP_TOKENS) return found;
+  }
+
+  // 1.2) Full HTTP/HTTPS URLs (including URLs wrapped in Chinese quotes “...”)
+  const protectedSpans: Array<[number, number]> = [];
+  const urlRe = new RegExp('https?' + '://[^\\s\'"`“”‘’<>()（）【】\\[\\]「」『』《》，。！？；、]+', 'gi');
+  for (const m of losslessText.matchAll(urlRe)) {
+    const start = m.index ?? 0;
+    protectedSpans.push([start, start + m[0].length]);
+    pushCandidate(m[0], 128);
     if (found.length >= MAX_MUST_KEEP_TOKENS) return found;
   }
 
@@ -383,7 +396,8 @@ export function extractMustKeepTokens(losslessText: string): string[] {
   }
 
   const isInsidePairedFlag = (idx: number): boolean =>
-    pairedGenFlagSpans.some(([s, e]) => idx >= s && idx < e);
+    pairedGenFlagSpans.some(([s, e]) => idx >= s && idx < e) ||
+    protectedSpans.some(([s, e]) => idx >= s && idx < e);
 
   // Standalone short generative boolean flags (--tile, --raw, --turbo, --relax, --fast, --loop, --hd)
   const shortGenBoolRe =
@@ -493,6 +507,9 @@ export function analyzePromptPreprocess(
     enableInlineTriage = exemptReason === null && chaosScore >= 0.48;
   }
 
+  const excludeGenerativeMediaInAuto =
+    shouldExcludeGenerativeMediaInAutoRole(losslessText);
+
   return {
     losslessText,
     chaosScore,
@@ -500,8 +517,176 @@ export function analyzePromptPreprocess(
     triggerSignals,
     enableInlineTriage,
     mustKeepTokens,
+    excludeGenerativeMediaInAuto,
   };
 }
+
+const EXPLICIT_GEN_ENGINE_ASCII_RE =
+  /\b(?:sora|runway|kling|veo|pika|luma|seedance|hailuo|vidu|wan2|midjourney|mj|flux|sdxl|comfyui|imagen|controlnet|lora|txt2img|img2img|t2v|i2v)\b/i;
+
+const EXPLICIT_GEN_PHRASES = [
+  'stable diffusion',
+  'dall-e',
+  'text-to-image',
+  'text-to-video',
+  'image-to-video',
+  'negative prompt',
+  '文生视频',
+  '文生視頻',
+  '图生视频',
+  '圖生視頻',
+  '生视频',
+  '生視頻',
+  '视频生成提示词',
+  '視頻生成提示詞',
+  '生视频提示词',
+  'ai生视频',
+  'ai生視頻',
+  '可灵',
+  '可靈',
+  '即梦',
+  '即夢',
+  '海螺视频',
+  '万相',
+  '萬相',
+  '文生图',
+  '文生圖',
+  '图生图',
+  '圖生圖',
+  '生图提示词',
+  'ai生图',
+  'ai生圖',
+  'ai绘画',
+  'ai繪畫',
+  'ai画图',
+  'ai畫圖',
+];
+
+const EXPLICIT_GEN_CLI_FLAG_RE =
+  /(?:^|\s)--(?:ar|aspect|v|version|niji|sref|cref|oref|stylize|chaos|weird|tile|motion|cfg|steps)(?:\s|=|$)/i;
+
+const CONVERSATIONAL_OR_PRODUCTION_PHRASES = [
+  'github.com/',
+  'gitlab.com/',
+  '吸收理解',
+  '理解项目',
+  '阅读项目',
+  '分析项目',
+  '读取项目',
+  '读取仓库',
+  '代码仓库',
+  '项目仓库',
+  '开源项目',
+  '参考我给你发',
+  '我给你发的',
+  '我发给你的',
+  '发给你的这个',
+  '参考这个视频',
+  '参考这段视频',
+  '参考原视频',
+  '参考附件',
+  '上传的视频',
+  '上传的文件',
+  'read the repo',
+  'understand the project',
+  'attached video',
+  'reference video',
+  '剪辑',
+  '剪輯',
+  '剪映',
+  'capcut',
+  'premiere',
+  'final cut',
+  'davinci',
+  '达芬奇',
+  'after effects',
+  'remotion',
+  'ffmpeg',
+  '混剪',
+  '粗剪',
+  '精剪',
+  '卡点',
+  '转场',
+  '花字',
+  '字幕',
+  '片头',
+  '片尾',
+  '后期制作',
+  '音乐和语音',
+  '配音',
+  '旁白',
+  '口播',
+  '解说词',
+  '台词',
+  '脚本',
+  '腳本',
+  '策划',
+  '策劃',
+  '宣传视频',
+  '宣传片',
+  '演示视频',
+  '推广视频',
+  '产品视频',
+  '介绍视频',
+  '抖音',
+  '小红书',
+  '小紅書',
+  'b站',
+  'bilibili',
+  '视频号',
+  '視頻號',
+  '快手',
+  '公众号',
+  '公眾號',
+  'tiktok',
+  'youtube',
+  '桌宠',
+  '桌面端',
+  '客户端',
+  '开发进入',
+  '重新制作',
+  '梳理需求',
+];
+
+export function hasExplicitGenerativeEngineSignal(rawText: string): boolean {
+  if (!rawText) return false;
+  const lower = rawText.toLowerCase();
+  if (EXPLICIT_GEN_ENGINE_ASCII_RE.test(lower)) return true;
+  if (EXPLICIT_GEN_CLI_FLAG_RE.test(rawText)) return true;
+  return EXPLICIT_GEN_PHRASES.some((kw) => lower.includes(kw));
+}
+
+/**
+ * 智能匹配（isAutoRole=true）下的生成式媒体误判熔断门控：
+ * 当用户未显式点名 Sora/可灵/Midjourney/--ar 等生图生视频引擎，且输入包含外部 URL/代码仓库理解、
+ * 附件参考（“参考我给你发的这个视频”）、视频剪辑/配音配乐/脚本策划/抖音宣传片等对话式或工程制作信号时，
+ * 严禁自动路由至 `image_generator` / `video_generator` 直投画面模式。
+ */
+export function shouldExcludeGenerativeMediaInAutoRole(rawText: string): boolean {
+  if (!rawText || !rawText.trim()) return false;
+  if (hasExplicitGenerativeEngineSignal(rawText)) {
+    return false;
+  }
+  const lower = rawText.toLowerCase();
+  const httpPrefix = ['http', '://'].join('');
+  const httpsPrefix = ['https', '://'].join('');
+  if (
+    lower.includes(httpPrefix) ||
+    lower.includes(httpsPrefix) ||
+    rawText.includes('```')
+  ) {
+    return true;
+  }
+  if (
+    /\b[\w./-]+\.(?:rs|ts|tsx|js|mjs|py|go|json|toml|yaml|yml|md|sql|sh|swift|kt|cpp)\b/i.test(
+      rawText
+    )
+  ) {
+    return true;
+  }
+  return CONVERSATIONAL_OR_PRODUCTION_PHRASES.some((kw) => lower.includes(kw));
+}
+
 
 export function normalizeAmbiguityField(raw: string): string | null {
   const t = raw.trim();
