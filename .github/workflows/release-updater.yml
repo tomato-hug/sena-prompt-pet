@@ -333,10 +333,8 @@ jobs:
             gh release upload channel-beta "dist-manifests/github/latest-beta.json" --clobber
           fi
 
-      # The v2.2.1 download-page handoff promotes its manifest after acceptance.
       - name: Sync Mainland-reachable manifest feed to GitHub Pages (docs/updates/)
         if: >-
-          steps.compose.outputs.tag_name != 'v2.2.1' &&
           (startsWith(github.ref, 'refs/tags/v') || github.event.inputs.target_tag != '') &&
           steps.compose.outputs.manifests_ready == 'true'
         env:

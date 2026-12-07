@@ -57,6 +57,14 @@ pub fn now_unix_secs() -> i64 {
         .unwrap_or(0)
 }
 
+pub fn is_valid_install_client_id(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    (16..=128).contains(&trimmed.len())
+        && trimmed
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
 pub fn generate_install_client_id() -> String {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -527,7 +535,7 @@ impl StoredUserPreferences {
             self.custom_update_endpoint.clear();
         }
         let trimmed_cid = self.install_client_id.trim();
-        if trimmed_cid.len() < 8 || trimmed_cid.len() > 80 {
+        if !is_valid_install_client_id(trimmed_cid) {
             self.install_client_id = generate_install_client_id();
         } else {
             self.install_client_id = trimmed_cid.to_string();
@@ -1183,5 +1191,30 @@ mod tests {
         assert_eq!(raw_disk["star_prompt"]["state"], "pending");
         assert_eq!(raw_disk["star_prompt"]["shown_count"], 0);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn install_client_id_sanitizer_enforces_relay_16_to_128_charset_contract() {
+        assert!(is_valid_install_client_id(&generate_install_client_id()));
+        assert!(is_valid_install_client_id("device_alpha-0001_valid"));
+        assert!(!is_valid_install_client_id(""));
+        assert!(!is_valid_install_client_id("short-12chars"));
+        assert!(!is_valid_install_client_id("invalid space in client id 1234"));
+        assert!(!is_valid_install_client_id(&"x".repeat(129)));
+
+        let mut bad = StoredUserPreferences {
+            install_client_id: "too-short-9".to_string(),
+            ..StoredUserPreferences::default()
+        };
+        bad = bad.sanitized();
+        assert!(is_valid_install_client_id(&bad.install_client_id));
+
+        let valid_custom = "sena_device_id_custom_2026_abcd1234";
+        let kept = StoredUserPreferences {
+            install_client_id: format!("  {valid_custom}  "),
+            ..StoredUserPreferences::default()
+        }
+        .sanitized();
+        assert_eq!(kept.install_client_id, valid_custom);
     }
 }

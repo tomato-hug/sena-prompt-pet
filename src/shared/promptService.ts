@@ -1,5 +1,6 @@
 import { isTauriRuntime } from './bridge.ts';
 import { getPersonaRoleTitle, getPersonaSystemSpec } from './personas.ts';
+import { ensureInstallClientId } from './userPreferences.ts';
 import {
   analyzePromptPreprocess,
   auditHardTokenFidelity,
@@ -204,25 +205,58 @@ export function classifyRelayExhaustionError(
   if (
     lower.includes('relay_budget_circuit_open') ||
     lower.includes('体验池已满') ||
-    lower.includes('budget cap reached')
+    lower.includes('体验池本月已满') ||
+    lower.includes('budget cap reached') ||
+    lower.includes('free relay pool is full')
   ) {
     return 'budget_circuit_open';
   }
   if (
     lower.includes('relay_daily_limit_reached') ||
     lower.includes('今日免费体验次数') ||
-    lower.includes('daily anti-abuse')
+    lower.includes('daily anti-abuse') ||
+    lower.includes('today’s free uses') ||
+    lower.includes("today's free uses")
   ) {
     return 'daily_limit';
   }
   if (
     lower.includes('relay_quota_exhausted') ||
     lower.includes('100 次免费魔法已用完') ||
-    lower.includes('monthly free quota')
+    lower.includes('monthly free quota') ||
+    lower.includes('100 free monthly uses')
   ) {
     return 'monthly_exhausted';
   }
   return null;
+}
+
+export function applyRelayExhaustionToQuotaSnapshot(
+  kind: Exclude<RelayExhaustionKind, null>,
+  current?: RelayQuotaSnapshot | null,
+  nowMs = Date.now()
+): RelayQuotaSnapshot {
+  const base = sanitizeRelayQuotaSnapshot(current ?? loadRelayQuotaSnapshot(), nowMs);
+  if (kind === 'monthly_exhausted') {
+    return saveRelayQuotaSnapshot({
+      ...base,
+      monthlyUsed: Math.max(base.monthlyUsed, base.monthlyLimit),
+      monthlyRemaining: 0,
+      updatedAtMs: nowMs,
+    });
+  }
+  if (kind === 'daily_limit') {
+    return saveRelayQuotaSnapshot({
+      ...base,
+      dailyRemaining: 0,
+      updatedAtMs: nowMs,
+    });
+  }
+  return saveRelayQuotaSnapshot({
+    ...base,
+    circuitOpen: true,
+    updatedAtMs: nowMs,
+  });
 }
 
 export function formatGentleRelayNudgeBubble(
@@ -281,6 +315,15 @@ export function recordLocalRelaySuccessQuota(
   return saveRelayQuotaSnapshot(nextSnap);
 }
 
+export function isConfiguredOfficialRelayUrl(raw?: string | null): boolean {
+  const trimmed = (raw || '').trim();
+  return Boolean(
+    trimmed &&
+      trimmed !== DEFAULT_OFFICIAL_RELAY_BASE_URL &&
+      /^https?:\/\//i.test(trimmed)
+  );
+}
+
 export function resolveActiveEndpoint(
   settings: ModelSettings,
   clientId?: string
@@ -295,12 +338,12 @@ export function resolveActiveEndpoint(
       (settings.relayBaseUrl || '').trim() ||
       (envUrl || '').trim() ||
       DEFAULT_OFFICIAL_RELAY_BASE_URL;
-    const cid = (clientId || '').trim();
+    const cid = ensureInstallClientId(clientId);
     return {
       apiBaseUrl: relayBase,
       modelName: DEFAULT_OFFICIAL_RELAY_MODEL,
       apiKey: cid,
-      isComplete: true,
+      isComplete: isConfiguredOfficialRelayUrl(relayBase),
       isOfficialRelay: true,
     };
   }
@@ -324,6 +367,22 @@ export function resolveActiveEndpoint(
     isComplete: Boolean(apiKey),
     isOfficialRelay: false,
   };
+}
+
+/** 粘贴的内容看起来像完整配置时才自动测连接，避免半截 Key 也发请求。 */
+export function looksReadyForAutoTest(settings: ModelSettings): boolean {
+  if (settings.providerMode === 'official_relay') {
+    return resolveActiveEndpoint(settings).isComplete;
+  }
+  if (settings.providerMode === 'custom') {
+    return Boolean(
+      settings.customBaseUrl.trim() &&
+        settings.customModelName.trim() &&
+        settings.customApiKey.trim()
+    );
+  }
+  const key = settings.deepseekApiKey.trim();
+  return key.startsWith('sk-') && key.length >= 20;
 }
 
 export function loadModelSettings(): ModelSettings {
@@ -437,9 +496,19 @@ export async function testModelConnection(
   clientId?: string
 ): Promise<ConnectionTestResult> {
   const ep = resolveActiveEndpoint(settings, clientId);
+  if (ep.apiBaseUrl === DEFAULT_OFFICIAL_RELAY_BASE_URL) {
+    return {
+      ok: false,
+      latencyMs: 0,
+      message:
+        locale === 'en'
+          ? 'Set the relay gateway URL or select your own model in Settings.'
+          : '请在设置中填写中转网关地址或选择自带 Key。',
+    };
+  }
   if (isTauriRuntime()) {
     const { invoke } = await import('@tauri-apps/api/core');
-    return invoke<ConnectionTestResult>('test_llm_connection', {
+    const res = await invoke<ConnectionTestResult>('test_llm_connection', {
       req: {
         apiBaseUrl: ep.apiBaseUrl,
         apiKey: ep.apiKey,
@@ -447,19 +516,28 @@ export async function testModelConnection(
         uiLocale: locale,
       },
     });
+    if (ep.isOfficialRelay && res.relayQuota) {
+      const cleanQ = saveRelayQuotaSnapshot(res.relayQuota);
+      return { ...res, relayQuota: cleanQ };
+    }
+    return res;
   }
 
   const start = performance.now();
   const ctrl = new AbortController();
   const timer = window.setTimeout(() => ctrl.abort(), 8000);
   try {
+    const reqHeaders: Record<string, string> = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${ep.apiKey}`,
+    };
+    if (ep.isOfficialRelay) {
+      reqHeaders['X-Sena-Device-Id'] = ep.apiKey;
+    }
     const resp = await fetch(normalizeEndpoint(ep.apiBaseUrl), {
       method: 'POST',
       signal: ctrl.signal,
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${ep.apiKey}`,
-      },
+      headers: reqHeaders,
       body: JSON.stringify({
         model: ep.modelName,
         stream: false,
@@ -468,17 +546,23 @@ export async function testModelConnection(
       }),
     });
     const latencyMs = Math.round(performance.now() - start);
+    const headerQuota = parseRelayQuotaFromHeaders(resp.headers);
     if (!resp.ok) {
       const txt = await resp.text().catch(() => '');
       throw new Error(`HTTP ${resp.status}: ${txt.slice(0, 140)}`);
     }
+    const savedQuota = headerQuota ? saveRelayQuotaSnapshot(headerQuota) : undefined;
     return {
       ok: true,
       latencyMs,
-      message:
-        locale === 'en'
+      message: savedQuota
+        ? locale === 'en'
+          ? `Connected (${latencyMs} ms) · ${savedQuota.monthlyRemaining}/${savedQuota.monthlyLimit} left this month`
+          : `连接正常（${latencyMs} ms）· 本月剩余 ${savedQuota.monthlyRemaining}/${savedQuota.monthlyLimit} 次`
+        : locale === 'en'
           ? `Connected (${latencyMs} ms)`
           : `连接正常（${latencyMs} ms）`,
+      relayQuota: savedQuota,
     };
   } finally {
     window.clearTimeout(timer);
@@ -741,15 +825,9 @@ export async function runRolePromptOptimization(params: {
       const msg = err instanceof Error ? err.message : String(err);
       const relayKind = classifyRelayExhaustionError(msg);
       if (relayKind) {
-        if (relayKind === 'monthly_exhausted') {
-          const zeroQ = saveRelayQuotaSnapshot({
-            ...loadRelayQuotaSnapshot(),
-            monthlyRemaining: 0,
-            updatedAtMs: Date.now(),
-          });
-          onRelayQuotaUpdated?.(zeroQ);
-        }
-        throw new Error(`${relayKind}: ${formatGentleRelayNudgeBubble(relayKind, locale)}`);
+        const syncedQ = applyRelayExhaustionToQuotaSnapshot(relayKind);
+        onRelayQuotaUpdated?.(syncedQ);
+        throw new Error(formatGentleRelayNudgeBubble(relayKind, locale));
       }
       throw err;
     } finally {
@@ -811,12 +889,16 @@ export async function runRolePromptOptimization(params: {
           : WEB_FIXED_ROLE_PROMPT;
   const sysPrompt = enableTriage ? `${baseSys}${WEB_INLINE_TRIAGE_BLOCK}` : baseSys;
 
+  const reqHeaders: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Authorization: `Bearer ${ep.apiKey}`,
+  };
+  if (ep.isOfficialRelay) {
+    reqHeaders['X-Sena-Device-Id'] = ep.apiKey;
+  }
   const resp = await fetch(endpoint, {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${ep.apiKey}`,
-    },
+    headers: reqHeaders,
     body: JSON.stringify({
       model: ep.modelName,
       stream: true,
@@ -830,14 +912,17 @@ export async function runRolePromptOptimization(params: {
 
   const headerQuota = parseRelayQuotaFromHeaders(resp.headers);
   if (headerQuota) {
-    onRelayQuotaUpdated?.(headerQuota);
+    const savedQuota = saveRelayQuotaSnapshot(headerQuota);
+    onRelayQuotaUpdated?.(savedQuota);
   }
 
   if (!resp.ok || !resp.body) {
     const errText = await resp.text().catch(() => '');
     const relayKind = classifyRelayExhaustionError(errText);
     if (relayKind) {
-      throw new Error(`${relayKind}: ${formatGentleRelayNudgeBubble(relayKind, locale)}`);
+      const syncedQ = applyRelayExhaustionToQuotaSnapshot(relayKind, headerQuota);
+      onRelayQuotaUpdated?.(syncedQ);
+      throw new Error(formatGentleRelayNudgeBubble(relayKind, locale));
     }
     throw new Error(
       locale === 'en'
@@ -974,6 +1059,10 @@ export async function runRolePromptOptimization(params: {
       cleaned = `${cleaned}${appendix}`;
       onUpdate(cleaned);
     }
+  }
+  if (ep.isOfficialRelay && !headerQuota) {
+    const nextQ = recordLocalRelaySuccessQuota();
+    onRelayQuotaUpdated?.(nextQ);
   }
   const missingTokens = auditHardTokenFidelity(prep.mustKeepTokens, cleaned);
   onFidelityAudit?.(missingTokens);

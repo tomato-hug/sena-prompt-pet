@@ -376,6 +376,7 @@ export interface ConnectionTestResult {
   ok: boolean;
   latencyMs: number;
   message: string;
+  relayQuota?: RelayQuotaSnapshot | null;
 }
 
 export interface SharedPetBusMessage {
