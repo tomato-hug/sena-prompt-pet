@@ -4451,7 +4451,8 @@ function makeIdleNeutralRig() {
     cushPress: 0.0,
     bolsterScale: 0.0,
     bolsterPress: 0.0,
-    holdIdleBook: false,
+    holdIdleBook: true,
+    idleBookScale: 1.0,
     isWalking: false,
     lapNbScale: 0.0,
     mugScale: 0.0,
@@ -4513,6 +4514,9 @@ function makeIdleNeutralRig() {
 }
 
 function lerpRig(rA, rB, t) {
+  const bookScaleA = rA.idleBookScale ?? (rA.holdIdleBook ? 1.0 : 0.0);
+  const bookScaleB = rB.idleBookScale ?? (rB.holdIdleBook ? 1.0 : 0.0);
+  const idleBookScale = lerp(bookScaleA, bookScaleB, t);
   return {
     bodyX: lerp(rA.bodyX ?? 0, rB.bodyX ?? 0, t),
     bodyDy: lerp(rA.bodyDy, rB.bodyDy, t),
@@ -4537,7 +4541,8 @@ function lerpRig(rA, rB, t) {
     cushPress: lerp(rA.cushPress ?? 0, rB.cushPress ?? 0, t),
     bolsterScale: lerp(rA.bolsterScale ?? 0, rB.bolsterScale ?? 0, t),
     bolsterPress: lerp(rA.bolsterPress ?? 0, rB.bolsterPress ?? 0, t),
-    holdIdleBook: t < 0.5 ? Boolean(rA.holdIdleBook) : Boolean(rB.holdIdleBook),
+    holdIdleBook: idleBookScale > 0.04,
+    idleBookScale,
     isWalking: t < 0.5 ? Boolean(rA.isWalking) : Boolean(rB.isWalking),
     lapNbScale: lerp(rA.lapNbScale ?? 0, rB.lapNbScale ?? 0, t),
     mugScale: lerp(rA.mugScale ?? 0, rB.mugScale ?? 0, t),
@@ -4745,9 +4750,22 @@ function drawRigArms(p, rig, capeGrad, skinLook = look, layerPass = 'all') {
   } else {
     const paintOneSide = (arm, isLeft, doSleeve, doHand) => {
       if (!doSleeve && !doHand) return;
-      if (isLeft && rig.holdIdleBook && peek < 0.35) {
+      const bookScale = rig.idleBookScale ?? (rig.holdIdleBook ? 1.0 : 0.0);
+      if (isLeft && bookScale > 0.04 && peek < 0.35) {
         if (doSleeve) drawParametricSleeveOnly(p, arm, dy, capeGrad, skinLook);
-        if (doHand) drawSkinIdleBookV2(p, arm.hx, arm.hy + dy, skinLook);
+        if (doHand) {
+          if (bookScale < 0.92) {
+            drawKawaiiHand(p, arm.hx, arm.hy + dy, {
+              pose: arm.hPose,
+              side: arm.hSide,
+              rotDeg: arm.hRot,
+              scale: arm.hScale,
+              penTiltDeg: rig.penTiltDeg,
+              skinLook,
+            });
+          }
+          drawSkinIdleBookV2(p, arm.hx, arm.hy + dy, skinLook, bookScale);
+        }
         return;
       }
       if (doSleeve && doHand) {
@@ -5636,7 +5654,7 @@ function buildIdleLoopRig(f, total = IDLE_LOOP_FRAMES) {
 
   r.headX = CX + scan * 0.42;
   r.headY = 91 - breathRibbon * 0.25;
-  r.headTiltDeg = 1.5 + scan * 0.95 + cozyLean * 0.85;
+  r.headTiltDeg = 1.6 + scan * 0.95 + cozyLean * 0.85;
   r.lookX = scan * 0.95;
   r.lookY = 0.25 + breathChest * 0.22;
   r.earLDeg = -2.4 + scan * -1.4 - breathRibbon * 0.4;
@@ -5660,6 +5678,8 @@ function buildIdleLoopRig(f, total = IDLE_LOOP_FRAMES) {
 function buildTypingBaseRig(lDy = 0, rDy = 0, rDx = 0) {
   const r = makeIdleNeutralRig();
   const arms = getPresetArms('typing', lDy, rDy, rDx);
+  r.holdIdleBook = false;
+  r.idleBookScale = 0;
   r.bodyDy = 0.8;
   r.bolsterScale = 1.0;
   r.bolsterPress = 0.4;
@@ -5678,7 +5698,11 @@ function buildTypingBaseRig(lDy = 0, rDy = 0, rDx = 0) {
 }
 
 function buildTypingLoopRig(f, total = 16) {
-  const phase = (f / total) * Math.PI * 2;
+  // C∞ continuous phase across 3->4, 7->(8->12), 11->12, and 15->(16->4) hover/strike bridges
+  const waveAng =
+    f < 8
+      ? ((f - 4) / 8) * Math.PI * 2
+      : ((f - 8) / 8) * Math.PI * 2;
   let lDy = -0.6;
   let rDy = -0.6;
   let rDx = 0;
@@ -5715,19 +5739,19 @@ function buildTypingLoopRig(f, total = 16) {
     tilt = 0.2;
     earR = 3.0;
   } else {
-    lDy = Math.sin(phase * 2) * 0.5 - 0.5;
-    rDy = -Math.sin(phase * 2) * 0.5 - 0.5;
+    lDy = Math.sin(waveAng) * 0.5 - 0.5;
+    rDy = -Math.sin(waveAng) * 0.5 - 0.5;
   }
 
   const r = buildTypingBaseRig(lDy, rDy, rDx);
-  r.bodyDy = 0.8 + Math.sin(phase * 2) * 0.6;
-  r.nbProgress = 0.28 + 0.65 * (f / total);
+  r.bodyDy = 0.8 + Math.sin(waveAng) * 0.55;
+  r.nbProgress = 0.58 + 0.28 * (0.5 - 0.5 * Math.cos(waveAng));
   r.nbSpark = hitSide !== 0 ? 0.92 : 0;
   r.deskGlow = hitSide !== 0 ? 0.96 : 0.28;
   r.penTiltDeg = penTilt;
-  r.tailRootDeg = Math.sin(phase * 2 - 0.3) * 6.2;
-  r.tailMidShift = Math.sin(phase * 2 - 1.0) * 2.4;
-  r.tailTipShift = Math.sin(phase * 2 - 1.6) * 3.8;
+  r.tailRootDeg = Math.sin(waveAng - 0.3) * 5.8;
+  r.tailMidShift = Math.sin(waveAng - 1.0) * 2.2;
+  r.tailTipShift = Math.sin(waveAng - 1.6) * 3.6;
   r.headTiltDeg = tilt;
   r.earLDeg = earL;
   r.earRDeg = earR;
@@ -5743,6 +5767,8 @@ function buildTypingLoopRig(f, total = 16) {
 function buildPeekingBaseRig() {
   const r = makeIdleNeutralRig();
   const arms = getPresetArms('peeking_coding', 0, 0, 0, 0);
+  r.holdIdleBook = false;
+  r.idleBookScale = 0;
   r.bodyDy = 40.2;
   r.peekBlend = 1.0;
   r.chairScale = 0;
@@ -5819,6 +5845,8 @@ function buildPeekingDuckEndRig(f, total = 7) {
   const r = buildPeekingBaseRig();
   r.bodyDy = bodyOffset;
   r.peekBlend = u > 0.82 ? 1.0 - (u - 0.82) / 0.18 : 1.0;
+  r.idleBookScale = u > 0.72 ? (u - 0.72) / 0.28 : 0;
+  r.holdIdleBook = r.idleBookScale > 0.04;
   r.kbScale = Math.max(0, 1.0 - easeInOutCubic(Math.min(1, u / 0.55)));
 
   const comp = 40.2 - bodyOffset;
@@ -6066,6 +6094,8 @@ function buildPeekingMagicRig(f, total = PEEK_LOOP_FRAMES) {
 function buildMagicCastBaseRig() {
   const r = makeIdleNeutralRig();
   const arms = getPresetArms('magic_cast', 0, 0, 0, 0);
+  r.holdIdleBook = false;
+  r.idleBookScale = 0;
   r.bodyDy = -2.4;
   r.bolsterScale = 0;
   r.armOrder = arms.armOrder;
@@ -6131,6 +6161,8 @@ function buildMagicCastLoopRig(f, total = 20) {
 function buildDancingBaseRig() {
   const r = makeIdleNeutralRig();
   const arms = getPresetArms('dancing', 0, 0);
+  r.holdIdleBook = false;
+  r.idleBookScale = 0;
   r.bodyDy = -4.5;
   r.bolsterScale = 0;
   r.lookX = 0;
@@ -6189,6 +6221,8 @@ function buildCooldownLoopRig(f, total = 12) {
 function buildBrowsingBaseRig() {
   const r = makeIdleNeutralRig();
   const arms = getPresetArms('browsing');
+  r.holdIdleBook = false;
+  r.idleBookScale = 0;
   r.bolsterScale = 1.0;
   r.bolsterPress = 0.65;
   r.armOrder = arms.armOrder;
@@ -6225,6 +6259,8 @@ function buildBrowsingLoopRig(f, total = 16) {
 function buildSleepyBaseRig() {
   const r = makeIdleNeutralRig();
   const arms = getPresetArms('sleepy');
+  r.holdIdleBook = false;
+  r.idleBookScale = 0;
   r.bolsterScale = 1.0;
   r.bolsterPress = 0.38;
   r.mugScale = 0.92;
@@ -6282,6 +6318,8 @@ function buildSleepyLoopRig(f, total = SLEEPY_LOOP_FRAMES) {
 function buildThinkingBaseRig() {
   const r = makeIdleNeutralRig();
   const arms = getPresetArms('cup_chest');
+  r.holdIdleBook = false;
+  r.idleBookScale = 0;
   r.bolsterScale = 0;
   r.lookX = 0;
   r.lookY = 0;
@@ -6315,6 +6353,8 @@ function buildThinkingLoopRig(f, total = 16) {
 function buildHappyBaseRig() {
   const r = makeIdleNeutralRig();
   const arms = getPresetArms('happy');
+  r.holdIdleBook = false;
+  r.idleBookScale = 0;
   r.bolsterScale = 0;
   r.lookX = 0;
   r.lookY = 0;
@@ -6359,10 +6399,10 @@ function buildFidgetSingleRig(f, total = 16) {
   r.rightArm = arms.right;
   r.lookX = Math.sin(u * Math.PI * 2) * 0.65 * env;
   r.lookY = lerp(0.35, -0.45, env);
-  r.headTiltDeg = 2.6 + Math.sin(u * Math.PI * 2) * 2.8 * env;
+  r.headTiltDeg = 1.6 + Math.sin(u * Math.PI * 2) * 2.8 * env;
   const twitch = Math.sin(u * Math.PI * 4) * 8.5 * env;
-  r.earLDeg = -2.0 - Math.abs(twitch) - env * 3.2;
-  r.earRDeg = 3.5 + Math.abs(twitch) + env * 3.2;
+  r.earLDeg = -2.4 - Math.abs(twitch) - env * 3.2;
+  r.earRDeg = 3.0 + Math.abs(twitch) + env * 3.2;
   r.rightFootSwing = Math.sin(u * Math.PI * 2) * 2.2 * env;
   r.tailRootDeg = Math.sin(u * Math.PI * 2) * 6.8 * env;
   r.eyeMode = u > 0.22 && u < 0.78 ? 'sparkle' : 'normal';
@@ -6392,16 +6432,16 @@ function buildPokeCheekSingleRig(f, total = 16) {
   r.bodyDy = recoil * 0.85;
   r.bolsterPress = recoil * 0.55;
   const arms = getPresetArms('wave_hello', -recoil * 1.4, -recoil * 2.2, -recoil * 3.8);
-  r.leftArm = arms.left;
-  r.rightArm = arms.right;
-  r.armOrder = 'after_head';
+  r.leftArm = IDLE_ZERO.leftArm;
+  r.rightArm = lerpArm(IDLE_ZERO.rightArm, arms.right, recoil);
+  r.armOrder = recoil > 0.18 ? 'after_head' : 'before_head';
   r.headX = CX - recoil * 3.8;
   r.headY = 91 + recoil * 1.1;
-  r.headTiltDeg = 2.6 - recoil * 7.2;
+  r.headTiltDeg = 1.6 - recoil * 6.4;
   r.lookX = recoil * 1.8;
-  r.lookY = -recoil * 0.5;
-  r.earLDeg = -2.0 - recoil * 9.5;
-  r.earRDeg = 3.5 + recoil * 6.2;
+  r.lookY = lerp(0.35, -0.5, recoil);
+  r.earLDeg = -2.4 - recoil * 9.2;
+  r.earRDeg = 3.0 + recoil * 6.5;
   r.hairLagX = recoil * 1.2;
   r.tailRootDeg = Math.sin(u * Math.PI * 3) * 7.5 * recoil;
   r.tailTipShift = Math.sin(u * Math.PI * 3) * 3.6 * recoil;
@@ -6417,30 +6457,35 @@ function buildPokeCheekSingleRig(f, total = 16) {
 function buildTailFlickSingleRig(f, total = 16) {
   const u = f / (total - 1);
   const env = Math.sin(u * Math.PI);
-  const hug = u >= 0.20 && u <= 0.78;
+  const hugBlend = u < 0.26
+    ? easeInOutCubic(u / 0.26)
+    : u > 0.74
+      ? 1 - easeInOutCubic((u - 0.74) / 0.26)
+      : 1;
   const r = makeIdleNeutralRig();
   r.bodyDy = -env * 1.2;
-  r.bolsterScale = hug ? 0.15 : 1.0;
+  r.bolsterScale = lerp(1.0, 0.15, hugBlend);
   r.bolsterPress = env * 0.4;
-  r.frontHugTail = hug;
-  const arms = hug
-    ? getPresetArms('tail_hug', -Math.sin(u * Math.PI * 4) * 0.8, Math.sin(u * Math.PI * 4) * 0.8)
-    : getPresetArms('idle', -env * 1.0, -env * 1.0);
-  r.leftArm = arms.left;
-  r.rightArm = arms.right;
-  r.armOrder = arms.armOrder;
+  r.idleBookScale = Math.max(0, 1 - hugBlend * 1.25);
+  r.holdIdleBook = r.idleBookScale > 0.04;
+  r.frontHugTail = hugBlend > 0.45;
+  const idleArms = getPresetArms('idle', -env * 1.0, -env * 1.0);
+  const hugArms = getPresetArms('tail_hug', -Math.sin(u * Math.PI * 4) * 0.8, Math.sin(u * Math.PI * 4) * 0.8);
+  r.leftArm = lerpArm(idleArms.left, hugArms.left, hugBlend);
+  r.rightArm = lerpArm(idleArms.right, hugArms.right, hugBlend);
+  r.armOrder = hugBlend > 0.35 ? 'after_head' : 'before_head';
   r.headX = CX + env * 1.8;
   r.headY = 91 + env * 0.9;
-  r.headTiltDeg = 2.6 + env * 5.2;
+  r.headTiltDeg = 1.6 + env * 5.2;
   r.lookX = -env * 1.9;
-  r.lookY = 0.8 * env;
-  r.earLDeg = -2.0 - env * 11.0;
-  r.earRDeg = 3.5 + env * 8.5;
+  r.lookY = lerp(0.35, 0.8, env);
+  r.earLDeg = -2.4 - env * 10.6;
+  r.earRDeg = 3.0 + env * 8.8;
   r.tailRootDeg = Math.sin(u * Math.PI * 4) * 13.5 * env;
   r.tailMidShift = Math.sin(u * Math.PI * 4) * 4.2 * env;
   r.tailTipShift = Math.sin(u * Math.PI * 4) * 6.5 * env;
-  r.eyeMode = u > 0.12 && u < 0.36 ? 'wide' : hug ? 'happy_arc' : 'normal';
-  r.mouthMode = hug ? 'cat' : 'soft_smile';
+  r.eyeMode = u > 0.12 && u < 0.36 ? 'wide' : hugBlend > 0.45 ? 'happy_arc' : 'normal';
+  r.mouthMode = hugBlend > 0.45 ? 'cat' : 'soft_smile';
   r.extraBlush = env > 0.25;
   r.topStarScale = 0.82 + env * 0.22;
   r.topStarRgb = [253, 214, 112, 1];
@@ -6456,6 +6501,8 @@ function buildDizzySingleRig(f, total = 18) {
       : 1;
   const spin = u * Math.PI * 4;
   const r = makeIdleNeutralRig();
+  r.idleBookScale = Math.max(0, 1 - env * 1.3);
+  r.holdIdleBook = r.idleBookScale > 0.04;
   r.bodyDy = Math.sin(spin) * 1.1 * env;
   r.bolsterPress = 0.25 + 0.25 * Math.cos(spin) * env;
   const arms = getPresetArms('lifted', Math.sin(spin) * 2.2 * env, -Math.sin(spin) * 2.2 * env, Math.cos(spin) * 1.8 * env, -Math.cos(spin) * 1.8 * env);
@@ -6464,18 +6511,18 @@ function buildDizzySingleRig(f, total = 18) {
   r.armOrder = env > 0.3 ? 'after_head' : 'before_head';
   r.headX = CX + Math.sin(spin) * 3.4 * env;
   r.headY = 91 + (1 - Math.cos(spin)) * 1.35 * env;
-  r.headTiltDeg = 2.6 + Math.sin(spin) * 8.2 * env;
-  r.lookX = u * 3.2;
-  r.lookY = Math.cos(spin) * 0.8 * env;
-  r.earLDeg = -2.0 - 8.5 * env + Math.sin(spin) * 5.0 * env;
-  r.earRDeg = 3.5 + 8.5 * env + Math.sin(spin) * 5.0 * env;
+  r.headTiltDeg = 1.6 + Math.sin(spin) * 8.2 * env;
+  r.lookX = u * 3.2 * env;
+  r.lookY = lerp(0.35, Math.cos(spin) * 0.8, env);
+  r.earLDeg = -2.4 - 8.2 * env + Math.sin(spin) * 5.0 * env;
+  r.earRDeg = 3.0 + 8.8 * env + Math.sin(spin) * 5.0 * env;
   r.hairLagX = -Math.sin(spin) * 1.4 * env;
   r.tailRootDeg = -Math.sin(spin) * 6.5 * env;
   r.eyeMode = env > 0.18 ? 'dizzy_swirl' : env > 0.08 ? 'blink_half' : 'normal';
   r.mouthMode = env > 0.18 ? 'wavy_pout' : 'soft_smile';
   r.extraBlush = env > 0.22;
   r.dizzyHaloPhase = env > 0.08 ? u : -1;
-  r.topStarScale = 0.0;
+  r.topStarScale = 0.82 * (1 - env);
   return r;
 }
 
@@ -6491,6 +6538,8 @@ function buildComboCheerSingleRig(f, total = 20) {
   const lift = Math.max(0, Math.sin(((u - 0.08) / 0.76) * Math.PI)) * env;
   const wave = Math.sin(u * Math.PI * 4);
   const r = makeIdleNeutralRig();
+  r.idleBookScale = Math.max(0, 1 - env * 1.25);
+  r.holdIdleBook = r.idleBookScale > 0.04;
   r.bolsterScale = Math.max(0, 1 - env * 1.15);
   r.cushPress = u < 0.14 ? 1.6 * Math.sin((u / 0.14) * Math.PI) : 0;
   r.bodyDy = -lift * 6.4 + (u < 0.12 ? 1.4 : 0);
@@ -6505,11 +6554,11 @@ function buildComboCheerSingleRig(f, total = 20) {
   r.leftFootSwing = lift * 2.8 - wave * 1.8 * env;
   r.headX = CX + wave * 1.6 * env;
   r.headY = 91 - lift * 1.8;
-  r.headTiltDeg = 2.6 * (1 - env) + wave * 4.8 * env;
+  r.headTiltDeg = 1.6 * (1 - env) + wave * 4.8 * env;
   r.lookX = wave * 0.9 * env;
-  r.lookY = -0.5 * env;
-  r.earLDeg = -2.0 - env * 9.5 + wave * 4.5 * env;
-  r.earRDeg = 3.5 + env * 9.5 + wave * 4.5 * env;
+  r.lookY = lerp(0.35, -0.5, env);
+  r.earLDeg = -2.4 - env * 9.2 + wave * 4.5 * env;
+  r.earRDeg = 3.0 + env * 9.8 + wave * 4.5 * env;
   r.hairLagX = -wave * 1.2 * env;
   r.tailRootDeg = wave * 13.5 * env;
   r.tailMidShift = Math.sin(u * Math.PI * 4 - 0.7) * 4.6 * env;
@@ -6540,6 +6589,8 @@ function buildSleepyPopWakeSingleRig(f, total = 18) {
     const popT = (f - 3) / 3;
     const sleepy = buildSleepyBaseRig();
     const startled = makeIdleNeutralRig();
+    startled.holdIdleBook = false;
+    startled.idleBookScale = 0;
     startled.bolsterScale = 0.25;
     startled.mugScale = 0.75 * (1 - popT * 0.5);
     startled.frontHugTail = popT < 0.55;
@@ -6561,20 +6612,22 @@ function buildSleepyPopWakeSingleRig(f, total = 18) {
   const wakeT = (f - 7) / (total - 2 - 7);
   const rubEnv = Math.sin(Math.min(1, wakeT) * Math.PI);
   const r = makeIdleNeutralRig();
+  r.idleBookScale = easeInOutCubic(Math.max(0, (wakeT - 0.32) / 0.68));
+  r.holdIdleBook = r.idleBookScale > 0.04;
   r.bolsterScale = easeInOutCubic(Math.min(1, wakeT * 1.15));
   r.mugScale = Math.max(0, (1 - wakeT * 1.6) * 0.35);
   r.bodyDy = -rubEnv * 0.6;
   const rubArms = getPresetArms('groom_ear', 0, 5.2, -5.8);
   r.leftArm = IDLE_ZERO.leftArm;
   r.rightArm = lerpArm(IDLE_ZERO.rightArm, rubArms.right, rubEnv);
-  r.armOrder = 'after_head';
+  r.armOrder = rubEnv > 0.18 ? 'after_head' : 'before_head';
   r.headX = CX + rubEnv * 1.5;
   r.headY = 91 + rubEnv * 1.1;
-  r.headTiltDeg = 2.6 + rubEnv * 3.8;
+  r.headTiltDeg = 1.6 + rubEnv * 3.8;
   r.lookX = rubEnv * 0.6;
-  r.lookY = 0.45;
-  r.earLDeg = -2.0 - rubEnv * 4.5;
-  r.earRDeg = 3.5 + rubEnv * 5.2;
+  r.lookY = lerp(0.35, 0.45, rubEnv);
+  r.earLDeg = -2.4 - rubEnv * 4.5;
+  r.earRDeg = 3.0 + rubEnv * 5.2;
   r.tailRootDeg = Math.sin(u * Math.PI * 2) * 4.5 * (1 - wakeT * 0.5);
   r.eyeMode = wakeT < 0.45 ? 'blink_closed' : wakeT < 0.78 ? 'relaxed' : 'normal';
   r.mouthMode = wakeT < 0.5 ? 'cat' : 'soft_smile';
@@ -6588,6 +6641,8 @@ function buildLiftedLoopRig(f, total = 16) {
   const kick = Math.sin(phase);
   const sway = Math.cos(phase);
   const r = makeIdleNeutralRig();
+  r.holdIdleBook = false;
+  r.idleBookScale = 0;
   r.cushScale = 0.0;
   r.bolsterScale = 0.0;
   r.bodyDy = -6.0 + Math.sin(phase * 2) * 0.9;
@@ -6629,6 +6684,8 @@ function buildLandBounceRig(f, total = 8) {
   if (f <= 3) {
     const impact = f === 2 ? 1.0 : 0.72;
     const r = makeIdleNeutralRig();
+    r.idleBookScale = f === 1 ? 0.0 : f === 2 ? 0.25 : 0.55;
+    r.holdIdleBook = r.idleBookScale > 0.04;
     r.cushScale = 1.0;
     r.cushPress = 3.8 * impact;
     r.bolsterScale = 0.92;
@@ -6640,7 +6697,7 @@ function buildLandBounceRig(f, total = 8) {
     r.rightFootSwing = -1.6 * impact;
     r.leftFootSwing = -1.6 * impact;
     r.headY = 91 + 2.2 * impact;
-    r.headTiltDeg = 2.6 + 1.5 * impact;
+    r.headTiltDeg = 1.6 + 1.5 * impact;
     r.earLDeg = -13.5 * impact;
     r.earRDeg = 14.5 * impact;
     r.tailRootDeg = -6.5 * impact;
@@ -6652,11 +6709,13 @@ function buildLandBounceRig(f, total = 8) {
   const settleT = (f - 3) / (total - 1 - 3);
   const rebound = Math.sin(settleT * Math.PI) * (1 - settleT * 0.5);
   const r = makeIdleNeutralRig();
+  r.idleBookScale = lerp(0.75, 1.0, settleT);
+  r.holdIdleBook = true;
   r.bodyDy = -1.5 * rebound;
   r.cushPress = -0.5 * rebound;
   r.bolsterPress = 0.2 * rebound;
-  r.earLDeg = -2.0 + 3.5 * rebound;
-  r.earRDeg = 3.5 - 3.5 * rebound;
+  r.earLDeg = -2.4 + 3.5 * rebound;
+  r.earRDeg = 3.0 - 3.5 * rebound;
   r.eyeMode = rebound > 0.25 ? 'sparkle' : 'normal';
   r.mouthMode = 'soft_smile';
   return lerpRig(r, IDLE_ZERO, easeInOutCubic(u > 0.85 ? 1 : settleT * 0.65));
@@ -6667,6 +6726,8 @@ function buildWalkLoopRig(f, total = 16) {
   const stride = Math.sin(phase);
   const bounce = Math.abs(Math.sin(phase));
   const r = makeIdleNeutralRig();
+  r.holdIdleBook = false;
+  r.idleBookScale = 0;
   r.cushScale = 1.0;
   r.bolsterScale = 0.0;
   r.isWalking = true;
@@ -6711,16 +6772,16 @@ function buildEdgePeekSingleRig(f, total = 20) {
   r.bolsterScale = 1 - lean * 0.45;
   r.bolsterPress = lean * 0.35;
   const arms = getPresetArms('wave_hello', lean * 0.8, -lean * 3.8, 1.8 * scan);
-  r.leftArm = arms.left;
-  r.rightArm = arms.right;
-  r.armOrder = 'after_head';
+  r.leftArm = IDLE_ZERO.leftArm;
+  r.rightArm = lerpArm(IDLE_ZERO.rightArm, arms.right, lean);
+  r.armOrder = lean > 0.18 ? 'after_head' : 'before_head';
   r.headX = CX + lean * 4.2;
   r.headY = 91 - lean * 1.2 + Math.abs(scan) * 0.6;
-  r.headTiltDeg = 2.6 + lean * 5.8;
+  r.headTiltDeg = 1.6 + lean * 5.8;
   r.lookX = lean * 2.2;
-  r.lookY = -0.35 * lean + scan * 0.45;
-  r.earLDeg = -2.0 + lean * 4.5;
-  r.earRDeg = 3.5 + lean * 8.2;
+  r.lookY = lerp(0.35, -0.35 + scan * 0.45, lean);
+  r.earLDeg = -2.4 + lean * 4.5;
+  r.earRDeg = 3.0 + lean * 8.2;
   r.hairLagX = -lean * 1.5;
   r.tailRootDeg = Math.sin(u * Math.PI * 3) * 8.2 * lean;
   r.tailTipShift = Math.sin(u * Math.PI * 3) * 4.2 * lean;
@@ -6728,7 +6789,7 @@ function buildEdgePeekSingleRig(f, total = 20) {
   r.eyeMode = lean > 0.28 ? 'wide' : 'normal';
   r.mouthMode = lean > 0.52 ? 'smile_open' : lean > 0.20 ? 'small_o' : 'soft_smile';
   r.extraBlush = lean > 0.35;
-  r.topStarScale = 0.84 + lean * 0.22;
+  r.topStarScale = 0.82 + lean * 0.24;
   r.topStarRgb = [253, 224, 132, 1];
   return r;
 }
@@ -6738,6 +6799,8 @@ function buildInspireNodSingleRig(f, total = 16) {
   const env = Math.sin(u * Math.PI);
   const nod = Math.sin(u * Math.PI * 3) * env;
   const r = makeIdleNeutralRig();
+  r.idleBookScale = Math.max(0, 1 - env * 1.25);
+  r.holdIdleBook = r.idleBookScale > 0.04;
   r.bodyDy = -Math.abs(nod) * 1.65;
   r.bolsterPress = 0.25 + Math.max(0, nod) * 0.5;
   const arms = getPresetArms('tail_hug', -env * 2.8, -env * 2.8, -env * 1.2, env * 1.2);
@@ -6746,11 +6809,11 @@ function buildInspireNodSingleRig(f, total = 16) {
   r.armOrder = env > 0.28 ? 'after_head' : 'before_head';
   r.headX = CX;
   r.headY = 91 + nod * 2.2;
-  r.headTiltDeg = 2.6 - env * 2.0 + nod * 2.4;
+  r.headTiltDeg = 1.6 - env * 1.4 + nod * 2.4;
   r.lookX = 0;
-  r.lookY = -0.5 * env + nod * 0.6;
-  r.earLDeg = -2.0 - env * 9.5;
-  r.earRDeg = 3.5 + env * 9.5;
+  r.lookY = lerp(0.35, -0.5, env) + nod * 0.6;
+  r.earLDeg = -2.4 - env * 9.5;
+  r.earRDeg = 3.0 + env * 9.5;
   r.tailRootDeg = Math.sin(u * Math.PI * 4) * 9.0 * env;
   r.tailTipShift = Math.sin(u * Math.PI * 4) * 4.8 * env;
   r.eyeMode = u > 0.45 && u < 0.82 ? 'happy_arc' : env > 0.18 ? 'sparkle' : 'normal';
@@ -6775,18 +6838,18 @@ function buildWaveHelloSingleRig(f, total = 24) {
   const armLift = lift * (1.4 + waveWave * 0.55);
   const arms = getPresetArms('wave_hello', 0, -armLift * 1.8, waveWave * 3.2 * lift);
   const r = makeIdleNeutralRig();
-  r.leftArm = arms.left;
-  r.rightArm = arms.right;
-  r.armOrder = arms.armOrder;
+  r.leftArm = IDLE_ZERO.leftArm;
+  r.rightArm = lerpArm(IDLE_ZERO.rightArm, arms.right, lift);
+  r.armOrder = lift > 0.18 ? 'after_head' : 'before_head';
   r.bodyDy = -lift * 0.55;
   r.bolsterPress = 0.2 + lift * 0.28;
   r.headX = CX + lift * 1.8;
   r.headY = 91 - lift * 0.8;
-  r.headTiltDeg = 2.6 - lift * 3.6;
+  r.headTiltDeg = 1.6 - lift * 3.2;
   r.lookX = lift * 1.9;
-  r.lookY = 0.1;
-  r.earLDeg = -2 - lift * 3.5;
-  r.earRDeg = 3.5 + lift * 4.0;
+  r.lookY = lerp(0.35, 0.1, lift);
+  r.earLDeg = -2.4 - lift * 3.5;
+  r.earRDeg = 3.0 + lift * 4.0;
   r.hairLagX = -lift * 0.8;
   r.tailRootDeg = waveWave * 4.2 * lift + lift * 2.5;
   r.tailMidShift = waveWave * 1.8 * lift;
@@ -6795,7 +6858,7 @@ function buildWaveHelloSingleRig(f, total = 24) {
   r.eyeMode = lift > 0.22 ? 'sparkle' : 'normal';
   r.mouthMode = lift > 0.16 && lift < 0.88 ? 'smile_open' : 'soft_smile';
   r.extraBlush = lift > 0.3;
-  r.topStarScale = 0.78 + lift * 0.2;
+  r.topStarScale = 0.82 + lift * 0.16;
   r.topStarRgb = [125, 211, 252, 1];
   return r;
 }
@@ -6813,18 +6876,22 @@ function buildStretchBreakSingleRig(f, total = 28) {
   const arms = getPresetArms('stretch_break', -tremor, tremor, rise * 0.8, rise * 0.8);
   const idleArms = getPresetArms('idle', exhaleDrop * 1.1, exhaleDrop * 1.1);
   const r = makeIdleNeutralRig();
-  r.leftArm = exhaleDrop > 0.05 ? lerpArm(arms.left, idleArms.left, exhaleDrop * 0.45) : arms.left;
-  r.rightArm = exhaleDrop > 0.05 ? lerpArm(arms.right, idleArms.right, exhaleDrop * 0.45) : arms.right;
-  r.armOrder = rise > 0.12 ? arms.armOrder : idleArms.armOrder;
+  r.idleBookScale = Math.max(0, 1 - rise * 1.35);
+  r.holdIdleBook = r.idleBookScale > 0.04;
+  const stretchedL = lerpArm(IDLE_ZERO.leftArm, arms.left, rise);
+  const stretchedR = lerpArm(IDLE_ZERO.rightArm, arms.right, rise);
+  r.leftArm = exhaleDrop > 0.05 ? lerpArm(stretchedL, idleArms.left, exhaleDrop * 0.45) : stretchedL;
+  r.rightArm = exhaleDrop > 0.05 ? lerpArm(stretchedR, idleArms.right, exhaleDrop * 0.45) : stretchedR;
+  r.armOrder = rise > 0.18 ? arms.armOrder : idleArms.armOrder;
   r.bodyDy = -rise * 2.2 + exhaleDrop * 0.95 + tremor * 0.25;
   r.bolsterPress = 0.15 + rise * 0.42 + exhaleDrop * 0.38;
   r.headX = CX + Math.sin(u * Math.PI * 2) * 0.9 * rise;
   r.headY = 91 - rise * 4.2 + exhaleDrop * 1.15;
-  r.headTiltDeg = 2.6 + Math.sin(u * Math.PI * 2) * 2.2 * rise;
+  r.headTiltDeg = 1.6 + Math.sin(u * Math.PI * 2) * 2.2 * rise;
   r.lookX = 0;
-  r.lookY = -0.9 - rise * 1.2 + exhaleDrop * 0.8;
-  r.earLDeg = -2 - rise * 14.0 + exhaleDrop * 3.5;
-  r.earRDeg = 3.5 + rise * 14.0 - exhaleDrop * 3.5;
+  r.lookY = lerp(0.35, -2.1, rise) + exhaleDrop * 0.8;
+  r.earLDeg = -2.4 - rise * 13.6 + exhaleDrop * 3.5;
+  r.earRDeg = 3.0 + rise * 14.2 - exhaleDrop * 3.5;
   r.hairLagX = -Math.sin(u * Math.PI * 2) * 0.9 * rise;
   r.tailRootDeg = 3.8 * rise + Math.sin(u * Math.PI * 2) * 2.2 * rise;
   r.tailMidShift = 1.5 * rise;
@@ -6833,7 +6900,7 @@ function buildStretchBreakSingleRig(f, total = 28) {
   r.eyeMode = exhaleDrop > 0.35 ? 'happy_arc' : rise > 0.45 ? 'blink_closed' : rise > 0.20 ? 'blink_half' : 'normal';
   r.mouthMode = exhaleDrop > 0.35 ? 'cat' : rise > 0.25 ? 'small_o' : 'soft_smile';
   r.extraBlush = rise > 0.35 || exhaleDrop > 0.3;
-  r.topStarScale = 0.72 + rise * 0.22;
+  r.topStarScale = 0.82 + rise * 0.14;
   r.topStarRgb = [173, 222, 226, 1];
   return r;
 }
@@ -6939,6 +7006,8 @@ function buildSipCocoaSingleRig(f, total = 36) {
 
   const coasterSettle =
     (f === 5 ? 0.35 : 0) + (f === 32 || f === 33 ? 0.38 : 0);
+  r.idleBookScale = Math.max(0, 1 - gripBlend * 1.25);
+  r.holdIdleBook = r.idleBookScale > 0.04;
   r.bodyDy = -lift * 0.52 + sipTilt * 0.32 - savor * 0.28;
   r.bolsterPress = 0.34 + coasterSettle + (1 - lift) * 0.16;
   r.mugScale = mugScale;
@@ -6957,11 +7026,11 @@ function buildSipCocoaSingleRig(f, total = 36) {
 
   r.headX = CX + lift * 0.35;
   r.headY = 91 + lift * 1.45 + sipTilt * 1.05 + swallow * 0.62 - savor * 0.45;
-  r.headTiltDeg = 2.6 + lift * 1.1 + sipTilt * 2.1 + savor * 1.4;
+  r.headTiltDeg = 1.6 + lift * 1.6 + sipTilt * 2.1 + savor * 1.4;
   r.lookX = 0;
-  r.lookY = 0.55 + lift * 0.55 + sipTilt * 0.65;
-  r.earLDeg = -2.0 - lift * 3.2 - swallow * 2.2 - savor * 3.8;
-  r.earRDeg = 3.5 + lift * 3.2 + swallow * 2.2 + savor * 4.2;
+  r.lookY = lerp(0.35, 0.55, gripBlend) + lift * 0.55 + sipTilt * 0.65;
+  r.earLDeg = -2.4 - lift * 3.0 - swallow * 2.2 - savor * 3.8;
+  r.earRDeg = 3.0 + lift * 3.5 + swallow * 2.2 + savor * 4.2;
   r.tailRootDeg = 1.8 * gripBlend + lift * 2.8 + Math.sin((f / total) * Math.PI * 3) * (1.2 + savor * 2.4);
   r.tailMidShift = lift * 1.3 + savor * 1.1;
   r.tailTipShift = lift * 2.6 + savor * 1.8;
@@ -6984,7 +7053,7 @@ function buildSipCocoaSingleRig(f, total = 36) {
     r.mouthMode = 'soft_smile';
   }
   r.extraBlush = lift > 0.22 || savor > 0.15;
-  r.topStarScale = 0.64 + savor * 0.18;
+  r.topStarScale = lerp(0.82, 0.64, gripBlend) + savor * 0.18;
   r.topStarRgb = [255, 226, 154, 1];
   return r;
 }
@@ -7002,26 +7071,26 @@ function buildGroomEarSingleRig(f, total = 22) {
   const elasticRebound = u > 0.74 && u < 0.94 ? -Math.sin(((u - 0.74) / 0.2) * Math.PI) * 4.5 : 0;
   const arms = getPresetArms('groom_ear', 0, -lift * 1.5 + pressDown * 1.1, brush * 1.25 * lift);
   const r = makeIdleNeutralRig();
-  r.leftArm = arms.left;
-  r.rightArm = arms.right;
-  r.armOrder = arms.armOrder;
+  r.leftArm = IDLE_ZERO.leftArm;
+  r.rightArm = lerpArm(IDLE_ZERO.rightArm, arms.right, lift);
+  r.armOrder = lift > 0.18 ? 'after_head' : 'before_head';
   r.bodyDy = -lift * 0.4;
   r.bolsterPress = 0.2 + lift * 0.25;
   r.headX = CX + lift * 1.4;
   r.headY = 91 - lift * 0.6 + pressDown * 0.45;
-  r.headTiltDeg = 2.6 + lift * 4.8 + pressDown * 1.4;
+  r.headTiltDeg = 1.6 + lift * 4.8 + pressDown * 1.4;
   r.lookX = lift * 0.8;
-  r.lookY = 0.5;
-  r.earLDeg = -2 - lift * 2.0;
-  r.earRDeg = 3.5 + lift * 3.2 + pressDown * 11.0 + Math.min(0, brush) * 3.5 * lift + elasticRebound;
+  r.lookY = lerp(0.35, 0.5, lift);
+  r.earLDeg = -2.4 - lift * 2.0;
+  r.earRDeg = 3.0 + lift * 3.2 + pressDown * 11.0 + Math.min(0, brush) * 3.5 * lift + elasticRebound;
   r.hairLagX = -lift * 0.7;
-  r.tailRootDeg = 2.5 + lift * 2.2;
+  r.tailRootDeg = (2.5 + lift * 2.2) * lift;
   r.tailTipShift = lift * 2.0 + brush * 1.4;
   r.rightFootSwing = brush * 0.65 * lift;
   r.eyeMode = pressDown > 0.45 ? 'happy_arc' : lift > 0.45 ? 'relaxed' : 'normal';
   r.mouthMode = lift > 0.35 ? 'cat' : 'soft_smile';
   r.extraBlush = lift > 0.35;
-  r.topStarScale = 0.64;
+  r.topStarScale = lerp(0.82, 0.64, lift);
   r.topStarRgb = [167, 199, 177, 1];
   return r;
 }
@@ -7033,6 +7102,7 @@ function buildWaitingPerkLoopRig(f, total = 24) {
   const arms = getPresetArms('waiting_perk', 0, tap * 0.7, sway * 1.0);
   const r = makeIdleNeutralRig();
   r.holdIdleBook = true;
+  r.idleBookScale = 1.0;
   r.leftArm = arms.left;
   r.rightArm = arms.right;
   r.armOrder = arms.armOrder;
@@ -7062,6 +7132,8 @@ function buildConsoleConcernSingleRig(f, total = 24) {
   const u = f / (total - 1);
   const env = Math.sin(u * Math.PI);
   const target = makeIdleNeutralRig();
+  target.holdIdleBook = false;
+  target.idleBookScale = 0;
   const arms = getPresetArms('cup_chest');
   target.leftArm = arms.left;
   target.rightArm = arms.right;
@@ -7095,18 +7167,26 @@ const CWEBP_BIN = fs.existsSync('/opt/homebrew/bin/cwebp')
   ? '/opt/homebrew/bin/cwebp'
   : 'cwebp';
 
-function encodeWebpFromPng(pngPath, exactLossless = false) {
-  const webpPath = pngPath.replace(/\.png$/i, '.webp');
+function encodeWebpFromPng(pngPath, exactLossless = false, destWebpPath = null) {
+  const finalWebpPath = destWebpPath ?? pngPath.replace(/\.png$/i, '.webp');
+  const tmpWebpPath = `/tmp/enc_${process.pid}_${path.basename(finalWebpPath)}`;
   const args = exactLossless
-    ? ['-lossless', '-z', '9', '-quiet', pngPath, '-o', webpPath]
-    : ['-near_lossless', '60', '-z', '7', '-quiet', pngPath, '-o', webpPath];
-  execFileSync(CWEBP_BIN, args);
-  fs.rmSync(pngPath, { force: true });
+    ? ['-mt', '-lossless', '-z', '3', '-quiet', pngPath, '-o', tmpWebpPath]
+    : ['-mt', '-near_lossless', '60', '-z', '1', '-quiet', pngPath, '-o', tmpWebpPath];
+  try {
+    execFileSync(CWEBP_BIN, args);
+    fs.copyFileSync(tmpWebpPath, finalWebpPath);
+  } finally {
+    fs.rmSync(pngPath, { force: true });
+    fs.rmSync(tmpWebpPath, { force: true });
+  }
 }
 
 const faceRigs = new Map();
+const needAllFaceRigs = !skipFaces || process.argv.includes('--check');
 function bakeStrip(filename, frameCount, rigBuilderFn) {
   const stem = path.basename(filename, path.extname(filename));
+  if (!needAllFaceRigs && (onlyExpressions || (onlyClips.size > 0 && !onlyClips.has(stem)) || (onlyPeeking && !stem.includes('peeking')))) return;
   const rigs = Array.from({ length: frameCount }, (_, f) => rigBuilderFn(f, frameCount));
   faceRigs.set(stem, rigs);
   if (onlyExpressions || (onlyClips.size > 0 && !onlyClips.has(stem)) || (onlyPeeking && !stem.includes('peeking'))) return;
@@ -7117,7 +7197,8 @@ function bakeStrip(filename, frameCount, rigBuilderFn) {
     allCmds.push(...fp.cmds);
   }
   const tmpJson = `/tmp/strip_${activeSkin}_${process.pid}_${stem}.json`;
-  const outPng = path.join(OUT_DIR, `${stem}.png`);
+  const tmpPng = `/tmp/strip_${activeSkin}_${process.pid}_${stem}.png`;
+  const finalWebp = path.join(OUT_DIR, `${stem}.webp`);
   fs.writeFileSync(
     tmpJson,
     JSON.stringify({
@@ -7127,9 +7208,9 @@ function bakeStrip(filename, frameCount, rigBuilderFn) {
       commands: allCmds,
     })
   );
-  execFileSync('/tmp/cg_baker', [tmpJson, outPng]);
+  execFileSync('/tmp/cg_baker', [tmpJson, tmpPng]);
   fs.unlinkSync(tmpJson);
-  encodeWebpFromPng(outPng, false);
+  encodeWebpFromPng(tmpPng, false, finalWebp);
 }
 
 if (previewV2Out) {
@@ -7734,12 +7815,13 @@ function bakeExpressions() {
       toRow(lerpRig(extraZero, COOLDOWN_ZERO, easeInOutCubic(f / 5)))
     );
   }
-  const tmp = path.join(OUT_DIR, '.face-atlas-' + process.pid + '.json');
-  const tmpFacePng = path.join(OUT_DIR, 'companion_faces.png');
+  const tmp = `/tmp/face_atlas_${process.pid}.json`;
+  const tmpFacePng = `/tmp/companion_faces_${process.pid}.png`;
+  const finalFaceWebp = path.join(OUT_DIR, 'companion_faces.webp');
   try {
     fs.writeFileSync(tmp, JSON.stringify({ width: sheetWidth * S, height: (y + rowHeight) * S, supersample: 2, commands }));
     execFileSync('/tmp/cg_baker', [tmp, tmpFacePng]);
-    encodeWebpFromPng(tmpFacePng, true);
+    encodeWebpFromPng(tmpFacePng, true, finalFaceWebp);
   } finally { fs.rmSync(tmp, { force: true }); }
   const entries = Object.entries(clips).map(([name, rows]) => '    ' + JSON.stringify(name) + ': ' + JSON.stringify(rows));
   const layout = '{\n  "tile": ' + JSON.stringify(FACE) + ',\n  "moods": ' + JSON.stringify(moods) +

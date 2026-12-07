@@ -239,3 +239,8 @@ tests/                 伴随状态机、预规整保真度、滑轨交互与偏
 ## 开源许可
 
 本项目源码基于 [Apache License 2.0](LICENSE) 开源发布。原创角色美术资源、音频素材与第三方开源组件遵循 [NOTICE](NOTICE) 中所载明的权利与许可说明。
+
+## 隐私与社区皮肤生态 (`.sena-skin`)
+
+- **隐私承诺**：**官方中转不存储文本；自带 Key 直连数据不经我方服务器**（官方免费版默认每月 100 次免注册即开即用，随时可切换自带 API Key 免费不限次）。
+- **社区皮肤包**：在「设置 → 桌宠外观 → 导入皮肤包 (`.sena-skin`)」即可导入自定义角色皮肤，格式规范详见 [`docs/sena-skin-spec.md`](docs/sena-skin-spec.md)，官方示例包位于 `examples/skins/celadon-cranes.sena-skin`。

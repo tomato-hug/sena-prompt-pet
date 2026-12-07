@@ -44,7 +44,12 @@ import {
 } from '../companion/watchConfig';
 import { isTauriRuntime, petBridge } from '../shared/bridge';
 import type { UiDictionary } from '../shared/i18n';
-import { PET_SKINS, petSkinLabel, type PetSkinId } from '../shared/petSkin';
+import {
+  PET_SKINS,
+  petSkinLabel,
+  toUgcPetSkinId,
+  type PetSkinId,
+} from '../shared/petSkin';
 import type { AppLocale, ExpertId } from '../shared/types';
 import { CompanionPackManager } from './CompanionPackManager';
 
@@ -84,11 +89,18 @@ export function CompanionSettings({
   const [skinSuggestion, setSkinSuggestion] = useState<PetSkinId | null>(null);
   const [catchphraseErr, setCatchphraseErr] = useState<string | null>(null);
   const [customPresetName, setCustomPresetName] = useState('');
+  const [skinImporting, setSkinImporting] = useState(false);
+  const [skinPackFeedback, setSkinPackFeedback] = useState<{
+    kind: 'ok' | 'err';
+    text: string;
+  } | null>(null);
 
-  const { skin, chooseSkin } = usePetSkin();
+  const { skin, ugcSkins, chooseSkin, importSkinPack, removeSkinPack } =
+    usePetSkin();
   const previewId = useId();
   const alive = useRef(false);
   const skinToastTimerRef = useRef<number | null>(null);
+  const skinFileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     let current = true;
@@ -217,6 +229,71 @@ export function CompanionSettings({
       }, 5000);
     } else {
       setSkinSuggestion(null);
+    }
+  };
+
+  const handleSkinFileSelected = async (
+    ev: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = ev.target.files?.[0];
+    ev.target.value = '';
+    if (!file) return;
+    setSkinImporting(true);
+    setSkinPackFeedback(null);
+    try {
+      const summary = await importSkinPack(file, locale);
+      const displayName =
+        locale === 'en' && summary.nameEn ? summary.nameEn : summary.nameZh;
+      setSkinPackFeedback({
+        kind: 'ok',
+        text: isEn
+          ? `Imported and applied "${displayName}" (${summary.clipCount} clips verified).`
+          : `已成功导入并启用皮肤「${displayName}」（${summary.clipCount} 组动作校验通过）。`,
+      });
+      petBridge.emit({
+        type: 'COMPANION_GREET_FLASH',
+        bubbleText: isEn
+          ? `✦ New outfit unlocked: ${displayName}!`
+          : `✦ 换上新衣服「${displayName}」啦！`,
+      });
+    } catch (err) {
+      const message =
+        err instanceof Error
+          ? err.message
+          : isEn
+            ? 'Failed to import skin pack.'
+            : '皮肤包导入失败，请检查文件是否完整。';
+      setSkinPackFeedback({ kind: 'err', text: message });
+    } finally {
+      setSkinImporting(false);
+    }
+  };
+
+  const handleRemoveUgcSkin = async (
+    slug: string,
+    displayName: string,
+    e: React.MouseEvent
+  ) => {
+    e.stopPropagation();
+    setSkinPackFeedback(null);
+    try {
+      await removeSkinPack(slug);
+      setSkinPackFeedback({
+        kind: 'ok',
+        text: isEn
+          ? `Removed skin pack "${displayName}".`
+          : `已移除皮肤包「${displayName}」。`,
+      });
+    } catch (err) {
+      setSkinPackFeedback({
+        kind: 'err',
+        text:
+          err instanceof Error
+            ? err.message
+            : isEn
+              ? 'Failed to remove skin pack.'
+              : '删除皮肤包失败。',
+      });
     }
   };
 
@@ -451,22 +528,43 @@ export function CompanionSettings({
       <div className="sena-skin-picker">
         <div className="sena-skin-picker-head">
           <span className="sena-sub-heading">{t.petSkinTitle}</span>
-          <button
-            type="button"
-            aria-pressed={overlay.skinToneLinkEnabled}
-            className={`sena-mini-pill-btn${
-              overlay.skinToneLinkEnabled ? ' is-active' : ''
-            }`}
-            onClick={handleToggleSkinToneLink}
-            title={
-              isEn
-                ? 'Auto-mount classical lines when using Guochao skins'
-                : '换上国风皮肤时自动挂载配套雅言微包'
-            }
-          >
-            <Link2 size={10} />
-            <span>{isEn ? 'Link Tone' : '随皮肤换语调'}</span>
-          </button>
+          <div className="sena-skin-head-actions">
+            <input
+              ref={skinFileInputRef}
+              type="file"
+              accept=".sena-skin,.zip,application/zip"
+              style={{ display: 'none' }}
+              onChange={handleSkinFileSelected}
+            />
+            <button
+              type="button"
+              className="sena-mini-pill-btn"
+              disabled={skinImporting}
+              onClick={() => skinFileInputRef.current?.click()}
+              title={t.skinPackHint}
+            >
+              <FolderOpen size={10} />
+              <span>
+                {skinImporting ? t.skinPackImportingBtn : t.skinPackImportBtn}
+              </span>
+            </button>
+            <button
+              type="button"
+              aria-pressed={overlay.skinToneLinkEnabled}
+              className={`sena-mini-pill-btn${
+                overlay.skinToneLinkEnabled ? ' is-active' : ''
+              }`}
+              onClick={handleToggleSkinToneLink}
+              title={
+                isEn
+                  ? 'Auto-mount classical lines when using Guochao skins'
+                  : '换上国风皮肤时自动挂载配套雅言微包'
+              }
+            >
+              <Link2 size={10} />
+              <span>{isEn ? 'Link Tone' : '随皮肤换语调'}</span>
+            </button>
+          </div>
         </div>
         <div
           className="sena-skin-grid"
@@ -493,7 +591,60 @@ export function CompanionSettings({
               </span>
             </button>
           ))}
+          {ugcSkins.map((ugc) => {
+            const ugcId = toUgcPetSkinId(ugc.slug);
+            const displayName =
+              locale === 'en' && ugc.nameEn ? ugc.nameEn : ugc.nameZh;
+            return (
+              <div
+                key={ugcId}
+                role="radio"
+                tabIndex={0}
+                aria-checked={skin === ugcId}
+                className={`sena-skin-card sena-skin-card-ugc${
+                  skin === ugcId ? ' is-active' : ''
+                }`}
+                onClick={() => handleSelectSkinWithHint(ugcId)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    handleSelectSkinWithHint(ugcId);
+                  }
+                }}
+                style={{ '--skin-accent': ugc.accent } as CSSProperties}
+              >
+                <div className="sena-skin-card-top">
+                  <span className="sena-skin-swatches" aria-hidden="true">
+                    {ugc.swatches.map((color, idx) => (
+                      <span key={`${ugc.slug}-${idx}`} style={{ background: color }} />
+                    ))}
+                  </span>
+                  <button
+                    type="button"
+                    className="sena-skin-delete-btn"
+                    title={t.skinPackDeleteBtn}
+                    aria-label={`${t.skinPackDeleteBtn}: ${displayName}`}
+                    onClick={(e) => void handleRemoveUgcSkin(ugc.slug, displayName, e)}
+                  >
+                    <Trash2 size={11} />
+                  </button>
+                </div>
+                <span className="sena-skin-name">{displayName}</span>
+                <span className="sena-skin-meta">
+                  @{ugc.author} · v{ugc.version}
+                </span>
+              </div>
+            );
+          })}
         </div>
+        {skinPackFeedback && (
+          <div
+            className={`sena-skin-pack-feedback is-${skinPackFeedback.kind}`}
+            role={skinPackFeedback.kind === 'err' ? 'alert' : 'status'}
+          >
+            {skinPackFeedback.text}
+          </div>
+        )}
 
         {skinSuggestion && (
           <div className="sena-skin-pair-toast" role="status">

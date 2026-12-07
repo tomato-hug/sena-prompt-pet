@@ -1,9 +1,13 @@
 export const PET_SKIN_IDS = ['classic', 'qingci', 'jinli', 'shanhai', 'patissier'] as const;
 
-export type PetSkinId = (typeof PET_SKIN_IDS)[number];
+export type BuiltInPetSkinId = (typeof PET_SKIN_IDS)[number];
+export type UgcPetSkinId = `ugc:${string}`;
+export type PetSkinId = BuiltInPetSkinId | UgcPetSkinId;
+
+export const UGC_SKIN_PREFIX = 'ugc:';
 
 export interface PetSkinDefinition {
-  id: PetSkinId;
+  id: BuiltInPetSkinId;
   labelZh: string;
   labelEn: string;
   accent: string;
@@ -50,8 +54,26 @@ export const PET_SKINS: readonly PetSkinDefinition[] = [
 
 export const PET_SKIN_STORAGE_KEY = 'sena_pet_skin_v1';
 
-export function isPetSkinId(value: unknown): value is PetSkinId {
+export function isBuiltInPetSkinId(value: unknown): value is BuiltInPetSkinId {
   return typeof value === 'string' && (PET_SKIN_IDS as readonly string[]).includes(value);
+}
+
+export function isUgcPetSkinId(value: unknown): value is UgcPetSkinId {
+  if (typeof value !== 'string' || !value.startsWith(UGC_SKIN_PREFIX)) return false;
+  const slug = value.slice(UGC_SKIN_PREFIX.length);
+  return /^[a-z0-9][a-z0-9_-]{1,47}$/.test(slug);
+}
+
+export function isPetSkinId(value: unknown): value is PetSkinId {
+  return isBuiltInPetSkinId(value) || isUgcPetSkinId(value);
+}
+
+export function extractUgcSkinSlug(skin: PetSkinId): string | null {
+  return isUgcPetSkinId(skin) ? skin.slice(UGC_SKIN_PREFIX.length) : null;
+}
+
+export function toUgcPetSkinId(slug: string): UgcPetSkinId {
+  return `ugc:${slug.trim().toLowerCase()}`;
 }
 
 export function normalizePetSkin(value: unknown): PetSkinId {
@@ -80,12 +102,25 @@ export function resolveSpriteUrl(
   skin: PetSkinId,
   clip: string
 ): string {
+  if (isUgcPetSkinId(skin)) {
+    return `/sprites/${clip}.webp`;
+  }
   return skin === 'classic'
     ? `/sprites/${clip}.webp`
     : `/sprites/skins/${skin}/${clip}.webp`;
 }
 
-export function petSkinLabel(skin: PetSkinId, locale: 'zh-CN' | 'en'): string {
+export function petSkinLabel(
+  skin: PetSkinId,
+  locale: 'zh-CN' | 'en',
+  ugcNameLookup?: Record<string, { zh: string; en: string }>
+): string {
+  const slug = extractUgcSkinSlug(skin);
+  if (slug) {
+    const custom = ugcNameLookup?.[slug];
+    if (custom) return locale === 'en' ? custom.en : custom.zh;
+    return slug;
+  }
   const definition = PET_SKINS.find((item) => item.id === skin) ?? PET_SKINS[0];
   return locale === 'en' ? definition.labelEn : definition.labelZh;
 }

@@ -459,8 +459,9 @@ export function shouldHoldClipFrameWhileLoading(params: {
 /**
  * 动态渲染帧率升档门控：
  * - `reducedMotion`: 8fps (125ms)
- * - 连续几何物理变换激活期（拖拽摆角、落地软弹、视线插值、首帧弹性脉冲、奥术旋转法阵）：升档至 60fps (16.67ms) 对齐 VSync
- * - 常规序列帧与粒子期：30fps (33.33ms)
+ * - 活跃动画、状态过渡或连续几何物理变换激活期：统一对齐 60fps VSync (16.67ms)，
+ *   彻底根除 30Hz 门控采样 16/18/20/22/24/28fps 动画造成的长短帧 Pulldown 顿挫；
+ *   配合 `SenaCharacter` 的 `lastPaintedSig` 签名短路，未换帧时零 Canvas 重绘开销
  * - 静态低频循环（`idle_loop` / `sleepy_loop` 无物理与粒子）：回落至 15fps (66.67ms) 保持极低功耗
  */
 export function selectTargetFrameStepMs(params: {
@@ -471,5 +472,30 @@ export function selectTargetFrameStepMs(params: {
   if (params.reducedMotion) return 125;
   if (params.continuousTransformActive) return 1000 / 60;
   if (params.quietLowFpsLoop) return 1000 / 15;
-  return 1000 / 30;
+  return 1000 / 60;
+}
+
+/** 抢占式剪辑切换与非相邻帧跳转的不透明核微叠化时长（毫秒） */
+export const MICRO_CROSSFADE_DURATION_MS = 72;
+
+/**
+ * 计算双姿态微叠化（Opaque-Core Micro-Crossfade）的不透明度权重：
+ * 传统线性叠化 (`1 - t` 与 `t`) 在 `t = 0.5` 时合成不透明度会跌至 `1 - 0.5 * 0.5 = 0.75`，导致角色躯干短暂半透明漏出桌面壁纸。
+ * 本算法采用分段包络：前半程保持旧姿态满不透明垫底、新姿态快速浮现，后半程新姿态锁死满不透明、旧姿态残影平滑收拢，
+ * 确保任意时刻重叠核心区合成不透明度恒高于 `97.3%`，同时丝滑消除四肢/狐耳抢占切帧硬跳！
+ */
+export function computeOpaqueCrossfadeWeights(progress01: number): {
+  outgoingAlpha: number;
+  incomingAlpha: number;
+} {
+  if (!Number.isFinite(progress01) || progress01 <= 0) {
+    return { outgoingAlpha: 1, incomingAlpha: 0 };
+  }
+  if (progress01 >= 1) {
+    return { outgoingAlpha: 0, incomingAlpha: 1 };
+  }
+  const outgoingAlpha =
+    progress01 <= 0.45 ? 1 : Math.max(0, (1 - progress01) / 0.55);
+  const incomingAlpha = Math.min(1, progress01 / 0.65);
+  return { outgoingAlpha, incomingAlpha };
 }

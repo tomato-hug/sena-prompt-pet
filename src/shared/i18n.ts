@@ -53,8 +53,21 @@ export interface UiDictionary {
   apiKeyBannerCustom: string;
   apiKeyPlaceholder: string;
   apiSettingsTitle: string;
+  modeOfficialRelayLabel: string;
   modeDeepseekLabel: string;
   modeCustomLabel: string;
+  officialRelayCardTitle: string;
+  officialRelayCardSub: string;
+  officialRelayQuotaBadge: string;
+  officialRelayPrivacyStatement: string;
+  officialRelayEndpointLabel: string;
+  officialRelayEndpointPlaceholder: string;
+  officialRelaySwitchByokBtn: string;
+  skinPackImportBtn: string;
+  skinPackImportingBtn: string;
+  skinPackDeleteBtn: string;
+  skinPackHint: string;
+  onboardingWelcomeFreeStart: string;
   modelNameLabel: string;
   customModelPlaceholder: string;
   apiBaseUrlLabel: string;
@@ -322,8 +335,21 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
     apiKeyBannerCustom: '配置自定义模型密钥',
     apiKeyPlaceholder: '粘贴 sk-...（本地保存）',
     apiSettingsTitle: '模型接口',
-    modeDeepseekLabel: '默认 DeepSeek',
-    modeCustomLabel: '自定义',
+    modeOfficialRelayLabel: '官方免费 (100次/月)',
+    modeDeepseekLabel: '自带 DeepSeek',
+    modeCustomLabel: '自定义接口',
+    officialRelayCardTitle: '官方中转免费版 · 免注册即开即用',
+    officialRelayCardSub: '每月免费 100 次（自然月自动重置），随时可切「自带 Key」免费不限次。',
+    officialRelayQuotaBadge: '本月剩余 {remaining} / {limit} 次',
+    officialRelayPrivacyStatement: '官方中转不存储文本；自带 Key 直连数据不经我方服务器',
+    officialRelayEndpointLabel: '中转网关地址（可选，自建网关覆盖）',
+    officialRelayEndpointPlaceholder: '留空使用默认官方免费通道',
+    officialRelaySwitchByokBtn: '切换自带 Key（免费不限次）',
+    skinPackImportBtn: '导入皮肤包 (.sena-skin)',
+    skinPackImportingBtn: '校验并导入中…',
+    skinPackDeleteBtn: '删除此皮肤包',
+    skinPackHint: '支持导入社区 .sena-skin 角色皮肤包（纯透明 PNG 序列帧 + manifest.json，零代码执行）。',
+    onboardingWelcomeFreeStart: '零配置直接体验第一次优化 ✦',
     modelNameLabel: '模型标识 (Model ID)',
     customModelPlaceholder: '例如：gpt-4o-mini / qwen-plus',
     apiBaseUrlLabel: '接口地址 (Base URL)',
@@ -447,10 +473,10 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
     onboardingReopenHint: '还没完成的项目会显示在下面，也可以随时重新走一遍引导。',
     onboardingReopenBtn: '重新打开引导',
     onboardingWelcomeHeadline: '选中写得乱的一段，按 {shortcut}，星奈原地帮你改好',
-    onboardingWelcomeSub: '也可以在这个面板里把需求整理成结构化提示词。先花一分钟连上你的模型。',
-    onboardingPrivacyLocal: '🔒 密钥只保存在本机配置目录（混淆存储，并非加密）',
-    onboardingPrivacyEndpoint: '📡 只发送给你填写的模型接口，不经过任何其他服务器',
-    onboardingPrivacyNoTracking: '🙈 无账号、无广告、不追踪',
+    onboardingWelcomeSub: '已默认开启官方免费通道（每月 100 次，免注册零配置），也可随时接入你自己的 API Key 免费不限次使用。',
+    onboardingPrivacyLocal: '🔒 自带密钥仅保存在本机配置目录（混淆存储，并非加密）',
+    onboardingPrivacyEndpoint: '🛡️ 官方中转不存储文本；自带 Key 直连数据不经我方服务器',
+    onboardingPrivacyNoTracking: '🙈 免注册、无广告、不追踪',
     onboardingWelcomeHaveKey: '我有 API Key',
     onboardingWelcomeNoKey: '我还没有 Key',
     onboardingWelcomeSelfSetup: '我自己去设置里配',
@@ -627,8 +653,21 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
     apiKeyBannerCustom: 'Custom Model API Key',
     apiKeyPlaceholder: 'Paste sk-... (saved locally)',
     apiSettingsTitle: 'Model API',
-    modeDeepseekLabel: 'Default DeepSeek',
-    modeCustomLabel: 'Custom',
+    modeOfficialRelayLabel: 'Free Relay (100/mo)',
+    modeDeepseekLabel: 'BYOK DeepSeek',
+    modeCustomLabel: 'Custom API',
+    officialRelayCardTitle: 'Official Free Relay · Zero-Config Ready',
+    officialRelayCardSub: '100 free optimizations per calendar month (no sign-up). Switch to Bring-Your-Own-Key anytime for unlimited free usage.',
+    officialRelayQuotaBadge: '{remaining} / {limit} left this month',
+    officialRelayPrivacyStatement: 'Official relay never stores your text; Bring-Your-Own-Key connects directly without touching our servers.',
+    officialRelayEndpointLabel: 'Relay Gateway URL (optional override)',
+    officialRelayEndpointPlaceholder: 'Leave empty for default official channel',
+    officialRelaySwitchByokBtn: 'Switch to Own Key (Free & Unlimited)',
+    skinPackImportBtn: 'Import Skin Pack (.sena-skin)',
+    skinPackImportingBtn: 'Validating & importing…',
+    skinPackDeleteBtn: 'Remove skin pack',
+    skinPackHint: 'Supports .sena-skin community packs (transparent PNG sprite frames + manifest.json, zero code execution).',
+    onboardingWelcomeFreeStart: 'Try First Optimization Now (Zero Setup) ✦',
     modelNameLabel: 'Model ID',
     customModelPlaceholder: 'e.g. gpt-4o-mini / claude-3-5-haiku',
     apiBaseUrlLabel: 'Base URL',
@@ -753,10 +792,10 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
     onboardingReopenHint: 'Unfinished items are listed below; you can re-run the guide anytime.',
     onboardingReopenBtn: 'Re-open Guide',
     onboardingWelcomeHeadline: 'Select some messy text, press {shortcut}, and Sena rewrites it in place',
-    onboardingWelcomeSub: 'You can also turn rough requests into structured prompts in this panel. First, take a minute to connect your model.',
-    onboardingPrivacyLocal: '🔒 Your key stays in the local config folder (obfuscated, not encrypted)',
-    onboardingPrivacyEndpoint: '📡 Sent only to the model API you configure—no other servers in between',
-    onboardingPrivacyNoTracking: '🙈 No account, no ads, no tracking',
+    onboardingWelcomeSub: 'Official Free Relay (100/month, no sign-up) is enabled out of the box—or connect your own API key anytime for unlimited free usage.',
+    onboardingPrivacyLocal: '🔒 Your own API key stays in the local config folder (obfuscated, not encrypted)',
+    onboardingPrivacyEndpoint: '🛡️ Official relay never stores your text; Bring-Your-Own-Key connects directly without touching our servers.',
+    onboardingPrivacyNoTracking: '🙈 No sign-up, no ads, no tracking',
     onboardingWelcomeHaveKey: 'I have an API key',
     onboardingWelcomeNoKey: 'I don\'t have a key yet',
     onboardingWelcomeSelfSetup: 'I\'ll set it up in Settings myself',

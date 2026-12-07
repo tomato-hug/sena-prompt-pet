@@ -234,3 +234,8 @@ If Sena's keyboard melodies brighten your coding sessions or one-hotkey prompt o
 ## License
 
 Source code is licensed under the [Apache License 2.0](LICENSE). Original character artwork, audio assets, and third-party dependencies remain subject to the terms documented in [NOTICE](NOTICE).
+
+## Privacy & Community Skin Packs (`.sena-skin`)
+
+- **Privacy Guarantee**: **Official relay never stores your text; Bring-Your-Own-Key connects directly without touching our servers.** (100 free monthly optimizations out of the box with no sign-up; switch to your own API key anytime for unlimited free usage).
+- **Community Skin Packs**: Import `.sena-skin` archives under **Preferences → Pet → Import Skin Pack**, see [`docs/sena-skin-spec.md`](docs/sena-skin-spec.md) and sample pack `examples/skins/celadon-cranes.sena-skin`.

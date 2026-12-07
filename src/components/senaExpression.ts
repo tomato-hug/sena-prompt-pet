@@ -73,6 +73,8 @@ function paintGestureLines(ctx: CanvasRenderingContext2D, x: number, y: number, 
 export interface CharacterFrame {
   sheet: DecodedAtlasSurface;
   frame: number;
+  frameFloat?: number;
+  loop?: boolean;
   // A null clip denotes an imported portrait, pose or strip.
   clip: string | null;
   perched: boolean;
@@ -84,6 +86,43 @@ export interface CharacterFrame {
   gazeX?: number;
   gazeY?: number;
   skinId?: string;
+}
+
+function interpolateFacePose(
+  rows: number[][] | undefined,
+  frame: number,
+  frameFloat: number | undefined,
+  loop: boolean
+): number[] | undefined {
+  if (!rows || rows.length === 0) return undefined;
+  const len = rows.length;
+  const baseIdx = Math.max(0, Math.min(len - 1, frame));
+  const row0 = rows[baseIdx];
+  if (!row0 || row0.length < 3) return row0;
+  if (frameFloat === undefined || !Number.isFinite(frameFloat)) return row0;
+
+  const safeFloat = Math.max(0, frameFloat);
+  const rawFloor = Math.floor(safeFloat);
+  const i0 = loop ? rawFloor % len : Math.min(len - 1, rawFloor);
+  const i1 = loop ? (i0 + 1) % len : Math.min(len - 1, i0 + 1);
+  const frac = loop || rawFloor < len - 1 ? safeFloat - rawFloor : 0;
+  const a = rows[i0] ?? row0;
+  const b = rows[i1] ?? a;
+  if (frac <= 1e-4 || !b || b.length < 3) return a;
+
+  const angleDelta = ((((b[2] - a[2]) % 360) + 540) % 360) - 180;
+  const clipA = typeof a[3] === 'number' ? a[3] : H;
+  const clipB = typeof b[3] === 'number' ? b[3] : clipA;
+  // Occlusion mask aligns to the discrete drawn sprite frame (`baseIdx`) so arm cutouts never drift from raster pixels
+  const activeMask = row0.length >= 5 ? row0[4] : undefined;
+  const out = [
+    a[0] + (b[0] - a[0]) * frac,
+    a[1] + (b[1] - a[1]) * frac,
+    a[2] + angleDelta * frac,
+    clipA + (clipB - clipA) * frac,
+  ];
+  if (activeMask !== undefined) out.push(activeMask);
+  return out;
 }
 
 export function createCharacterPainter() {
@@ -137,9 +176,27 @@ export function createCharacterPainter() {
   }
 
   return (ctx: CanvasRenderingContext2D, state: CharacterFrame) => {
-    const { sheet, frame, clip, perched, expression, faces, gesture, amount, steady, gazeX = 0, gazeY = 0, skinId } = state;
+    const {
+      sheet,
+      frame,
+      frameFloat,
+      loop = true,
+      clip,
+      perched,
+      expression,
+      faces,
+      gesture,
+      amount,
+      steady,
+      gazeX = 0,
+      gazeY = 0,
+      skinId,
+    } = state;
     const skinClip = clip && skinId && skinId !== 'classic' ? clips[`${clip}__${skinId}`] : undefined;
-    const pose = (skinClip ?? (clip ? clips[clip] : undefined))?.[frame];
+    const rows = skinClip ?? (clip ? clips[clip] : undefined);
+    const pose = steady
+      ? rows?.[frame]
+      : interpolateFacePose(rows, frame, frameFloat, loop);
     const [x, y, , clipY = H] = pose ?? [94, perched ? 142 : 91];
     const mood = expression ? moods.get(expression) : undefined;
 

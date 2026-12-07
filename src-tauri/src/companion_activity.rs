@@ -194,9 +194,9 @@ impl CursorGazeAndShakeTracker {
             && (self.last_emitted_gx.abs() > 0.01 || self.last_emitted_gy.abs() > 0.01);
         let throttle_ready = self
             .last_gaze_emit
-            .is_none_or(|prev| now.saturating_duration_since(prev) >= Duration::from_millis(40));
-        let delta_exceeded = (target_gx - self.last_emitted_gx).abs() >= 0.035
-            || (target_gy - self.last_emitted_gy).abs() >= 0.035;
+            .is_none_or(|prev| now.saturating_duration_since(prev) >= Duration::from_millis(24));
+        let delta_exceeded = (target_gx - self.last_emitted_gx).abs() >= 0.022
+            || (target_gy - self.last_emitted_gy).abs() >= 0.022;
 
         let gaze_out = if returning_to_zero || (throttle_ready && delta_exceeded) {
             self.last_emitted_gx = target_gx;
@@ -279,6 +279,7 @@ pub(crate) struct PetStrollPayload {
 /// - 仅在未贴墙、未拖拽、优化面板关闭、光标未悬停角色且键盘安静 16s~95s 时触发短距水平漫步（42 pt/s）；
 /// - 任何按键、鼠标移入星奈、点击或拖拽均在 0ms 内立即礼让中断，绝不造成“移动靶难点击”或抢夺焦点。
 pub(crate) struct DesktopStrollController {
+    start_x: Option<f64>,
     target_x: Option<f64>,
     dir: i8,
     next_stroll_after: Option<Instant>,
@@ -288,6 +289,7 @@ pub(crate) struct DesktopStrollController {
 impl Default for DesktopStrollController {
     fn default() -> Self {
         Self {
+            start_x: None,
             target_x: None,
             dir: -1,
             next_stroll_after: None,
@@ -316,6 +318,7 @@ impl DesktopStrollController {
     ) -> (Option<f64>, Option<PetStrollPayload>) {
         let (min_x, max_x) = (bounds_x.0, bounds_x.1.max(bounds_x.0));
         if !can_stroll || max_x - min_x < 72.0 {
+            self.start_x = None;
             if self.target_x.take().is_some() {
                 self.next_stroll_after = Some(now + Duration::from_secs(38));
                 return (
@@ -331,8 +334,14 @@ impl DesktopStrollController {
 
         if let Some(tx) = self.target_x {
             let rem = tx - cur_x;
-            let step_dx = 42.0 * dt_secs.clamp(0.001, 0.12);
+            let traveled = self.start_x.map(|sx| (cur_x - sx).abs()).unwrap_or(18.0);
+            // 起步前 16pt 与收步前 18pt 平滑加减速（0.38x..1.0x），与前端 walk_start / walk_end 迈步收步帧自然咬合
+            let accel = (traveled / 16.0).clamp(0.38, 1.0);
+            let decel = (rem.abs() / 18.0).clamp(0.38, 1.0);
+            let pace = accel.min(decel);
+            let step_dx = 42.0 * pace * dt_secs.clamp(0.001, 0.12);
             if rem.abs() <= step_dx.max(0.8) {
+                self.start_x = None;
                 self.target_x = None;
                 let jitter_secs = 46 + (self.next_u64() % 22);
                 self.next_stroll_after = Some(now + Duration::from_secs(jitter_secs));
@@ -383,6 +392,7 @@ impl DesktopStrollController {
             return (None, None);
         }
         self.dir = chosen_dir;
+        self.start_x = Some(cur_x);
         self.target_x = Some(candidate);
         (
             None,
@@ -2719,5 +2729,35 @@ mod tests {
         let _ = arb.step_with_state(t0 + Duration::from_millis(1010), (495.0, 321.0), false, true, false, pet_pos, false, false, true, false, 0, true, |_, _| true);
         let w2 = arb.step_with_state(t0 + Duration::from_millis(1060), (495.0, 321.0), false, false, false, pet_pos, false, false, true, false, 0, true, |_, _| true);
         assert_eq!(w2, NativePointerAction::ToggleDormantMode);
+    }
+
+    #[test]
+    fn desktop_stroll_controller_shapes_ease_in_cruise_and_ease_out_steps() {
+        let mut stroll = DesktopStrollController::default();
+        let t0 = Instant::now();
+        let bounds = (100.0, 900.0);
+        // Prime initial schedule
+        let _ = stroll.step(t0, 0.016, 500.0, bounds, true);
+        // Trigger stroll start at t0 + 25s
+        let (_, evt) = stroll.step(t0 + Duration::from_secs(25), 0.016, 500.0, bounds, true);
+        assert_eq!(evt.map(|e| e.phase), Some("walking"));
+        let tx = stroll.target_x.expect("stroll target set");
+
+        // First step at 0pt traveled: ease-in pace (0.38x of 42 * 0.05 = 0.798pt)
+        let (x_start, _) = stroll.step(t0 + Duration::from_secs(25), 0.05, 500.0, bounds, true);
+        let dx_start = (x_start.unwrap() - 500.0).abs();
+
+        // Mid-stroll cruise (36pt traveled, >24pt remaining): full 1.0x pace (42 * 0.05 = 2.1pt)
+        let mid_x = 500.0 + (tx - 500.0).signum() * 36.0;
+        let (x_mid, _) = stroll.step(t0 + Duration::from_secs(26), 0.05, mid_x, bounds, true);
+        let dx_mid = (x_mid.unwrap() - mid_x).abs();
+
+        // Near target (6pt remaining): ease-out pace (< full cruise)
+        let near_x = tx - (tx - 500.0).signum() * 6.0;
+        let (x_near, _) = stroll.step(t0 + Duration::from_secs(27), 0.05, near_x, bounds, true);
+        let dx_near = (x_near.unwrap() - near_x).abs();
+
+        assert!(dx_start < dx_mid * 0.55, "ease-in step ({dx_start}) must be gentler than cruise ({dx_mid})");
+        assert!(dx_near < dx_mid * 0.55, "ease-out step ({dx_near}) must decelerate smoothly before stop");
     }
 }

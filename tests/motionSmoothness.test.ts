@@ -138,7 +138,7 @@ test('two-tier AtlasCache keeps pinned core strips resident, evicts only LRU ite
   assert.ok(CORE_RESIDENT_CLIPS.length >= 12);
 });
 
-test('dynamic frame-step selector escalates to 60fps during continuous transforms and drops to 15fps when quiet', () => {
+test('dynamic frame-step selector locks active clips to 60Hz VSync and drops to 15fps only when quiet', () => {
   assert.equal(
     selectTargetFrameStepMs({
       reducedMotion: true,
@@ -146,6 +146,17 @@ test('dynamic frame-step selector escalates to 60fps during continuous transform
       quietLowFpsLoop: false,
     }),
     125
+  );
+  assert.ok(
+    Math.abs(
+      selectTargetFrameStepMs({
+        reducedMotion: false,
+        continuousTransformActive: false,
+        quietLowFpsLoop: false,
+      }) -
+        1000 / 60
+    ) < 0.01,
+    'all non-quiet clips and transitions must step on 60Hz VSync to prevent 30Hz pulldown judder'
   );
   assert.ok(
     Math.abs(
@@ -555,4 +566,114 @@ test('StarCursorController orchestrates 460ms 3-stage spawn, 320ms despawn on sl
   drawStarCursorLayer(mockCtx, sPop, false);
   drawStarCursorLayer(mockCtx, sEmbers, false);
   assert.ok(starOps > 12);
+});
+
+test('CLIP_MANIFEST parity, opaque-core micro-crossfade, sub-frame head interpolation, and zero idle-seam continuity', async () => {
+  const { CLIP_MANIFEST } = await import('../src/companion/animation.ts');
+  const { CLIP_CATALOG } = await import('../scripts/clip_catalog.mjs');
+  const {
+    computeOpaqueCrossfadeWeights,
+    MICRO_CROSSFADE_DURATION_MS,
+  } = await import('../src/shared/motionStateMachine.ts');
+  const { resolveClipHeadAnchor } = await import(
+    '../src/components/expertOverlay.ts'
+  );
+
+  // 1. Exact 58/58 parity between CLIP_MANIFEST and CLIP_CATALOG
+  const catalogByClip = new Map(
+    (
+      CLIP_CATALOG as Array<{
+        clip: string;
+        frames: number;
+        fps: number;
+        loop: boolean;
+      }>
+    ).map((item) => [item.clip, item])
+  );
+  assert.equal(Object.keys(CLIP_MANIFEST).length, 58);
+  assert.equal(catalogByClip.size, 58);
+  for (const [name, spec] of Object.entries(CLIP_MANIFEST)) {
+    const cat = catalogByClip.get(name);
+    assert.ok(cat, `missing ${name} in CLIP_CATALOG`);
+    assert.equal(spec.frames, cat.frames, `${name} frame count mismatch`);
+    assert.equal(spec.fps, cat.fps, `${name} fps mismatch`);
+    assert.equal(spec.loop, cat.loop, `${name} loop mismatch`);
+  }
+
+  // 2. Opaque-core micro-crossfade never dips below 97% combined core opacity
+  assert.equal(MICRO_CROSSFADE_DURATION_MS, 72);
+  assert.deepEqual(computeOpaqueCrossfadeWeights(0), {
+    outgoingAlpha: 1,
+    incomingAlpha: 0,
+  });
+  assert.deepEqual(computeOpaqueCrossfadeWeights(1), {
+    outgoingAlpha: 0,
+    incomingAlpha: 1,
+  });
+  for (let i = 0; i <= 40; i++) {
+    const p = i / 40;
+    const { outgoingAlpha, incomingAlpha } = computeOpaqueCrossfadeWeights(p);
+    const combinedCoreAlpha = 1 - (1 - outgoingAlpha) * (1 - incomingAlpha);
+    assert.ok(
+      combinedCoreAlpha >= 0.97,
+      `crossfade progress ${p} dropped core opacity to ${combinedCoreAlpha}`
+    );
+  }
+
+  // 3. Sub-frame fractional head anchor interpolation + loop wrap vs one-shot clamp
+  const h0 = resolveClipHeadAnchor('thinking_loop', 4, false, 'classic', true);
+  const h1 = resolveClipHeadAnchor('thinking_loop', 5, false, 'classic', true);
+  const hMid = resolveClipHeadAnchor('thinking_loop', 4.5, false, 'classic', true);
+  assert.ok(Math.abs(hMid.x - (h0.x + h1.x) * 0.5) < 0.02);
+  assert.ok(Math.abs(hMid.y - (h0.y + h1.y) * 0.5) < 0.02);
+
+  const loopWrap = resolveClipHeadAnchor('idle_loop', 23.5, false, 'classic', true);
+  const idle0 = resolveClipHeadAnchor('idle_loop', 0, false, 'classic', true);
+  const idle23 = resolveClipHeadAnchor('idle_loop', 23, false, 'classic', true);
+  assert.ok(Math.abs(loopWrap.y - (idle23.y + idle0.y) * 0.5) < 0.02);
+
+  const clampEnd = resolveClipHeadAnchor('pat_single', 13.7, false, 'classic', false);
+  const patEnd = resolveClipHeadAnchor('pat_single', 13, false, 'classic', false);
+  assert.equal(clampEnd.x, patEnd.x);
+  assert.equal(clampEnd.y, patEnd.y);
+
+  // 4. Zero head-anchor seam between idle_loop Frame 0 and all desktop idle-origin one-shots
+  const idleZero = resolveClipHeadAnchor('idle_loop', 0, false, 'classic', true);
+  const seamlessOneShots: Array<[string, number]> = [
+    ['fidget_single', 16],
+    ['pat_single', 14],
+    ['poke_cheek_single', 16],
+    ['tail_flick_single', 16],
+    ['dizzy_single', 18],
+    ['combo_cheer_single', 20],
+    ['edge_peek_single', 20],
+    ['inspire_nod_single', 16],
+    ['wave_hello_single', 24],
+    ['stretch_break_single', 28],
+    ['sip_cocoa_single', 36],
+    ['groom_ear_single', 22],
+    ['console_concern_single', 24],
+  ];
+  for (const [clipName, totalFrames] of seamlessOneShots) {
+    const startAnchor = resolveClipHeadAnchor(clipName, 0, false, 'classic', false);
+    const endAnchor = resolveClipHeadAnchor(
+      clipName,
+      totalFrames - 1,
+      false,
+      'classic',
+      false
+    );
+    assert.ok(
+      Math.abs(startAnchor.x - idleZero.x) <= 0.15 &&
+        Math.abs(startAnchor.y - idleZero.y) <= 0.15 &&
+        Math.abs(startAnchor.angleDeg - idleZero.angleDeg) <= 0.15,
+      `${clipName} frame 0 (${JSON.stringify(startAnchor)}) must match idle_loop frame 0 (${JSON.stringify(idleZero)})`
+    );
+    assert.ok(
+      Math.abs(endAnchor.x - idleZero.x) <= 0.15 &&
+        Math.abs(endAnchor.y - idleZero.y) <= 0.15 &&
+        Math.abs(endAnchor.angleDeg - idleZero.angleDeg) <= 0.15,
+      `${clipName} last frame (${JSON.stringify(endAnchor)}) must match idle_loop frame 0 (${JSON.stringify(idleZero)})`
+    );
+  }
 });

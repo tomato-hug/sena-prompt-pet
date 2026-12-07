@@ -15,35 +15,65 @@ export interface HeadAnchorPose {
   clipY: number;
 }
 
+function lerpScalar(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
+}
+
+function lerpAngleShortestDeg(aDeg: number, bDeg: number, t: number): number {
+  const delta = ((((bDeg - aDeg) % 360) + 540) % 360) - 180;
+  return aDeg + delta * t;
+}
+
 /**
- * Resolves exact per-frame head center & tilt angle baked in `senaFaceRig.json`
- * so `11_ExpertProp_Overlay` headgear/glasses lock 1:1 with Sena's face & ears.
+ * Resolves continuous sub-frame head center & tilt angle from `senaFaceRig.json`
+ * (with loop-seam wrap or one-shot clamp + shortest-arc angle interpolation) so
+ * 60fps `11_ExpertProp_Overlay` headgear/glasses and `10_FoxEars_StarCursor`
+ * glide smoothly without 8~20Hz integer-frame stair-stepping.
  */
 export function resolveClipHeadAnchor(
   clip: string | null,
   frame: number,
   perched: boolean,
-  skinId?: string
+  skinId?: string,
+  loop = true
 ): HeadAnchorPose {
   const skinRows =
     clip && skinId && skinId !== 'classic' ? RIG_CLIPS[`${clip}__${skinId}`] : undefined;
   const rows = skinRows ?? (clip ? RIG_CLIPS[clip] : undefined);
   if (rows && rows.length > 0) {
-    const idx = Math.max(0, Math.min(rows.length - 1, Math.floor(frame)));
-    const row = rows[idx];
-    if (row && row.length >= 3) {
+    const len = rows.length;
+    const safeFrame = Number.isFinite(frame) ? Math.max(0, frame) : 0;
+    const rawBase = Math.floor(safeFrame);
+    const idx0 = loop ? rawBase % len : Math.min(len - 1, rawBase);
+    const idx1 = loop ? (idx0 + 1) % len : Math.min(len - 1, idx0 + 1);
+    const frac = loop || rawBase < len - 1 ? safeFrame - rawBase : 0;
+    const row0 = rows[idx0];
+    const row1 = rows[idx1] ?? row0;
+    if (row0 && row0.length >= 3) {
+      const defaultClipY = perched ? PEEK_CLIP_Y : LOGICAL_H;
+      const clipY0 = typeof row0[3] === 'number' ? row0[3] : defaultClipY;
+      const clipY1 =
+        row1 && typeof row1[3] === 'number' ? row1[3] : clipY0;
+      if (frac <= 1e-4 || !row1 || row1.length < 3) {
+        return {
+          x: row0[0],
+          y: row0[1],
+          angleDeg: row0[2],
+          clipY: clipY0,
+        };
+      }
       return {
-        x: row[0],
-        y: row[1],
-        angleDeg: row[2],
-        clipY: typeof row[3] === 'number' ? row[3] : perched ? PEEK_CLIP_Y : LOGICAL_H,
+        x: lerpScalar(row0[0], row1[0], frac),
+        y: lerpScalar(row0[1], row1[1], frac),
+        angleDeg: lerpAngleShortestDeg(row0[2], row1[2], frac),
+        clipY: lerpScalar(clipY0, clipY1, frac),
       };
     }
   }
   return {
     x: 94,
     y: perched ? 140 : 91,
-    angleDeg: perched ? 0.6 : 2.6,
+    angleDeg: perched ? 0.6 : 1.6,
     clipY: perched ? PEEK_CLIP_Y : LOGICAL_H,
   };
 }

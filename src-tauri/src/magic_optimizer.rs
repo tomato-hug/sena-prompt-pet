@@ -828,17 +828,34 @@ fn build_optimize_request_from_prefs(
 ) -> Result<(OptimizeRequest, String), String> {
     let profile = &prefs.client_profile;
     let ms = &profile["modelSettings"];
-    let provider = ms["provider"].as_str().unwrap_or("deepseek");
+    let provider = ms["providerMode"]
+        .as_str()
+        .or_else(|| ms["provider"].as_str())
+        .unwrap_or("official_relay");
 
-    let (api_base_url, mut api_key, model_name) = if provider == "custom" {
+    let (api_base_url, mut api_key, model_name) = if provider == "official_relay" {
+        let url = ms["relayBaseUrl"]
+            .as_str()
+            .filter(|s| !s.trim().is_empty())
+            .or(option_env!("SENA_BUILD_OFFICIAL_RELAY_URL"))
+            .unwrap_or("")
+            .to_string();
+        let cid = prefs.install_client_id.trim().to_string();
+        (url, cid, "sena-free-flash".to_string())
+    } else if provider == "custom" {
         let url = ms["customBaseUrl"]
             .as_str()
             .filter(|s| !s.trim().is_empty())
             .unwrap_or("https://api.openai.com/v1")
             .to_string();
-        let key = ms["customApiKey"].as_str().unwrap_or("").trim().to_string();
-        let model = ms["customModel"]
+        let key = ms["customApiKey"]
             .as_str()
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let model = ms["customModelName"]
+            .as_str()
+            .or_else(|| ms["customModel"].as_str())
             .filter(|s| !s.trim().is_empty())
             .unwrap_or("gpt-4o-mini")
             .to_string();
@@ -1942,6 +1959,35 @@ async fn run_magic_cast_pipeline(app: AppHandle) {
     }
 
     if let Err(err) = stream_res {
+        let lower_err = err.to_ascii_lowercase();
+        if lower_err.contains("relay_quota_exhausted")
+            || lower_err.contains("relay_daily_limit_reached")
+            || lower_err.contains("relay_budget_circuit_open")
+        {
+            let _ = app.emit(
+                "sena://open-onboarding",
+                serde_json::json!({ "step": "key" }),
+            );
+            let gentle = if lower_err.contains("relay_budget_circuit_open") {
+                if is_en {
+                    "✦ Free relay pool is full this month~ Click Sena to switch to your own Key ✨".to_string()
+                } else {
+                    "✦ 官方免费体验池本月已满啦～点我切到「自带 Key」继续免费无限用 ✨".to_string()
+                }
+            } else if lower_err.contains("relay_daily_limit_reached") {
+                if is_en {
+                    "✦ Today’s free uses are spent~ Resets tomorrow, or click Sena to use your own Key ✨".to_string()
+                } else {
+                    "✦ 今日免费体验次数用完啦～明天自动恢复，或点我切到「自带 Key」无限用 ✨".to_string()
+                }
+            } else if is_en {
+                "✦ All 100 free monthly uses are spent~ Click Sena to switch to your own Key ✨".to_string()
+            } else {
+                "✦ 本月 100 次免费魔法已用完啦～点我切到「自带 Key」继续免费无限用吧 ✨".to_string()
+            };
+            show_transient_failure(&app, gentle);
+            return;
+        }
         show_transient_failure(&app, format!("✦ {err}"));
         return;
     }

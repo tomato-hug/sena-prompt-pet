@@ -2,7 +2,9 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { petBridge } from '../shared/bridge';
 import { CustomArtPack, loadCustomArtPack } from '../shared/customArtStore';
 import {
+  computeOpaqueCrossfadeWeights,
   LOOP_CLIP_OF,
+  MICRO_CROSSFADE_DURATION_MS,
   planPreemptiveTransition,
   QueuedClipStep,
   selectTargetFrameStepMs,
@@ -14,7 +16,6 @@ import {
   computeDragBodyTiltDeg,
   handoffPerchClipPhaseMatched,
   isPerchLoop,
-  PERCH_LOOP_FPS,
   PERCH_LOOP_FRAMES,
 } from '../shared/perchMotion';
 import {
@@ -22,7 +23,16 @@ import {
   resolvePetSpatialMode,
   shouldSuppressPostDragClick,
 } from '../shared/petInteraction';
-import { PetSkinId, resolveSpriteUrl } from '../shared/petSkin';
+import {
+  extractUgcSkinSlug,
+  isUgcPetSkinId,
+  PetSkinId,
+  resolveSpriteUrl,
+} from '../shared/petSkin';
+import {
+  loadUgcSkinRuntimeAssets,
+  type LoadedUgcSkinRuntime,
+} from '../shared/skinPackStore';
 import {
   ExpertId,
   KeyStrikePayload,
@@ -36,6 +46,7 @@ import {
   AMBIENT_AND_FLOW_CLIPS,
   AtlasCache,
   atlasPixelWidth,
+  CLIP_MANIFEST,
   CORE_RESIDENT_CLIPS,
   DecodedAtlasSurface,
   disposeDecodedAtlas,
@@ -127,81 +138,7 @@ const LOGICAL_W = 180;
 const LOGICAL_H = 220;
 const SPRITE_FW = 360;
 
-interface ClipSpec {
-  frames: number;
-  fps: number;
-  loop: boolean;
-}
-
-const CLIP_MANIFEST: Record<string, ClipSpec> = {
-  idle_loop: { frames: 24, fps: 10, loop: true },
-  fidget_single: { frames: 16, fps: 14, loop: false },
-  pat_single: { frames: 14, fps: 22, loop: false },
-  poke_cheek_single: { frames: 16, fps: 18, loop: false },
-  tail_flick_single: { frames: 16, fps: 18, loop: false },
-  dizzy_single: { frames: 18, fps: 16, loop: false },
-  lifted_start: { frames: 4, fps: 24, loop: false },
-  lifted_loop: { frames: 16, fps: 18, loop: true },
-  land_bounce: { frames: 8, fps: 22, loop: false },
-  walk_start: { frames: 4, fps: 24, loop: false },
-  walk_loop: { frames: 16, fps: 18, loop: true },
-  walk_end: { frames: 5, fps: 24, loop: false },
-  edge_peek_single: { frames: 20, fps: 15, loop: false },
-  inspire_nod_single: { frames: 16, fps: 18, loop: false },
-  combo_cheer_single: { frames: 20, fps: 18, loop: false },
-  sleepy_pop_wake_single: { frames: 18, fps: 16, loop: false },
-  wave_hello_single: { frames: 24, fps: 16, loop: false },
-  stretch_break_single: { frames: 28, fps: 14, loop: false },
-  sip_cocoa_single: { frames: 36, fps: 14, loop: false },
-  groom_ear_single: { frames: 22, fps: 14, loop: false },
-  waiting_perk_loop: { frames: 24, fps: 10, loop: true },
-  console_concern_single: { frames: 24, fps: 14, loop: false },
-
-  typing_start: { frames: 6, fps: 28, loop: false },
-  typing_loop: { frames: 16, fps: 22, loop: true },
-  typing_end: { frames: 6, fps: 26, loop: false },
-
-  peeking_start: { frames: 8, fps: 24, loop: false },
-  typing_to_peeking: { frames: 6, fps: 26, loop: false },
-  peeking_loop: { frames: PERCH_LOOP_FRAMES, fps: PERCH_LOOP_FPS, loop: true },
-  peeking_listen_loop: { frames: PERCH_LOOP_FRAMES, fps: PERCH_LOOP_FPS, loop: true },
-  peeking_rest_loop: { frames: PERCH_LOOP_FRAMES, fps: PERCH_LOOP_FPS, loop: true },
-  peeking_magic_loop: { frames: PERCH_LOOP_FRAMES, fps: 18, loop: true },
-  peeking_end: { frames: 7, fps: 24, loop: false },
-  peeking_to_dancing: { frames: 6, fps: 24, loop: false },
-
-  typing_to_dancing: { frames: 6, fps: 24, loop: false },
-  dancing_start: { frames: 6, fps: 24, loop: false },
-  dancing_loop: { frames: 32, fps: 18, loop: true },
-  dancing_end: { frames: 6, fps: 24, loop: false },
-
-  typing_to_cooldown: { frames: 5, fps: 24, loop: false },
-  dancing_to_cooldown: { frames: 6, fps: 24, loop: false },
-  cooldown_loop: { frames: 12, fps: 18, loop: true },
-  cooldown_end: { frames: 5, fps: 24, loop: false },
-
-  browsing_start: { frames: 6, fps: 24, loop: false },
-  browsing_loop: { frames: 16, fps: 14, loop: true },
-  browsing_end: { frames: 6, fps: 28, loop: false },
-
-  sleepy_start: { frames: 6, fps: 20, loop: false },
-  sleepy_loop: { frames: 24, fps: 8, loop: true },
-  sleepy_end: { frames: 6, fps: 26, loop: false },
-
-  thinking_start: { frames: 6, fps: 24, loop: false },
-  thinking_loop: { frames: 16, fps: 20, loop: true },
-  thinking_end: { frames: 6, fps: 24, loop: false },
-
-  magic_cast_start: { frames: 6, fps: 24, loop: false },
-  magic_cast_loop: { frames: 20, fps: 20, loop: true },
-  magic_cast_end: { frames: 6, fps: 24, loop: false },
-  magic_cast_to_happy: { frames: 5, fps: 24, loop: false },
-
-  thinking_to_happy: { frames: 5, fps: 24, loop: false },
-  happy_start: { frames: 6, fps: 24, loop: false },
-  happy_loop: { frames: 16, fps: 20, loop: true },
-  happy_end: { frames: 6, fps: 24, loop: false },
-};
+export { CLIP_MANIFEST };
 
 interface OverlaySparkle {
   x: number;
@@ -448,6 +385,7 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const [customPack, setCustomPack] = useState<CustomArtPack | null>(null);
+  const [ugcRuntime, setUgcRuntime] = useState<LoadedUgcSkinRuntime | null>(null);
   const atlas = useMemo(
     () =>
       new AtlasCache<DecodedAtlasSurface>(48, loadDecodedAtlas, {
@@ -465,28 +403,68 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
     []
   );
 
+  useEffect(() => {
+    const slug = extractUgcSkinSlug(skin);
+    if (!slug) {
+      setUgcRuntime(null);
+      return;
+    }
+    let cancelled = false;
+    let activeRevoke: (() => void) | null = null;
+    const loadPack = async () => {
+      const loaded = await loadUgcSkinRuntimeAssets(slug).catch(() => null);
+      if (cancelled) {
+        loaded?.dispose();
+        return;
+      }
+      if (activeRevoke) activeRevoke();
+      activeRevoke = loaded ? loaded.dispose : null;
+      setUgcRuntime(loaded);
+    };
+    void loadPack();
+    const stop = petBridge.subscribe((msg) => {
+      if (msg.type === 'SKIN_PACKS_UPDATED') {
+        void loadPack();
+      }
+    });
+    return () => {
+      cancelled = true;
+      stop();
+      if (activeRevoke) {
+        activeRevoke();
+        activeRevoke = null;
+      }
+    };
+  }, [skin]);
+
   // Pin 16 core resident strips + staggered prewarm of remaining 42 transition & ambient strips
   useEffect(() => {
     atlas.clear();
     faceAtlas.pin(['/sprites/companion_faces.webp', FOX_SISTERS_ATLAS_URL]);
     if (customPack) return () => atlas.clear();
+    if (isUgcPetSkinId(skin) && !ugcRuntime) return () => atlas.clear();
 
-    atlas.pin(CORE_RESIDENT_CLIPS.map((clip) => resolveSpriteUrl(skin, clip)));
+    const resolveClipUrl = (clip: string) =>
+      ugcRuntime
+        ? (ugcRuntime.blobUrls[clip] ?? ugcRuntime.blobUrls.idle_loop)
+        : resolveSpriteUrl(skin, clip);
+
+    atlas.pin(CORE_RESIDENT_CLIPS.map(resolveClipUrl).filter(Boolean));
     const warmTransitionsTimer = window.setTimeout(() => {
       atlas.prewarm(
-        TRANSITION_AND_INTERACTION_CLIPS.map((clip) => resolveSpriteUrl(skin, clip))
+        TRANSITION_AND_INTERACTION_CLIPS.map(resolveClipUrl).filter(Boolean)
       );
     }, 80);
     const warmAmbientTimer = window.setTimeout(() => {
       atlas.prewarm(
-        AMBIENT_AND_FLOW_CLIPS.map((clip) => resolveSpriteUrl(skin, clip))
+        AMBIENT_AND_FLOW_CLIPS.map(resolveClipUrl).filter(Boolean)
       );
     }, 420);
     return () => {
       window.clearTimeout(warmTransitionsTimer);
       window.clearTimeout(warmAmbientTimer);
     };
-  }, [skin, atlas, faceAtlas, customPack]);
+  }, [skin, ugcRuntime, atlas, faceAtlas, customPack]);
 
   useEffect(
     () => () => {
@@ -549,7 +527,27 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
     sheet: DecodedAtlasSurface;
     sheetName: string;
     frame: number;
+    frameFloat: number;
+    loop: boolean;
+    perched: boolean;
   } | null>(null);
+  const crossfadeRef = useRef<{
+    sheet: DecodedAtlasSurface;
+    sheetName: string;
+    frame: number;
+    frameFloat: number;
+    loop: boolean;
+    perched: boolean;
+    startedAtMs: number;
+  } | null>(null);
+  const armMicroCrossfade = (nowPerf = performance.now()) => {
+    const prevPaint = lastValidPaintRef.current;
+    if (!prevPaint) return;
+    crossfadeRef.current = {
+      ...prevPaint,
+      startedAtMs: nowPerf,
+    };
+  };
   const clipQueueRef = useRef<QueuedClipStep[]>([]);
   const frameFloatRef = useRef<number>(0);
 
@@ -753,9 +751,13 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
         // 自然离开贴墙时经 80ms 快速收爪后再出队列（包含 peeking -> dancing 的 peeking_to_dancing 桥接！）
         clipQueueRef.current = plan.queue;
       } else {
-        // 高优先级抢占（拖拽拎起 P3、显式点击/连击/AI 完成桥接 P2、唤醒贴墙 P1）立即切入首拍并注入微压缩放！
+        // 高优先级抢占或中途切出循环时记录上一姿态微叠化快照，消除半途打断跳帧！
+        const switchNow = performance.now();
+        if (curClip !== first.clip) {
+          armMicroCrossfade(switchNow);
+        }
         activeClipRef.current = first;
-        activeClipStartedAtRef.current = performance.now();
+        activeClipStartedAtRef.current = switchNow;
         clipQueueRef.current = rest;
         frameFloatRef.current = 0;
         if (plan.impulseBounce > 0) {
@@ -803,6 +805,9 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
       const slice = configurePerchedStrikeSlice(resolvedHand, keyStrike.seq);
 
       if (isAnyPerchLoop(activeClipRef.current.clip) && nowPerf >= perchedHoldUntilRef.current) {
+        if (Math.abs(frameFloatRef.current - slice.start) > 2.4) {
+          armMicroCrossfade(nowPerf);
+        }
         activeClipRef.current = { clip: 'peeking_loop', speedMul: 1.0 };
         frameFloatRef.current = slice.start;
         perchedStrikeEndFrameRef.current = slice.end;
@@ -841,7 +846,13 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
     const curClip = activeClipRef.current.clip;
     if (isStrikeInteractiveClip(curClip)) {
       const cfg = configureStrikeFrames(keyStrike.hand);
-      frameFloatRef.current = cfg.start;
+      const curF = frameFloatRef.current;
+      if (curF < cfg.start || curF > cfg.start + 1.1) {
+        if (Math.abs(curF - cfg.start) > 2.2) {
+          armMicroCrossfade(nowStrike);
+        }
+        frameFloatRef.current = cfg.start;
+      }
       strikeBurstEndFrameRef.current = cfg.end;
       spawnKeySpark(keyStrike.hand);
     } else {
@@ -892,7 +903,8 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
 
   useEffect(() => {
     lastValidPaintRef.current = null;
-  }, [skin, customPack]);
+    crossfadeRef.current = null;
+  }, [skin, ugcRuntime, customPack]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -965,6 +977,10 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
         castingOrThinking: isSummonCircleActive,
         farewell: farewellRef.current,
       });
+      const crossfadeActive = Boolean(
+        crossfadeRef.current &&
+          now - crossfadeRef.current.startedAtMs < MICRO_CROSSFADE_DURATION_MS
+      );
       const physicsMoving =
         Math.abs(pendulumAngleRef.current) > 0.04 ||
         Math.abs(pendulumVelRef.current) > 0.2 ||
@@ -977,6 +993,7 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
         starAnimating ||
         dormantAnimating ||
         foxAnimating ||
+        crossfadeActive ||
         hasCopyGlowNow;
       const isQuietLowFpsClip =
         !isSummonCircleActive &&
@@ -998,7 +1015,16 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
       const dt = Math.min(0.125, Math.max(0.001, elapsed / 1000));
       lastTs = now;
 
-      const localAtlas = (name: string) => atlas.get(resolveSpriteUrl(skin, name));
+      const isUgcSkin = isUgcPetSkinId(skin);
+      const localAtlas = (name: string) =>
+        atlas.get(
+          isUgcSkin
+            ? (ugcRuntime?.blobUrls[name] ?? ugcRuntime?.blobUrls.idle_loop)
+            : resolveSpriteUrl(skin, name)
+        );
+      const resolveClipSpec = (name: string) =>
+        (isUgcSkin ? ugcRuntime?.summary.clipSpecs?.[name] : undefined) ??
+        CLIP_MANIFEST[name];
       const customUrl =
         customPack?.mode === 'sprite_strip'
           ? customPack.dataUrls.all
@@ -1012,7 +1038,7 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
         clipWaitMs: now - activeClipStartedAtRef.current,
       });
 
-      const spec = CLIP_MANIFEST[curQueued.clip] || CLIP_MANIFEST.idle_loop;
+      const spec = resolveClipSpec(curQueued.clip) || CLIP_MANIFEST.idle_loop;
 
       if (!holdForAsyncDecode) {
         if (isAnyPerchLoop(curQueued.clip) && clipQueueRef.current.length > 0) {
@@ -1033,7 +1059,9 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
                 activeClipStartedAtRef.current = now;
               }
             } else {
-              frameFloatRef.current = (frameFloatRef.current + dt * 18.0) % PERCH_LOOP_FRAMES;
+              frameFloatRef.current =
+                (frameFloatRef.current + dt * spec.fps * curQueued.speedMul) %
+                PERCH_LOOP_FRAMES;
             }
           } else if (curQueued.clip === 'peeking_magic_loop') {
             frameFloatRef.current = degraded
@@ -1094,11 +1122,21 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
           if (strikeBurstEndFrameRef.current !== null) {
             frameFloatRef.current += dt * 28.0;
             if (frameFloatRef.current >= strikeBurstEndFrameRef.current) {
+              const finishedRight = strikeBurstEndFrameRef.current >= 11.0;
               strikeBurstEndFrameRef.current = null;
+              // 左爪回弹后顺滑进入 4..8 悬停段，右手落笔后顺滑进入 12..16 自然眨眼悬停段，彻底消除 11.95 -> 4.0 回跳！
+              frameFloatRef.current = finishedRight ? 12.0 : 4.0;
             }
           } else {
-            const hoverOffset = ((frameFloatRef.current - 4) + dt * 9.5) % 4.0;
-            frameFloatRef.current = 4.0 + Math.max(0, hoverOffset);
+            let nextHover = frameFloatRef.current + dt * 9.5;
+            if (nextHover >= 16.0) {
+              nextHover = 4.0 + ((nextHover - 16.0) % 4.0);
+            } else if (nextHover >= 8.0 && frameFloatRef.current < 8.0) {
+              nextHover = 12.0 + ((nextHover - 8.0) % 4.0);
+            } else if (nextHover < 4.0) {
+              nextHover = 4.0;
+            }
+            frameFloatRef.current = nextHover;
           }
         } else {
           const frameCount = spec.frames;
@@ -1286,7 +1324,9 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
         }
       }
 
+      const sheetSpec = resolveClipSpec(sheetName) || spec;
       let frame = 0;
+      let activeFrameFloat = 0;
       let amount = 0;
       if (sheet) {
         if (startOnPreviewPaint.current) {
@@ -1304,6 +1344,7 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
         const frames = Math.max(1, Math.floor(atlasPixelWidth(sheet) / SPRITE_FW));
         if (usingHeldLastPaint && lastValidPaintRef.current) {
           frame = lastValidPaintRef.current.frame % frames;
+          activeFrameFloat = lastValidPaintRef.current.frameFloat;
         } else {
           if (customSheet && customPack?.mode === 'sprite_strip') {
             customFrame = (customFrame + dt * spec.fps * (pose?.speed ?? 1)) % frames;
@@ -1312,8 +1353,16 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
             customSheet && customPack?.mode === 'sprite_strip'
               ? customFrame
               : frameFloatRef.current;
+          activeFrameFloat = reduced ? 0 : position;
           frame = reduced ? 0 : Math.floor(position) % frames;
-          lastValidPaintRef.current = { sheet, sheetName, frame };
+          lastValidPaintRef.current = {
+            sheet,
+            sheetName,
+            frame,
+            frameFloat: activeFrameFloat,
+            loop: sheetSpec.loop,
+            perched: sheetName.startsWith('peeking'),
+          };
         }
       }
 
@@ -1383,13 +1432,17 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
         !starAnimating &&
         !dormantAnimating &&
         !anyFoxVisible &&
+        !crossfadeActive &&
         dormantEnv.phase === 'normal' &&
         overlayAlpha <= 0.01 &&
         b === 0 &&
         amount === 0
       ) {
         const breathBucket = reduced ? 0 : Math.floor(now / 65);
-        const sig = `${skin}|${sheet ? sheetName : 'loading'}|${Boolean(customSheet)}|${frame}|${facingDirRef.current}|${effectiveExpression ?? ''}|${Boolean(faceImg)}|${renderMode}|${currentDpr}|${starCursorRef.current.currentPhase}|${breathBucket}`;
+        const faceSubBucket = effectiveExpression
+          ? Math.floor(activeFrameFloat * 4)
+          : frame;
+        const sig = `${skin}|${sheet ? sheetName : 'loading'}|${Boolean(customSheet)}|${frame}|${faceSubBucket}|${facingDirRef.current}|${effectiveExpression ?? ''}|${Boolean(faceImg)}|${renderMode}|${currentDpr}|${starCursorRef.current.currentPhase}|${breathBucket}`;
         if (sig === lastPaintedSig) {
           rafId = requestAnimationFrame(renderLoop);
           return;
@@ -1408,12 +1461,45 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
       const mirrorWalk =
         facingDirRef.current === -1 &&
         (sheetName.startsWith('walk_') || sheetName === 'edge_peek_single');
-      const headAnchor = resolveClipHeadAnchor(
+      let headAnchor = resolveClipHeadAnchor(
         customSheet ? null : sheetName,
-        frame,
+        activeFrameFloat,
         sheetPerched,
-        skin
+        skin,
+        sheetSpec.loop
       );
+      let activeXfProgress = -1;
+      if (crossfadeRef.current) {
+        const xf = crossfadeRef.current;
+        const rawP = (now - xf.startedAtMs) / MICRO_CROSSFADE_DURATION_MS;
+        if (
+          rawP >= 1 ||
+          degraded ||
+          Boolean(customSheet) ||
+          xf.perched !== sheetPerched ||
+          dormantEnv.phase !== 'normal'
+        ) {
+          crossfadeRef.current = null;
+        } else {
+          activeXfProgress = Math.max(0, rawP);
+          const easeU = 1 - Math.pow(1 - activeXfProgress, 3);
+          const xfHead = resolveClipHeadAnchor(
+            xf.sheetName,
+            xf.frameFloat,
+            xf.perched,
+            skin,
+            xf.loop
+          );
+          const angDelta =
+            ((((headAnchor.angleDeg - xfHead.angleDeg) % 360) + 540) % 360) - 180;
+          headAnchor = {
+            x: xfHead.x + (headAnchor.x - xfHead.x) * easeU,
+            y: xfHead.y + (headAnchor.y - xfHead.y) * easeU,
+            angleDeg: xfHead.angleDeg + angDelta * easeU,
+            clipY: xfHead.clipY + (headAnchor.clipY - xfHead.clipY) * easeU,
+          };
+        }
+      }
 
       const starSample = starCursorRef.current.step({
         nowMs: now,
@@ -1510,10 +1596,49 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
         }
 
         if (sheet) {
+          let incomingAlpha = 1;
+          if (activeXfProgress >= 0 && crossfadeRef.current) {
+            const xf = crossfadeRef.current;
+            const weights = computeOpaqueCrossfadeWeights(activeXfProgress);
+            incomingAlpha = weights.incomingAlpha;
+            if (weights.outgoingAlpha > 0.01) {
+              ctx.save();
+              ctx.globalAlpha *= weights.outgoingAlpha;
+              paintCharacter(ctx, {
+                sheet: xf.sheet,
+                frame: xf.frame,
+                frameFloat: xf.frameFloat,
+                loop: xf.loop,
+                clip: isUgcSkin ? null : xf.sheetName,
+                perched: xf.perched,
+                expression:
+                  xf.sheetName.startsWith('dancing') ||
+                  xf.sheetName.endsWith('_to_dancing') ||
+                  castingNow
+                    ? null
+                    : effectiveExpression,
+                faces: faceImg,
+                gesture: undefined,
+                amount: 0,
+                steady: degraded,
+                gazeX: gxNow,
+                gazeY: gyNow,
+                skinId: skin,
+              });
+              ctx.restore();
+            }
+          }
+
+          if (incomingAlpha < 0.999) {
+            ctx.save();
+            ctx.globalAlpha *= incomingAlpha;
+          }
           paintCharacter(ctx, {
             sheet,
             frame,
-            clip: customSheet ? null : sheetName,
+            frameFloat: activeFrameFloat,
+            loop: sheetSpec.loop,
+            clip: customSheet || isUgcSkin ? null : sheetName,
             perched: sheetPerched,
             expression: effectiveExpression,
             faces: faceImg,
@@ -1524,6 +1649,9 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
             gazeY: gyNow,
             skinId: skin,
           });
+          if (incomingAlpha < 0.999) {
+            ctx.restore();
+          }
 
           if (!customSheet && overlayAlpha > 0.02 && !dormantEnv.hideCompanionsAndProps) {
             drawExpertPropOverlay(ctx, {
@@ -1618,7 +1746,7 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
       cancelAnimationFrame(rafId);
       document.removeEventListener('visibilitychange', schedule);
     };
-  }, [customPack, atlas, faceAtlas, persona.accentSoftBg, persona.accentHex, skin, interactive]);
+  }, [customPack, ugcRuntime, atlas, faceAtlas, persona.accentSoftBg, persona.accentHex, skin, interactive]);
 
   const spatialMode = resolvePetSpatialMode(motionState, Boolean(wallPose));
   const spatialModeRef = useRef(spatialMode);

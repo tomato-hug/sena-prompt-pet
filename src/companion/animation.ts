@@ -1,6 +1,84 @@
 // Two-tier sprite atlas cache (Pinned Core Resident Set + Bounded LRU Working Set)
 // with off-main-thread ImageBitmap pre-decoding, urgent active-clip prioritization, and safe GPU texture disposal.
+import { PERCH_LOOP_FPS, PERCH_LOOP_FRAMES } from '../shared/perchMotion.ts';
+
 export type DecodedAtlasSurface = HTMLImageElement | ImageBitmap;
+
+export interface ClipSpec {
+  frames: number;
+  fps: number;
+  loop: boolean;
+}
+
+export const CLIP_MANIFEST: Record<string, ClipSpec> = {
+  idle_loop: { frames: 24, fps: 10, loop: true },
+  fidget_single: { frames: 16, fps: 14, loop: false },
+  pat_single: { frames: 14, fps: 22, loop: false },
+  poke_cheek_single: { frames: 16, fps: 18, loop: false },
+  tail_flick_single: { frames: 16, fps: 18, loop: false },
+  dizzy_single: { frames: 18, fps: 16, loop: false },
+  lifted_start: { frames: 4, fps: 24, loop: false },
+  lifted_loop: { frames: 16, fps: 18, loop: true },
+  land_bounce: { frames: 8, fps: 24, loop: false },
+  walk_start: { frames: 4, fps: 24, loop: false },
+  walk_loop: { frames: 16, fps: 18, loop: true },
+  walk_end: { frames: 5, fps: 24, loop: false },
+  edge_peek_single: { frames: 20, fps: 15, loop: false },
+  inspire_nod_single: { frames: 16, fps: 18, loop: false },
+  combo_cheer_single: { frames: 20, fps: 18, loop: false },
+  sleepy_pop_wake_single: { frames: 18, fps: 16, loop: false },
+  wave_hello_single: { frames: 24, fps: 16, loop: false },
+  stretch_break_single: { frames: 28, fps: 14, loop: false },
+  sip_cocoa_single: { frames: 36, fps: 14, loop: false },
+  groom_ear_single: { frames: 22, fps: 14, loop: false },
+  waiting_perk_loop: { frames: 24, fps: 10, loop: true },
+  console_concern_single: { frames: 24, fps: 14, loop: false },
+
+  typing_start: { frames: 6, fps: 28, loop: false },
+  typing_loop: { frames: 16, fps: 22, loop: true },
+  typing_end: { frames: 6, fps: 26, loop: false },
+
+  peeking_start: { frames: 8, fps: 24, loop: false },
+  typing_to_peeking: { frames: 6, fps: 26, loop: false },
+  peeking_loop: { frames: PERCH_LOOP_FRAMES, fps: PERCH_LOOP_FPS, loop: true },
+  peeking_listen_loop: { frames: PERCH_LOOP_FRAMES, fps: PERCH_LOOP_FPS, loop: true },
+  peeking_rest_loop: { frames: PERCH_LOOP_FRAMES, fps: PERCH_LOOP_FPS, loop: true },
+  peeking_magic_loop: { frames: PERCH_LOOP_FRAMES, fps: 18, loop: true },
+  peeking_end: { frames: 7, fps: 24, loop: false },
+  peeking_to_dancing: { frames: 6, fps: 24, loop: false },
+
+  typing_to_dancing: { frames: 6, fps: 24, loop: false },
+  dancing_start: { frames: 6, fps: 24, loop: false },
+  dancing_loop: { frames: 32, fps: 18, loop: true },
+  dancing_end: { frames: 6, fps: 24, loop: false },
+
+  typing_to_cooldown: { frames: 5, fps: 24, loop: false },
+  dancing_to_cooldown: { frames: 6, fps: 24, loop: false },
+  cooldown_loop: { frames: 12, fps: 18, loop: true },
+  cooldown_end: { frames: 5, fps: 24, loop: false },
+
+  browsing_start: { frames: 6, fps: 24, loop: false },
+  browsing_loop: { frames: 16, fps: 14, loop: true },
+  browsing_end: { frames: 6, fps: 28, loop: false },
+
+  sleepy_start: { frames: 6, fps: 20, loop: false },
+  sleepy_loop: { frames: 24, fps: 8, loop: true },
+  sleepy_end: { frames: 6, fps: 26, loop: false },
+
+  thinking_start: { frames: 6, fps: 24, loop: false },
+  thinking_loop: { frames: 16, fps: 20, loop: true },
+  thinking_end: { frames: 6, fps: 24, loop: false },
+
+  magic_cast_start: { frames: 6, fps: 24, loop: false },
+  magic_cast_loop: { frames: 20, fps: 20, loop: true },
+  magic_cast_end: { frames: 6, fps: 24, loop: false },
+  magic_cast_to_happy: { frames: 5, fps: 24, loop: false },
+
+  thinking_to_happy: { frames: 5, fps: 24, loop: false },
+  happy_start: { frames: 6, fps: 24, loop: false },
+  happy_loop: { frames: 16, fps: 20, loop: true },
+  happy_end: { frames: 6, fps: 24, loop: false },
+};
 
 export const CORE_RESIDENT_CLIPS: readonly string[] = [
   'idle_loop',

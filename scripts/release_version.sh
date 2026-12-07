@@ -39,22 +39,42 @@ cargo = cargo.replace(/^version\s*=\s*"[^"]+"/m, `version = "${ver}"`);
 fs.writeFileSync("src-tauri/Cargo.toml", cargo);
 ' "$SEMVER"
 
-find public src src-tauri tests scripts -name '._*' -delete 2>/dev/null || true
+IS_PRERELEASE=0
+if [[ "$SEMVER" == *-* ]]; then
+  IS_PRERELEASE=1
+fi
+CURRENT_BRANCH="$(git rev-parse --abbrev-ref HEAD)"
+
+find public src src-tauri tests scripts docs examples relay-gateway -name '._*' -delete 2>/dev/null || true
 npm run test:companion
 npm run build
 
 git add package.json package-lock.json src-tauri/tauri.conf.json src-tauri/Cargo.toml src-tauri/Cargo.lock
 if ! git diff --cached --quiet; then
-  git commit -m "release(${SHORT_TAG}): ${MSG}"
-fi
-git tag -f -a "$SHORT_TAG" -m "$MSG"
-if [ "$FULL_TAG" != "$SHORT_TAG" ]; then
-  git tag -f -a "$FULL_TAG" -m "$MSG"
+  if [ "$IS_PRERELEASE" -eq 1 ]; then
+    git commit -m "release(${FULL_TAG}): ${MSG}"
+  else
+    git commit -m "release(${SHORT_TAG}): ${MSG}"
+  fi
 fi
 
-echo "✦ 已锁定本地版本标签: ${SHORT_TAG} (${FULL_TAG})"
-if git remote get-url origin >/dev/null 2>&1; then
-  git push origin main --follow-tags
-  git push origin "$SHORT_TAG" "$FULL_TAG" --force
-  echo "✦ 已同步推送至 GitHub 远端仓库"
+if [ "$IS_PRERELEASE" -eq 1 ]; then
+  git tag -f -a "$FULL_TAG" -m "$MSG"
+  echo "✦ 已锁定抢先测试版标签: ${FULL_TAG} (分支: ${CURRENT_BRANCH})"
+  if git remote get-url origin >/dev/null 2>&1; then
+    git push -u origin "$CURRENT_BRANCH"
+    git push origin "$FULL_TAG" --force
+    echo "✦ 抢先测试版已同步推送至 GitHub 远端仓库 (仅触发 beta 预发布通道，不影响正式版用户)"
+  fi
+else
+  git tag -f -a "$SHORT_TAG" -m "$MSG"
+  if [ "$FULL_TAG" != "$SHORT_TAG" ]; then
+    git tag -f -a "$FULL_TAG" -m "$MSG"
+  fi
+  echo "✦ 已锁定正式版本标签: ${SHORT_TAG} (${FULL_TAG})"
+  if git remote get-url origin >/dev/null 2>&1; then
+    git push origin "$CURRENT_BRANCH" --follow-tags
+    git push origin "$SHORT_TAG" "$FULL_TAG" --force
+    echo "✦ 已同步推送至 GitHub 远端仓库"
+  fi
 fi

@@ -54,7 +54,7 @@ export const CLIP_CATALOG = [
   { clip: 'peeking_loop', frames: 32, fps: 8, loop: true, zh: '扒邊伴寫', en: 'Input Perch', group: '貼牆' },
   { clip: 'peeking_listen_loop', frames: 32, fps: 8, loop: true, zh: '趴窗傾聽', en: 'Listen at the Ledge', group: '貼牆' },
   { clip: 'peeking_rest_loop', frames: 32, fps: 8, loop: true, zh: '枕袖歇息', en: 'Rest on Sleeves', group: '貼牆' },
-  { clip: 'peeking_magic_loop', frames: 32, fps: 14, loop: true, zh: '扒邊施法', en: 'Perch Magic Cast', group: '貼牆' },
+  { clip: 'peeking_magic_loop', frames: 32, fps: 18, loop: true, zh: '扒邊施法', en: 'Perch Magic Cast', group: '貼牆' },
   { clip: 'peeking_end', frames: 7, fps: 24, loop: false, zh: '扒邊・出', en: 'Perch · Out', group: '貼牆' },
   { clip: 'peeking_to_dancing', frames: 6, fps: 24, loop: false, zh: '扒邊轉熱舞', en: 'Perch to Dance', group: '貼牆' },
 ];

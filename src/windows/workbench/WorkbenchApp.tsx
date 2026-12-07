@@ -9,7 +9,7 @@ import { useCompanion } from '../../companion/useCompanion';
 import { usePetSkin } from '../../companion/usePetSkin';
 import { useWorkbenchActivity } from '../../companion/useWorkbenchActivity';
 import { PERCH_HOLD_MS } from '../../shared/perchMotion';
-import { PET_SKINS, petSkinLabel } from '../../shared/petSkin';
+import { PET_SKINS, petSkinLabel, toUgcPetSkinId } from '../../shared/petSkin';
 import {
   AppLocale,
   ExpertId,
@@ -85,7 +85,7 @@ export const WorkbenchApp: React.FC = () => {
   const [pinned, setPinned] = useState(true);
   const [petAnchorSide, setPetAnchorSide] = useState<'right' | 'left'>('right');
   const [showHitbox, setShowHitbox] = useState(false);
-  const { skin, chooseSkin } = usePetSkin();
+  const { skin, ugcSkins, chooseSkin } = usePetSkin();
 
   const manualLockUntilRef = useRef<number>(0);
   const strikeSeqRef = useRef<number>(0);
@@ -377,6 +377,54 @@ export const WorkbenchApp: React.FC = () => {
             {petSkinLabel(option.id, locale)}
           </button>
         ))}
+        {ugcSkins.map((ugc) => {
+          const ugcId = toUgcPetSkinId(ugc.slug);
+          const label = locale === 'en' && ugc.nameEn ? ugc.nameEn : ugc.nameZh;
+          return (
+            <button
+              key={ugcId}
+              type="button"
+              aria-pressed={skin === ugcId}
+              onClick={() => chooseSkin(ugcId)}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                padding: '4px 8px',
+                borderRadius: 999,
+                border:
+                  skin === ugcId
+                    ? `1.5px solid ${ugc.accent}`
+                    : '1px solid rgba(255,255,255,0.16)',
+                background:
+                  skin === ugcId
+                    ? 'rgba(255,253,248,0.94)'
+                    : 'rgba(255,255,255,0.07)',
+                color: skin === ugcId ? '#1E2438' : '#E2E8F0',
+                fontSize: 11,
+                fontWeight: 600,
+                cursor: 'pointer',
+              }}
+            >
+              <span style={{ display: 'inline-flex' }}>
+                {ugc.swatches.map((color, idx) => (
+                  <span
+                    key={`${ugc.slug}-${idx}`}
+                    style={{
+                      width: 7,
+                      height: 7,
+                      borderRadius: '50%',
+                      background: color,
+                      marginLeft: -1,
+                      boxShadow: '0 0 0 1px rgba(15,23,42,0.12)',
+                    }}
+                  />
+                ))}
+              </span>
+              {label}
+            </button>
+          );
+        })}
       </div>
 
       <div

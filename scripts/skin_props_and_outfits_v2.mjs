@@ -1339,13 +1339,15 @@ export function drawHairAccessoryV2(p, rig, skinLook) {
 /**
  * 5A. 自然轻挽于左裙外侧的袖珍伴读典籍（随自然下垂左袖轻搭腰侧，绝不横挡正面裙面刺绣！）
  */
-export function drawSkinIdleBookV2(p, hx, hy, skinLook) {
+export function drawSkinIdleBookV2(p, hx, hy, skinLook, bookScale = 1.0) {
+  if (bookScale <= 0.04) return;
+  const s = 0.9 * bookScale;
   const id = skinLook.id;
   const bx = hx + 2.2;
   const by = hy + 0.8;
   p.save();
   if (id === 'qingci') {
-    p.translateRotate(bx, by, 10, 0.9, 0.9);
+    p.translateRotate(bx, by, 10, s, s);
     p.draw([{ op: 'RRECT', x: bx - 10.2, y: by - 4.8, w: 20.4, h: 11.0, r: 2.3 }], {
       grad: {
         type: 'linear',
@@ -1380,7 +1382,7 @@ export function drawSkinIdleBookV2(p, hx, hy, skinLook) {
       fill: [255, 132, 148, 0.42],
     });
   } else {
-    p.translateRotate(bx, by, -14, 0.9, 0.9);
+    p.translateRotate(bx, by, -14, s, s);
     const coverFill =
       id === 'jinli'
         ? [54, 58, 106, 1]
@@ -2366,6 +2368,7 @@ export function buildViralDanceRigV3(baseRig, skinLook, f, total = 32) {
   const r = { ...baseRig };
   r.stanceMode = 'dance';
   r.holdIdleBook = false;
+  r.idleBookScale = 0;
   r.bolsterScale = 0;
   r.wandScale = 0;
 

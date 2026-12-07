@@ -48,3 +48,5 @@ credentials.vault.json
 启动星奈桌面版.command
 啟動星奈桌面版.command
 可行性分析報告與執行方案.md
+dist-mobile/
+.mobile-worktree/
