@@ -1,4 +1,4 @@
-import { SharedPetBusMessage } from './types';
+import type { SharedPetBusMessage } from './types.ts';
 
 declare global {
   interface Window {

@@ -7,7 +7,13 @@ import {
   extractMustKeepTokens,
   parseTriageHeaderLine,
   sanitizeLosslessInput,
+  shouldExcludeGenerativeMediaInAutoRole,
 } from '../src/shared/promptPreprocess.ts';
+import { BUILTIN_EXPERT_LIST, detectBestExpertRole } from '../src/shared/personas.ts';
+import {
+  filterCandidateRolesForAutoMode,
+  normalizeMatchedAutoRoleId,
+} from '../src/shared/promptService.ts';
 
 test('Stage 0 sanitizer strips zero-width chars, splits glued code fences, and preserves code blocks verbatim', () => {
   const raw =
@@ -137,4 +143,79 @@ test('@triage header parser extracts cleaned intent and normalizes empty ambigui
     ambiguities: null,
   });
   assert.equal(parseTriageHeaderLine('# 角色设定'), null);
+});
+
+test('Auto-role generative media gate blocks Douyin/repo/editing/attachment prompts while preserving genuine T2V/T2I prompts', () => {
+  const repoUrl = ['https', '://', 'github.com/tomato-hug/sena-prompt-pet'].join('');
+  const userBugPrompt = `目前桌宠sena的开发进入到新的阶段，请你吸收理解“${repoUrl}”的项目后为星奈的桌面端重新制作一段抖音播放的视频，具体的视频剪辑风格、样式、音乐和语音都参考我给你发的这个视频。`;
+
+  const rep = analyzePromptPreprocess(userBugPrompt, 'auto');
+  assert.equal(rep.excludeGenerativeMediaInAuto, true);
+  assert.ok(
+    rep.mustKeepTokens.includes(repoUrl),
+    `expected full repo URL in mustKeepTokens, got ${JSON.stringify(rep.mustKeepTokens)}`
+  );
+
+  // Local role preview never routes this to video_generator or image_generator
+  const previewRole = detectBestExpertRole(userBugPrompt, []);
+  assert.notEqual(previewRole.id, 'video_generator');
+  assert.notEqual(previewRole.id, 'image_generator');
+
+  // Candidate list filtering in auto mode removes image_generator & video_generator
+  const allCandidates = BUILTIN_EXPERT_LIST.map((r) => ({
+    id: r.id,
+    title: r.roleTitleZh,
+    spec: r.roleSystemSpecZh,
+  }));
+  const filteredAuto = filterCandidateRolesForAutoMode(
+    allCandidates,
+    true,
+    rep.excludeGenerativeMediaInAuto
+  );
+  assert.ok(!filteredAuto.some((c) => c.id === 'video_generator'));
+  assert.ok(!filteredAuto.some((c) => c.id === 'image_generator'));
+
+  // Explicit manual selection (isAutoRole=false) still keeps all candidates intact
+  const manualCandidates = filterCandidateRolesForAutoMode(
+    allCandidates,
+    false,
+    rep.excludeGenerativeMediaInAuto
+  );
+  assert.equal(manualCandidates.length, allCandidates.length);
+
+  // Post-stream fallback normalizes rogue @role:video_generator back to general_structurer
+  assert.equal(
+    normalizeMatchedAutoRoleId('video_generator', true, true),
+    'general_structurer'
+  );
+  assert.equal(
+    normalizeMatchedAutoRoleId('video_generator', true, false),
+    'video_generator'
+  );
+
+  // URL-free Douyin promo editing & voiceover script request is ALSO protected
+  const urlFreeEditorial =
+    '帮我为我们的桌面端产品重新制作一段抖音播放的宣传视频方案，剪辑节奏、配音语气和背景音乐卡点参考爆款模板，并加上字幕花字';
+  assert.equal(shouldExcludeGenerativeMediaInAutoRole(urlFreeEditorial), true);
+
+  // Genuine T2V / T2I prompts (explicit engine, CLI flags, or pure camera scene) are NOT blocked
+  assert.equal(
+    shouldExcludeGenerativeMediaInAutoRole(
+      '写一段可灵 AI 文生视频提示词：抖音 9:16 竖屏，古风少女在灯会回眸，镜头缓慢推进'
+    ),
+    false
+  );
+  const srefUrl = ['https', '://', 'example.org/ref.png'].join('');
+  assert.equal(
+    shouldExcludeGenerativeMediaInAutoRole(
+      `Midjourney 赛博少女海报 --sref ${srefUrl} --ar 3:4`
+    ),
+    false
+  );
+  assert.equal(
+    shouldExcludeGenerativeMediaInAutoRole(
+      '雨夜霓虹小巷撑红伞少女，镜头缓慢推进特写，雨水滴落慢动作'
+    ),
+    false
+  );
 });

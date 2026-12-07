@@ -38,6 +38,7 @@ pub struct PreprocessReport {
     pub exempt_reason: Option<ExemptReason>,
     pub enable_inline_triage: bool,
     pub must_keep_tokens: Vec<String>,
+    pub exclude_generative_media_in_auto: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -578,10 +579,11 @@ fn looks_like_file_or_flag_or_metric(tok: &str) -> bool {
     false
 }
 
-fn push_unique_must_keep(
+fn push_unique_must_keep_bounded(
     found: &mut Vec<String>,
     seen_lower: &mut HashSet<String>,
     raw_tok: &str,
+    max_chars: usize,
 ) {
     if found.len() >= MAX_MUST_KEEP_TOKENS {
         return;
@@ -591,6 +593,16 @@ fn push_unique_must_keep(
             c,
             '`' | '\''
                 | '"'
+                | '“'
+                | '”'
+                | '‘'
+                | '’'
+                | '「'
+                | '」'
+                | '『'
+                | '』'
+                | '《'
+                | '》'
                 | ','
                 | '.'
                 | ';'
@@ -608,12 +620,16 @@ fn push_unique_must_keep(
                 | '、'
                 | '：'
                 | '；'
+                | '！'
+                | '？'
                 | '（'
                 | '）'
+                | '【'
+                | '】'
         )
     });
     let char_len = trimmed.chars().count();
-    if !(2..=48).contains(&char_len) {
+    if !(2..=max_chars).contains(&char_len) {
         return;
     }
     let is_http_code = matches!(
@@ -629,6 +645,92 @@ fn push_unique_must_keep(
     }
     seen_lower.insert(low);
     found.push(trimmed.to_string());
+}
+
+fn push_unique_must_keep(
+    found: &mut Vec<String>,
+    seen_lower: &mut HashSet<String>,
+    raw_tok: &str,
+) {
+    push_unique_must_keep_bounded(found, seen_lower, raw_tok, 48);
+}
+
+fn extract_full_urls(
+    lossless_text: &str,
+    found: &mut Vec<String>,
+    seen_lower: &mut HashSet<String>,
+) -> Vec<(usize, usize)> {
+    let mut url_spans: Vec<(usize, usize)> = Vec::new();
+    let chars: Vec<char> = lossless_text.chars().collect();
+    let len = chars.len();
+    let mut i = 0usize;
+
+    while i + 8 < len {
+        let rest_prefix: String = chars[i..(i + 8).min(len)].iter().collect();
+        let low_prefix = rest_prefix.to_ascii_lowercase();
+        let is_http = low_prefix.starts_with("http://");
+        let is_https = low_prefix.starts_with("https://");
+        if is_http || is_https {
+            let start = i;
+            let mut end = if is_https { i + 8 } else { i + 7 };
+            while end < len {
+                let c = chars[end];
+                if c.is_whitespace()
+                    || matches!(
+                        c,
+                        '"' | '\''
+                            | '`'
+                            | '“'
+                            | '”'
+                            | '‘'
+                            | '’'
+                            | '<'
+                            | '>'
+                            | '('
+                            | ')'
+                            | '（'
+                            | '）'
+                            | '【'
+                            | '】'
+                            | '['
+                            | ']'
+                            | '{'
+                            | '}'
+                            | '「'
+                            | '」'
+                            | '『'
+                            | '』'
+                            | '《'
+                            | '》'
+                            | '，'
+                            | '。'
+                            | '！'
+                            | '？'
+                            | '；'
+                            | '、'
+                    )
+                {
+                    break;
+                }
+                end += 1;
+            }
+            let raw_url: String = chars[start..end].iter().collect();
+            let clean_url = raw_url.trim_end_matches(|c: char| {
+                matches!(c, '.' | ',' | ';' | ':' | '!' | '?')
+            });
+            if clean_url.len() > 8 {
+                push_unique_must_keep_bounded(found, seen_lower, clean_url, 128);
+                url_spans.push((start, end));
+                if found.len() >= MAX_MUST_KEEP_TOKENS {
+                    return url_spans;
+                }
+            }
+            i = end;
+            continue;
+        }
+        i += 1;
+    }
+    url_spans
 }
 
 fn extract_generative_flags(
@@ -743,6 +845,12 @@ pub fn extract_must_keep_tokens(lossless_text: &str) -> Vec<String> {
         }
     }
 
+    // 1.2) Full HTTP/HTTPS URLs (including URLs wrapped in Chinese quotes “...”)
+    let url_char_spans = extract_full_urls(lossless_text, &mut found, &mut seen_lower);
+    if found.len() >= MAX_MUST_KEEP_TOKENS {
+        return found;
+    }
+
     // 1.5) Paired generative media CLI flags (--ar 16:9, --v 6.1, --s 250, --style raw) & short flags (--tile, --raw)
     let paired_char_spans = extract_generative_flags(lossless_text, &mut found, &mut seen_lower);
     if found.len() >= MAX_MUST_KEEP_TOKENS {
@@ -752,6 +860,9 @@ pub fn extract_must_keep_tokens(lossless_text: &str) -> Vec<String> {
         paired_char_spans
             .iter()
             .any(|&(s, e)| char_idx >= s && char_idx < e)
+            || url_char_spans
+                .iter()
+                .any(|&(s, e)| char_idx >= s && char_idx < e)
     };
 
     // 2) Tokenize on whitespace & CJK punctuation/prose boundaries to capture flags, paths, optics, aspect ratios, metrics, and code identifiers
@@ -877,14 +988,228 @@ pub fn analyze_prompt_preprocess(raw_input: &str, mode: TriageMode) -> Preproces
         TriageMode::Auto => exempt_reason.is_none() && chaos_score >= 0.48,
     };
 
+    let exclude_generative_media_in_auto =
+        should_exclude_generative_media_in_auto_role(&lossless_text);
+
     PreprocessReport {
         lossless_text,
         chaos_score,
         exempt_reason,
         enable_inline_triage,
         must_keep_tokens,
+        exclude_generative_media_in_auto,
     }
 }
+
+const EXPLICIT_GEN_ASCII_WORDS: &[&str] = &[
+    "sora", "runway", "kling", "veo", "pika", "luma", "seedance", "hailuo", "vidu", "wan2",
+    "midjourney", "mj", "flux", "sdxl", "comfyui", "imagen", "controlnet", "lora", "txt2img",
+    "img2img", "t2v", "i2v",
+];
+
+const EXPLICIT_GEN_PHRASES: &[&str] = &[
+    "stable diffusion",
+    "dall-e",
+    "text-to-image",
+    "text-to-video",
+    "image-to-video",
+    "negative prompt",
+    "文生视频",
+    "文生視頻",
+    "图生视频",
+    "圖生視頻",
+    "生视频",
+    "生視頻",
+    "视频生成提示词",
+    "視頻生成提示詞",
+    "生视频提示词",
+    "ai生视频",
+    "ai生視頻",
+    "可灵",
+    "可靈",
+    "即梦",
+    "即夢",
+    "海螺视频",
+    "万相",
+    "萬相",
+    "文生图",
+    "文生圖",
+    "图生图",
+    "圖生圖",
+    "生图提示词",
+    "ai生图",
+    "ai生圖",
+    "ai绘画",
+    "ai繪畫",
+    "ai画图",
+    "ai畫圖",
+];
+
+const EXPLICIT_GEN_CLI_FLAGS: &[&str] = &[
+    "--ar ", "--ar=", "--aspect ", "--aspect=", "--v ", "--v=", "--version ", "--niji",
+    "--sref", "--cref", "--oref", "--stylize", "--chaos", "--weird", "--tile", "--motion ",
+    "--cfg ", "--steps ",
+];
+
+const CONVERSATIONAL_OR_PRODUCTION_PHRASES: &[&str] = &[
+    "github.com/",
+    "gitlab.com/",
+    "吸收理解",
+    "理解项目",
+    "阅读项目",
+    "分析项目",
+    "读取项目",
+    "读取仓库",
+    "代码仓库",
+    "项目仓库",
+    "开源项目",
+    "参考我给你发",
+    "我给你发的",
+    "我发给你的",
+    "发给你的这个",
+    "参考这个视频",
+    "参考这段视频",
+    "参考原视频",
+    "参考附件",
+    "上传的视频",
+    "上传的文件",
+    "read the repo",
+    "understand the project",
+    "attached video",
+    "reference video",
+    "剪辑",
+    "剪輯",
+    "剪映",
+    "capcut",
+    "premiere",
+    "final cut",
+    "davinci",
+    "达芬奇",
+    "after effects",
+    "remotion",
+    "ffmpeg",
+    "混剪",
+    "粗剪",
+    "精剪",
+    "卡点",
+    "转场",
+    "花字",
+    "字幕",
+    "片头",
+    "片尾",
+    "后期制作",
+    "音乐和语音",
+    "配音",
+    "旁白",
+    "口播",
+    "解说词",
+    "台词",
+    "脚本",
+    "腳本",
+    "策划",
+    "策劃",
+    "宣传视频",
+    "宣传片",
+    "演示视频",
+    "推广视频",
+    "产品视频",
+    "介绍视频",
+    "抖音",
+    "小红书",
+    "小紅書",
+    "b站",
+    "bilibili",
+    "视频号",
+    "視頻號",
+    "快手",
+    "公众号",
+    "公眾號",
+    "tiktok",
+    "youtube",
+    "桌宠",
+    "桌面端",
+    "客户端",
+    "开发进入",
+    "重新制作",
+    "梳理需求",
+];
+
+fn contains_ascii_word(lower_text: &str, word: &str) -> bool {
+    let bytes = lower_text.as_bytes();
+    let wbytes = word.as_bytes();
+    if wbytes.is_empty() || bytes.len() < wbytes.len() {
+        return false;
+    }
+    let mut start = 0usize;
+    while let Some(rel) = lower_text[start..].find(word) {
+        let pos = start + rel;
+        let end = pos + wbytes.len();
+        let left_ok = pos == 0 || !bytes[pos - 1].is_ascii_alphanumeric();
+        let right_ok = end == bytes.len() || !bytes[end].is_ascii_alphanumeric();
+        if left_ok && right_ok {
+            return true;
+        }
+        start = pos + 1;
+    }
+    false
+}
+
+pub fn has_explicit_generative_engine_signal(raw_text: &str) -> bool {
+    if raw_text.trim().is_empty() {
+        return false;
+    }
+    let lower = raw_text.to_lowercase();
+    if EXPLICIT_GEN_ASCII_WORDS
+        .iter()
+        .any(|w| contains_ascii_word(&lower, w))
+    {
+        return true;
+    }
+    let padded = format!(" {lower} ");
+    if EXPLICIT_GEN_CLI_FLAGS.iter().any(|f| padded.contains(f)) {
+        return true;
+    }
+    EXPLICIT_GEN_PHRASES.iter().any(|p| lower.contains(p))
+}
+
+/// 智能匹配（`is_auto_role = true`）下的生成式媒体误判熔断门控：
+/// 若用户未显式指定 Sora/可灵/Midjourney/`--ar` 等生图生视频引擎，且原始输入包含 URL/代码仓库理解、
+/// 附件参考（如“参考我给你发的这个视频”）、视频剪辑/配乐/语音/脚本策划/抖音宣传片等对话式或工程制作信号，
+/// 严禁在智能匹配模式下将其路由至 `image_generator` / `video_generator` 直投画面模式。
+pub fn should_exclude_generative_media_in_auto_role(raw_text: &str) -> bool {
+    if raw_text.trim().is_empty() {
+        return false;
+    }
+    if has_explicit_generative_engine_signal(raw_text) {
+        return false;
+    }
+    let lower = raw_text.to_lowercase();
+    let http_prefix = ["http", "://"].concat();
+    let https_prefix = ["https", "://"].concat();
+    if lower.contains(&http_prefix) || lower.contains(&https_prefix) || raw_text.contains("```") {
+        return true;
+    }
+    for tok in lower.split(|c: char| {
+        c.is_whitespace()
+            || matches!(
+                c,
+                '"' | '\'' | '`' | '“' | '”' | '(' | ')' | '（' | '）' | '，' | '。' | ',' | ';'
+            )
+    }) {
+        for ext in [
+            ".rs", ".ts", ".tsx", ".js", ".mjs", ".py", ".go", ".json", ".toml", ".yaml", ".yml",
+            ".md", ".sql", ".sh", ".swift", ".kt", ".cpp",
+        ] {
+            if tok.len() > ext.len() && tok.ends_with(ext) {
+                return true;
+            }
+        }
+    }
+    CONVERSATIONAL_OR_PRODUCTION_PHRASES
+        .iter()
+        .any(|kw| lower.contains(kw))
+}
+
 
 pub fn normalize_ambiguity_field(raw: &str) -> Option<String> {
     let t = raw.trim();
