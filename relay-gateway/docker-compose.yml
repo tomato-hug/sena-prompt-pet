@@ -1,0 +1,16 @@
+services:
+  sena-official-relay:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: sena-official-relay
+    restart: unless-stopped
+    env_file:
+      - .env
+    ports:
+      - "8787:8787"
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "2"

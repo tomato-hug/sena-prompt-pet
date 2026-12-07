@@ -4,7 +4,10 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { createSenaRelayHandler } from '../relay-gateway/gatewayCore.mjs';
+import {
+  createSenaRelayHandler,
+  DEFAULT_MONTHLY_BUDGET_RMB,
+} from '../relay-gateway/gatewayCore.mjs';
 import { buildZipArchive } from '../scripts/pack_sena_skin.mjs';
 import { I18N_DICT } from '../src/shared/i18n.ts';
 import {
@@ -83,7 +86,8 @@ test('Priority 1: fresh install defaults to official_relay with zero-config read
   );
 });
 
-test('Priority 1: relay gateway enforces 100/month, 25/day, 5000 RMB circuit breaker, Bailian failover & zero text logs', async () => {
+test('Priority 1: relay gateway enforces 100/month, 25/day, 500 RMB circuit breaker, Bailian failover & zero text logs', async () => {
+  assert.equal(DEFAULT_MONTHLY_BUDGET_RMB, 500);
   const auditRecords: Array<Record<string, unknown>> = [];
   const SECRET_USER_PROMPT = 'SENSITIVE_PROMPT_99481_帮我重构核心交易撮合提示词';
   const SECRET_MODEL_REPLY = 'SENSITIVE_REPLY_77210_结构化专家提示词输出';
@@ -114,7 +118,7 @@ test('Priority 1: relay gateway enforces 100/month, 25/day, 5000 RMB circuit bre
     SENA_DEVICE_PEPPER: 'unit-test-salt',
     SENA_FREE_MONTHLY_LIMIT: '3',
     SENA_FREE_DAILY_LIMIT: '2',
-    SENA_MONTHLY_BUDGET_RMB: '5000',
+    SENA_MONTHLY_BUDGET_RMB: '500',
     SENA_EST_COST_PER_CALL_RMB: '0.01',
   };
   const rawHandler = createSenaRelayHandler({
@@ -202,7 +206,7 @@ test('Priority 1: relay gateway enforces 100/month, 25/day, 5000 RMB circuit bre
   assert.equal(classifyRelayExhaustionError(dailyErrText), 'daily_limit');
   assert.match(formatGentleRelayNudgeBubble('daily_limit', 'zh-CN'), /自带 Key/);
 
-  // 5. 5000 RMB monthly circuit breaker immediately degrades with gentle BYOK guidance
+  // 5. 500 RMB monthly circuit breaker immediately degrades with gentle BYOK guidance
   primaryShouldFail = false;
   const circuitEnv = {
     DEEPSEEK_API_KEY: 'ds-upstream-token',

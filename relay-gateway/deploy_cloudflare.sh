@@ -11,7 +11,7 @@ export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PAT
 
 echo "========================================================"
 echo "  ✦ 星奈 (SenaPromptPet) · 官方免费中转网关 Cloudflare 一键部署工具"
-echo "  ✦ 零文本日志 · 100次/月免注册配额 · 5000元预算熔断 · 主备自动切换"
+echo "  ✦ 零文本日志 · 100次/月免注册配额 · 500元预算熔断 · 主备自动切换"
 echo "========================================================"
 
 if ! command -v node >/dev/null 2>&1; then

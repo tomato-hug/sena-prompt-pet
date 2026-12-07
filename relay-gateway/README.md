@@ -14,7 +14,7 @@
 3. **三级防刷与月度总预算熔断**：
    - 单设备免费额度：`100 次/自然月`（东八区每月 1 日 00:00 自动重置，KV 记录 45 天 TTL 自动过期清理）
    - 单日防刷限额：`25 次/日`（可通过 `SENA_FREE_DAILY_LIMIT` 调整）
-   - 月度总预算熔断：`5000 元/月`（可通过 `SENA_MONTHLY_BUDGET_RMB` 调整），触顶立即返回 `relay_budget_circuit_open`，客户端桌宠自动弹出温和引导气泡提示切换「自带 Key（免费不限次）」。
+   - 月度总预算熔断：`500 元/月`（可通过 `SENA_MONTHLY_BUDGET_RMB` 调整），触顶立即返回 `relay_budget_circuit_open`，客户端桌宠自动弹出温和引导气泡提示切换「自带 Key（免费不限次）」。
 
 ## 方式一：Cloudflare Workers 一键部署（推荐线上生产使用）
 

@@ -3,7 +3,7 @@
 
 export const DEFAULT_FREE_MONTHLY_LIMIT = 100;
 export const DEFAULT_FREE_DAILY_LIMIT = 25;
-export const DEFAULT_MONTHLY_BUDGET_RMB = 5000;
+export const DEFAULT_MONTHLY_BUDGET_RMB = 500;
 export const DEFAULT_ESTIMATED_COST_PER_CALL_RMB = 0.0045;
 export const MAX_REQUEST_BODY_BYTES = 64 * 1024;
 export const MAX_ALLOWED_TOKENS = 4096;
@@ -306,7 +306,7 @@ export function createSenaRelayHandler(options = {}) {
 
     const snapBefore = makeQuotaSnapshot(usage);
 
-    // 1. 月度总预算熔断（5000 元）优先判定：到顶立即平滑降级，提示切换自带 Key
+    // 1. 月度总预算熔断（500 元/月）优先判定：到顶立即平滑降级，提示切换自带 Key
     if (circuitOpen) {
       emitZeroTextAudit(onAudit, {
         event: 'budget_circuit_open',

@@ -1,0 +1,25 @@
+# 星奈官方免费中转网关 · Linux Systemd 生产守护进程配置
+# 安装方式：
+#   1. 将部署包放置于 /opt/sena-official-relay 并创建 /opt/sena-official-relay/.env (chmod 600)
+#   2. sudo cp deploy/sena-relay.service /etc/systemd/system/sena-relay.service
+#   3. sudo systemctl daemon-reload && sudo systemctl enable --now sena-relay
+
+[Unit]
+Description=SenaPromptPet Official Free Relay Gateway (Zero-Text-Logging)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/sena-official-relay
+EnvironmentFile=/opt/sena-official-relay/.env
+ExecStart=/usr/bin/env node /opt/sena-official-relay/server.mjs
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
