@@ -700,6 +700,10 @@ class SenaPinyinImeEngine(
             }
         }
 
+        val pureJianpin = rawClean.length in 2..6 &&
+            physicalKeyCount <= 6 &&
+            rawClean.all { lex.validPrefixes.contains(it.toString()) }
+
         if (!hasInvalidAscii) {
             collectIds(lex.byExactSpaced[joinedExact], bonus = 4000)
             if (joinedExact.replace("'", "") != rawClean) {
@@ -708,15 +712,15 @@ class SenaPinyinImeEngine(
             if (syllables.size == 2 && syllables[1].length == 1) {
                 collectIds(lex.bySylPlusInitial["${syllables[0]}'${syllables[1]}"], bonus = 3200)
             }
-            if (rawClean.length in 2..6 && physicalKeyCount <= 6) {
-                collectIds(lex.byInitials[rawClean], bonus = 1100)
-            }
-            if (syllables.size in 2..6 && initials != rawClean && physicalKeyCount <= 6) {
-                collectIds(lex.byInitials[initials], bonus = 1000)
-            }
             if (rawClean.length in 3..6) {
                 collectIds(lex.byCompactPrefix[rawClean], bonus = 400)
             }
+        }
+        if (pureJianpin) {
+            collectIds(lex.byInitials[rawClean], bonus = 1100)
+        }
+        if (!hasInvalidAscii && syllables.size in 2..6 && initials != rawClean && physicalKeyCount <= 6) {
+            collectIds(lex.byInitials[initials], bonus = 1000)
         }
 
         phraseHits.sortByDescending { it.second }
