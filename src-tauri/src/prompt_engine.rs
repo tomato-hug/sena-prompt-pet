@@ -300,6 +300,10 @@ pub struct OptimizeRequest {
     pub api_base_url: String,
     pub api_key: String,
     pub model_name: String,
+    #[serde(default)]
+    pub idempotency_key: Option<String>,
+    #[serde(default)]
+    pub scene: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -309,6 +313,8 @@ pub struct ConnectionTestRequest {
     pub api_key: String,
     pub model_name: String,
     pub ui_locale: String,
+    #[serde(default)]
+    pub idempotency_key: Option<String>,
 }
 
 pub const OFFICIAL_RELAY_MODEL_ID: &str = "sena-free-flash";
@@ -328,12 +334,17 @@ pub struct RelayQuotaSnapshot {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub provider_used: Option<String>,
     pub updated_at_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_epoch_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock_offset_ms: Option<i64>,
 }
 
 pub fn parse_relay_quota_from_headers(
     headers: &reqwest::header::HeaderMap,
     now_ms: u64,
 ) -> Option<RelayQuotaSnapshot> {
+    let clock_obs = crate::device_anchor::observe_server_clock(headers, None, now_ms);
     let get_str = |name: &str| -> Option<&str> {
         headers
             .get(name)
@@ -378,6 +389,8 @@ pub fn parse_relay_quota_from_headers(
         circuit_open: false,
         provider_used,
         updated_at_ms: now_ms,
+        server_epoch_ms: clock_obs.map(|c| c.server_epoch_ms),
+        clock_offset_ms: clock_obs.map(|c| c.offset_ms),
     })
 }
 
@@ -387,6 +400,24 @@ pub fn parse_relay_quota_from_json_body(
     now_ms: u64,
 ) -> Option<RelayQuotaSnapshot> {
     let parsed = serde_json::from_str::<serde_json::Value>(body).ok();
+    if let Some(ref val) = parsed {
+        if let Some(raw_epoch) = val["serverEpochMs"]
+            .as_u64()
+            .or_else(|| val["quota"]["serverEpochMs"].as_u64())
+        {
+            let _ = crate::device_anchor::record_server_epoch_sample(raw_epoch);
+        }
+    }
+    let clock = crate::device_anchor::current_calibrated_server_clock(now_ms);
+    let resolved_server_epoch = header_fallback
+        .as_ref()
+        .and_then(|h| h.server_epoch_ms)
+        .or_else(|| clock.calibrated.then_some(clock.server_epoch_ms));
+    let resolved_clock_offset = header_fallback
+        .as_ref()
+        .and_then(|h| h.clock_offset_ms)
+        .or_else(|| clock.calibrated.then_some(clock.offset_ms));
+
     let err_code = parsed
         .as_ref()
         .and_then(|v| v["error"]["code"].as_str())
@@ -445,12 +476,20 @@ pub fn parse_relay_quota_from_json_body(
             circuit_open,
             provider_used,
             updated_at_ms: now_ms,
+            server_epoch_ms: resolved_server_epoch,
+            clock_offset_ms: resolved_clock_offset,
         });
     }
 
     header_fallback.map(|mut h| {
         if is_circuit_err {
             h.circuit_open = true;
+        }
+        if h.server_epoch_ms.is_none() {
+            h.server_epoch_ms = resolved_server_epoch;
+        }
+        if h.clock_offset_ms.is_none() {
+            h.clock_offset_ms = resolved_clock_offset;
         }
         h
     })
@@ -460,7 +499,25 @@ fn attach_client_auth_headers(
     builder: reqwest::RequestBuilder,
     model_name: &str,
     api_key: &str,
+    relay_ctx: Option<&crate::device_anchor::RelayRequestAuthContext>,
 ) -> reqwest::RequestBuilder {
+    if model_name.trim() == OFFICIAL_RELAY_MODEL_ID {
+        if let Some(ctx) = relay_ctx {
+            let mut req = builder
+                .bearer_auth(&ctx.bearer_credential)
+                .header("X-Sena-Device-Id", &ctx.anchor_id)
+                .header("X-Sena-Idempotency-Key", &ctx.idempotency_key)
+                .header("X-Sena-Scene", &ctx.scene)
+                .header("X-Sena-Client-Version", env!("CARGO_PKG_VERSION"));
+            if let Some(ref hw) = ctx.hw_digest {
+                req = req.header("X-Sena-Hw-Digest", hw);
+            }
+            if let Some(ref dtk) = ctx.device_token {
+                req = req.header("X-Sena-Device-Token", dtk);
+            }
+            return req;
+        }
+    }
     let trimmed_key = api_key.trim();
     let req = builder.bearer_auth(trimmed_key);
     if model_name.trim() == OFFICIAL_RELAY_MODEL_ID {
@@ -528,6 +585,26 @@ pub fn normalize_chat_completions_url(raw_base: &str) -> String {
 fn format_concise_api_error(status: reqwest::StatusCode, body: &str, is_en: bool) -> String {
     let code = status.as_u16();
     let lower = body.to_lowercase();
+    let parsed_json = serde_json::from_str::<serde_json::Value>(body).ok();
+    let relay_err_code = parsed_json
+        .as_ref()
+        .and_then(|v| v["error"]["code"].as_str())
+        .unwrap_or("");
+    let relay_err_msg = parsed_json
+        .as_ref()
+        .and_then(|v| v["error"]["message"].as_str())
+        .unwrap_or("");
+
+    if relay_err_code.eq_ignore_ascii_case("relay_quota_exhausted")
+        || relay_err_code.eq_ignore_ascii_case("relay_daily_limit_reached")
+        || relay_err_code.eq_ignore_ascii_case("relay_budget_circuit_open")
+    {
+        return if relay_err_msg.trim().is_empty() {
+            relay_err_code.to_string()
+        } else {
+            format!("[{relay_err_code}] {relay_err_msg}")
+        };
+    }
 
     if code == 402
         || lower.contains("insufficient_balance")
@@ -565,9 +642,8 @@ fn format_concise_api_error(status: reqwest::StatusCode, body: &str, is_en: bool
         };
     }
 
-    let detail = serde_json::from_str::<serde_json::Value>(body)
-        .ok()
-        .and_then(|v| v["error"]["message"].as_str().map(|s| s.to_string()))
+    let detail = (!relay_err_msg.is_empty())
+        .then(|| relay_err_msg.to_string())
         .unwrap_or_else(|| body.chars().take(160).collect());
 
     if is_en {
@@ -589,20 +665,28 @@ pub async fn test_model_connection(
             "请填写模型名称。".to_string()
         });
     }
-    if req.api_key.trim().is_empty() {
-        return Err(if model == OFFICIAL_RELAY_MODEL_ID {
-            if is_en {
-                "Missing anonymous device identifier. Please restart Sena and retry.".to_string()
-            } else {
-                "缺少匿名设备标识，请重启应用后重试。".to_string()
-            }
-        } else if is_en {
+    if req.api_key.trim().is_empty() && model != OFFICIAL_RELAY_MODEL_ID {
+        return Err(if is_en {
             "API Key is required.".to_string()
         } else {
             "请填写 API Key。".to_string()
         });
     }
     let endpoint = normalize_chat_completions_url(&req.api_base_url);
+    let is_relay = model == OFFICIAL_RELAY_MODEL_ID;
+    let mut relay_ctx = if is_relay {
+        Some(
+            crate::device_anchor::prepare_relay_auth_context(
+                &req.api_base_url,
+                &req.api_key,
+                req.idempotency_key.as_deref(),
+                Some("connection_ping"),
+            )
+            .await,
+        )
+    } else {
+        None
+    };
 
     let client = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(6))
@@ -610,32 +694,68 @@ pub async fn test_model_connection(
         .build()
         .map_err(|e| e.to_string())?;
 
+    let payload = serde_json::json!({
+        "model": model,
+        "stream": false,
+        "max_tokens": 1,
+        "messages": [{ "role": "user", "content": "ping" }]
+    });
+
     let t0 = Instant::now();
-    let resp = attach_client_auth_headers(client.post(&endpoint), model, &req.api_key)
-        .json(&serde_json::json!({
-            "model": model,
-            "stream": false,
-            "max_tokens": 1,
-            "messages": [{ "role": "user", "content": "ping" }]
-        }))
-        .send()
-        .await
-        .map_err(|e| {
-            if e.is_timeout() {
-                if is_en {
-                    "Connection timed out (8s).".to_string()
-                } else {
-                    "连接超时（8s），请检查网络或接口地址。".to_string()
-                }
-            } else if is_en {
-                format!("Connection failed: {}", e)
+    let mut resp = attach_client_auth_headers(
+        client.post(&endpoint),
+        model,
+        &req.api_key,
+        relay_ctx.as_ref(),
+    )
+    .json(&payload)
+    .send()
+    .await
+    .map_err(|e| {
+        if e.is_timeout() {
+            if is_en {
+                "Connection timed out (8s).".to_string()
             } else {
-                format!("连接失败：{}", e)
+                "连接超时（8s），请检查网络或接口地址。".to_string()
             }
-        })?;
+        } else if is_en {
+            format!("Connection failed: {}", e)
+        } else {
+            format!("连接失败：{}", e)
+        }
+    })?;
+
+    if is_relay
+        && resp.status() == reqwest::StatusCode::UNAUTHORIZED
+        && relay_ctx.as_ref().is_some_and(|c| c.device_token.is_some())
+    {
+        if let Some(prev) = relay_ctx.as_ref() {
+            let refreshed = crate::device_anchor::refresh_relay_token_on_401(
+                &req.api_base_url,
+                &req.api_key,
+                &prev.idempotency_key,
+                &prev.scene,
+            )
+            .await;
+            relay_ctx = Some(refreshed);
+            if let Ok(retry_resp) = attach_client_auth_headers(
+                client.post(&endpoint),
+                model,
+                &req.api_key,
+                relay_ctx.as_ref(),
+            )
+            .json(&payload)
+            .send()
+            .await
+            {
+                resp = retry_resp;
+            }
+        }
+    }
 
     let latency_ms = t0.elapsed().as_millis() as u64;
     let now_ms = crate::user_settings::now_unix_ms();
+    let _ = crate::device_anchor::observe_server_clock(resp.headers(), None, now_ms);
     let header_quota = parse_relay_quota_from_headers(resp.headers(), now_ms);
     let status = resp.status();
     let body = resp
@@ -1051,36 +1171,101 @@ where
         .build()
         .map_err(|e| e.to_string())?;
 
-    let send_fut = attach_client_auth_headers(client.post(&endpoint), model, &req.api_key)
-        .json(&serde_json::json!({
-            "model": model,
-            "stream": true,
-            "temperature": 0.35,
-            "messages": [
-                { "role": "system", "content": sys_prompt },
-                { "role": "user", "content": user_payload }
-            ]
-        }))
+    let is_relay = model == OFFICIAL_RELAY_MODEL_ID;
+    let mut relay_ctx = if is_relay {
+        Some(
+            crate::device_anchor::prepare_relay_auth_context(
+                &req.api_base_url,
+                &req.api_key,
+                req.idempotency_key.as_deref(),
+                req.scene.as_deref(),
+            )
+            .await,
+        )
+    } else {
+        None
+    };
+
+    let request_body = serde_json::json!({
+        "model": model,
+        "stream": true,
+        "temperature": 0.35,
+        "messages": [
+            { "role": "system", "content": sys_prompt },
+            { "role": "user", "content": user_payload }
+        ]
+    });
+
+    // Pre-stream dispatch with 1 idempotent retry (reusing the exact same X-Sena-Idempotency-Key)
+    // for transient network/502/503/504 errors or 401 DeviceToken rotation.
+    let mut attempt = 0u8;
+    let resp = loop {
+        let send_fut = attach_client_auth_headers(
+            client.post(&endpoint),
+            model,
+            &req.api_key,
+            relay_ctx.as_ref(),
+        )
+        .json(&request_body)
         .send();
 
-    let resp = tokio::time::timeout(Duration::from_secs(14), send_fut)
-        .await
-        .map_err(|_| {
-            if is_en {
-                "Request timed out (14s). Please check your network or endpoint.".to_string()
-            } else {
-                "模型响应超时（14s），请检查网络或接口配置。".to_string()
+        match tokio::time::timeout(Duration::from_secs(14), send_fut).await {
+            Err(_) => {
+                if is_relay && attempt == 0 {
+                    attempt += 1;
+                    tokio::time::sleep(Duration::from_millis(350)).await;
+                    continue;
+                }
+                return Err(if is_en {
+                    "Request timed out (14s). Please check your network or endpoint.".to_string()
+                } else {
+                    "模型响应超时（14s），请检查网络或接口配置。".to_string()
+                });
             }
-        })?
-        .map_err(|e| {
-            if is_en {
-                format!("Connection failed: {}", e)
-            } else {
-                format!("连接接口失败：{}", e)
+            Ok(Err(e)) => {
+                if is_relay && attempt == 0 {
+                    attempt += 1;
+                    tokio::time::sleep(Duration::from_millis(350)).await;
+                    continue;
+                }
+                return Err(if is_en {
+                    format!("Connection failed: {}", e)
+                } else {
+                    format!("连接接口失败：{}", e)
+                });
             }
-        })?;
+            Ok(Ok(r)) => {
+                let st = r.status();
+                if is_relay && attempt == 0 {
+                    if st == reqwest::StatusCode::UNAUTHORIZED
+                        && relay_ctx.as_ref().is_some_and(|c| c.device_token.is_some())
+                    {
+                        attempt += 1;
+                        if let Some(prev) = relay_ctx.as_ref() {
+                            let refreshed = crate::device_anchor::refresh_relay_token_on_401(
+                                &req.api_base_url,
+                                &req.api_key,
+                                &prev.idempotency_key,
+                                &prev.scene,
+                            )
+                            .await;
+                            relay_ctx = Some(refreshed);
+                            continue;
+                        }
+                    }
+                    if matches!(st.as_u16(), 502..=504) {
+                        attempt += 1;
+                        tokio::time::sleep(Duration::from_millis(350)).await;
+                        continue;
+                    }
+                }
+                break r;
+            }
+        }
+    };
 
     let now_ms = crate::user_settings::now_unix_ms();
+    let _ = crate::device_anchor::observe_server_clock(resp.headers(), None, now_ms);
     let header_quota = parse_relay_quota_from_headers(resp.headers(), now_ms);
 
     if !resp.status().is_success() {

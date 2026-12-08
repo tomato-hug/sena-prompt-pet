@@ -211,6 +211,8 @@ pub enum IdleTickOutcome {
     },
 }
 
+pub const QUOTA_PANEL_NUDGE_COOLDOWN: Duration = Duration::from_secs(30 * 60);
+
 pub struct MagicOptimizerController {
     pub phase: MagicPhase,
     pub vault: Option<OriginalTextVault>,
@@ -221,6 +223,7 @@ pub struct MagicOptimizerController {
     prompted_hashes: HashSet<u64>,
     ignored_streaks: HashMap<String, u8>,
     muted_apps_until: HashMap<String, Instant>,
+    pub last_quota_panel_nudge_at: Option<Instant>,
 }
 
 impl Default for MagicOptimizerController {
@@ -241,6 +244,7 @@ impl MagicOptimizerController {
             prompted_hashes: HashSet::new(),
             ignored_streaks: HashMap::new(),
             muted_apps_until: HashMap::new(),
+            last_quota_panel_nudge_at: None,
         }
     }
 
@@ -1004,6 +1008,8 @@ fn build_optimize_request_from_prefs(
             api_base_url,
             api_key,
             model_name,
+            idempotency_key: Some(crate::device_anchor::generate_idempotency_key()),
+            scene: Some("magic_cast".to_string()),
         },
         display_role_badge,
     ))
@@ -1985,13 +1991,27 @@ async fn run_magic_cast_pipeline(app: AppHandle) {
             } else {
                 "monthly_exhausted"
             };
-            let _ = app.emit(
-                "sena://open-onboarding",
-                serde_json::json!({
-                    "step": "key",
-                    "exhaustion": exhaustion_kind,
-                }),
-            );
+            let should_open_key_panel = {
+                let now_inst = Instant::now();
+                let mut ctrl = state.magic.lock().unwrap();
+                let allow = ctrl
+                    .last_quota_panel_nudge_at
+                    .map(|prev| now_inst.saturating_duration_since(prev) >= QUOTA_PANEL_NUDGE_COOLDOWN)
+                    .unwrap_or(true);
+                if allow {
+                    ctrl.last_quota_panel_nudge_at = Some(now_inst);
+                }
+                allow
+            };
+            if should_open_key_panel {
+                let _ = app.emit(
+                    "sena://open-onboarding",
+                    serde_json::json!({
+                        "step": "key",
+                        "exhaustion": exhaustion_kind,
+                    }),
+                );
+            }
             let gentle = if exhaustion_kind == "budget_circuit_open" {
                 if is_en {
                     "✦ Free relay pool is full this month~ Click Sena to switch to your own Key ✨".to_string()

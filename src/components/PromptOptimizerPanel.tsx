@@ -104,6 +104,10 @@ import {
   thinkingBucketKeyForRole,
 } from '../shared/promptService';
 import {
+  generateIdempotencyKey,
+  syncClockFromNativeAnchorStatus,
+} from '../shared/relayClockAndIdempotency';
+import {
   filterRepertoirePieces,
   findRepertoirePiece,
   formatActivePieceLabel,
@@ -117,6 +121,7 @@ import {
   AppUpdateProgressPayload,
   AudioSettings,
   ConnectionTestResult,
+  DeviceAnchorStatus,
   ExpertId,
   ExpertPersona,
   ExpertSelection,
@@ -550,6 +555,20 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
           setAppVersion(cfg.currentVersion.replace(/^v/i, ''));
         }
       });
+      void import('@tauri-apps/api/core')
+        .then(({ invoke }) => invoke<DeviceAnchorStatus>('get_device_anchor_status'))
+        .then((anchorStatus) => {
+          if (!alive || !anchorStatus) return;
+          syncClockFromNativeAnchorStatus(anchorStatus);
+          if (anchorStatus.anchorId) {
+            setUserPrefs((prev) =>
+              prev.installClientId === anchorStatus.anchorId
+                ? prev
+                : { ...prev, installClientId: anchorStatus.anchorId }
+            );
+          }
+        })
+        .catch(() => {});
       void import('@tauri-apps/api/event')
         .then(async ({ listen }) => {
           const u1 = await listen<{
@@ -1982,6 +2001,8 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
         locale,
         settings,
         clientId: userPrefs.installClientId,
+        idempotencyKey: generateIdempotencyKey(),
+        scene: 'panel_optimize',
         onRelayQuotaUpdated: (q) => {
           setRelayQuota(q);
           petBridge.emit({ type: 'RELAY_QUOTA_UPDATED', relayQuota: q });
@@ -2061,6 +2082,8 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
         locale,
         settings,
         clientId: userPrefs.installClientId,
+        idempotencyKey: generateIdempotencyKey(),
+        scene: 'onboarding_practice',
         onRelayQuotaUpdated: (q) => {
           setRelayQuota(q);
           petBridge.emit({ type: 'RELAY_QUOTA_UPDATED', relayQuota: q });

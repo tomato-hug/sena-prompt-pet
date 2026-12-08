@@ -1,5 +1,13 @@
 import { isTauriRuntime } from './bridge.ts';
 import { getPersonaRoleTitle, getPersonaSystemSpec } from './personas.ts';
+import {
+  canResetQuotaByCalibratedClock,
+  ensureIdempotencyKey,
+  evaluateRelayPreflightGate,
+  generateIdempotencyKey,
+  getCalibratedServerNowMs,
+  observeServerClockFromHeadersAndSnapshot,
+} from './relayClockAndIdempotency.ts';
 import { ensureInstallClientId } from './userPreferences.ts';
 import {
   analyzePromptPreprocess,
@@ -81,6 +89,7 @@ export function sanitizeRelayQuotaSnapshot(
 ): RelayQuotaSnapshot {
   const def = createDefaultRelayQuotaSnapshot(nowMs);
   if (!raw || typeof raw !== 'object') return def;
+  observeServerClockFromHeadersAndSnapshot(null, raw, nowMs);
   const monthlyLimit =
     typeof raw.monthlyLimit === 'number' && raw.monthlyLimit > 0
       ? Math.floor(raw.monthlyLimit)
@@ -101,13 +110,22 @@ export function sanitizeRelayQuotaSnapshot(
     typeof raw.dailyRemaining === 'number' && raw.dailyRemaining >= 0
       ? Math.floor(raw.dailyRemaining)
       : dailyLimit;
+  const circuitOpen = Boolean(raw.circuitOpen);
+  const isExhausted =
+    circuitOpen || monthlyRemaining <= 0 || dailyRemaining <= 0;
   const resetAtIso =
     typeof raw.resetAtIso === 'string' && raw.resetAtIso.trim().length > 0
       ? raw.resetAtIso.trim()
       : def.resetAtIso;
-  const resetMs = Date.parse(resetAtIso);
-  if (Number.isFinite(resetMs) && nowMs >= resetMs) {
-    return createDefaultRelayQuotaSnapshot(nowMs);
+  if (
+    canResetQuotaByCalibratedClock({
+      resetAtIso,
+      isExhausted,
+      localWallNowMs: nowMs,
+    })
+  ) {
+    const calibrated = getCalibratedServerNowMs(nowMs);
+    return createDefaultRelayQuotaSnapshot(calibrated.serverNowMs);
   }
   return {
     monthlyLimit,
@@ -116,7 +134,7 @@ export function sanitizeRelayQuotaSnapshot(
     dailyLimit,
     dailyRemaining,
     resetAtIso,
-    circuitOpen: Boolean(raw.circuitOpen),
+    circuitOpen,
     providerUsed:
       typeof raw.providerUsed === 'string' && raw.providerUsed.trim()
         ? raw.providerUsed.trim()
@@ -125,6 +143,14 @@ export function sanitizeRelayQuotaSnapshot(
       typeof raw.updatedAtMs === 'number' && Number.isFinite(raw.updatedAtMs)
         ? raw.updatedAtMs
         : 0,
+    serverEpochMs:
+      typeof raw.serverEpochMs === 'number' && Number.isFinite(raw.serverEpochMs)
+        ? Math.round(raw.serverEpochMs)
+        : undefined,
+    clockOffsetMs:
+      typeof raw.clockOffsetMs === 'number' && Number.isFinite(raw.clockOffsetMs)
+        ? Math.round(raw.clockOffsetMs)
+        : undefined,
   };
 }
 
@@ -132,9 +158,15 @@ export function parseRelayQuotaFromHeaders(
   headers: Headers,
   nowMs = Date.now()
 ): RelayQuotaSnapshot | null {
+  const clockReading = observeServerClockFromHeadersAndSnapshot(
+    headers,
+    null,
+    nowMs
+  );
   const limitRaw = headers.get('x-sena-quota-limit');
   const remRaw = headers.get('x-sena-quota-remaining');
   if (limitRaw === null && remRaw === null) return null;
+  const effectiveServerNowMs = clockReading?.serverNowMs ?? nowMs;
   const monthlyLimit = Math.max(1, Number(limitRaw) || FREE_RELAY_MONTHLY_LIMIT);
   const monthlyUsed = Math.max(
     0,
@@ -152,7 +184,8 @@ export function parseRelayQuotaFromHeaders(
   const dailyRemaining =
     dailyRemRaw !== null ? Math.max(0, Number(dailyRemRaw) || 0) : dailyLimit;
   const resetAtIso =
-    headers.get('x-sena-quota-reset-at') || currentChinaMonthNextResetIso(nowMs);
+    headers.get('x-sena-quota-reset-at') ||
+    currentChinaMonthNextResetIso(effectiveServerNowMs);
   const providerUsed = headers.get('x-sena-relay-provider') || undefined;
   return sanitizeRelayQuotaSnapshot(
     {
@@ -164,6 +197,8 @@ export function parseRelayQuotaFromHeaders(
       resetAtIso,
       providerUsed,
       updatedAtMs: nowMs,
+      serverEpochMs: clockReading?.serverNowMs,
+      clockOffsetMs: clockReading?.offsetMs,
     },
     nowMs
   );
@@ -506,6 +541,7 @@ export async function testModelConnection(
           : '请在设置中填写中转网关地址或选择自带 Key。',
     };
   }
+  const idempotencyKey = generateIdempotencyKey();
   if (isTauriRuntime()) {
     const { invoke } = await import('@tauri-apps/api/core');
     const res = await invoke<ConnectionTestResult>('test_llm_connection', {
@@ -514,6 +550,7 @@ export async function testModelConnection(
         apiKey: ep.apiKey,
         modelName: ep.modelName,
         uiLocale: locale,
+        idempotencyKey,
       },
     });
     if (ep.isOfficialRelay && res.relayQuota) {
@@ -707,6 +744,8 @@ export async function runRolePromptOptimization(params: {
   locale: AppLocale;
   settings: ModelSettings;
   clientId?: string;
+  idempotencyKey?: string;
+  scene?: 'panel_optimize' | 'onboarding_practice';
   onUpdate: (partialText: string) => void;
   onRoleMatched?: (roleId: string, roleTitle: string) => void;
   onTriageResolved?: (meta: TriageResolutionMeta) => void;
@@ -736,6 +775,16 @@ export async function runRolePromptOptimization(params: {
       ? 'The official relay URL is missing. Set the gateway URL or select your own model in Settings.'
       : '缺少官方中转地址，请在设置中填写网关地址或选择自带 Key。');
   }
+  if (ep.isOfficialRelay) {
+    const preflight = evaluateRelayPreflightGate(loadRelayQuotaSnapshot());
+    if (!preflight.allowed && preflight.exhaustionKind) {
+      throw new Error(
+        formatGentleRelayNudgeBubble(preflight.exhaustionKind, locale)
+      );
+    }
+  }
+  const effectiveIdempotencyKey = ensureIdempotencyKey(params.idempotencyKey);
+  const effectiveScene = params.scene ?? 'panel_optimize';
   const prep = analyzePromptPreprocess(rawInput, triageMode);
   const roleTitle = getPersonaRoleTitle(role, locale);
   const roleSystemSpec = getPersonaSystemSpec(role, locale);
@@ -815,6 +864,8 @@ export async function runRolePromptOptimization(params: {
           apiBaseUrl: ep.apiBaseUrl,
           apiKey: ep.apiKey,
           modelName: ep.modelName,
+          idempotencyKey: effectiveIdempotencyKey,
+          scene: effectiveScene,
         },
       });
       if (ep.isOfficialRelay && !sawRelayQuotaEvent) {

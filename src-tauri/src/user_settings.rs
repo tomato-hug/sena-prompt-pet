@@ -658,6 +658,30 @@ pub fn load_preferences(dir: &Path) -> LoadedUserPreferences {
     load_preferences_internal(dir, os_keychain_write_enabled())
 }
 
+pub fn load_preferences_with_device_anchor(dir: &Path) -> LoadedUserPreferences {
+    let mut loaded = load_preferences(dir);
+    let existing_disk_cid = loaded
+        .exists_on_disk
+        .then(|| loaded.preferences.install_client_id.clone());
+    let anchor = crate::device_anchor::ensure_runtime_device_anchor(
+        Some(dir),
+        existing_disk_cid.as_deref(),
+    );
+    if loaded.preferences.install_client_id != anchor.anchor_id {
+        loaded.preferences.install_client_id = anchor.anchor_id;
+        if loaded.exists_on_disk {
+            if let Ok(saved) = save_preferences_internal(
+                dir,
+                loaded.preferences.clone(),
+                os_keychain_write_enabled(),
+            ) {
+                loaded.preferences = saved;
+            }
+        }
+    }
+    loaded
+}
+
 pub fn load_preferences_internal(dir: &Path, use_os_keychain: bool) -> LoadedUserPreferences {
     let path = preferences_path(dir);
     let Ok(file) = OpenOptions::new().read(true).open(&path) else {
@@ -793,8 +817,10 @@ pub fn load_preferences_internal(dir: &Path, use_os_keychain: bool) -> LoadedUse
 
 pub fn save_preferences(
     dir: &Path,
-    prefs: StoredUserPreferences,
+    mut prefs: StoredUserPreferences,
 ) -> io::Result<StoredUserPreferences> {
+    prefs.install_client_id =
+        crate::device_anchor::cached_or_fallback_anchor_id(&prefs.install_client_id);
     save_preferences_internal(dir, prefs, os_keychain_write_enabled())
 }
 

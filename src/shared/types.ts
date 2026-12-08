@@ -145,6 +145,19 @@ export interface RelayQuotaSnapshot {
   circuitOpen?: boolean;
   providerUsed?: string;
   updatedAtMs: number;
+  serverEpochMs?: number;
+  clockOffsetMs?: number;
+}
+
+export interface DeviceAnchorStatus {
+  anchorId: string;
+  platform: string;
+  hasHardwareDigest: boolean;
+  hwDigestPrefix?: string | null;
+  hasDeviceToken: boolean;
+  clockCalibrated: boolean;
+  clockOffsetMs: number;
+  calibratedServerEpochMs: number;
 }
 
 export interface ModelSettings {
