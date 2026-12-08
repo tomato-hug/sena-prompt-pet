@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="Theme.SenaPromptPet" parent="Theme.AppCompat.Light.NoActionBar">
-        <item name="android:statusBarColor">#FAF7F0</item>
-        <item name="android:navigationBarColor">#F3EFE6</item>
+        <item name="android:statusBarColor">#FFFFFF</item>
+        <item name="android:navigationBarColor">#FFFFFF</item>
         <item name="android:windowLightStatusBar">true</item>
     </style>
 
@@ -10,7 +10,7 @@
         <item name="android:windowIsTranslucent">true</item>
         <item name="android:windowBackground">@android:color/transparent</item>
         <item name="android:backgroundDimEnabled">true</item>
-        <item name="android:backgroundDimAmount">0.38</item>
+        <item name="android:backgroundDimAmount">0.35</item>
         <item name="android:windowAnimationStyle">@android:style/Animation.InputMethod</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
     </style>

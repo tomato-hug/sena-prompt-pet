@@ -16,7 +16,7 @@ data class RoleOption(
     val roleTitleEn: String,
     val systemSpecZh: String,
     val accentColor: Int,
-    val accentHex: String = "#0EA5E9",
+    val accentHex: String = "#1677FF",
     val isCustom: Boolean = false,
 ) {
     fun displayShort(isEn: Boolean): String = if (isEn) shortNameEn else shortNameZh
@@ -88,7 +88,7 @@ data class SyncedConfig(
     val hapticEnabled: Boolean = true,
     val imeLayout: String = ImeKeyboardLayout.QWERTY_PINYIN.wireValue,
     val lastChineseLayout: String = ImeKeyboardLayout.QWERTY_PINYIN.wireValue,
-    val numberRowEnabled: Boolean = true,
+    val numberRowEnabled: Boolean = false,
     val idleSuggestEnabled: Boolean = true,
 ) {
     val isEn: Boolean get() = locale == "en"
@@ -129,7 +129,7 @@ object SenaNativePrefs {
     )
 
     val CUSTOM_ROLE_SWATCHES: List<String> = listOf(
-        "#0EA5E9",
+        "#1677FF",
         "#7C3AED",
         "#D97706",
         "#059669",
@@ -145,8 +145,8 @@ object SenaNativePrefs {
             roleTitleZh = "智能匹配最佳专家",
             roleTitleEn = "Smart Auto Match",
             systemSpecZh = "",
-            accentColor = 0xFF0EA5E9.toInt(),
-            accentHex = "#0EA5E9",
+            accentColor = 0xFF1677FF.toInt(),
+            accentHex = "#1677FF",
         ),
         RoleOption(
             id = "software_architect",
@@ -268,11 +268,6 @@ object SenaNativePrefs {
         }
     }
 
-    /**
-     * Direct Boot safe storage context: ensures Sena IME renders normally on the lock screen
-     * immediately after reboot before the user enters their PIN/password, while seamlessly
-     * migrating legacy preferences once unlocked.
-     */
     fun safeStorageContext(context: Context): Context {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return context
         val deCtx = context.createDeviceProtectedStorageContext() ?: return context
@@ -293,17 +288,17 @@ object SenaNativePrefs {
     }
 
     fun parseHexColorSafe(hex: String): Pair<String, Int> {
-        val clean = hex.trim().ifEmpty { "#0EA5E9" }
+        val clean = hex.trim().ifEmpty { "#1677FF" }
         val digits = clean.removePrefix("#")
         return try {
             val argbLong = when (digits.length) {
                 6 -> (0xFF000000L or digits.toLong(16))
                 8 -> digits.toLong(16)
-                else -> return "#0EA5E9" to 0xFF0EA5E9.toInt()
+                else -> return "#1677FF" to 0xFF1677FF.toInt()
             }
             "#$digits" to argbLong.toInt()
         } catch (_: Exception) {
-            "#0EA5E9" to 0xFF0EA5E9.toInt()
+            "#1677FF" to 0xFF1677FF.toInt()
         }
     }
 
@@ -385,7 +380,7 @@ object SenaNativePrefs {
                     val name = item.optString("name").trim()
                     val title = item.optString("roleTitle", name).trim()
                     val spec = item.optString("systemSpec").trim()
-                    val hexRaw = item.optString("accentHex", "#0EA5E9")
+                    val hexRaw = item.optString("accentHex", "#1677FF")
                     if (id.isNotEmpty() && name.isNotEmpty()) {
                         val (hex, colorInt) = parseHexColorSafe(hexRaw)
                         customList.add(
@@ -422,7 +417,7 @@ object SenaNativePrefs {
                 hapticEnabled = obj.optBoolean("hapticEnabled", true),
                 imeLayout = ImeKeyboardLayout.fromWire(obj.optString("imeLayout", "qwerty_pinyin")).wireValue,
                 lastChineseLayout = ImeKeyboardLayout.fromWire(obj.optString("lastChineseLayout", "qwerty_pinyin")).wireValue,
-                numberRowEnabled = obj.optBoolean("numberRowEnabled", true),
+                numberRowEnabled = obj.optBoolean("numberRowEnabled", false),
                 idleSuggestEnabled = obj.optBoolean("idleSuggestEnabled", true),
             )
         } catch (_: Exception) {
@@ -444,7 +439,6 @@ object SenaNativePrefs {
         val prefs = safeStorageContext(context).getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE)
         val raw = prefs.getString(KEY_SYNCED_JSON, null)
         val decoded = decodeConfigJson(raw, unsealFromKeystore = isUserUnlocked(context))
-        // Persist newly generated installClientId on first launch so quota remains bound to device
         if (raw.isNullOrBlank()) {
             saveConfig(context, decoded)
         }

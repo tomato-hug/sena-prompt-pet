@@ -30,7 +30,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * System-wide `ACTION_PROCESS_TEXT` ("✦ 星奈优化") & Share Sheet quick sheet.
+ * Minimalist `ACTION_PROCESS_TEXT` & Share Sheet quick optimizer aligned with Sogou clean UI.
  */
 class ProcessTextOptimizeActivity : AppCompatActivity() {
 
@@ -96,13 +96,12 @@ class ProcessTextOptimizeActivity : AppCompatActivity() {
             isClickable = true
             setPadding(dp(16), dp(14), dp(16), dp(18))
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#FCFAF6"))
+                setColor(Color.WHITE)
                 cornerRadii = floatArrayOf(
-                    dp(22).toFloat(), dp(22).toFloat(),
-                    dp(22).toFloat(), dp(22).toFloat(),
+                    dp(18).toFloat(), dp(18).toFloat(),
+                    dp(18).toFloat(), dp(18).toFloat(),
                     0f, 0f, 0f, 0f
                 )
-                setStroke(dp(1), Color.parseColor("#22181B25"))
             }
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -117,14 +116,14 @@ class ProcessTextOptimizeActivity : AppCompatActivity() {
         }
         avatarView = PeekingSenaView(this).apply {
             loadSkinSprite(skinId)
-            layoutParams = LinearLayout.LayoutParams(dp(44), dp(40))
+            layoutParams = LinearLayout.LayoutParams(dp(38), dp(36))
         }
         header.addView(avatarView)
 
         statusLabel = TextView(this).apply {
-            text = if (isEn) "✦ Optimizing prompt…" else "✦ 星奈正在精炼提示词…"
-            setTextColor(Color.parseColor("#181B25"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            text = if (isEn) "Optimizing…" else "正在优化提示词…"
+            setTextColor(Color.parseColor("#111827"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
             setTypeface(typeface, Typeface.BOLD)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
@@ -137,9 +136,9 @@ class ProcessTextOptimizeActivity : AppCompatActivity() {
         modeBtn = TextView(this).apply {
             updateModeBtnText(this, isEn)
             setPadding(dp(10), dp(5), dp(10), dp(5))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-            setTextColor(Color.parseColor("#0EA5E9"))
-            background = pillBg("#180EA5E9", "#550EA5E9")
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextColor(Color.parseColor("#1677FF"))
+            background = surfaceBg("#EBF3FF", cornerDp = 999)
             setOnClickListener {
                 SenaHapticEngine.onLightTap(this@ProcessTextOptimizeActivity, this)
                 thinkingMode = if (thinkingMode == "deep") "direct" else "deep"
@@ -152,7 +151,7 @@ class ProcessTextOptimizeActivity : AppCompatActivity() {
         val closeBtn = TextView(this).apply {
             text = "✕"
             gravity = Gravity.CENTER
-            setTextColor(Color.parseColor("#686E80"))
+            setTextColor(Color.parseColor("#6B7280"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             layoutParams = LinearLayout.LayoutParams(dp(32), dp(32)).apply {
                 marginStart = dp(6)
@@ -173,7 +172,7 @@ class ProcessTextOptimizeActivity : AppCompatActivity() {
         val cfg = SenaNativePrefs.loadConfig(this)
         for (role in SenaNativePrefs.orderedQuickRoleOptions(this, cfg)) {
             val chip = TextView(this).apply {
-                text = role.displayShort(isEn)
+                text = role.displayShort(isEn).removePrefix("✦ ")
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                 setPadding(dp(11), dp(6), dp(11), dp(6))
                 layoutParams = LinearLayout.LayoutParams(
@@ -198,18 +197,18 @@ class ProcessTextOptimizeActivity : AppCompatActivity() {
         card.addView(roleScroll)
 
         val outScroll = ScrollView(this).apply {
-            background = pillBg("#FFFFFF", "#22181B25", cornerDp = 12)
+            background = surfaceBg("#F5F6F8", cornerDp = 10)
             setPadding(dp(12), dp(10), dp(12), dp(10))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                dp(210)
+                dp(200)
             ).apply { topMargin = dp(10) }
         }
         outputView = TextView(this).apply {
-            text = if (isEn) "Structuring expert prompt…" else "正在理解意图并重构结构化指令…"
-            setTextColor(Color.parseColor("#181B25"))
+            text = if (isEn) "Generating…" else "正在生成…"
+            setTextColor(Color.parseColor("#111827"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
-            setLineSpacing(0f, 1.35f)
+            setLineSpacing(0f, 1.38f)
             setTextIsSelectable(true)
         }
         outScroll.addView(outputView)
@@ -225,10 +224,11 @@ class ProcessTextOptimizeActivity : AppCompatActivity() {
         }
 
         val copySecondaryBtn = Button(this).apply {
-            text = if (isEn) "Copy" else "仅复制"
+            text = if (isEn) "Copy" else "复制"
             isAllCaps = false
-            setTextColor(Color.parseColor("#4A5060"))
-            background = pillBg("#F3F0EA", "#28181B25", cornerDp = 11)
+            setTextColor(Color.parseColor("#374151"))
+            background = surfaceBg("#F3F4F6", cornerDp = 10)
+            stateListAnimator = null
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 dp(42)
@@ -239,7 +239,7 @@ class ProcessTextOptimizeActivity : AppCompatActivity() {
                     copyText(latestOptimized)
                     Toast.makeText(
                         this@ProcessTextOptimizeActivity,
-                        if (isEn) "Copied ✦" else "已复制优化提示词 ✦",
+                        if (isEn) "Copied" else "已复制",
                         Toast.LENGTH_SHORT
                     ).show()
                     finish()
@@ -255,7 +255,8 @@ class ProcessTextOptimizeActivity : AppCompatActivity() {
             isAllCaps = false
             isEnabled = false
             setTextColor(Color.WHITE)
-            background = pillBg("#0284C7", "#0284C7", cornerDp = 11)
+            background = surfaceBg("#1677FF", cornerDp = 10)
+            stateListAnimator = null
             layoutParams = LinearLayout.LayoutParams(0, dp(42), 1f)
             setOnClickListener {
                 SenaHapticEngine.onActionClick(this@ProcessTextOptimizeActivity, this)
@@ -277,7 +278,7 @@ class ProcessTextOptimizeActivity : AppCompatActivity() {
                     copyText(latestOptimized)
                     Toast.makeText(
                         this@ProcessTextOptimizeActivity,
-                        if (isEn) "Copied ✦" else "已复制优化提示词 ✦",
+                        if (isEn) "Copied" else "已复制",
                         Toast.LENGTH_SHORT
                     ).show()
                     finish()
@@ -293,7 +294,7 @@ class ProcessTextOptimizeActivity : AppCompatActivity() {
 
     private fun updateModeBtnText(tv: TextView, isEn: Boolean) {
         tv.text = if (thinkingMode == "deep") {
-            if (isEn) "Deep" else "思辨"
+            if (isEn) "Deep" else "深度"
         } else {
             if (isEn) "Direct" else "直出"
         }
@@ -301,30 +302,25 @@ class ProcessTextOptimizeActivity : AppCompatActivity() {
 
     private fun primaryLabel(isEn: Boolean): String {
         return if (!isReadOnlySelection) {
-            if (isEn) "✦ Replace in Input Box" else "✦ 原地替换回输入框"
+            if (isEn) "Replace Text" else "替换回输入框"
         } else {
-            if (isEn) "📋 Copy Optimized Prompt" else "📋 复制优化提示词"
+            if (isEn) "Copy Prompt" else "复制提示词"
         }
     }
 
     private fun refreshRoleChipStyles() {
         for ((id, tv) in rolePillViews) {
             val active = id == selectedRoleId
-            tv.setTextColor(Color.parseColor(if (active) "#0369A1" else "#4A5060"))
+            tv.setTextColor(Color.parseColor(if (active) "#1677FF" else "#4B5563"))
             tv.setTypeface(null, if (active) Typeface.BOLD else Typeface.NORMAL)
-            tv.background = if (active) {
-                pillBg("#1F0EA5E9", "#0EA5E9")
-            } else {
-                pillBg("#F3F0EA", "#18181B25")
-            }
+            tv.background = surfaceBg(if (active) "#EBF3FF" else "#F3F4F6", cornerDp = 999)
         }
     }
 
-    private fun pillBg(fillHex: String, strokeHex: String, cornerDp: Int = 999): GradientDrawable =
+    private fun surfaceBg(fillHex: String, cornerDp: Int = 999): GradientDrawable =
         GradientDrawable().apply {
             setColor(Color.parseColor(fillHex))
             cornerRadius = dp(cornerDp).toFloat()
-            setStroke(dp(1), Color.parseColor(strokeHex))
         }
 
     private fun startStreamingCompile() {
@@ -337,8 +333,8 @@ class ProcessTextOptimizeActivity : AppCompatActivity() {
         avatarView.setCastingPulse(true)
         primaryActionBtn.isEnabled = false
         primaryActionBtn.text = if (cfg.isEn) "Generating…" else "生成中…"
-        statusLabel.text = if (cfg.isEn) "✦ Optimizing prompt…" else "✦ 星奈正在精炼提示词…"
-        outputView.text = if (cfg.isEn) "Streaming…" else "正在构思专业指令…"
+        statusLabel.text = if (cfg.isEn) "Optimizing…" else "正在优化提示词…"
+        outputView.text = if (cfg.isEn) "Streaming…" else "正在重构…"
 
         worker.execute {
             val outcome = PromptCompilerEngine.streamOptimize(
@@ -351,7 +347,7 @@ class ProcessTextOptimizeActivity : AppCompatActivity() {
                 onRoleMatched = { roleTitle ->
                     runOnUiThread {
                         if (!roundCancel.get()) {
-                            statusLabel.text = "✦ $roleTitle"
+                            statusLabel.text = roleTitle
                         }
                     }
                 },
@@ -381,20 +377,16 @@ class ProcessTextOptimizeActivity : AppCompatActivity() {
                         roleTitle = outcome.matchedRoleTitle,
                         sourceChannel = "process_text"
                     )
-                    statusLabel.text = if (outcome.matchedRoleTitle.isNotBlank()) {
-                        "✦ ${outcome.matchedRoleTitle}"
-                    } else if (cfg.isEn) {
-                        "✦ Ready to apply"
-                    } else {
-                        "✦ 优化完成"
+                    statusLabel.text = outcome.matchedRoleTitle.ifBlank {
+                        if (cfg.isEn) "Optimized" else "优化完成"
                     }
                     primaryActionBtn.isEnabled = true
                     primaryActionBtn.text = primaryLabel(cfg.isEn)
                 } else {
                     outputView.text = outcome.error ?: "Error"
-                    statusLabel.text = if (cfg.isEn) "✦ Action needed" else "✦ 需要检查接口配置"
+                    statusLabel.text = if (cfg.isEn) "Check Settings" else "请检查通道设置"
                     primaryActionBtn.isEnabled = true
-                    primaryActionBtn.text = if (cfg.isEn) "Open Sena Settings" else "打开星奈配置接口"
+                    primaryActionBtn.text = if (cfg.isEn) "Open Settings" else "打开设置"
                 }
             }
         }
