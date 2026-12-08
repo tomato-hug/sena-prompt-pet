@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { RotateCcw, Sparkles } from 'lucide-react';
 import {
   buildHelpManualTabs,
@@ -15,6 +15,7 @@ export interface HelpCheatSheetDrawerProps {
   magicShortcut: string;
   appVersion: string;
   initialTab?: HelpManualTabId;
+  onTabViewed?: (tabId: HelpManualTabId) => void;
   onReplayOnboarding: () => void;
 }
 
@@ -26,9 +27,14 @@ export const HelpCheatSheetDrawer: React.FC<HelpCheatSheetDrawerProps> = ({
   magicShortcut,
   appVersion,
   initialTab = 'core',
+  onTabViewed,
   onReplayOnboarding,
 }) => {
   const [activeTab, setActiveTab] = useState<HelpManualTabId>(initialTab);
+
+  useEffect(() => {
+    setActiveTab(initialTab);
+  }, [initialTab]);
 
   const tabs = useMemo(
     () =>
@@ -43,6 +49,10 @@ export const HelpCheatSheetDrawer: React.FC<HelpCheatSheetDrawerProps> = ({
   );
 
   const currentTab = tabs.find((tab) => tab.id === activeTab) ?? tabs[0];
+
+  useEffect(() => {
+    onTabViewed?.(currentTab.id);
+  }, [currentTab.id, onTabViewed]);
 
   return (
     <div

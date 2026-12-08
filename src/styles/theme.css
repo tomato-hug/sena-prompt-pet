@@ -4297,3 +4297,76 @@ body,
   color: var(--ink-tertiary);
   min-width: 0;
 }
+
+/* ── P1：L2 情境触发式微提示条 & L3 升级后单条 What's New 增量气泡 ── */
+.sena-contextual-guide-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6.5px 9px;
+  border-radius: var(--radius-card);
+  border: 1px solid var(--role-hairline);
+  background: rgba(248, 250, 252, 0.92);
+  font-size: 10.5px;
+  line-height: 1.42;
+  color: var(--ink-secondary);
+  flex-shrink: 0;
+  animation: senaPopoverEnter 150ms var(--ease-out-snappy);
+}
+
+.sena-contextual-guide-bar.is-deep-tip {
+  background: var(--role-soft-bg);
+  border-color: var(--role-border);
+  color: var(--ink-primary);
+}
+
+.sena-contextual-guide-bar.is-low-quota {
+  background: rgba(254, 243, 199, 0.55);
+  border-color: rgba(245, 158, 11, 0.36);
+  color: #78350f;
+}
+
+.sena-contextual-guide-bar.is-whats-new {
+  background: rgba(236, 253, 245, 0.72);
+  border-color: rgba(16, 185, 129, 0.34);
+  color: #064e3b;
+}
+
+.sena-contextual-guide-copy {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.sena-contextual-guide-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.sena-contextual-guide-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-tertiary);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 130ms ease, color 130ms ease;
+}
+
+.sena-contextual-guide-close:hover {
+  background: rgba(15, 23, 42, 0.08);
+  color: var(--ink-primary);
+}
+
+.sena-whats-new-pet-card {
+  border-color: rgba(16, 185, 129, 0.38);
+}

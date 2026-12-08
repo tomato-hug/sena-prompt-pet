@@ -233,6 +233,15 @@ export interface MagicStatePayload {
   canMuteApp: boolean;
 }
 
+export interface ProgressiveGuidesState {
+  /** L2-1：首次主动切换到「思辨」深度模式的微提示已触达时间戳（0 = 尚未触达） */
+  deepModeTipAckAtMs: number;
+  /** L2-2：免费中转额度低于 15 次非阻断提醒已确认的自然月标识（如 '2026-12'） */
+  lowQuotaNudgeAckMonth: string;
+  /** L3：老用户升级后单条 What's New 增量气泡已触达的应用版本号（如 '2.2.2'） */
+  whatsNewSeenVersion: string;
+}
+
 export interface ClientProfileMirror {
   locale?: AppLocale;
   modelSettings?: ModelSettings;
@@ -240,6 +249,7 @@ export interface ClientProfileMirror {
   thinkingDepthMap?: Record<string, ThinkingDepthMode>;
   triageMode?: TriageMode;
   roleShelf?: RoleShelfState;
+  progressiveGuides?: ProgressiveGuidesState;
 }
 
 export type AgentStatusKind = 'thinking' | 'waiting' | 'done' | 'error' | 'idle';
@@ -395,6 +405,8 @@ export interface SharedPetBusMessage {
     | 'COMPANION_OVERLAY_UPDATED'
     | 'COMPANION_GREET_FLASH'
     | 'OPEN_COMPANION_SETTINGS'
+    | 'OPEN_HELP_MANUAL'
+    | 'PROGRESSIVE_GUIDES_UPDATED'
     | 'RELAY_QUOTA_UPDATED'
     | 'STAR_PROMPT_UPDATED'
     | 'LOCALE_CHANGED';
@@ -405,4 +417,6 @@ export interface SharedPetBusMessage {
   skinId?: import('./petSkin').PetSkinId;
   relayQuota?: RelayQuotaSnapshot;
   starPrompt?: StarPromptState;
+  progressiveGuides?: ProgressiveGuidesState;
+  helpTab?: 'core' | 'gestures' | 'roles' | 'whats_new';
 }

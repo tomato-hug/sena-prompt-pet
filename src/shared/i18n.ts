@@ -92,6 +92,17 @@ export interface UiDictionary {
   helpManualTitle: string;
   helpManualSub: string;
   helpManualReplayWizardBtn: string;
+  l2DeepModeTipText: (shortcut: string) => string;
+  l2DeepModeRevertBtn: string;
+  l2GotItBtn: string;
+  l2LowQuotaText: (remaining: number, limit: number) => string;
+  l2LowQuotaSwitchReadyBtn: string;
+  l2LowQuotaSetupKeyBtn: string;
+  l2LowQuotaMuteMonthTip: string;
+  l3WhatsNewPetCopy: (ver: string) => string;
+  l3WhatsNewPanelCopy: (ver: string) => string;
+  l3WhatsNewOpenBtn: string;
+  l3WhatsNewDismissTip: string;
 
   settingsHubTitle: string;
   settingsBackBtn: string;
@@ -395,6 +406,17 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
     helpManualTitle: '快捷键与玩法速查',
     helpManualSub: '随时按 Esc 返回面板，零打断常驻相伴',
     helpManualReplayWizardBtn: '重走 3 步引导',
+    l2DeepModeTipText: (shortcut) => `✦ 已开启「思辨」深度：自动注入第一性原理校准、按需 3 方案分流与反方自证伪（按角色独立记忆，按 ${shortcut} 可切回直出）。`,
+    l2DeepModeRevertBtn: '切回直出',
+    l2GotItBtn: '知道了',
+    l2LowQuotaText: (remaining, limit) => `本月官方免费额度仅剩 ${remaining}/${limit} 次，提前接入自带 Key 可无缝不限次使用。`,
+    l2LowQuotaSwitchReadyBtn: '一键切至自带 Key',
+    l2LowQuotaSetupKeyBtn: '提前配置自带 Key →',
+    l2LowQuotaMuteMonthTip: '本月不再提醒',
+    l3WhatsNewPetCopy: (ver) => `✦ 已升级 v${ver}：底栏三色灯速切接口 · 顶栏 ? 快捷键手册`,
+    l3WhatsNewPanelCopy: (ver) => `✦ v${ver} 新特性：底栏三色灯速切接口 · 顶栏 ? 玩法速查手册`,
+    l3WhatsNewOpenBtn: '查看新特性',
+    l3WhatsNewDismissTip: '不再提示本版本',
 
     settingsHubTitle: '偏好设置',
     settingsBackBtn: '返回',
@@ -734,6 +756,17 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
     helpManualTitle: 'Shortcuts & Quick Guide',
     helpManualSub: 'Press Esc anytime to return to the optimizer',
     helpManualReplayWizardBtn: 'Replay 3-Step Guide',
+    l2DeepModeTipText: (shortcut) => `✦ Deep Rigor enabled: adds first-principles calibration, 3-option branching & red-team self-check (remembered per role; press ${shortcut} for Direct).`,
+    l2DeepModeRevertBtn: 'Back to Direct',
+    l2GotItBtn: 'Got it',
+    l2LowQuotaText: (remaining, limit) => `Only ${remaining}/${limit} free monthly uses left — add your own API key anytime for unlimited access.`,
+    l2LowQuotaSwitchReadyBtn: 'Switch to Saved Key',
+    l2LowQuotaSetupKeyBtn: 'Set Up Own Key →',
+    l2LowQuotaMuteMonthTip: 'Mute for this month',
+    l3WhatsNewPetCopy: (ver) => `✦ Updated to v${ver}: 1-click API health switcher & top-bar ? quick guide`,
+    l3WhatsNewPanelCopy: (ver) => `✦ New in v${ver}: Bottom API health switcher · Top-bar ? shortcut guide`,
+    l3WhatsNewOpenBtn: "See What's New",
+    l3WhatsNewDismissTip: 'Dismiss for this version',
 
     settingsHubTitle: 'Preferences',
     settingsBackBtn: 'Back',

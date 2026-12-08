@@ -32,8 +32,22 @@ import {
   X,
 } from 'lucide-react';
 import { isTauriRuntime, petBridge } from '../shared/bridge';
-import { resolveOnboardingExitStatus } from '../shared/helpCatalog';
+import {
+  resolveOnboardingExitStatus,
+  type HelpManualTabId,
+} from '../shared/helpCatalog';
 import { I18N_DICT, loadAppLocale, saveAppLocale } from '../shared/i18n';
+import {
+  acknowledgeLowRelayQuotaNudge,
+  acknowledgeWhatsNewVersion,
+  DEEP_MODE_TIP_AUTO_DISMISS_MS,
+  evaluateLowRelayQuotaNudge,
+  evaluateWhatsNewUpgradeState,
+  PROGRESSIVE_BUBBLE_MIN_IDLE_MS,
+  resolveActivePanelContextualGuide,
+  resolveFirstDeepSwitchTrigger,
+  sanitizeProgressiveGuidesState,
+} from '../shared/progressiveGuides';
 import {
   applyDraftToChannelSettings,
   attemptQuickSwitchChannel,
@@ -115,6 +129,7 @@ import {
   PerchSettingsStatus,
   PianoPieceId,
   PointerSide,
+  ProgressiveGuidesState,
   RelayQuotaSnapshot,
   ReleaseChannel,
   RepertoireCategory,
@@ -263,6 +278,17 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
   );
   const [showSettings, setShowSettings] = useState(false);
   const [showHelpManual, setShowHelpManual] = useState(false);
+  const [helpManualInitialTab, setHelpManualInitialTab] =
+    useState<HelpManualTabId>('core');
+  const [progressiveGuides, setProgressiveGuides] =
+    useState<ProgressiveGuidesState>(() =>
+      sanitizeProgressiveGuidesState(
+        loadLocalUserPrefsMirror().clientProfile?.progressiveGuides
+      )
+    );
+  const [prefsHydrated, setPrefsHydrated] = useState(false);
+  const [showDeepModeFirstTip, setShowDeepModeFirstTip] = useState(false);
+  const deepModeTipTimerRef = useRef<number | null>(null);
   const [showOnboarding, setShowOnboarding] = useState(false);
   const [onboardingEntry, setOnboardingEntry] = useState<OnboardingEntry>('full');
   const isMac = useMemo(() => detectIsMac(), []);
@@ -332,6 +358,8 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
     customRoles,
     thinkingMap,
     roleShelf,
+    progressiveGuides,
+    appVersion,
     userPrefs,
   });
   latestMirrorRef.current = {
@@ -340,6 +368,8 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
     customRoles,
     thinkingMap,
     roleShelf,
+    progressiveGuides,
+    appVersion,
     userPrefs,
   };
 
@@ -380,6 +410,7 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
       customRoles?: ExpertPersona[];
       thinkingMap?: Record<string, ThinkingDepthMode>;
       roleShelf?: RoleShelfState;
+      progressiveGuides?: ProgressiveGuidesState;
       autoClearOnOpen?: boolean;
       agentBridgeEnabled?: boolean;
       audio?: AudioSettings;
@@ -412,6 +443,8 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
           thinkingDepthMap: overrides?.thinkingMap ?? cur.thinkingMap,
           triageMode: resolvedMagic.triageMode ?? 'auto',
           roleShelf: overrides?.roleShelf ?? cur.roleShelf,
+          progressiveGuides:
+            overrides?.progressiveGuides ?? cur.progressiveGuides,
         },
       };
       setUserPrefs(nextPrefs);
@@ -431,6 +464,7 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
       triageMode:
         latestMirrorRef.current.userPrefs.magicOptimize.triageMode ?? 'auto',
       roleShelf: latestMirrorRef.current.roleShelf,
+      progressiveGuides: latestMirrorRef.current.progressiveGuides,
     })
       .then(({ existsOnDisk, preferences }) => {
         if (!alive) return;
@@ -489,9 +523,20 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
             setRoleShelf(cleanShelf);
             saveRoleShelfState(cleanShelf);
           }
+          if (
+            cp.progressiveGuides &&
+            typeof cp.progressiveGuides === 'object'
+          ) {
+            setProgressiveGuides(
+              sanitizeProgressiveGuidesState(cp.progressiveGuides)
+            );
+          }
         }
+        setPrefsHydrated(true);
       })
-      .catch(() => {});
+      .catch(() => {
+        if (alive) setPrefsHydrated(true);
+      });
 
     let unlistenOnboarding: (() => void) | undefined;
     let unlistenUpdateAvail: (() => void) | undefined;
@@ -736,18 +781,92 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
   const activeTriageMode: TriageMode =
     userPrefs.magicOptimize.triageMode ?? 'auto';
 
-  const handleSelectThinkingMode = useCallback(
-    (mode: ThinkingDepthMode) => {
-      setManualThinkingOverride(mode);
-      setThinkingMap((prev) => {
-        const bucket = thinkingBucketKeyForRole(effectiveRole.id);
-        const next = { ...prev, [bucket]: mode };
-        saveThinkingDepthMap(next);
-        syncAllToDisk({ thinkingMap: next });
-        return next;
+  const commitProgressiveGuides = useCallback(
+    (nextGuides: ProgressiveGuidesState) => {
+      setProgressiveGuides(nextGuides);
+      syncAllToDisk({ progressiveGuides: nextGuides });
+      petBridge.emit({
+        type: 'PROGRESSIVE_GUIDES_UPDATED',
+        progressiveGuides: nextGuides,
       });
     },
-    [effectiveRole.id, syncAllToDisk]
+    [syncAllToDisk]
+  );
+
+  // 首次安装或同版本完成向导用户静默种下当前版本基线，老用户升级保留 eligible 状态等待单条 What's New 触达
+  useEffect(() => {
+    if (!prefsHydrated || !appVersion) return;
+    const decision = evaluateWhatsNewUpgradeState({
+      prefs: {
+        ...userPrefs,
+        clientProfile: {
+          ...(userPrefs.clientProfile ?? {}),
+          progressiveGuides,
+        },
+      },
+      currentVersion: appVersion,
+    });
+    if (
+      decision.kind === 'seed_baseline_silently' &&
+      decision.nextGuides.whatsNewSeenVersion !==
+        progressiveGuides.whatsNewSeenVersion
+    ) {
+      commitProgressiveGuides(decision.nextGuides);
+    }
+  }, [prefsHydrated, appVersion, userPrefs, progressiveGuides, commitProgressiveGuides]);
+
+  const dismissDeepModeFirstTip = useCallback(() => {
+    if (deepModeTipTimerRef.current) {
+      window.clearTimeout(deepModeTipTimerRef.current);
+      deepModeTipTimerRef.current = null;
+    }
+    setShowDeepModeFirstTip(false);
+  }, []);
+
+  const handleSelectThinkingMode = useCallback(
+    (mode: ThinkingDepthMode) => {
+      const prevMode = activeThinkingMode;
+      setManualThinkingOverride(mode);
+      const bucket = thinkingBucketKeyForRole(effectiveRole.id);
+      const nextMap = {
+        ...latestMirrorRef.current.thinkingMap,
+        [bucket]: mode,
+      };
+      setThinkingMap(nextMap);
+      saveThinkingDepthMap(nextMap);
+
+      const deepTrigger = resolveFirstDeepSwitchTrigger({
+        prevMode,
+        nextMode: mode,
+        roleId: effectiveRole.id,
+        guides: latestMirrorRef.current.progressiveGuides,
+      });
+      if (deepTrigger.shouldTrigger) {
+        setProgressiveGuides(deepTrigger.nextGuides);
+        syncAllToDisk({
+          thinkingMap: nextMap,
+          progressiveGuides: deepTrigger.nextGuides,
+        });
+        petBridge.emit({
+          type: 'PROGRESSIVE_GUIDES_UPDATED',
+          progressiveGuides: deepTrigger.nextGuides,
+        });
+        if (deepModeTipTimerRef.current) {
+          window.clearTimeout(deepModeTipTimerRef.current);
+        }
+        setShowDeepModeFirstTip(true);
+        deepModeTipTimerRef.current = window.setTimeout(() => {
+          setShowDeepModeFirstTip(false);
+          deepModeTipTimerRef.current = null;
+        }, DEEP_MODE_TIP_AUTO_DISMISS_MS);
+      } else {
+        if (mode === 'direct') {
+          dismissDeepModeFirstTip();
+        }
+        syncAllToDisk({ thinkingMap: nextMap });
+      }
+    },
+    [activeThinkingMode, effectiveRole.id, syncAllToDisk, dismissDeepModeFirstTip]
   );
 
   useEffect(() => {
@@ -757,6 +876,9 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
       }
       if (modelSwitchToastTimerRef.current) {
         window.clearTimeout(modelSwitchToastTimerRef.current);
+      }
+      if (deepModeTipTimerRef.current) {
+        window.clearTimeout(deepModeTipTimerRef.current);
       }
     };
   }, []);
@@ -769,6 +891,20 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
         setCustomRoles(loadCustomPersonas());
       } else if (msg.type === 'RELAY_QUOTA_UPDATED' && msg.relayQuota) {
         setRelayQuota(msg.relayQuota);
+      } else if (
+        msg.type === 'PROGRESSIVE_GUIDES_UPDATED' &&
+        msg.progressiveGuides
+      ) {
+        setProgressiveGuides(
+          sanitizeProgressiveGuidesState(msg.progressiveGuides)
+        );
+      } else if (msg.type === 'OPEN_HELP_MANUAL') {
+        setShowModelQuickPopover(false);
+        setShowRoleMorePopover(false);
+        setShowOnboarding(false);
+        setShowSettings(false);
+        setHelpManualInitialTab(msg.helpTab ?? 'whats_new');
+        setShowHelpManual(true);
       } else if (msg.type === 'OPEN_COMPANION_SETTINGS') {
         setShowHelpManual(false);
         setShowOnboarding(false);
@@ -806,13 +942,27 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
         requested,
         hasReadyChannel,
       });
-      void updateNativeOnboardingStatus(status, cur.userPrefs).then(
-        (nextOnb) => {
-          setUserPrefs((prev) => ({ ...prev, onboarding: nextOnb }));
-        }
+      const seededGuides = acknowledgeWhatsNewVersion(
+        cur.progressiveGuides,
+        cur.appVersion
       );
+      setProgressiveGuides(seededGuides);
+      syncAllToDisk({ progressiveGuides: seededGuides });
+      petBridge.emit({
+        type: 'PROGRESSIVE_GUIDES_UPDATED',
+        progressiveGuides: seededGuides,
+      });
+      void updateNativeOnboardingStatus(status, {
+        ...cur.userPrefs,
+        clientProfile: {
+          ...(cur.userPrefs.clientProfile ?? {}),
+          progressiveGuides: seededGuides,
+        },
+      }).then((nextOnb) => {
+        setUserPrefs((prev) => ({ ...prev, onboarding: nextOnb }));
+      });
     },
-    []
+    [syncAllToDisk]
   );
 
   const handleManualCheckUpdate = useCallback(async () => {
@@ -2155,6 +2305,52 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
 
   const relayExhaustedNow = isRelayQuotaExhausted(relayQuota);
 
+  const lowQuotaNudgeEval = useMemo(
+    () =>
+      evaluateLowRelayQuotaNudge({
+        settings,
+        relayQuota,
+        clientId: userPrefs.installClientId,
+        guides: progressiveGuides,
+        isGenerating,
+      }),
+    [settings, relayQuota, userPrefs.installClientId, progressiveGuides, isGenerating]
+  );
+
+  const whatsNewUpgradeDecision = useMemo(
+    () =>
+      prefsHydrated
+        ? evaluateWhatsNewUpgradeState({
+            prefs: {
+              ...userPrefs,
+              clientProfile: {
+                ...(userPrefs.clientProfile ?? {}),
+                progressiveGuides,
+              },
+            },
+            currentVersion: appVersion,
+          })
+        : { kind: 'already_seen' as const, eligible: false, nextGuides: progressiveGuides },
+    [prefsHydrated, userPrefs, progressiveGuides, appVersion]
+  );
+
+  const whatsNewPanelIdleReady =
+    rawInput.trim().length === 0 ||
+    Date.now() - lastLocalInputAtRef.current >= PROGRESSIVE_BUBBLE_MIN_IDLE_MS;
+
+  const activeContextualGuide = resolveActivePanelContextualGuide({
+    showSettings,
+    showHelpManual,
+    showOnboarding,
+    isGenerating,
+    deepTipActive: showDeepModeFirstTip,
+    lowQuotaShouldShow: lowQuotaNudgeEval.shouldShow,
+    whatsNewEligible: whatsNewUpgradeDecision.eligible,
+    whatsNewIdleReady: whatsNewPanelIdleReady,
+  });
+
+  const depthShortcutDisplay = isMac ? '⌘D' : 'Ctrl+D';
+
   return (
     <div
       ref={panelRef}
@@ -2229,6 +2425,7 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
             onClick={() => {
               setShowModelQuickPopover(false);
               setShowRoleMorePopover(false);
+              setHelpManualInitialTab('core');
               setShowHelpManual((open) => {
                 const next = !open;
                 if (next) {
@@ -2301,6 +2498,17 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
           panelShortcut={shortcutInput}
           magicShortcut={userPrefs.magicOptimize.shortcut || magicShortcutInput}
           appVersion={appVersion}
+          initialTab={helpManualInitialTab}
+          onTabViewed={(tabId) => {
+            if (
+              tabId === 'whats_new' &&
+              whatsNewUpgradeDecision.eligible
+            ) {
+              commitProgressiveGuides(
+                acknowledgeWhatsNewVersion(progressiveGuides, appVersion)
+              );
+            }
+          }}
           onReplayOnboarding={() => {
             setShowHelpManual(false);
             setShowSettings(false);
@@ -3888,6 +4096,137 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
                 </div>
               </div>
             </section>
+          )}
+
+          {activeContextualGuide === 'deep_mode_tip' && (
+            <div
+              className="sena-contextual-guide-bar is-deep-tip"
+              data-testid="l2-deep-mode-tip"
+              role="status"
+              aria-live="polite"
+            >
+              <div className="sena-contextual-guide-copy">
+                {t.l2DeepModeTipText(depthShortcutDisplay)}
+              </div>
+              <div className="sena-contextual-guide-actions">
+                <button
+                  type="button"
+                  className="sena-text-link"
+                  onClick={() => handleSelectThinkingMode('direct')}
+                >
+                  {t.l2DeepModeRevertBtn}
+                </button>
+                <button
+                  type="button"
+                  className="sena-quick-setup-btn"
+                  onClick={dismissDeepModeFirstTip}
+                >
+                  {t.l2GotItBtn}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {activeContextualGuide === 'low_quota_nudge' && (
+            <div
+              className="sena-contextual-guide-bar is-low-quota"
+              data-testid="l2-low-quota-nudge"
+              role="status"
+              aria-live="polite"
+            >
+              <div className="sena-contextual-guide-copy">
+                {t.l2LowQuotaText(
+                  lowQuotaNudgeEval.remaining,
+                  lowQuotaNudgeEval.limit
+                )}
+              </div>
+              <div className="sena-contextual-guide-actions">
+                {lowQuotaNudgeEval.standbyReadyMode ? (
+                  <button
+                    type="button"
+                    className="sena-quick-switch-btn"
+                    onClick={() => {
+                      commitProgressiveGuides(
+                        acknowledgeLowRelayQuotaNudge(progressiveGuides)
+                      );
+                      handleQuickSwitchFromPopover(
+                        lowQuotaNudgeEval.standbyReadyMode!
+                      );
+                    }}
+                  >
+                    {t.l2LowQuotaSwitchReadyBtn}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="sena-quick-setup-btn"
+                    onClick={() => {
+                      commitProgressiveGuides(
+                        acknowledgeLowRelayQuotaNudge(progressiveGuides)
+                      );
+                      openModelSettingsCard('deepseek');
+                    }}
+                  >
+                    {t.l2LowQuotaSetupKeyBtn}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="sena-contextual-guide-close"
+                  title={t.l2LowQuotaMuteMonthTip}
+                  aria-label={t.l2LowQuotaMuteMonthTip}
+                  onClick={() =>
+                    commitProgressiveGuides(
+                      acknowledgeLowRelayQuotaNudge(progressiveGuides)
+                    )
+                  }
+                >
+                  ×
+                </button>
+              </div>
+            </div>
+          )}
+
+          {activeContextualGuide === 'whats_new_banner' && (
+            <div
+              className="sena-contextual-guide-bar is-whats-new"
+              data-testid="l3-whats-new-banner"
+              role="status"
+              aria-live="polite"
+            >
+              <div className="sena-contextual-guide-copy">
+                {t.l3WhatsNewPanelCopy(appVersion)}
+              </div>
+              <div className="sena-contextual-guide-actions">
+                <button
+                  type="button"
+                  className="sena-quick-switch-btn"
+                  onClick={() => {
+                    commitProgressiveGuides(
+                      acknowledgeWhatsNewVersion(progressiveGuides, appVersion)
+                    );
+                    setHelpManualInitialTab('whats_new');
+                    setShowSettings(false);
+                    setShowHelpManual(true);
+                  }}
+                >
+                  {t.l3WhatsNewOpenBtn}
+                </button>
+                <button
+                  type="button"
+                  className="sena-contextual-guide-close"
+                  title={t.l3WhatsNewDismissTip}
+                  aria-label={t.l3WhatsNewDismissTip}
+                  onClick={() =>
+                    commitProgressiveGuides(
+                      acknowledgeWhatsNewVersion(progressiveGuides, appVersion)
+                    )
+                  }
+                >
+                  ×
+                </button>
+              </div>
+            </div>
           )}
 
           {needsInlineDeepseekKey && (
