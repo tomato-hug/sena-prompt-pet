@@ -10,11 +10,16 @@ import com.sena.promptpet.core.RelayExhaustionKind
 import com.sena.promptpet.core.SenaNativePrefs
 import com.sena.promptpet.core.SenaSkinTheme
 import com.sena.promptpet.core.SyncedConfig
+import com.sena.promptpet.ime.KeyboardTouchCallbacks
+import com.sena.promptpet.ime.KeyboardTouchPlaneController
 import com.sena.promptpet.ime.LexiconSource
 import com.sena.promptpet.ime.SenaPinyinImeEngine
 import com.sena.promptpet.ime.SenaRoamingStageController
 import com.sena.promptpet.ime.SenaWallClingController
 import com.sena.promptpet.ime.T9LongPressMenuSpec
+import com.sena.promptpet.ime.TouchKeyKind
+import com.sena.promptpet.ime.TouchKeySpec
+import com.sena.promptpet.ime.TouchTimerScheduler
 import com.sena.promptpet.ime.WallClingState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -728,5 +733,375 @@ class SenaImeAndRelayTest {
         assertEquals("ai", roundTripped.defaultAudienceMode)
         assertEquals(9, SenaNativePrefs.roleOptionsForMode(roundTripped, AudienceMode.HUMAN).size)
         assertEquals(11, SenaNativePrefs.roleOptionsForMode(roundTripped, AudienceMode.AI).size)
+    }
+
+    private class FakeTouchTimerScheduler : TouchTimerScheduler {
+        private data class Task(val token: Any, val fireAtMs: Long, val action: () -> Unit)
+        private val queue = ArrayList<Task>()
+        var nowMs: Long = 0L
+
+        override fun postDelayed(token: Any, delayMs: Long, action: () -> Unit) {
+            queue.removeAll { it.token === token }
+            queue.add(Task(token, nowMs + delayMs, action))
+        }
+
+        override fun cancel(token: Any) {
+            queue.removeAll { it.token === token }
+        }
+
+        override fun cancelAll() {
+            queue.clear()
+        }
+
+        fun advanceBy(deltaMs: Long) {
+            val target = nowMs + deltaMs
+            while (true) {
+                val next = queue.filter { it.fireAtMs <= target }.minByOrNull { it.fireAtMs } ?: break
+                queue.remove(next)
+                nowMs = next.fireAtMs
+                next.action()
+            }
+            nowMs = target
+        }
+    }
+
+    private class RecordingTouchCallbacks(
+        var validMaskProvider: () -> Int = { 0 },
+        var composingProvider: () -> Boolean = { false },
+    ) : KeyboardTouchCallbacks {
+        val committedStream = StringBuilder()
+        val downHapticIds = ArrayList<String>()
+        val slideTickIds = ArrayList<String>()
+        val longPressHapticIds = ArrayList<String>()
+        val pressedKeys = HashSet<String>()
+        var previewText: String? = null
+        var previewIsSecondary: Boolean = false
+        var t9PopupMenu: T9LongPressMenuSpec? = null
+        var t9PopupSelectedIdx: Int? = null
+        var backspaceCount: Int = 0
+
+        override fun currentValidNextLettersMask(): Int = validMaskProvider()
+        override fun isPinyinComposing(): Boolean = composingProvider()
+        override fun onKeyDownHaptic(spec: TouchKeySpec) { downHapticIds.add(spec.id) }
+        override fun onSlideOrPopupTickHaptic(spec: TouchKeySpec) { slideTickIds.add(spec.id) }
+        override fun onLongPressSecondaryHaptic(spec: TouchKeySpec) { longPressHapticIds.add(spec.id) }
+        override fun onKeyVisualPressedChanged(keyId: String, pressed: Boolean) {
+            if (pressed) pressedKeys.add(keyId) else pressedKeys.remove(keyId)
+        }
+        override fun onShowQwertyKeyPreview(spec: TouchKeySpec, displayLabel: String, isSecondary: Boolean) {
+            previewText = displayLabel
+            previewIsSecondary = isSecondary
+        }
+        override fun onHideQwertyKeyPreview() {
+            previewText = null
+            previewIsSecondary = false
+        }
+        override fun onShowT9LongPressPopup(spec: TouchKeySpec, menuSpec: T9LongPressMenuSpec, selectedIndex: Int?) {
+            t9PopupMenu = menuSpec
+            t9PopupSelectedIdx = selectedIndex
+        }
+        override fun onUpdateT9LongPressPopupSelection(selectedIndex: Int?) {
+            t9PopupSelectedIdx = selectedIndex
+        }
+        override fun onDismissT9LongPressPopup() {
+            t9PopupMenu = null
+            t9PopupSelectedIdx = null
+        }
+        override fun onCommitQwertyLetter(ch: Char) { committedStream.append(ch) }
+        override fun onCommitSecondaryToken(token: String) { committedStream.append(token) }
+        override fun onCommitT9Tap(spec: TouchKeySpec) { committedStream.append(spec.primaryChar) }
+        override fun onCommitT9PopupToken(token: String) { committedStream.append("[$token]") }
+        override fun onTriggerBackspace() { backspaceCount++ }
+    }
+
+    private fun buildRealisticQwertySpecs(): List<TouchKeySpec> {
+        val specs = ArrayList<TouchKeySpec>(34)
+        // Row 1 (y: 0..129): 10 keys across 1080px with 6px marginStart & 6px marginEnd (12px seam between keys)
+        val row1 = "qwertyuiop"
+        for (i in row1.indices) {
+            val cellLeft = i * 108f
+            val c = row1[i]
+            specs.add(
+                TouchKeySpec(
+                    id = "q_$c",
+                    kind = TouchKeyKind.QWERTY_LETTER,
+                    left = cellLeft + 6f,
+                    top = 0f,
+                    right = cellLeft + 102f,
+                    bottom = 129f,
+                    primaryChar = c,
+                    previewLabel = c.toString(),
+                    secondaryToken = KeyboardTouchPlaneController.QWERTY_SECONDARY_TOKENS[c],
+                )
+            )
+        }
+        // Row 2 (y: 144..273, 15px vertical gap): 45px A/L side gutters + 9 keys across 990px (110px per slot)
+        val row2 = "asdfghjkl"
+        for (i in row2.indices) {
+            val cellLeft = 45f + i * 110f
+            val c = row2[i]
+            specs.add(
+                TouchKeySpec(
+                    id = "q_$c",
+                    kind = TouchKeyKind.QWERTY_LETTER,
+                    left = cellLeft + 6f,
+                    top = 144f,
+                    right = cellLeft + 104f,
+                    bottom = 273f,
+                    primaryChar = c,
+                    previewLabel = c.toString(),
+                    secondaryToken = KeyboardTouchPlaneController.QWERTY_SECONDARY_TOKENS[c],
+                )
+            )
+        }
+        // Row 3 (y: 288..417): left sep (0..152), 7 letters z..m (158..922), right backspace (928..1080)
+        specs.add(TouchKeySpec(id = "q_sep", kind = TouchKeyKind.ACTION_TAP, left = 6f, top = 288f, right = 150f, bottom = 417f))
+        val row3 = "zxcvbnm"
+        for (i in row3.indices) {
+            val cellLeft = 156f + i * 109.7f
+            val c = row3[i]
+            specs.add(
+                TouchKeySpec(
+                    id = "q_$c",
+                    kind = TouchKeyKind.QWERTY_LETTER,
+                    left = cellLeft + 6f,
+                    top = 288f,
+                    right = cellLeft + 103.7f,
+                    bottom = 417f,
+                    primaryChar = c,
+                    previewLabel = c.toString(),
+                    secondaryToken = KeyboardTouchPlaneController.QWERTY_SECONDARY_TOKENS[c],
+                )
+            )
+        }
+        specs.add(TouchKeySpec(id = "q_backspace", kind = TouchKeyKind.REPEAT_BACKSPACE, left = 930f, top = 288f, right = 1074f, bottom = 417f))
+        // Row 4 (y: 432..561): bottom 5-key bar
+        specs.add(TouchKeySpec(id = "q_space", kind = TouchKeyKind.ACTION_TAP, left = 302f, top = 432f, right = 756f, bottom = 561f))
+        specs.add(TouchKeySpec(id = "q_enter", kind = TouchKeyKind.ACTION_TAP, left = 908f, top = 432f, right = 1074f, bottom = 561f))
+        return specs
+    }
+
+    @Test
+    fun zeroDeadZoneTouchPlaneCovers100PercentOfSeamsRowGapsAndOuterGutters() {
+        val sched = FakeTouchTimerScheduler()
+        val cb = RecordingTouchCallbacks()
+        val ctrl = KeyboardTouchPlaneController(sched, cb)
+        ctrl.setKeys(buildRealisticQwertySpecs(), deckWidth = 1080f, deckHeight = 561f)
+
+        // Scan dense 2D coordinate grid across the entire 1080x561 keyboard deck -> 0% null drops
+        var totalSamples = 0
+        var deadDrops = 0
+        var y = 2f
+        while (y <= 558f) {
+            var x = 2f
+            while (x <= 1078f) {
+                totalSamples++
+                if (ctrl.resolveTargetAt(x, y) == null) {
+                    deadDrops++
+                }
+                x += 12f
+            }
+            y += 11f
+        }
+        assertTrue("Expected > 2000 grid samples, got $totalSamples", totalSamples > 2000)
+        assertEquals("Expected 0% internal dead-zone drop rate across seams & gutters", 0, deadDrops)
+
+        // Specifically verify the 45px left outer gutter next to 'A' and right outer gutter next to 'L'
+        assertEquals('a', ctrl.resolveTargetAt(12f, 208f)?.primaryChar)
+        assertEquals('l', ctrl.resolveTargetAt(1068f, 208f)?.primaryChar)
+        // Verify horizontal seam between 'Q' (right=102) and 'W' (left=114)
+        assertEquals('q', ctrl.resolveTargetAt(105f, 64f)?.primaryChar)
+        assertEquals('w', ctrl.resolveTargetAt(111f, 64f)?.primaryChar)
+    }
+
+    @Test
+    fun multiPointerChordPreemptionPreservesChronologicalOrderOn26KeyAnd9KeyT9() {
+        val sched = FakeTouchTimerScheduler()
+        val cb = RecordingTouchCallbacks()
+        val ctrl = KeyboardTouchPlaneController(sched, cb)
+        val specs = buildRealisticQwertySpecs()
+        ctrl.setKeys(specs, deckWidth = 1080f, deckHeight = 561f)
+
+        val dKey = specs.first { it.primaryChar == 'd' }
+        val aKey = specs.first { it.primaryChar == 'a' }
+
+        // Two-thumb chord overlap with reverse release order: D_down(0) -> A_down(1) -> A_up(1) -> D_up(0)
+        assertTrue(ctrl.onPointerDown(0, dKey.centerX, dKey.centerY))
+        assertEquals(listOf("q_d"), cb.downHapticIds)
+        // Before Thumb 0 lifts, Thumb 1 presses 'A' -> 'D' MUST preemptively commit immediately!
+        assertTrue(ctrl.onPointerDown(1, aKey.centerX, aKey.centerY))
+        assertEquals("d", cb.committedStream.toString())
+        assertEquals(listOf("q_d", "q_a"), cb.downHapticIds)
+
+        // Thumb 1 lifts BEFORE Thumb 0
+        ctrl.onPointerUp(1, aKey.centerX, aKey.centerY)
+        assertEquals("da", cb.committedStream.toString())
+        // Thumb 0 lifts last -> already committed by preemption, zero duplicate 'd'
+        ctrl.onPointerUp(0, dKey.centerX, dKey.centerY)
+        assertEquals("da", cb.committedStream.toString())
+        assertTrue(cb.pressedKeys.isEmpty())
+
+        // Now verify 9-Key T9 ACTION_DOWN immediate haptic + multi-pointer chord preemption ("4" then "2")
+        cb.committedStream.setLength(0)
+        cb.downHapticIds.clear()
+        val t9Specs = listOf(
+            TouchKeySpec(id = "t9_2", kind = TouchKeyKind.T9_CELL, left = 360f, top = 0f, right = 680f, bottom = 150f, primaryChar = '2'),
+            TouchKeySpec(id = "t9_4", kind = TouchKeyKind.T9_CELL, left = 20f, top = 165f, right = 340f, bottom = 315f, primaryChar = '4'),
+        )
+        ctrl.setKeys(t9Specs, deckWidth = 1080f, deckHeight = 500f)
+
+        ctrl.onPointerDown(0, 180f, 240f) // T9 '4' DOWN -> haptic fires immediately on ACTION_DOWN!
+        assertEquals(listOf("t9_4"), cb.downHapticIds)
+        ctrl.onPointerDown(1, 520f, 75f)  // T9 '2' DOWN -> preempts '4' in press order + fires '2' haptic
+        assertEquals("4", cb.committedStream.toString())
+        assertEquals(listOf("t9_4", "t9_2"), cb.downHapticIds)
+        ctrl.onPointerUp(0, 180f, 240f)
+        ctrl.onPointerUp(1, 520f, 75f)
+        assertEquals("42", cb.committedStream.toString())
+    }
+
+    @Test
+    fun qwertySlideToCorrectLongPressSecondaryAndT9TouchSlopCancelHold() {
+        val sched = FakeTouchTimerScheduler()
+        val cb = RecordingTouchCallbacks()
+        val ctrl = KeyboardTouchPlaneController(
+            scheduler = sched,
+            callbacks = cb,
+            touchSlopPx = 20f,
+            t9SlideCancelDownPx = 60f,
+            t9OutOfKeyCancelMarginPx = 36f,
+        )
+        val specs = buildRealisticQwertySpecs()
+        ctrl.setKeys(specs, deckWidth = 1080f, deckHeight = 561f)
+
+        val uKey = specs.first { it.primaryChar == 'u' }
+        val iKey = specs.first { it.primaryChar == 'i' }
+        val mKey = specs.first { it.primaryChar == 'm' }
+        val bsKey = specs.first { it.id == "q_backspace" }
+        val qKey = specs.first { it.primaryChar == 'q' }
+
+        // 1. Slide-to-Correct from 'U' to 'I' before lift -> outputs 'i', preview tracks "u" -> "i"
+        ctrl.onPointerDown(0, uKey.centerX, uKey.centerY)
+        assertEquals("u", cb.previewText)
+        ctrl.onPointerMove(0, iKey.centerX, iKey.centerY)
+        assertEquals("i", cb.previewText)
+        assertFalse(cb.previewIsSecondary)
+        sched.advanceBy(350L) // Long-press timer MUST have been cancelled on slide!
+        assertFalse(cb.previewIsSecondary)
+        ctrl.onPointerUp(0, iKey.centerX, iKey.centerY)
+        assertEquals("i", cb.committedStream.toString())
+        assertNull(cb.previewText)
+
+        // 2. Guard against sliding from letter 'M' into adjacent Backspace
+        cb.committedStream.setLength(0)
+        ctrl.onPointerDown(0, mKey.centerX, mKey.centerY)
+        ctrl.onPointerMove(0, bsKey.centerX, bsKey.centerY)
+        ctrl.onPointerUp(0, bsKey.centerX, bsKey.centerY)
+        assertEquals(0, cb.backspaceCount)
+        assertEquals("m", cb.committedStream.toString())
+
+        // 3. 300ms hold on 'Q' activates secondary digit "1" and commits "1"
+        cb.committedStream.setLength(0)
+        ctrl.onPointerDown(0, qKey.centerX, qKey.centerY)
+        sched.advanceBy(300L)
+        assertTrue(cb.previewIsSecondary)
+        assertEquals("1", cb.previewText)
+        assertEquals(1, cb.longPressHapticIds.size)
+        ctrl.onPointerUp(0, qKey.centerX, qKey.centerY)
+        assertEquals("1", cb.committedStream.toString())
+
+        // 4. 9-Key T9: finger travel > touchSlop before 350ms cancels popup; sliding out of key cancels ghost tap
+        cb.committedStream.setLength(0)
+        val t9Key2 = TouchKeySpec(id = "t9_2", kind = TouchKeyKind.T9_CELL, left = 360f, top = 20f, right = 660f, bottom = 160f, primaryChar = '2')
+        ctrl.setKeys(listOf(t9Key2), deckWidth = 1080f, deckHeight = 500f)
+
+        ctrl.onPointerDown(0, 500f, 90f)
+        ctrl.onPointerMove(0, 535f, 90f) // moved 35px > 20px touchSlop, still inside key2
+        sched.advanceBy(400L)
+        assertNull("Moving > touchSlop must cancel T9 long-press popup", cb.t9PopupMenu)
+        // Now slide completely outside T9 key2's tolerance box (right=660 + 36 = 696 -> move to 740)
+        ctrl.onPointerMove(0, 740f, 90f)
+        ctrl.onPointerUp(0, 740f, 90f)
+        assertEquals("Out-of-bounds T9 release must cancel tap", "", cb.committedStream.toString())
+    }
+
+    @Test
+    fun dynamicBayesianSeamBiasRescuesRimGrazesWhileStrictlyProtecting75PercentCore() {
+        val engine = SenaPinyinImeEngine()
+        engine.appendKey('q', ImeKeyboardLayout.QWERTY_PINYIN)
+        val maskAfterQ = engine.getValidNextLettersMask(ImeKeyboardLayout.QWERTY_PINYIN)
+        assertTrue("Expected 'i' valid after 'q'", (maskAfterQ and (1 shl ('i' - 'a'))) != 0)
+        assertTrue("Expected 'u' valid after 'q'", (maskAfterQ and (1 shl ('u' - 'a'))) != 0)
+        assertEquals("Expected 'o' invalid after 'q'", 0, maskAfterQ and (1 shl ('o' - 'a')))
+
+        val sched = FakeTouchTimerScheduler()
+        val cb = RecordingTouchCallbacks(validMaskProvider = { maskAfterQ })
+        val ctrl = KeyboardTouchPlaneController(sched, cb, boundaryBiasPx = 15f)
+        val specs = buildRealisticQwertySpecs()
+        ctrl.setKeys(specs, deckWidth = 1080f, deckHeight = 561f)
+
+        val iKey = specs.first { it.primaryChar == 'i' } // left=762, right=858
+        val oKey = specs.first { it.primaryChar == 'o' } // left=870, right=966
+
+        // 1. Ambiguous seam/outer-rim tap slightly on O's left rim (x=872: 2px inside O's rim, 14px from I)
+        //    Without Pinyin mask -> resolves to 'o'; WITH Pinyin mask after 'q' -> rescued to 'i'!
+        assertEquals('o', ctrl.resolveTargetAt(872f, iKey.centerY, validNextLetterMask = 0)?.primaryChar)
+        assertEquals('i', ctrl.resolveTargetAt(872f, iKey.centerY, validNextLetterMask = maskAfterQ)?.primaryChar)
+
+        // 2. Deliberate tap inside O's central 75% core (centerX = 918) MUST stay 'o' even with bias active!
+        assertEquals('o', ctrl.resolveTargetAt(oKey.centerX, oKey.centerY, validNextLetterMask = maskAfterQ)?.primaryChar)
+    }
+
+    @Test
+    fun qwertySpatialNeighborCorrectionFuzzyPinyinAndHotConfigCacheHold() {
+        val engine = SenaPinyinImeEngine()
+        engine.configureTypingAssists(spatialCorrection = true, fuzzyPinyin = false)
+
+        // 1. 1-Edit QWERTY Spatial Neighbor Error Correction benchmarks
+        val typoCases = listOf(
+            "dajis" to "大家",              // 's' adjacent to 'a' -> da'jia
+            "ximgnai" to "星奈",            // 'm' adjacent to 'n' -> xing'nai
+            "fanhan" to "方案",             // 'h' adjacent to 'g' -> fang'an
+            "womem" to "我们",              // 'm' adjacent to 'n' -> wo'men
+            "bangwoxirgedenglu" to "帮我写个登录", // 'r' adjacent to 'e' in long sentence
+        )
+        for ((typo, expectedTop) in typoCases) {
+            engine.clear()
+            for (ch in typo) engine.appendKey(ch, ImeKeyboardLayout.QWERTY_PINYIN)
+            val snap = engine.decodeCurrent(ImeKeyboardLayout.QWERTY_PINYIN)
+            assertTrue(
+                "Expected '$typo' to surface '$expectedTop' in top 2, got ${snap.candidates.take(4).map { it.text }}",
+                snap.candidates.take(2).any { it.text == expectedTop }
+            )
+        }
+
+        // 2. When spatialErrorCorrectionEnabled = false, "dajis" does NOT auto-rewrite to "大家"
+        engine.configureTypingAssists(spatialCorrection = false, fuzzyPinyin = false)
+        engine.clear()
+        for (ch in "dajis") engine.appendKey(ch, ImeKeyboardLayout.QWERTY_PINYIN)
+        assertFalse(engine.decodeCurrent(ImeKeyboardLayout.QWERTY_PINYIN).candidates.first().text == "大家")
+
+        // 3. Optional Fuzzy Pinyin (z/zh, in/ing) when enabled
+        engine.configureTypingAssists(spatialCorrection = true, fuzzyPinyin = true)
+        engine.clear()
+        for (ch in "zidao") engine.appendKey(ch, ImeKeyboardLayout.QWERTY_PINYIN)
+        val zidaoCands = engine.decodeCurrent(ImeKeyboardLayout.QWERTY_PINYIN).candidates.take(6).map { it.text }
+        assertTrue("Expected fuzzy 'zidao' -> '知道', got $zidaoCands", zidaoCands.contains("知道"))
+
+        engine.clear()
+        for (ch in "xinnai") engine.appendKey(ch, ImeKeyboardLayout.QWERTY_PINYIN)
+        val xinnaiCands = engine.decodeCurrent(ImeKeyboardLayout.QWERTY_PINYIN).candidates.take(6).map { it.text }
+        assertTrue("Expected fuzzy 'xinnai' -> '星奈', got $xinnaiCands", xinnaiCands.contains("星奈"))
+
+        // 4. SyncedConfig JSON round-trip & hot cache priming
+        val cfg = SyncedConfig(
+            spatialErrorCorrectionEnabled = false,
+            fuzzyPinyinEnabled = true,
+        )
+        val rt = SenaNativePrefs.decodeConfigJson(SenaNativePrefs.encodeConfigJson(cfg))
+        assertFalse(rt.spatialErrorCorrectionEnabled)
+        assertTrue(rt.fuzzyPinyinEnabled)
+        SenaNativePrefs.primeHotCacheForTesting(rt)
+        SenaNativePrefs.primeHotCacheForTesting(null)
     }
 }

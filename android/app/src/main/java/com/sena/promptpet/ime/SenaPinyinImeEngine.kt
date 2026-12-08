@@ -68,6 +68,14 @@ class SenaPinyinImeEngine(
     private var lastCommittedWord: String? = null
     private var lastCommitTimestampMs: Long = 0L
 
+    var spatialErrorCorrectionEnabled: Boolean = true
+    var fuzzyPinyinEnabled: Boolean = false
+
+    fun configureTypingAssists(spatialCorrection: Boolean, fuzzyPinyin: Boolean) {
+        spatialErrorCorrectionEnabled = spatialCorrection
+        fuzzyPinyinEnabled = fuzzyPinyin
+    }
+
     init {
         ensureLexiconLoaded(context)
     }
@@ -214,6 +222,34 @@ class SenaPinyinImeEngine(
         return DecodeSnapshot(raw, raw, matches)
     }
 
+    /**
+     * Returns a 26-bit mask (bit 0 = 'a' .. bit 25 = 'z') indicating linguistically valid
+     * next letters for dynamic ±3.5dp seam hit-box biasing during 26-Key Full Pinyin composition.
+     * Returns `0` (no bias) when idle or in English/Shuangpin/T9 layouts.
+     */
+    fun getValidNextLettersMask(layout: ImeKeyboardLayout): Int {
+        if (layout != ImeKeyboardLayout.QWERTY_PINYIN || rawInput.isEmpty()) return 0
+        val lower = rawInput.toString().lowercase()
+        if (lower.endsWith("'")) return VALID_SYLLABLE_INITIAL_MASK
+        val lex = activeLexicon()
+        val tailSeg = segmentFullPinyinDag(lower, lex).lastOrNull() ?: return 0
+        val tail = tailSeg.text
+        if (tail.isEmpty() || tailSeg.kind == SegKind.INVALID_ASCII) return 0
+
+        var mask = 0
+        val isCompleteSyl = lex.syllableChars.containsKey(tail)
+        for (c in 'a'..'z') {
+            if (lex.validPrefixes.contains(tail + c)) {
+                mask = mask or (1 shl (c - 'a'))
+            }
+        }
+        // If `tail` is already a complete syllable (e.g. "da"), any valid new-syllable initial can also follow
+        if (isCompleteSyl) {
+            mask = mask or VALID_SYLLABLE_INITIAL_MASK
+        }
+        return mask
+    }
+
     private fun decodeFullPinyin(raw: String): DecodeSnapshot {
         val lex = activeLexicon()
         val cleanLower = raw.lowercase()
@@ -228,24 +264,225 @@ class SenaPinyinImeEngine(
 
         val hasManualApostrophe = cleanLower.contains('\'')
         val segments = segmentFullPinyinDag(cleanLower, lex)
-        val display = segments.joinToString("'") { it.text }
+        var display = segments.joinToString("'") { it.text }
         val allExact = segments.isNotEmpty() && segments.all { it.kind == SegKind.EXACT_SYLLABLE }
         val hasInvalidAscii = segments.any { it.kind == SegKind.INVALID_ASCII }
         val syllables = segments.map { it.text }
         val accLengths = IntArray(segments.size) { i -> segments[i].consumedLen }
+        val rawClean = cleanLower.replace("'", "")
 
-        val candidates = buildChineseCandidates(
+        val baseCandidates = buildChineseCandidates(
             lex = lex,
             rawLen = raw.length,
             physicalKeyCount = physicalKeyCount,
-            rawClean = cleanLower.replace("'", ""),
+            rawClean = rawClean,
             syllables = syllables,
             rawPerSyllable = accLengths,
             allExactSyllables = allExact,
             hasInvalidAscii = hasInvalidAscii,
             hasManualApostrophe = hasManualApostrophe,
         )
-        return DecodeSnapshot(raw, display, candidates)
+
+        if (!spatialErrorCorrectionEnabled && !fuzzyPinyinEnabled) {
+            return DecodeSnapshot(raw, display, baseCandidates)
+        }
+
+        val isSingleExactSyllable = !hasManualApostrophe &&
+            syllables.size == 1 &&
+            lex.syllableChars.containsKey(syllables[0])
+
+        val enhanced = ArrayList<ImeCandidate>(baseCandidates.size + 12)
+        val seenWords = HashSet<String>(baseCandidates.size * 2)
+
+        // 1. Optional Fuzzy Pinyin expansion (z/zh, c/ch, s/sh, n/l, in/ing, en/eng, an/ang)
+        val fuzzyPhrases = ArrayList<Pair<String, Int>>(8)
+        val fuzzySingleChars = ArrayList<Char>(12)
+        if (fuzzyPinyinEnabled && !hasInvalidAscii) {
+            if (syllables.size == 1) {
+                for (fSyl in expandFuzzySyllableVariants(syllables[0], lex.syllableChars)) {
+                    for (ch in rankSyllableChars(fSyl, lex).take(4)) {
+                        if (!fuzzySingleChars.contains(ch)) fuzzySingleChars.add(ch)
+                    }
+                }
+            } else if (syllables.size in 2..4) {
+                val perPos = syllables.map { s -> listOf(s) + expandFuzzySyllableVariants(s, lex.syllableChars).take(2) }
+                fun dfsFuzzy(idx: Int, path: ArrayList<String>) {
+                    if (fuzzyPhrases.size >= 16) return
+                    if (idx == perPos.size) {
+                        val fKey = path.joinToString("'")
+                        if (fKey != display) {
+                            lex.byExactSpaced[fKey]?.let { ids ->
+                                for (k in 0 until minOf(3, ids.size)) {
+                                    val id = ids[k]
+                                    val w = lex.phraseWords[id]
+                                    if (passesKeyLengthGate(w, physicalKeyCount)) {
+                                        fuzzyPhrases.add(w to (lex.phraseWeights[id] + (userBoostMap[w] ?: 0) * 600))
+                                    }
+                                }
+                            }
+                        }
+                        return
+                    }
+                    for (opt in perPos[idx]) {
+                        path.add(opt)
+                        dfsFuzzy(idx + 1, path)
+                        path.removeAt(path.lastIndex)
+                    }
+                }
+                dfsFuzzy(0, ArrayList(syllables.size))
+                fuzzyPhrases.sortByDescending { it.second }
+            }
+        }
+
+        // 2. QWERTY Spatial Neighbor 1-Edit Error Correction (lazy & bounded: < 0.2ms)
+        var promotedDisplay: String? = null
+        val spatialLeads = ArrayList<String>(4)
+        val spatialBackups = ArrayList<String>(4)
+
+        if (spatialErrorCorrectionEnabled && !hasManualApostrophe && !isSingleExactSyllable && rawClean.length in 2..18) {
+            val joinedExact = syllables.joinToString("'")
+            val exactPhraseWeight = maxOf(
+                lex.byExactSpaced[joinedExact]?.firstOrNull()?.let { lex.phraseWeights[it] } ?: 0,
+                lex.byCompact[rawClean]?.firstOrNull()?.let { lex.phraseWeights[it] } ?: 0,
+                if (syllables.size == 2 && syllables[1].length == 1) {
+                    lex.bySylPlusInitial["${syllables[0]}'${syllables[1]}"]?.firstOrNull()?.let { lex.phraseWeights[it] } ?: 0
+                } else 0
+            )
+
+            data class SpatialHit(val word: String, val py: String, val score: Int)
+            val neighborHits = ArrayList<SpatialHit>(12)
+            val buf = rawClean.toCharArray()
+
+            for (pos in buf.indices) {
+                val orig = buf[pos]
+                val nbs = QWERTY_NEIGHBORS[orig] ?: continue
+                for (nb in nbs) {
+                    buf[pos] = nb
+                    val alt = String(buf)
+                    lex.byCompact[alt]?.let { ids ->
+                        for (k in 0 until minOf(2, ids.size)) {
+                            val id = ids[k]
+                            val w = lex.phraseWords[id]
+                            if (w.length >= 2 && passesKeyLengthGate(w, physicalKeyCount)) {
+                                val wt = lex.phraseWeights[id] + (userBoostMap[w] ?: 0) * 600
+                                neighborHits.add(SpatialHit(w, lex.phrasePinyins[id], wt))
+                            }
+                        }
+                    }
+                    if (alt.length in 3..5) {
+                        val spiKey = alt.substring(0, alt.length - 1) + "'" + alt.last()
+                        lex.bySylPlusInitial[spiKey]?.let { ids ->
+                            val id = ids[0]
+                            val w = lex.phraseWords[id]
+                            if (w.length >= 2 && passesKeyLengthGate(w, physicalKeyCount)) {
+                                val wt = lex.phraseWeights[id] + (userBoostMap[w] ?: 0) * 600 - 200
+                                neighborHits.add(SpatialHit(w, spiKey, wt))
+                            }
+                        }
+                    }
+                }
+                buf[pos] = orig
+            }
+
+            // Long-sentence 1-edit repair when exact input has broken/invalid segmentation (e.g. bangwoxirgedenglu)
+            if (neighborHits.isEmpty() && exactPhraseWeight == 0 && rawClean.length >= 6 && (hasInvalidAscii || !allExact)) {
+                val prioritizedPositions = LinkedHashSet<Int>(buf.size)
+                var segCursor = 0
+                for (seg in segments) {
+                    val segEnd = (segCursor + seg.text.length).coerceAtMost(buf.size)
+                    if (seg.kind != SegKind.EXACT_SYLLABLE || seg.text.length == 1) {
+                        for (p in (segCursor - 1).coerceAtLeast(0)..segEnd.coerceAtMost(buf.lastIndex)) {
+                            prioritizedPositions.add(p)
+                        }
+                    }
+                    segCursor = segEnd
+                }
+                for (p in buf.indices) prioritizedPositions.add(p)
+
+                var dagTrials = 0
+                for (pos in prioritizedPositions) {
+                    if (dagTrials >= 24) break
+                    val orig = buf[pos]
+                    val nbs = QWERTY_NEIGHBORS[orig] ?: continue
+                    for (nb in nbs) {
+                        if (dagTrials >= 24) break
+                        buf[pos] = nb
+                        val alt = String(buf)
+                        dagTrials++
+                        val altSegs = segmentChunkDag(alt, 0, lex)
+                        if (altSegs.isNotEmpty() &&
+                            altSegs.all { it.kind == SegKind.EXACT_SYLLABLE } &&
+                            altSegs.size <= segments.size
+                        ) {
+                            val assembled = assembleGreedySentence(altSegs.map { it.text }, lex)
+                            if (assembled.length >= 3 && passesKeyLengthGate(assembled, physicalKeyCount)) {
+                                neighborHits.add(SpatialHit(assembled, altSegs.joinToString("'") { it.text }, 2600 - altSegs.size * 80))
+                            }
+                        }
+                    }
+                    buf[pos] = orig
+                }
+            }
+
+            neighborHits.sortByDescending { it.score }
+            val topHit = neighborHits.firstOrNull()
+            if (topHit != null) {
+                if (exactPhraseWeight == 0 && topHit.score >= 1200) {
+                    promotedDisplay = topHit.py
+                    for (h in neighborHits) {
+                        if (h.score >= 1000 && !spatialLeads.contains(h.word)) {
+                            spatialLeads.add(h.word)
+                            if (spatialLeads.size >= 2) break
+                        }
+                    }
+                } else {
+                    for (h in neighborHits) {
+                        if (h.score >= 2200 && !spatialBackups.contains(h.word)) {
+                            spatialBackups.add(h.word)
+                            if (spatialBackups.size >= 2) break
+                        }
+                    }
+                }
+            }
+        }
+
+        if (promotedDisplay != null) {
+            display = promotedDisplay
+        }
+
+        fun pushUnique(cand: ImeCandidate) {
+            if (cand.text.isNotEmpty() && seenWords.add(cand.text) && enhanced.size < MAX_CANDIDATE_POOL) {
+                enhanced.add(cand)
+            }
+        }
+
+        for (leadWord in spatialLeads) {
+            pushUnique(ImeCandidate(leadWord, raw.length, true))
+        }
+        if (fuzzyPhrases.isNotEmpty() && !allExact) {
+            for ((fw, _) in fuzzyPhrases.take(2)) {
+                pushUnique(ImeCandidate(fw, raw.length, true))
+            }
+        }
+
+        baseCandidates.forEachIndexed { idx, c ->
+            pushUnique(c)
+            if (idx == 0) {
+                for (bw in spatialBackups) {
+                    pushUnique(ImeCandidate(bw, raw.length, true))
+                }
+                for ((fw, _) in fuzzyPhrases.take(3)) {
+                    pushUnique(ImeCandidate(fw, raw.length, true))
+                }
+            }
+            if (idx == 1 && fuzzySingleChars.isNotEmpty()) {
+                for (fch in fuzzySingleChars.take(4)) {
+                    pushUnique(ImeCandidate(fch.toString(), raw.length, true))
+                }
+            }
+        }
+
+        return DecodeSnapshot(raw, display, enhanced)
     }
 
     private fun buildSingleKeyFullPinyinSnapshot(
@@ -1967,5 +2204,76 @@ class SenaPinyinImeEngine(
             "service", "Sora", "SQL", "streaming", "Swift", "SwiftUI", "system", "template",
             "testing", "thread", "timeout", "token", "TypeScript", "validation", "video", "workflow",
         )
+
+        val VALID_SYLLABLE_INITIAL_MASK: Int = run {
+            var m = 0
+            for (c in 'a'..'z') {
+                if (c != 'i' && c != 'u' && c != 'v') {
+                    m = m or (1 shl (c - 'a'))
+                }
+            }
+            m
+        }
+
+        val QWERTY_NEIGHBORS: Map<Char, CharArray> = mapOf(
+            'q' to charArrayOf('w', 'a'),
+            'w' to charArrayOf('q', 'e', 's', 'a'),
+            'e' to charArrayOf('w', 'r', 'd', 's'),
+            'r' to charArrayOf('e', 't', 'f', 'd'),
+            't' to charArrayOf('r', 'y', 'g', 'f'),
+            'y' to charArrayOf('t', 'u', 'h', 'g'),
+            'u' to charArrayOf('y', 'i', 'j', 'h'),
+            'i' to charArrayOf('u', 'o', 'k', 'j'),
+            'o' to charArrayOf('i', 'p', 'l', 'k'),
+            'p' to charArrayOf('o', 'l'),
+            'a' to charArrayOf('s', 'q', 'w', 'z'),
+            's' to charArrayOf('a', 'd', 'w', 'e', 'x', 'z'),
+            'd' to charArrayOf('s', 'f', 'e', 'r', 'c', 'x'),
+            'f' to charArrayOf('d', 'g', 'r', 't', 'v', 'c'),
+            'g' to charArrayOf('f', 'h', 't', 'y', 'b', 'v'),
+            'h' to charArrayOf('g', 'j', 'y', 'u', 'n', 'b'),
+            'j' to charArrayOf('h', 'k', 'u', 'i', 'm', 'n'),
+            'k' to charArrayOf('j', 'l', 'i', 'o', 'm'),
+            'l' to charArrayOf('k', 'o', 'p'),
+            'z' to charArrayOf('x', 'a', 's'),
+            'x' to charArrayOf('z', 'c', 's', 'd'),
+            'c' to charArrayOf('x', 'v', 'd', 'f'),
+            'v' to charArrayOf('c', 'b', 'f', 'g'),
+            'b' to charArrayOf('v', 'n', 'g', 'h'),
+            'n' to charArrayOf('b', 'm', 'h', 'j'),
+            'm' to charArrayOf('n', 'j', 'k'),
+        )
+
+        internal fun expandFuzzySyllableVariants(syl: String, syllableMap: Map<String, String>): List<String> {
+            val out = LinkedHashSet<String>(6)
+            val initVariants = ArrayList<String>(2)
+            when {
+                syl.startsWith("zh") -> { initVariants.add(syl); initVariants.add("z" + syl.substring(2)) }
+                syl.startsWith("ch") -> { initVariants.add(syl); initVariants.add("c" + syl.substring(2)) }
+                syl.startsWith("sh") -> { initVariants.add(syl); initVariants.add("s" + syl.substring(2)) }
+                syl.startsWith("z") -> { initVariants.add(syl); initVariants.add("zh" + syl.substring(1)) }
+                syl.startsWith("c") -> { initVariants.add(syl); initVariants.add("ch" + syl.substring(1)) }
+                syl.startsWith("s") -> { initVariants.add(syl); initVariants.add("sh" + syl.substring(1)) }
+                syl.startsWith("n") -> { initVariants.add(syl); initVariants.add("l" + syl.substring(1)) }
+                syl.startsWith("l") -> { initVariants.add(syl); initVariants.add("n" + syl.substring(1)) }
+                else -> initVariants.add(syl)
+            }
+            for (cand in initVariants) {
+                if (cand != syl && syllableMap.containsKey(cand)) out.add(cand)
+                val finalToggle = when {
+                    cand.endsWith("ing") -> cand.removeSuffix("ing") + "in"
+                    cand.endsWith("in") -> cand + "g"
+                    cand.endsWith("eng") -> cand.removeSuffix("eng") + "en"
+                    cand.endsWith("en") -> cand + "g"
+                    cand.endsWith("ang") -> cand.removeSuffix("ang") + "an"
+                    cand.endsWith("an") -> cand + "g"
+                    else -> null
+                }
+                if (finalToggle != null && finalToggle != syl && syllableMap.containsKey(finalToggle)) {
+                    out.add(finalToggle)
+                }
+            }
+            return out.toList()
+        }
     }
 }

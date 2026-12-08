@@ -91,6 +91,8 @@ class MainActivity : AppCompatActivity() {
     private var candidateFontLarge: Boolean = false
     private var oneHandMode: String = "off"
     private var doubleSpacePeriodEnabled: Boolean = true
+    private var spatialErrorCorrectionEnabled: Boolean = true
+    private var fuzzyPinyinEnabled: Boolean = false
     private var autoAudienceSwitchEnabled: Boolean = true
     private var defaultAudienceMode: String = AudienceMode.HUMAN.wireValue
 
@@ -150,6 +152,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var hapticSwitch: Switch
     private lateinit var numberRowSwitch: Switch
     private lateinit var doubleSpaceSwitch: Switch
+    private lateinit var spatialCorrectionSwitch: Switch
+    private lateinit var fuzzyPinyinSwitch: Switch
     private lateinit var idleSuggestSwitch: Switch
     private lateinit var autoAudienceSwitch: Switch
     private lateinit var heightValueTv: TextView
@@ -223,6 +227,8 @@ class MainActivity : AppCompatActivity() {
         candidateFontLarge = cfg.candidateFontLarge
         oneHandMode = cfg.oneHandMode
         doubleSpacePeriodEnabled = cfg.doubleSpacePeriodEnabled
+        spatialErrorCorrectionEnabled = cfg.spatialErrorCorrectionEnabled
+        fuzzyPinyinEnabled = cfg.fuzzyPinyinEnabled
         autoAudienceSwitchEnabled = cfg.autoAudienceSwitchEnabled
         defaultAudienceMode = cfg.defaultAudienceMode
         customRoles = cfg.customRoles.toMutableList()
@@ -1236,6 +1242,30 @@ class MainActivity : AppCompatActivity() {
                 persistCurrentConfig()
             }
         )
+        typingGroup.addView(makeIndentedDivider())
+
+        spatialCorrectionSwitch = makeStyledSwitch()
+        typingGroup.addView(
+            makeSwitchSettingRow(
+                title = if (isEn) "26-Key Smart Typo Correction" else "26 键智能邻键纠错",
+                switchView = spatialCorrectionSwitch
+            ) { checked ->
+                spatialErrorCorrectionEnabled = checked
+                persistCurrentConfig()
+            }
+        )
+        typingGroup.addView(makeIndentedDivider())
+
+        fuzzyPinyinSwitch = makeStyledSwitch()
+        typingGroup.addView(
+            makeSwitchSettingRow(
+                title = if (isEn) "Fuzzy Pinyin (z/zh, in/ing)" else "拼音模糊音 (z/zh, in/ing)",
+                switchView = fuzzyPinyinSwitch
+            ) { checked ->
+                fuzzyPinyinEnabled = checked
+                persistCurrentConfig()
+            }
+        )
         page.addView(typingGroup)
 
         // Group 2: 键盘外观
@@ -1793,6 +1823,8 @@ class MainActivity : AppCompatActivity() {
         hapticSwitch.isChecked = hapticEnabled
         numberRowSwitch.isChecked = numberRowEnabled
         doubleSpaceSwitch.isChecked = doubleSpacePeriodEnabled
+        spatialCorrectionSwitch.isChecked = spatialErrorCorrectionEnabled
+        fuzzyPinyinSwitch.isChecked = fuzzyPinyinEnabled
         idleSuggestSwitch.isChecked = idleSuggestEnabled
         if (this::autoAudienceSwitch.isInitialized) {
             autoAudienceSwitch.isChecked = autoAudienceSwitchEnabled
@@ -2500,6 +2532,8 @@ class MainActivity : AppCompatActivity() {
             candidateFontLarge = candidateFontLarge,
             oneHandMode = oneHandMode,
             doubleSpacePeriodEnabled = doubleSpacePeriodEnabled,
+            spatialErrorCorrectionEnabled = spatialErrorCorrectionEnabled,
+            fuzzyPinyinEnabled = fuzzyPinyinEnabled,
             autoAudienceSwitchEnabled = autoAudienceSwitchEnabled,
             defaultAudienceMode = defaultAudienceMode,
         )

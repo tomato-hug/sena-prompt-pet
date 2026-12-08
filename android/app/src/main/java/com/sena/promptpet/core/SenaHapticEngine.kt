@@ -11,10 +11,10 @@ import android.view.HapticFeedbackConstants
 import android.view.View
 
 /**
- * Pure feather-light tactile HapticFeedback controller for Sena Input Method & Workbench.
+ * Zero-I/O, low-latency linear-actuator HapticFeedback controller for Sena Input Method & Workbench.
  *
- * Per architecture baseline, musical keystroke synthesis is removed; only non-intrusive
- * linear-actuator micro-vibrations (`KEY_TICK`, `ACTION_CLICK`, `SUCCESS_PULSE`) are retained.
+ * Uses `SenaNativePrefs.fastCachedConfig(context)` and a cached `Vibrator` handle so `ACTION_DOWN`
+ * keystroke feedback completes in microseconds with zero disk reads and zero KeyStore IPC.
  */
 object SenaHapticEngine {
 
@@ -27,6 +27,12 @@ object SenaHapticEngine {
     @Volatile
     private var lastHapticElapsedMs: Long = 0L
 
+    @Volatile
+    private var cachedVibrator: Vibrator? = null
+
+    @Volatile
+    private var vibratorResolved: Boolean = false
+
     fun hapticBadgeLabel(enabled: Boolean, isEn: Boolean): String = if (enabled) {
         if (isEn) "📳 Haptic" else "📳 轻震"
     } else {
@@ -34,27 +40,42 @@ object SenaHapticEngine {
     }
 
     fun onKeystroke(context: Context, view: View? = null) {
-        if (SenaNativePrefs.loadConfig(context).hapticEnabled) {
+        if (SenaNativePrefs.fastCachedConfig(context).hapticEnabled) {
             performHaptic(context, view, HapticKind.KEY_TICK, force = true)
         }
     }
 
     fun onLightTap(context: Context, view: View? = null) {
-        if (SenaNativePrefs.loadConfig(context).hapticEnabled) {
+        if (SenaNativePrefs.fastCachedConfig(context).hapticEnabled) {
             performHaptic(context, view, HapticKind.KEY_TICK, force = true)
         }
     }
 
     fun onActionClick(context: Context, view: View? = null) {
-        if (SenaNativePrefs.loadConfig(context).hapticEnabled) {
+        if (SenaNativePrefs.fastCachedConfig(context).hapticEnabled) {
             performHaptic(context, view, HapticKind.ACTION_CLICK, force = true)
         }
     }
 
     fun onOptimizationSuccess(context: Context, view: View? = null) {
-        if (SenaNativePrefs.loadConfig(context).hapticEnabled) {
+        if (SenaNativePrefs.fastCachedConfig(context).hapticEnabled) {
             performHaptic(context, view, HapticKind.SUCCESS_PULSE, force = true)
         }
+    }
+
+    private fun resolveVibrator(context: Context): Vibrator? {
+        if (vibratorResolved) return cachedVibrator
+        val appCtx = context.applicationContext ?: context
+        val vib: Vibrator? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val vm = appCtx.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+            vm?.defaultVibrator
+        } else {
+            @Suppress("DEPRECATION")
+            appCtx.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+        }
+        cachedVibrator = vib
+        vibratorResolved = true
+        return vib
     }
 
     fun performHaptic(
@@ -63,21 +84,14 @@ object SenaHapticEngine {
         kind: HapticKind,
         force: Boolean = false,
     ) {
-        if (!force && !SenaNativePrefs.loadConfig(context).hapticEnabled) return
+        if (!force && !SenaNativePrefs.fastCachedConfig(context).hapticEnabled) return
         val now = SystemClock.elapsedRealtime()
-        val minGap = if (kind == HapticKind.KEY_TICK) 18L else 30L
+        val minGap = if (kind == HapticKind.KEY_TICK) 12L else 28L
         if (now - lastHapticElapsedMs < minGap && kind != HapticKind.SUCCESS_PULSE) return
         lastHapticElapsedMs = now
 
         try {
-            val vib: Vibrator? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
-                vm?.defaultVibrator
-            } else {
-                @Suppress("DEPRECATION")
-                context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
-            }
-
+            val vib = resolveVibrator(context)
             if (vib != null && vib.hasVibrator()) {
                 val effect: VibrationEffect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     when (kind) {

@@ -97,6 +97,8 @@ data class SyncedConfig(
     val doubleSpacePeriodEnabled: Boolean = true,
     val autoAudienceSwitchEnabled: Boolean = true,
     val defaultAudienceMode: String = AudienceMode.HUMAN.wireValue,
+    val spatialErrorCorrectionEnabled: Boolean = true,
+    val fuzzyPinyinEnabled: Boolean = false,
 ) {
     val isEn: Boolean get() = locale == "en"
 
@@ -508,6 +510,8 @@ object SenaNativePrefs {
             .put("doubleSpacePeriodEnabled", cfg.doubleSpacePeriodEnabled)
             .put("autoAudienceSwitchEnabled", cfg.autoAudienceSwitchEnabled)
             .put("defaultAudienceMode", AudienceMode.fromWire(cfg.defaultAudienceMode).wireValue)
+            .put("spatialErrorCorrectionEnabled", cfg.spatialErrorCorrectionEnabled)
+            .put("fuzzyPinyinEnabled", cfg.fuzzyPinyinEnabled)
             .toString()
     }
 
@@ -573,13 +577,30 @@ object SenaNativePrefs {
                 doubleSpacePeriodEnabled = obj.optBoolean("doubleSpacePeriodEnabled", true),
                 autoAudienceSwitchEnabled = obj.optBoolean("autoAudienceSwitchEnabled", true),
                 defaultAudienceMode = AudienceMode.fromWire(obj.optString("defaultAudienceMode", "human")).wireValue,
+                spatialErrorCorrectionEnabled = obj.optBoolean("spatialErrorCorrectionEnabled", true),
+                fuzzyPinyinEnabled = obj.optBoolean("fuzzyPinyinEnabled", false),
             )
         } catch (_: Exception) {
             SyncedConfig()
         }
     }
 
+    @Volatile
+    private var hotCachedConfig: SyncedConfig? = null
+
+    fun primeHotCacheForTesting(cfg: SyncedConfig?) {
+        hotCachedConfig = cfg
+    }
+
+    /**
+     * O(1) lock-free memory snapshot read for the typing & haptic hot path:
+     * zero SharedPreferences reads, zero JSON deserialization, and zero KeyStore IPC.
+     */
+    fun fastCachedConfig(context: Context): SyncedConfig =
+        hotCachedConfig ?: loadConfig(context)
+
     fun saveConfig(context: Context, cfg: SyncedConfig) {
+        hotCachedConfig = cfg
         val unlocked = isUserUnlocked(context)
         val json = encodeConfigJson(cfg, sealKeyWithKeystore = unlocked)
         safeStorageContext(context)
@@ -593,6 +614,7 @@ object SenaNativePrefs {
         val prefs = safeStorageContext(context).getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE)
         val raw = prefs.getString(KEY_SYNCED_JSON, null)
         val decoded = decodeConfigJson(raw, unsealFromKeystore = isUserUnlocked(context))
+        hotCachedConfig = decoded
         if (raw.isNullOrBlank()) {
             saveConfig(context, decoded)
         }
