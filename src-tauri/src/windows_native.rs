@@ -120,14 +120,16 @@ pub struct WinMonitorMetrics {
     pub work_w: i32,
     pub work_h: i32,
     pub scale: f64,
+    /// 本屏在无缝逻辑布局（`crate::monitor_layout`）中的逻辑原点。
+    /// 混合 DPI 时它不等于 `mon_x / scale`；只有经过 `layout_win_metrics` 的值才可用于跨屏换算。
+    pub logical_x: f64,
+    pub logical_y: f64,
 }
 
+#[allow(dead_code)]
 impl WinMonitorMetrics {
     pub fn logical_origin(&self) -> (f64, f64) {
-        (
-            (self.mon_x as f64) / self.scale,
-            (self.mon_y as f64) / self.scale,
-        )
+        (self.logical_x, self.logical_y)
     }
 
     pub fn logical_size(&self) -> (f64, f64) {
@@ -138,26 +140,79 @@ impl WinMonitorMetrics {
     }
 
     pub fn contains_logical(&self, lx: f64, ly: f64) -> bool {
-        let (ox, oy) = self.logical_origin();
-        let (lw, lh) = self.logical_size();
-        lx >= ox && lx < ox + lw && ly >= oy && ly < oy + lh
+        self.as_laid_out().contains_logical(lx, ly)
     }
 
     pub fn phys_to_logical(&self, px: i32, py: i32) -> (f64, f64) {
-        let (lx0, ly0) = self.logical_origin();
-        (
-            lx0 + ((px - self.mon_x) as f64) / self.scale,
-            ly0 + ((py - self.mon_y) as f64) / self.scale,
-        )
+        self.as_laid_out().phys_to_logical(px as f64, py as f64)
     }
 
     pub fn logical_to_phys(&self, lx: f64, ly: f64) -> (i32, i32) {
-        let (lx0, ly0) = self.logical_origin();
-        (
-            self.mon_x + ((lx - lx0) * self.scale).round() as i32,
-            self.mon_y + ((ly - ly0) * self.scale).round() as i32,
+        let (px, py) = self.as_laid_out().logical_to_phys(lx, ly);
+        (px.round() as i32, py.round() as i32)
+    }
+
+    fn phys_monitor(&self) -> crate::monitor_layout::PhysMonitor {
+        crate::monitor_layout::PhysMonitor::new(
+            self.mon_x, self.mon_y, self.mon_w, self.mon_h, self.scale,
         )
     }
+
+    fn as_laid_out(&self) -> crate::monitor_layout::LaidOutMonitor {
+        crate::monitor_layout::LaidOutMonitor {
+            phys: self.phys_monitor(),
+            lx: self.logical_x,
+            ly: self.logical_y,
+        }
+    }
+
+    const FALLBACK: WinMonitorMetrics = WinMonitorMetrics {
+        mon_x: 0,
+        mon_y: 0,
+        mon_w: 1920,
+        mon_h: 1080,
+        work_x: 0,
+        work_y: 0,
+        work_w: 1920,
+        work_h: 1032,
+        scale: 1.0,
+        logical_x: 0.0,
+        logical_y: 0.0,
+    };
+}
+
+/// 给原始枚举结果填上无缝布局的逻辑原点（顺序不变）。纯函数，便于单测。
+fn layout_win_metrics(mut raw: Vec<WinMonitorMetrics>) -> Vec<WinMonitorMetrics> {
+    let phys: Vec<_> = raw.iter().map(WinMonitorMetrics::phys_monitor).collect();
+    for (m, laid) in raw.iter_mut().zip(crate::monitor_layout::layout_monitors(&phys)) {
+        m.scale = laid.phys.scale;
+        m.logical_x = laid.lx;
+        m.logical_y = laid.ly;
+    }
+    raw
+}
+
+fn laid_out_view(monitors: &[WinMonitorMetrics]) -> Vec<crate::monitor_layout::LaidOutMonitor> {
+    monitors.iter().map(WinMonitorMetrics::as_laid_out).collect()
+}
+
+/// 包含物理点的屏；都不包含时取最近的屏（`MONITOR_DEFAULTTONEAREST` 语义）。
+fn metrics_in_layout_at_phys(
+    monitors: &[WinMonitorMetrics],
+    px: i32,
+    py: i32,
+) -> Option<WinMonitorMetrics> {
+    crate::monitor_layout::index_at_phys(&laid_out_view(monitors), px as f64, py as f64)
+        .map(|i| monitors[i])
+}
+
+/// 包含逻辑点的屏（布局保证唯一）；都不包含时取逻辑距离最近的屏。
+fn metrics_in_layout_at_logical(
+    monitors: &[WinMonitorMetrics],
+    lx: f64,
+    ly: f64,
+) -> Option<WinMonitorMetrics> {
+    crate::monitor_layout::index_at_logical(&laid_out_view(monitors), lx, ly).map(|i| monitors[i])
 }
 
 unsafe fn metrics_from_hmonitor(hmon: HMONITOR) -> Option<WinMonitorMetrics> {
@@ -171,10 +226,12 @@ unsafe fn metrics_from_hmonitor(hmon: HMONITOR) -> Option<WinMonitorMetrics> {
     let mut dpi_x: u32 = 96;
     let mut dpi_y: u32 = 96;
     let _ = GetDpiForMonitor(hmon, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y);
-    let scale = ((dpi_x.max(96)) as f64 / 96.0).clamp(1.0, 4.0);
+    let scale = crate::monitor_layout::normalize_scale((dpi_x.max(96)) as f64 / 96.0);
+    let mon_x = mi.rcMonitor.left;
+    let mon_y = mi.rcMonitor.top;
     Some(WinMonitorMetrics {
-        mon_x: mi.rcMonitor.left,
-        mon_y: mi.rcMonitor.top,
+        mon_x,
+        mon_y,
         mon_w: (mi.rcMonitor.right - mi.rcMonitor.left).max(1),
         mon_h: (mi.rcMonitor.bottom - mi.rcMonitor.top).max(1),
         work_x: mi.rcWork.left,
@@ -182,29 +239,28 @@ unsafe fn metrics_from_hmonitor(hmon: HMONITOR) -> Option<WinMonitorMetrics> {
         work_w: (mi.rcWork.right - mi.rcWork.left).max(1),
         work_h: (mi.rcWork.bottom - mi.rcWork.top).max(1),
         scale,
+        // 单屏视角的原点，仅作布局不可用时的兜底；`layout_win_metrics` 会覆盖它。
+        logical_x: mon_x as f64 / scale,
+        logical_y: mon_y as f64 / scale,
     })
 }
 
-pub fn monitor_metrics_at_phys(px: i32, py: i32) -> WinMonitorMetrics {
-    unsafe {
-        let hmon = MonitorFromPoint(POINT { x: px, y: py }, MONITOR_DEFAULTTONEAREST);
-        metrics_from_hmonitor(hmon).unwrap_or(WinMonitorMetrics {
-            mon_x: 0,
-            mon_y: 0,
-            mon_w: 1920,
-            mon_h: 1080,
-            work_x: 0,
-            work_y: 0,
-            work_w: 1920,
-            work_h: 1032,
-            scale: 1.0,
-        })
-    }
-}
+const MONITOR_LAYOUT_TTL: Duration = Duration::from_millis(250);
+static MONITOR_LAYOUT_CACHE: Mutex<Option<(std::time::Instant, Vec<WinMonitorMetrics>)>> =
+    Mutex::new(None);
 
-/// Convert global logical coordinates `(lx, ly)` to physical screen coordinates `(px, py)`
-/// across arbitrary multi-monitor mixed-DPI topologies (including negative secondary monitor origins).
-pub fn logical_to_phys_global(lx: f64, ly: f64) -> (i32, i32) {
+/// 当前全部显示器的无缝布局。指针快照每帧都会调用，因此做 250ms 的短缓存；
+/// 拓扑/缩放变更后最多 250ms 即生效。
+fn current_monitor_layout() -> Vec<WinMonitorMetrics> {
+    let now = std::time::Instant::now();
+    if let Ok(guard) = MONITOR_LAYOUT_CACHE.lock() {
+        if let Some((at, cached)) = guard.as_ref() {
+            if now.saturating_duration_since(*at) < MONITOR_LAYOUT_TTL && !cached.is_empty() {
+                return cached.clone();
+            }
+        }
+    }
+
     unsafe extern "system" fn enum_mon_cb(
         hmon: HMONITOR,
         _hdc: HDC,
@@ -218,30 +274,47 @@ pub fn logical_to_phys_global(lx: f64, ly: f64) -> (i32, i32) {
         true.into()
     }
 
+    let mut raw: Vec<WinMonitorMetrics> = Vec::with_capacity(4);
     unsafe {
-        let mut monitors: Vec<WinMonitorMetrics> = Vec::with_capacity(4);
         let _ = EnumDisplayMonitors(
             None,
             None,
             Some(enum_mon_cb),
-            LPARAM((&mut monitors as *mut Vec<WinMonitorMetrics>) as isize),
+            LPARAM((&mut raw as *mut Vec<WinMonitorMetrics>) as isize),
         );
-        if let Some(exact) = monitors.iter().find(|m| m.contains_logical(lx, ly)) {
-            return exact.logical_to_phys(lx, ly);
-        }
-        if let Some(nearest) = monitors.iter().min_by(|a, b| {
-            let (ax, ay) = a.logical_origin();
-            let (aw, ah) = a.logical_size();
-            let (bx, by) = b.logical_origin();
-            let (bw, bh) = b.logical_size();
-            let da = (lx - (ax + aw * 0.5)).hypot(ly - (ay + ah * 0.5));
-            let db = (lx - (bx + bw * 0.5)).hypot(ly - (by + bh * 0.5));
-            da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
-        }) {
-            return nearest.logical_to_phys(lx, ly);
-        }
-        monitor_metrics_at_phys(0, 0).logical_to_phys(lx, ly)
     }
+    let layout = layout_win_metrics(raw);
+    if !layout.is_empty() {
+        if let Ok(mut guard) = MONITOR_LAYOUT_CACHE.lock() {
+            *guard = Some((now, layout.clone()));
+        }
+    }
+    layout
+}
+
+/// 物理点所在显示器的度量，逻辑原点取自无缝布局，可直接用 `phys_to_logical` 得到全局无歧义的逻辑坐标。
+pub fn monitor_metrics_at_phys(px: i32, py: i32) -> WinMonitorMetrics {
+    if let Some(m) = metrics_in_layout_at_phys(&current_monitor_layout(), px, py) {
+        return m;
+    }
+    unsafe {
+        let hmon = MonitorFromPoint(POINT { x: px, y: py }, MONITOR_DEFAULTTONEAREST);
+        metrics_from_hmonitor(hmon).unwrap_or(WinMonitorMetrics::FALLBACK)
+    }
+}
+
+/// 物理点 → 全局无歧义逻辑坐标（与 `logical_to_phys_global` 互逆）。
+pub fn phys_to_logical_global(px: i32, py: i32) -> (f64, f64) {
+    monitor_metrics_at_phys(px, py).phys_to_logical(px, py)
+}
+
+/// Convert global logical coordinates `(lx, ly)` to physical screen coordinates `(px, py)`
+/// across arbitrary multi-monitor mixed-DPI topologies (including negative secondary monitor origins).
+/// 逻辑空间由 `crate::monitor_layout` 布局，各屏逻辑矩形互不重叠，所以“包含该点的屏”唯一。
+pub fn logical_to_phys_global(lx: f64, ly: f64) -> (i32, i32) {
+    metrics_in_layout_at_logical(&current_monitor_layout(), lx, ly)
+        .unwrap_or_else(|| monitor_metrics_at_phys(0, 0))
+        .logical_to_phys(lx, ly)
 }
 
 // ---------------------------------------------------------------------------
@@ -460,8 +533,7 @@ pub fn current_cursor_logical_position() -> Option<(f64, f64)> {
     unsafe {
         let mut pt = POINT::default();
         GetCursorPos(&mut pt).ok()?;
-        let metrics = monitor_metrics_at_phys(pt.x, pt.y);
-        Some(metrics.phys_to_logical(pt.x, pt.y))
+        Some(phys_to_logical_global(pt.x, pt.y))
     }
 }
 
@@ -474,8 +546,7 @@ pub fn current_pointer_snapshot_with_provenance() -> Option<(f64, f64, bool, boo
     unsafe {
         let mut pt = POINT::default();
         GetCursorPos(&mut pt).ok()?;
-        let metrics = monitor_metrics_at_phys(pt.x, pt.y);
-        let (lx, ly) = metrics.phys_to_logical(pt.x, pt.y);
+        let (lx, ly) = phys_to_logical_global(pt.x, pt.y);
         let left_down = (GetKeyState(i32::from(VK_LBUTTON.0)) as u16 & 0x8000) != 0;
         let physical_left_down = left_down && !LAST_LEFT_PRESS_SYNTHETIC.load(Ordering::Acquire);
         let right_down = (GetKeyState(i32::from(VK_RBUTTON.0)) as u16 & 0x8000) != 0;
@@ -1911,9 +1982,16 @@ unsafe fn snap_to_outer_composer_bounds(
 }
 
 fn phys_rect_to_logical(rc: RECT) -> (f64, f64, f64, f64) {
+    phys_rect_to_logical_in(&current_monitor_layout(), rc)
+}
+
+/// 整块矩形按其中心所在屏换算（与 `monitor_layout::phys_rect_to_logical` 同一规则），保持矩形形状。
+fn phys_rect_to_logical_in(monitors: &[WinMonitorMetrics], rc: RECT) -> (f64, f64, f64, f64) {
     let w = rc.right - rc.left;
     let h = rc.bottom - rc.top;
-    let metrics = monitor_metrics_at_phys(rc.left + w / 2, rc.top + h / 2);
+    let (cx, cy) = (rc.left + w / 2, rc.top + h / 2);
+    let metrics = metrics_in_layout_at_phys(monitors, cx, cy)
+        .unwrap_or_else(|| monitor_metrics_at_phys(cx, cy));
     let (l, t) = metrics.phys_to_logical(rc.left, rc.top);
     let (r, b) = metrics.phys_to_logical(rc.right, rc.bottom);
     (l, t, r, b)
@@ -3412,10 +3490,117 @@ mod tests {
             work_w: 2880,
             work_h: 1560,
             scale: 1.5,
+            logical_x: -1920.0,
+            logical_y: -1080.0,
         };
         let (lx, ly) = neg_hidpi.phys_to_logical(-1440, -810);
         assert!(neg_hidpi.contains_logical(lx, ly));
         assert_eq!(neg_hidpi.logical_to_phys(lx, ly), (-1440, -810));
+    }
+
+    fn raw_metrics(x: i32, y: i32, w: i32, h: i32, scale: f64) -> WinMonitorMetrics {
+        WinMonitorMetrics {
+            mon_x: x,
+            mon_y: y,
+            mon_w: w,
+            mon_h: h,
+            work_x: x,
+            work_y: y,
+            work_w: w,
+            work_h: h - 48,
+            scale,
+            logical_x: x as f64 / scale,
+            logical_y: y as f64 / scale,
+        }
+    }
+
+    /// 主屏 2560x1440@100% + 右侧副屏 3840x2160@150%。
+    fn primary_and_right_150() -> Vec<WinMonitorMetrics> {
+        layout_win_metrics(vec![
+            raw_metrics(0, 0, 2560, 1440, 1.0),
+            raw_metrics(2560, 0, 3840, 2160, 1.5),
+        ])
+    }
+
+    /// 物理 → 逻辑 → 物理：逐像素还原，且两次查表命中同一块屏。
+    fn assert_phys_roundtrip_stays_on_monitor(layout: &[WinMonitorMetrics], px: i32, py: i32) {
+        let src = metrics_in_layout_at_phys(layout, px, py).unwrap();
+        let (lx, ly) = src.phys_to_logical(px, py);
+        let dst = metrics_in_layout_at_logical(layout, lx, ly).unwrap();
+        assert_eq!(
+            (dst.mon_x, dst.mon_y),
+            (src.mon_x, src.mon_y),
+            "physical ({px},{py}) -> logical ({lx},{ly}) resolved to another monitor"
+        );
+        assert_eq!(dst.logical_to_phys(lx, ly), (px, py));
+    }
+
+    #[test]
+    fn mixed_dpi_layout_keeps_right_secondary_points_on_secondary() {
+        let layout = primary_and_right_150();
+        let (primary, secondary) = (layout[0], layout[1]);
+        // 旧方案副屏逻辑原点 = 2560/1.5 = 1706.7，与主屏 [1706.7, 2560) 重叠；新布局紧贴主屏右缘。
+        assert!((secondary.logical_origin().0 - 2560.0).abs() < 1e-9);
+        assert!(secondary.logical_origin().1.abs() < 1e-9);
+
+        for (px, py) in [(2560, 0), (2600, 300), (2600, 1800), (3500, 1900), (6399, 2159)] {
+            assert_phys_roundtrip_stays_on_monitor(&layout, px, py);
+        }
+        for (px, py) in [(0, 0), (1800, 700), (2559, 1439)] {
+            assert_phys_roundtrip_stays_on_monitor(&layout, px, py);
+        }
+
+        // 旧方案的失败案例：副屏物理 (2600,300) 旧逻辑为 (1733.3,200)，落在主屏逻辑矩形内而被还原到主屏。
+        let (lx, ly) = secondary.phys_to_logical(2600, 300);
+        assert!(secondary.contains_logical(lx, ly));
+        assert!(!primary.contains_logical(lx, ly));
+    }
+
+    #[test]
+    fn mixed_dpi_layout_handles_left_secondary_with_negative_origin() {
+        let layout = layout_win_metrics(vec![
+            raw_metrics(-3840, -720, 3840, 2160, 1.5),
+            raw_metrics(0, 0, 2560, 1440, 1.0),
+        ]);
+        let (sx, sy) = layout[0].logical_origin();
+        // 副屏右缘与主屏左缘 (x=0) 首尾相接；共享边从物理 y=0 起连续，所以逻辑原点 y = -720/1.5。
+        assert!((sx + 2560.0).abs() < 1e-9);
+        assert!((sy + 480.0).abs() < 1e-9);
+        assert_eq!(layout[1].logical_origin(), (0.0, 0.0));
+
+        for (px, py) in [(-3840, -720), (-1, 0), (-1, 1439), (-2000, 1000), (-100, -700), (0, 0), (2559, 1439)] {
+            assert_phys_roundtrip_stays_on_monitor(&layout, px, py);
+        }
+        // 工作区顶边与光标走同一份布局。
+        let (_, work_top) = layout[0].phys_to_logical(layout[0].work_x, layout[0].work_y);
+        assert!((work_top - sy).abs() < 1e-9);
+    }
+
+    #[test]
+    fn mixed_dpi_uia_rect_and_click_anchor_share_one_logical_space() {
+        let layout = primary_and_right_150();
+        // UIA 输入框位于副屏靠左（旧方案下它的逻辑矩形会和主屏右侧重叠）。
+        let rc = RECT {
+            left: 2600,
+            top: 1800,
+            right: 3500,
+            bottom: 1900,
+        };
+        let bounds = phys_rect_to_logical_in(&layout, rc);
+        assert!((bounds.2 - bounds.0 - 600.0).abs() < 1e-9);
+        let center = ((bounds.0 + bounds.2) / 2.0, bounds.1);
+        let host = metrics_in_layout_at_logical(&layout, center.0, center.1).unwrap();
+        assert_eq!(host.mon_x, 2560);
+
+        // 在输入框里真实点击：光标与矩形同一换算，命中。
+        let click_on_box = layout[1].phys_to_logical(2700, 1850);
+        assert!(bounds_match_click_logical(bounds, Some(click_on_box)));
+        // 在主屏 (1750,1230) 点击：旧方案下逻辑坐标恰好落进上面那个输入框的旧逻辑矩形，误判命中；现在不会。
+        let click_on_primary = layout[0].phys_to_logical(1750, 1230);
+        assert!(!bounds_match_click_logical(bounds, Some(click_on_primary)));
+        // 点击探测点再还原成物理坐标，仍是原像素。
+        let host = metrics_in_layout_at_logical(&layout, click_on_box.0, click_on_box.1).unwrap();
+        assert_eq!(host.logical_to_phys(click_on_box.0, click_on_box.1), (2700, 1850));
     }
 
     #[test]
