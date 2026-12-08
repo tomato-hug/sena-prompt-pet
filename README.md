@@ -2,10 +2,9 @@
 
 <img src="docs/assets/hero-banner.png" alt="Sena Prompt Pet — press Option+E, rough drafts become structured prompts" width="100%">
 
-### Type a rough draft. Press `⌥E`. Get a structured prompt — right where you type.
+### The last mile between human words and AI understanding.
 
-**Sena Prompt Pet** is an open-source desktop companion that turns sloppy drafts into professional AI prompts in any text field,
-then stays by your input box playing piano as you type.
+**No matter how smart models get, the first sentence is still written by a human.** That first sentence — the prompt — is the last mile between what you mean and what AI understands. **Sena Prompt Pet** owns that last mile: type a rough draft in any text field, press `⌥E`, and it becomes a structured, professional prompt right where you type. Then Sena stays by your input box, playing piano as you type.
 
 [![Download for macOS](https://img.shields.io/badge/Download-macOS_DMG-0D9488?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.2.1/SenaPromptPet_2.2.1_aarch64.dmg)
 [![Download for Windows](https://img.shields.io/badge/Download-Windows_EXE-2563EB?style=for-the-badge&logo=data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0id2hpdGUiPjxwYXRoIGQ9Ik0zIDUuNWw4LTEuMXY3LjFIM3pNMTIuNSA0LjJMMjEgM3Y4LjVoLTguNXpNMyAxM2g4djcuMWwtOC0xLjF6TTEyLjUgMTNIMjF2OC41bC04LjUtMS4yeiIvPjwvc3ZnPg==&logoColor=white)](https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.2.1/SenaPromptPet_2.2.1_x64-setup.exe)
@@ -39,6 +38,12 @@ then stays by your input box playing piano as you type.
 | `⌥E` / `Alt+E` rewrites your draft in place — 9 expert personas + unlimited custom styles | Your typing rhythm plays 17 classical pieces note by note | 5 skins with signature dances, 6 personalities, 364 bilingual lines | Counts keystrokes, never logs keycodes; keys stay local, sent only to your chosen API |
 
 ---
+
+## Why Sena exists: the last mile
+
+Models keep getting smarter, but they still start from a human sentence. Everything downstream — reasoning, coding, generation — depends on how well that first sentence carries your intent. That gap between "what I mean" and "what the model understands" is the last mile of human–AI communication, and it is where most AI results are quietly lost.
+
+Sena is built for exactly that mile. You keep talking the way you naturally talk; Sena turns it into a prompt with role, constraints and acceptance criteria — in place, in any app, with an 8-second undo. The better models get, the more this first sentence matters. Sena makes sure yours lands.
 
 **Write a rough draft in a text field, then press `⌥E` on macOS or `Alt+E` on Windows to turn it into a structured AI prompt.**
 
