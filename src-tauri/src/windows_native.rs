@@ -48,18 +48,17 @@ use windows::Win32::System::Threading::{
 use windows::Win32::UI::Accessibility::{
     AccessibleObjectFromWindow, CUIAutomation, IAccessible, IUIAutomation,
     IUIAutomationCacheRequest, IUIAutomationElement, IUIAutomationTextPattern,
-    IUIAutomationTextPattern2, IUIAutomationTreeWalker, IUIAutomationValuePattern,
-    SetWinEventHook, HWINEVENTHOOK, UIA_AriaRolePropertyId, UIA_AutomationIdPropertyId,
-    UIA_BoundingRectanglePropertyId, UIA_ClassNamePropertyId, UIA_ComboBoxControlTypeId,
-    UIA_ControlTypePropertyId, UIA_CustomControlTypeId, UIA_DocumentControlTypeId,
-    UIA_EditControlTypeId, UIA_GroupControlTypeId, UIA_HasKeyboardFocusPropertyId,
-    UIA_IsEnabledPropertyId, UIA_IsKeyboardFocusablePropertyId, UIA_IsOffscreenPropertyId,
-    UIA_IsPasswordPropertyId, UIA_ListControlTypeId, UIA_ListItemControlTypeId,
-    UIA_MenuBarControlTypeId, UIA_MenuControlTypeId, UIA_MenuItemControlTypeId,
-    UIA_NamePropertyId, UIA_NativeWindowHandlePropertyId, UIA_PaneControlTypeId,
-    UIA_ProcessIdPropertyId, UIA_TextControlTypeId, UIA_TextEditPatternId, UIA_TextPattern2Id,
-    UIA_TextPatternId, UIA_ToolTipControlTypeId, UIA_ValueIsReadOnlyPropertyId,
-    UIA_ValuePatternId,
+    IUIAutomationTextPattern2, IUIAutomationTreeWalker, IUIAutomationValuePattern, SetWinEventHook,
+    UIA_AriaRolePropertyId, UIA_AutomationIdPropertyId, UIA_BoundingRectanglePropertyId,
+    UIA_ClassNamePropertyId, UIA_ComboBoxControlTypeId, UIA_ControlTypePropertyId,
+    UIA_CustomControlTypeId, UIA_DocumentControlTypeId, UIA_EditControlTypeId,
+    UIA_GroupControlTypeId, UIA_HasKeyboardFocusPropertyId, UIA_IsEnabledPropertyId,
+    UIA_IsKeyboardFocusablePropertyId, UIA_IsOffscreenPropertyId, UIA_IsPasswordPropertyId,
+    UIA_ListControlTypeId, UIA_ListItemControlTypeId, UIA_MenuBarControlTypeId,
+    UIA_MenuControlTypeId, UIA_MenuItemControlTypeId, UIA_NamePropertyId,
+    UIA_NativeWindowHandlePropertyId, UIA_PaneControlTypeId, UIA_ProcessIdPropertyId,
+    UIA_TextControlTypeId, UIA_TextEditPatternId, UIA_TextPattern2Id, UIA_TextPatternId,
+    UIA_ToolTipControlTypeId, UIA_ValueIsReadOnlyPropertyId, UIA_ValuePatternId, HWINEVENTHOOK,
 };
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -81,18 +80,17 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetLayeredWindowAttributes, GetMessageW, GetTopWindow, GetWindow, GetWindowLongPtrW,
     GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible, RegisterClassW,
     SendMessageTimeoutW, SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos,
-    TranslateMessage, WindowFromPoint, CWP_SKIPINVISIBLE, CWP_SKIPTRANSPARENT,
-    EVENT_OBJECT_FOCUS, EVENT_OBJECT_LOCATIONCHANGE, EVENT_SYSTEM_FOREGROUND, GA_ROOT,
-    GUITHREADINFO, GWL_EXSTYLE, GWL_STYLE, GW_HWNDNEXT, HWND_MESSAGE, LAYERED_WINDOW_ATTRIBUTES_FLAGS,
-    LWA_ALPHA, MA_NOACTIVATE, MSG, OBJID_CLIENT, RI_KEY_BREAK, RI_MOUSE_LEFT_BUTTON_DOWN,
-    SMTO_ABORTIFHUNG, STYLESTRUCT, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SWP_NOZORDER, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_ERASEBKGND, WM_GETOBJECT,
-    WM_INPUT, WM_MOUSEACTIVATE, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCPAINT, WM_STYLECHANGED,
-    WM_STYLECHANGING, WM_TIMER, WNDCLASSW, WS_BORDER, WS_CAPTION, WS_CLIPCHILDREN,
-    WS_CLIPSIBLINGS, WS_DLGFRAME, WS_EX_APPWINDOW, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME,
-    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_STATICEDGE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_EX_TRANSPARENT, WS_EX_WINDOWEDGE, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU,
-    WS_THICKFRAME,
+    TranslateMessage, WindowFromPoint, CWP_SKIPINVISIBLE, CWP_SKIPTRANSPARENT, EVENT_OBJECT_FOCUS,
+    EVENT_OBJECT_LOCATIONCHANGE, EVENT_SYSTEM_FOREGROUND, GA_ROOT, GUITHREADINFO, GWL_EXSTYLE,
+    GWL_STYLE, GW_HWNDNEXT, HWND_MESSAGE, LAYERED_WINDOW_ATTRIBUTES_FLAGS, LWA_ALPHA,
+    MA_NOACTIVATE, MSG, OBJID_CLIENT, RI_KEY_BREAK, RI_MOUSE_LEFT_BUTTON_DOWN, SMTO_ABORTIFHUNG,
+    STYLESTRUCT, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+    WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_ERASEBKGND, WM_GETOBJECT, WM_INPUT,
+    WM_MOUSEACTIVATE, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCPAINT, WM_STYLECHANGED, WM_STYLECHANGING,
+    WM_TIMER, WNDCLASSW, WS_BORDER, WS_CAPTION, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_DLGFRAME,
+    WS_EX_APPWINDOW, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    WS_EX_STATICEDGE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_EX_WINDOWEDGE,
+    WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
 };
 
 #[link(name = "oleaut32")]
@@ -479,8 +477,7 @@ pub fn current_pointer_snapshot_with_provenance() -> Option<(f64, f64, bool, boo
         let metrics = monitor_metrics_at_phys(pt.x, pt.y);
         let (lx, ly) = metrics.phys_to_logical(pt.x, pt.y);
         let left_down = (GetKeyState(i32::from(VK_LBUTTON.0)) as u16 & 0x8000) != 0;
-        let physical_left_down =
-            left_down && !LAST_LEFT_PRESS_SYNTHETIC.load(Ordering::Acquire);
+        let physical_left_down = left_down && !LAST_LEFT_PRESS_SYNTHETIC.load(Ordering::Acquire);
         let right_down = (GetKeyState(i32::from(VK_RBUTTON.0)) as u16 & 0x8000) != 0;
         let alt_down = (GetKeyState(i32::from(VK_MENU.0)) as u16 & 0x8000) != 0;
         Some((lx, ly, left_down, physical_left_down, right_down, alt_down))
@@ -596,7 +593,11 @@ unsafe fn penetrate_hwnd_at_physical_point(
         let fallback = WindowFromPoint(pt);
         (!fallback.0.is_null()).then(|| {
             let r = GetAncestor(fallback, GA_ROOT);
-            if r.0.is_null() { fallback } else { r }
+            if r.0.is_null() {
+                fallback
+            } else {
+                r
+            }
         })
     }) else {
         return (None, None, penetrated_foreign_overlay);
@@ -608,11 +609,8 @@ unsafe fn penetrate_hwnd_at_physical_point(
         if !ScreenToClient(deepest, &mut client_pt).as_bool() {
             break;
         }
-        let child = ChildWindowFromPointEx(
-            deepest,
-            client_pt,
-            CWP_SKIPINVISIBLE | CWP_SKIPTRANSPARENT,
-        );
+        let child =
+            ChildWindowFromPointEx(deepest, client_pt, CWP_SKIPINVISIBLE | CWP_SKIPTRANSPARENT);
         if child.0.is_null() || child == deepest {
             break;
         }
@@ -658,7 +656,8 @@ pub fn is_pet_unoccluded_at_point(lx: f64, ly: f64, own_pid: u32) -> bool {
             if pid == own_pid {
                 let w_logical = ((rc.right - rc.left) as f64) / metrics.scale;
                 let h_logical = ((rc.bottom - rc.top) as f64) / metrics.scale;
-                let is_pet_size = (w_logical - 180.0).abs() <= 16.0 && (h_logical - 220.0).abs() <= 16.0;
+                let is_pet_size =
+                    (w_logical - 180.0).abs() <= 16.0 && (h_logical - 220.0).abs() <= 16.0;
                 return is_pet_size;
             }
             let ex = GetWindowLongPtrW(cur, GWL_EXSTYLE) as u32;
@@ -843,6 +842,25 @@ static PHYSICAL_RAW_PULSES: AtomicU32 = AtomicU32::new(0);
 static SYNTHETIC_AGENT_PULSES: AtomicU32 = AtomicU32::new(0);
 static LAST_LEFT_PRESS_SYNTHETIC: AtomicBool = AtomicBool::new(false);
 static WIN_AGENT_YIELDING: AtomicBool = AtomicBool::new(false);
+/// 自注入按键脉冲屏蔽截止时刻（`GetTickCount` 毫秒），防止星奈自身发出的
+/// `Ctrl+A` / `Ctrl+C` / `Ctrl+V` 被 `decode_and_count_raw_input` 误计入 `SYNTHETIC_AGENT_PULSES`。
+static SELF_SYNTHETIC_SUPPRESS_UNTIL_TICK: AtomicU32 = AtomicU32::new(0);
+
+fn suppress_own_synthetic_raw_input(duration: Duration) {
+    let now_tick = unsafe { GetTickCount() }.max(1);
+    let ms = duration.as_millis().min(5_000) as u32;
+    let until = match now_tick.wrapping_add(ms) {
+        0 => 1,
+        v => v,
+    };
+    SELF_SYNTHETIC_SUPPRESS_UNTIL_TICK.store(until, Ordering::Release);
+}
+
+#[inline]
+fn is_own_synthetic_raw_input_suppressed(now_tick: u32) -> bool {
+    let until = SELF_SYNTHETIC_SUPPRESS_UNTIL_TICK.load(Ordering::Acquire);
+    until != 0 && until.wrapping_sub(now_tick) <= 5_000
+}
 
 const RI_MOUSE_RIGHT_BUTTON_DOWN_BIT: u32 = 0x0004;
 const RI_MOUSE_MIDDLE_BUTTON_DOWN_BIT: u32 = 0x0010;
@@ -1019,7 +1037,7 @@ unsafe fn decode_and_count_raw_input(hraw: HRAWINPUT) {
     }
     let is_key_up = (u32::from(kb.Flags) & RI_KEY_BREAK) != 0;
     if !is_hardware_device {
-        if !is_key_up {
+        if !is_key_up && !is_own_synthetic_raw_input_suppressed(now_tick) {
             SYNTHETIC_AGENT_PULSES.fetch_add(1, Ordering::Release);
         }
         return;
@@ -1100,7 +1118,9 @@ fn spawn_raw_input_listener_once() {
                 if register_keyboard_raw_input_sink(hwnd) {
                     RAW_INPUT_ACTIVE.store(true, Ordering::Release);
                 } else {
-                    eprintln!("[RawInput] Initial RegisterRawInputDevices failed; watchdog will retry");
+                    eprintln!(
+                        "[RawInput] Initial RegisterRawInputDevices failed; watchdog will retry"
+                    );
                 }
                 let _ = SetTimer(Some(hwnd), RAWINPUT_WATCHDOG_TIMER_ID, 1500, None);
 
@@ -1387,6 +1407,30 @@ pub struct UiaFocusedInputInfo {
     pub confidence_score: Option<u8>,
 }
 
+pub use crate::magic_optimizer::{
+    anchor_matches_live_target, drafts_semantically_equal, requires_paste_writeback,
+    resolve_writeback_strategy, VerifiedWritebackOutcome, WindowsInputAnchor,
+    WritebackFallbackReason, WritebackMethod, WritebackStrategy,
+};
+
+pub struct VerifiedWritebackRequest<'a> {
+    pub anchor: &'a WindowsInputAnchor,
+    /// 期望当前输入框仍保持的草稿（正向写回传采集时的 `raw_input`，8 秒撤销传 `optimized_text`）。
+    pub expected_current_text: Option<&'a str>,
+    /// 待写入的目标文本（正向写回传 `optimized_text`，8 秒撤销传 `original_text`）。
+    pub replacement_text: &'a str,
+    /// 8 秒撤销阶段设为 `true`：允许富文本编辑器因前次粘贴重挂载 DOM 节点后凭 `focus_hwnd` + 同列几何重叠 + 文本一致放行。
+    pub allow_remount_bounds_fallback: bool,
+    pub uia_timeout_ms: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum UiaPrecheckDecision {
+    CompletedViaUiaSetValue,
+    ProceedSimulatedPaste,
+    AbortToClipboard(WritebackFallbackReason),
+}
+
 enum UiaRequest {
     PrewarmPid {
         expected_pid: i32,
@@ -1397,6 +1441,18 @@ enum UiaRequest {
         recent_click_logical: Option<(f64, f64)>,
         include_value: bool,
         reply: SyncSender<UiaFocusedInputInfo>,
+    },
+    CaptureInputAnchor {
+        expected_pid: i32,
+        expected_window_id: Option<u32>,
+        reply: SyncSender<WindowsInputAnchor>,
+    },
+    VerifyAndTryWriteback {
+        anchor: WindowsInputAnchor,
+        expected_current_text: Option<String>,
+        new_text: String,
+        allow_remount_bounds_fallback: bool,
+        reply: SyncSender<UiaPrecheckDecision>,
     },
     WriteFocusedValue {
         expected_pid: i32,
@@ -1458,6 +1514,22 @@ fn uia_worker_sender() -> &'static SyncSender<UiaRequest> {
                             UiaRequest::QueryInput { reply, .. } => {
                                 let _ = reply.send(UiaFocusedInputInfo::default());
                             }
+                            UiaRequest::CaptureInputAnchor {
+                                expected_pid,
+                                expected_window_id,
+                                reply,
+                            } => {
+                                let _ = reply.send(WindowsInputAnchor {
+                                    pid: expected_pid,
+                                    window_id: expected_window_id,
+                                    ..Default::default()
+                                });
+                            }
+                            UiaRequest::VerifyAndTryWriteback { reply, .. } => {
+                                let _ = reply.send(UiaPrecheckDecision::AbortToClipboard(
+                                    WritebackFallbackReason::FocusDrifted,
+                                ));
+                            }
                             UiaRequest::WriteFocusedValue { reply, .. } => {
                                 let _ = reply.send(false);
                             }
@@ -1497,6 +1569,38 @@ fn uia_worker_sender() -> &'static SyncSender<UiaRequest> {
                             );
                             let _ = reply.send(info);
                         }
+                        UiaRequest::CaptureInputAnchor {
+                            expected_pid,
+                            expected_window_id,
+                            reply,
+                        } => {
+                            let anchor = capture_focused_element_anchor(
+                                automation,
+                                creq,
+                                walker.as_ref(),
+                                expected_pid,
+                                expected_window_id,
+                            );
+                            let _ = reply.send(anchor);
+                        }
+                        UiaRequest::VerifyAndTryWriteback {
+                            anchor,
+                            expected_current_text,
+                            new_text,
+                            allow_remount_bounds_fallback,
+                            reply,
+                        } => {
+                            let decision = verify_and_try_uia_writeback(
+                                automation,
+                                creq,
+                                walker.as_ref(),
+                                &anchor,
+                                expected_current_text.as_deref(),
+                                &new_text,
+                                allow_remount_bounds_fallback,
+                            );
+                            let _ = reply.send(decision);
+                        }
                         UiaRequest::WriteFocusedValue {
                             expected_pid,
                             new_text,
@@ -1505,6 +1609,7 @@ fn uia_worker_sender() -> &'static SyncSender<UiaRequest> {
                             let ok = write_focused_element_value(
                                 automation,
                                 creq,
+                                walker.as_ref(),
                                 expected_pid,
                                 &new_text,
                             );
@@ -1589,8 +1694,12 @@ unsafe fn is_editable_cached_element(
     let value_pat = elem
         .GetCachedPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
         .ok();
-    let explicitly_readonly = value_pat.as_ref().is_some_and(|vp| !is_value_pattern_writable(vp));
-    let writable_value_pattern = value_pat.as_ref().is_some_and(|vp| is_value_pattern_writable(vp));
+    let explicitly_readonly = value_pat
+        .as_ref()
+        .is_some_and(|vp| !is_value_pattern_writable(vp));
+    let writable_value_pattern = value_pat
+        .as_ref()
+        .is_some_and(|vp| is_value_pattern_writable(vp));
     let has_text_edit_pattern = elem.GetCachedPattern(UIA_TextEditPatternId).is_ok();
     let is_focusable = elem
         .CachedIsKeyboardFocusable()
@@ -1664,8 +1773,7 @@ unsafe fn is_editable_cached_element(
             | UIA_PaneControlTypeId
             | UIA_TextControlTypeId
     ) {
-        if cls_raw.contains("Chrome_RenderWidgetHostHWND")
-            || cls_raw.contains("MozillaWindowClass")
+        if cls_raw.contains("Chrome_RenderWidgetHostHWND") || cls_raw.contains("MozillaWindowClass")
         {
             return (false, false);
         }
@@ -1704,8 +1812,13 @@ unsafe fn is_editable_cached_element(
         }
         // Rich-text contenteditable divs / native RichTextBoxes expose focusable TextPattern without ValuePattern;
         // exclude full-page read-only web Document roots (role == "document" | "main" or RootWebArea).
-        if !explicitly_readonly && is_focusable && has_text_pattern && ctrl_type != UIA_TextControlTypeId {
-            let is_readonly_web_root = matches!(role.as_str(), "document" | "main" | "region" | "article");
+        if !explicitly_readonly
+            && is_focusable
+            && has_text_pattern
+            && ctrl_type != UIA_TextControlTypeId
+        {
+            let is_readonly_web_root =
+                matches!(role.as_str(), "document" | "main" | "region" | "article");
             if !is_readonly_web_root {
                 if let Ok(rc) = elem.CachedBoundingRectangle() {
                     let h = rc.bottom - rc.top;
@@ -1774,11 +1887,16 @@ unsafe fn snap_to_outer_composer_bounds(
             let pad_bot = prc.bottom - best.bottom;
             let cls_l = p_cls.to_ascii_lowercase();
             let has_card_hint = [
-                "composer", "input", "editor", "chat", "prompt", "textarea", "box", "field", "search",
+                "composer", "input", "editor", "chat", "prompt", "textarea", "box", "field",
+                "search",
             ]
             .iter()
             .any(|k| cls_l.contains(k));
-            if (pad_top >= 0 && pad_top <= 56 && pad_bot >= 0 && pad_bot <= 96 && pw <= best_w + 260)
+            if (pad_top >= 0
+                && pad_top <= 56
+                && pad_bot >= 0
+                && pad_bot <= 96
+                && pw <= best_w + 260)
                 || (has_card_hint && ph <= best_h + 140)
             {
                 best = prc;
@@ -1874,10 +1992,7 @@ unsafe fn probe_uia_caret_signal(
 }
 
 #[inline]
-fn bounds_match_click_logical(
-    bounds: (f64, f64, f64, f64),
-    click_opt: Option<(f64, f64)>,
-) -> bool {
+fn bounds_match_click_logical(bounds: (f64, f64, f64, f64), click_opt: Option<(f64, f64)>) -> bool {
     let Some((cx, cy)) = click_opt else {
         return false;
     };
@@ -1897,7 +2012,10 @@ unsafe fn evaluate_candidate_with_ancestors(
     recent_click_logical: Option<(f64, f64)>,
     include_value: bool,
     max_hops: usize,
-) -> Option<(UiaFocusedInputInfo, crate::window_perch::InputCandidateSignals)> {
+) -> Option<(
+    UiaFocusedInputInfo,
+    crate::window_perch::InputCandidateSignals,
+)> {
     if is_cached_overlay_element(start_elem) {
         return Some((
             UiaFocusedInputInfo {
@@ -1957,11 +2075,12 @@ unsafe fn evaluate_candidate_with_ancestors(
             ));
         }
         if is_edit {
-            let bounds_logical =
-                snap_to_outer_composer_bounds(&cur, walker, creq, win_phys_h).map(phys_rect_to_logical);
+            let bounds_logical = snap_to_outer_composer_bounds(&cur, walker, creq, win_phys_h)
+                .map(phys_rect_to_logical);
             if let Some(bounds) = bounds_logical {
                 let text_value = if include_value {
-                    extract_cached_text_value(&cur).or_else(|| extract_cached_text_value(start_elem))
+                    extract_cached_text_value(&cur)
+                        .or_else(|| extract_cached_text_value(start_elem))
                 } else {
                     None
                 };
@@ -2025,7 +2144,10 @@ unsafe fn inspect_native_win32_focus_hwnd(
     has_gti_caret: bool,
     recent_click_logical: Option<(f64, f64)>,
     win_size_logical: (f64, f64),
-) -> Option<(UiaFocusedInputInfo, crate::window_perch::InputCandidateSignals)> {
+) -> Option<(
+    UiaFocusedInputInfo,
+    crate::window_perch::InputCandidateSignals,
+)> {
     if focus_hwnd.0.is_null() || !IsWindowVisible(focus_hwnd).as_bool() {
         return None;
     }
@@ -2131,8 +2253,10 @@ unsafe fn inspect_hybrid_input_target(
         && !gti.hwndCaret.0.is_null()
         && (4..=110).contains(&(gti.rcCaret.bottom - gti.rcCaret.top));
 
-    let mut candidates: Vec<(UiaFocusedInputInfo, crate::window_perch::InputCandidateSignals)> =
-        Vec::with_capacity(4);
+    let mut candidates: Vec<(
+        UiaFocusedInputInfo,
+        crate::window_perch::InputCandidateSignals,
+    )> = Vec::with_capacity(4);
     let mut saw_focused_overlay = false;
 
     // Layer 2A: Batched UIA Focused Element + 1x1 Proxy Promotion + Ancestor Card Snapping
@@ -2247,24 +2371,23 @@ unsafe fn inspect_hybrid_input_target(
                 if recent_click_logical.is_some() {
                     wakeup_browser_accessibility_on_hwnd(check, Some((automation, creq)));
                 }
-                let mut hit_elem_opt = automation
-                    .ElementFromPointBuildCache(pt, creq)
-                    .ok()
-                    .filter(|el| {
-                        // If a topmost non-WS_EX_TRANSPARENT virtual cursor overlay intercepted UIA ElementFromPoint,
-                        // reject the foreign overlay PID and fall back to deepest_child HWND below!
-                        if !penetrated_overlay {
-                            return true;
-                        }
-                        el.CachedProcessId()
-                            .map(|epid| epid == hit_pid as i32)
-                            .unwrap_or(false)
-                    });
+                let mut hit_elem_opt =
+                    automation
+                        .ElementFromPointBuildCache(pt, creq)
+                        .ok()
+                        .filter(|el| {
+                            // If a topmost non-WS_EX_TRANSPARENT virtual cursor overlay intercepted UIA ElementFromPoint,
+                            // reject the foreign overlay PID and fall back to deepest_child HWND below!
+                            if !penetrated_overlay {
+                                return true;
+                            }
+                            el.CachedProcessId()
+                                .map(|epid| epid == hit_pid as i32)
+                                .unwrap_or(false)
+                        });
                 if hit_elem_opt.is_none() {
                     if let Some(deep_hwnd) = deepest_opt {
-                        hit_elem_opt = automation
-                            .ElementFromHandleBuildCache(deep_hwnd, creq)
-                            .ok();
+                        hit_elem_opt = automation.ElementFromHandleBuildCache(deep_hwnd, creq).ok();
                     }
                 }
                 if let Some(hit_el) = hit_elem_opt {
@@ -2386,12 +2509,287 @@ unsafe fn inspect_hybrid_input_target(
     UiaFocusedInputInfo::default()
 }
 
+unsafe fn extract_element_runtime_id(elem: &IUIAutomationElement) -> Option<Vec<i32>> {
+    let psa = elem.GetRuntimeId().ok()?;
+    if psa.is_null() {
+        return None;
+    }
+    let mut out = None;
+    let sa = &*psa;
+    if sa.cDims == 1 && sa.cbElements == 4 && !sa.pvData.is_null() {
+        let len = sa.rgsabound[0].cElements as usize;
+        if (1..=16).contains(&len) {
+            let slice = std::slice::from_raw_parts(sa.pvData as *const i32, len);
+            out = Some(slice.to_vec());
+        }
+    }
+    let _ = SafeArrayDestroy(psa);
+    out
+}
+
+fn logical_rect_to_pt_tuple(bounds: (f64, f64, f64, f64)) -> (i32, i32, i32, i32) {
+    (
+        bounds.0.round() as i32,
+        bounds.1.round() as i32,
+        bounds.2.round() as i32,
+        bounds.3.round() as i32,
+    )
+}
+
+/// 向上回溯最多 4 层，将内部段落节点（如 ProseMirror `<p>`）收敛到稳定的外层可编辑输入框容器，
+/// 避免输入框内换行或粘贴重排导致 `RuntimeId` 漂移。
+unsafe fn resolve_composer_anchor_element(
+    start: &IUIAutomationElement,
+    walker: Option<&IUIAutomationTreeWalker>,
+    creq: &IUIAutomationCacheRequest,
+) -> IUIAutomationElement {
+    let mut best = start.clone();
+    let Some(w) = walker else {
+        return best;
+    };
+    let mut cur = start.clone();
+    for _ in 0..4 {
+        let Ok(parent) = w.GetParentElementBuildCache(&cur, creq) else {
+            break;
+        };
+        let ctrl = parent.CachedControlType().unwrap_or_default();
+        if ctrl == UIA_PaneControlTypeId || ctrl == UIA_DocumentControlTypeId {
+            let (p_role, p_cls, _) = cached_strings(&parent);
+            if matches!(
+                p_role.to_ascii_lowercase().as_str(),
+                "document" | "main" | "region" | "article"
+            ) || p_cls.contains("Chrome_RenderWidgetHostHWND")
+            {
+                break;
+            }
+        }
+        let (p_editable, p_pwd) = is_editable_cached_element(&parent, Some(w), creq);
+        if p_editable && !p_pwd {
+            best = parent.clone();
+            cur = parent;
+        } else {
+            break;
+        }
+    }
+    best
+}
+
+/// 读取控件**实时非缓存**文本值：
+/// 只要控件暴露了 `ValuePattern` 或 `TextPattern`，即使当前内容被清空（`""`），
+/// 也返回 `Some(String::new())` 而非 `None`，从而精确捕获「流式期间用户已按回车发送」。
+unsafe fn extract_live_text_value(elem: &IUIAutomationElement) -> Option<String> {
+    if let Ok(vp) = elem.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId) {
+        if let Ok(bstr) = vp.CurrentValue() {
+            return Some(bstr.to_string());
+        }
+    }
+    if let Ok(tp) = elem.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId) {
+        if let Ok(range) = tp.DocumentRange() {
+            if let Ok(bstr) = range.GetText(65_536) {
+                return Some(bstr.to_string());
+            }
+        }
+    }
+    None
+}
+
+unsafe fn current_foreground_focus_snapshot() -> Option<(i32, u32, Option<isize>, String)> {
+    let fg = GetForegroundWindow();
+    if fg.0.is_null() || !IsWindowVisible(fg).as_bool() || IsIconic(fg).as_bool() {
+        return None;
+    }
+    let mut pid_u32: u32 = 0;
+    let tid = GetWindowThreadProcessId(fg, Some(&mut pid_u32));
+    let pid = pid_u32 as i32;
+    if pid <= 0 {
+        return None;
+    }
+    let window_id = (fg.0 as usize as u32).max(1);
+    let mut gti = GUITHREADINFO {
+        cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
+        ..Default::default()
+    };
+    let focus_hwnd =
+        if tid != 0 && GetGUIThreadInfo(tid, &mut gti).is_ok() && !gti.hwndFocus.0.is_null() {
+            Some(gti.hwndFocus.0 as isize)
+        } else {
+            Some(fg.0 as isize)
+        };
+    let proc_stem = process_display_name(pid_u32);
+    Some((pid, window_id, focus_hwnd, proc_stem))
+}
+
+unsafe fn capture_focused_element_anchor(
+    automation: &IUIAutomation,
+    creq: &IUIAutomationCacheRequest,
+    walker: Option<&IUIAutomationTreeWalker>,
+    expected_pid: i32,
+    expected_window_id: Option<u32>,
+) -> WindowsInputAnchor {
+    let snap = current_foreground_focus_snapshot();
+    let focus_hwnd = snap
+        .as_ref()
+        .filter(|(p, _, _, _)| *p == expected_pid)
+        .and_then(|(_, _, fh, _)| *fh);
+    let mut anchor = WindowsInputAnchor {
+        pid: expected_pid,
+        window_id: expected_window_id.or_else(|| snap.map(|(_, wid, _, _)| wid)),
+        focus_hwnd,
+        ..Default::default()
+    };
+    if let Ok(focused_elem) = automation.GetFocusedElementBuildCache(creq) {
+        let pid_ok = focused_elem
+            .CachedProcessId()
+            .map(|p| expected_pid <= 0 || p == expected_pid)
+            .unwrap_or(true);
+        if pid_ok {
+            let (editable, pwd) = is_editable_cached_element(&focused_elem, walker, creq);
+            if editable && !pwd {
+                let container = resolve_composer_anchor_element(&focused_elem, walker, creq);
+                anchor.uia_runtime_id = extract_element_runtime_id(&container);
+                anchor.composer_bounds_pt = container
+                    .CachedBoundingRectangle()
+                    .ok()
+                    .map(phys_rect_to_logical)
+                    .map(logical_rect_to_pt_tuple);
+            }
+        }
+    }
+    anchor
+}
+
+/// 在 `sena-win-uia` 工作线程内执行的原子预检与 `SetValue` 快路径尝试。
+unsafe fn verify_and_try_uia_writeback(
+    automation: &IUIAutomation,
+    creq: &IUIAutomationCacheRequest,
+    walker: Option<&IUIAutomationTreeWalker>,
+    anchor: &WindowsInputAnchor,
+    expected_current_text: Option<&str>,
+    new_text: &str,
+    allow_remount_bounds_fallback: bool,
+) -> UiaPrecheckDecision {
+    let Some((fg_pid, fg_wid, live_focus_hwnd, proc_stem)) = current_foreground_focus_snapshot()
+    else {
+        return UiaPrecheckDecision::AbortToClipboard(WritebackFallbackReason::FocusDrifted);
+    };
+    if crate::window_perch::is_terminal_host_app_name(&proc_stem) {
+        return UiaPrecheckDecision::AbortToClipboard(WritebackFallbackReason::UnsafeTargetVetoed);
+    }
+
+    let Ok(focused_elem) = automation.GetFocusedElementBuildCache(creq) else {
+        if !anchor.captured_via_uia
+            && anchor_matches_live_target(
+                anchor,
+                fg_pid,
+                Some(fg_wid),
+                None,
+                live_focus_hwnd,
+                None,
+                false,
+            )
+            && read_keydown_counter().0 == anchor.keydown_seq_at_capture
+        {
+            return UiaPrecheckDecision::ProceedSimulatedPaste;
+        }
+        return UiaPrecheckDecision::AbortToClipboard(WritebackFallbackReason::FocusDrifted);
+    };
+
+    if let Ok(el_pid) = focused_elem.CachedProcessId() {
+        if anchor.pid > 0 && el_pid != anchor.pid {
+            return UiaPrecheckDecision::AbortToClipboard(WritebackFallbackReason::FocusDrifted);
+        }
+    }
+    if is_cached_overlay_element(&focused_elem) {
+        return UiaPrecheckDecision::AbortToClipboard(WritebackFallbackReason::FocusDrifted);
+    }
+
+    let (is_editable, is_password) = is_editable_cached_element(&focused_elem, walker, creq);
+    if is_password {
+        return UiaPrecheckDecision::AbortToClipboard(WritebackFallbackReason::UnsafeTargetVetoed);
+    }
+    if !is_editable {
+        return UiaPrecheckDecision::AbortToClipboard(WritebackFallbackReason::FocusDrifted);
+    }
+
+    let anchor_elem = resolve_composer_anchor_element(&focused_elem, walker, creq);
+    let live_rid = extract_element_runtime_id(&anchor_elem);
+    let live_bounds_pt = anchor_elem
+        .CachedBoundingRectangle()
+        .ok()
+        .map(phys_rect_to_logical)
+        .map(logical_rect_to_pt_tuple);
+
+    if !anchor_matches_live_target(
+        anchor,
+        fg_pid,
+        Some(fg_wid),
+        live_rid.as_deref(),
+        live_focus_hwnd,
+        live_bounds_pt,
+        allow_remount_bounds_fallback,
+    ) {
+        return UiaPrecheckDecision::AbortToClipboard(WritebackFallbackReason::FocusDrifted);
+    }
+
+    if let Some(expected_draft) = expected_current_text {
+        let live_text_opt = extract_live_text_value(&focused_elem)
+            .or_else(|| extract_live_text_value(&anchor_elem));
+        match live_text_opt {
+            Some(ref live_draft) => {
+                if !drafts_semantically_equal(live_draft, expected_draft) {
+                    return UiaPrecheckDecision::AbortToClipboard(
+                        WritebackFallbackReason::DraftModified,
+                    );
+                }
+            }
+            None => {
+                if anchor.captured_via_uia
+                    || read_keydown_counter().0 != anchor.keydown_seq_at_capture
+                {
+                    return UiaPrecheckDecision::AbortToClipboard(
+                        WritebackFallbackReason::DraftModified,
+                    );
+                }
+            }
+        }
+    }
+
+    let (_, elem_cls, _) = cached_strings(&focused_elem);
+    let vp_opt = focused_elem
+        .GetCachedPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
+        .ok()
+        .filter(is_value_pattern_writable);
+
+    match resolve_writeback_strategy(&proc_stem, &elem_cls, vp_opt.is_some()) {
+        WritebackStrategy::SimulatedPaste => UiaPrecheckDecision::ProceedSimulatedPaste,
+        WritebackStrategy::UiaSetValueWithVerify => {
+            if let Some(vp) = vp_opt {
+                let bstr = BSTR::from(new_text);
+                if vp.SetValue(&bstr).is_ok() {
+                    if let Some(after_text) = extract_live_text_value(&focused_elem) {
+                        if drafts_semantically_equal(&after_text, new_text) {
+                            return UiaPrecheckDecision::CompletedViaUiaSetValue;
+                        }
+                    }
+                }
+            }
+            UiaPrecheckDecision::ProceedSimulatedPaste
+        }
+    }
+}
+
 unsafe fn write_focused_element_value(
     automation: &IUIAutomation,
     creq: &IUIAutomationCacheRequest,
+    walker: Option<&IUIAutomationTreeWalker>,
     expected_pid: i32,
     new_text: &str,
 ) -> bool {
+    let proc_stem = if expected_pid > 0 {
+        process_display_name(expected_pid as u32)
+    } else {
+        String::new()
+    };
     let Ok(elem) = automation.GetFocusedElementBuildCache(creq) else {
         return false;
     };
@@ -2400,8 +2798,12 @@ unsafe fn write_focused_element_value(
             return false;
         }
     }
-    let (is_editable, is_password) = is_editable_cached_element(&elem, None, creq);
+    let (is_editable, is_password) = is_editable_cached_element(&elem, walker, creq);
     if !is_editable || is_password {
+        return false;
+    }
+    let (_, elem_cls, _) = cached_strings(&elem);
+    if requires_paste_writeback(&proc_stem, &elem_cls) {
         return false;
     }
     let Ok(vp) = elem.GetCachedPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId) else {
@@ -2438,6 +2840,32 @@ pub fn query_uia_hybrid_input(
         .unwrap_or_default()
 }
 
+pub fn capture_uia_input_anchor(
+    expected_pid: i32,
+    expected_window_id: Option<u32>,
+    timeout_ms: u64,
+) -> WindowsInputAnchor {
+    let fallback = WindowsInputAnchor {
+        pid: expected_pid,
+        window_id: expected_window_id,
+        ..Default::default()
+    };
+    let (tx, rx) = mpsc::sync_channel(1);
+    if uia_worker_sender()
+        .try_send(UiaRequest::CaptureInputAnchor {
+            expected_pid,
+            expected_window_id,
+            reply: tx,
+        })
+        .is_err()
+    {
+        return fallback;
+    }
+    rx.recv_timeout(Duration::from_millis(timeout_ms))
+        .unwrap_or(fallback)
+}
+
+#[allow(dead_code)]
 pub fn try_write_uia_focused_value(expected_pid: i32, text: &str, timeout_ms: u64) -> bool {
     let (tx, rx) = mpsc::sync_channel(1);
     if uia_worker_sender()
@@ -2539,7 +2967,10 @@ pub fn inspect_foreground_window(own_pid: i32) -> (Option<WinForegroundWindow>, 
 /// private handle ranges). They cannot be byte-copied, so they are skipped in snapshots;
 /// Windows re-synthesizes CF_BITMAP from the captured CF_DIB.
 fn is_hglobal_clipboard_format(fmt: u32) -> bool {
-    !matches!(fmt, 2 | 3 | 9 | 14 | 0x80 | 0x82 | 0x83 | 0x8E | 0x200..=0x3FF)
+    !matches!(
+        fmt,
+        2 | 3 | 9 | 14 | 0x80 | 0x82 | 0x83 | 0x8E | 0x200..=0x3FF
+    )
 }
 
 const MAX_CLIPBOARD_SNAPSHOT_BYTES: usize = 64 * 1024 * 1024;
@@ -2563,7 +2994,9 @@ fn open_clipboard_with_retry() -> bool {
 /// opened or was too large to back up — callers must then NOT touch the clipboard at all.
 pub fn snapshot_clipboard() -> Option<ClipboardSnapshot> {
     use windows::Win32::Foundation::HGLOBAL;
-    use windows::Win32::System::DataExchange::{CloseClipboard, EnumClipboardFormats, GetClipboardData};
+    use windows::Win32::System::DataExchange::{
+        CloseClipboard, EnumClipboardFormats, GetClipboardData,
+    };
     use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
     unsafe {
         if !open_clipboard_with_retry() {
@@ -2675,25 +3108,207 @@ fn any_modifier_physically_down() -> bool {
     }
 }
 
+/// 写入 UTF-16LE 文本至系统剪贴板；当 `exclude_from_history == true` 时同步附加 Windows 10/11
+/// 剪贴板历史（`Win+V`）与云同步排除标记，避免临时粘贴缓冲区污染用户剪贴板历史。
+fn write_clipboard_unicode_text(text: &str, exclude_from_history: bool) -> Option<u32> {
+    use windows::Win32::Foundation::{GlobalFree, HANDLE};
+    use windows::Win32::System::DataExchange::{
+        CloseClipboard, EmptyClipboard, GetClipboardSequenceNumber, RegisterClipboardFormatW,
+        SetClipboardData,
+    };
+    use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+    const CF_UNICODETEXT: u32 = 13;
+
+    unsafe {
+        if !open_clipboard_with_retry() {
+            return None;
+        }
+        if EmptyClipboard().is_err() {
+            let _ = CloseClipboard();
+            return None;
+        }
+
+        let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+        let byte_len = wide.len() * std::mem::size_of::<u16>();
+        let Ok(hg) = GlobalAlloc(GMEM_MOVEABLE, byte_len.max(2)) else {
+            let _ = CloseClipboard();
+            return None;
+        };
+        let dst = GlobalLock(hg) as *mut u16;
+        if dst.is_null() {
+            let _ = GlobalFree(Some(hg));
+            let _ = CloseClipboard();
+            return None;
+        }
+        std::ptr::copy_nonoverlapping(wide.as_ptr(), dst, wide.len());
+        let _ = GlobalUnlock(hg);
+
+        if SetClipboardData(CF_UNICODETEXT, Some(HANDLE(hg.0))).is_err() {
+            let _ = GlobalFree(Some(hg));
+            let _ = CloseClipboard();
+            return None;
+        }
+
+        if exclude_from_history {
+            let set_dword_flag = |fmt_name: windows::core::PCWSTR, val: u32| {
+                let fmt = RegisterClipboardFormatW(fmt_name);
+                if fmt != 0 {
+                    if let Ok(flag_hg) = GlobalAlloc(GMEM_MOVEABLE, std::mem::size_of::<u32>()) {
+                        let p = GlobalLock(flag_hg) as *mut u32;
+                        if !p.is_null() {
+                            *p = val;
+                            let _ = GlobalUnlock(flag_hg);
+                            if SetClipboardData(fmt, Some(HANDLE(flag_hg.0))).is_err() {
+                                let _ = GlobalFree(Some(flag_hg));
+                            }
+                        } else {
+                            let _ = GlobalFree(Some(flag_hg));
+                        }
+                    }
+                }
+            };
+            set_dword_flag(w!("ExcludeClipboardContentFromMonitorProcessing"), 0);
+            set_dword_flag(w!("CanIncludeInClipboardHistory"), 0);
+            set_dword_flag(w!("CanUploadToCloudClipboard"), 0);
+        }
+
+        let _ = CloseClipboard();
+        Some(GetClipboardSequenceNumber())
+    }
+}
+
 fn send_ctrl_chord(key: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY) -> bool {
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP,
         VIRTUAL_KEY, VK_CONTROL,
     };
+    suppress_own_synthetic_raw_input(Duration::from_millis(260));
     let ev = |vk: VIRTUAL_KEY, up: bool| INPUT {
         r#type: INPUT_KEYBOARD,
         Anonymous: INPUT_0 {
             ki: KEYBDINPUT {
                 wVk: vk,
                 wScan: 0,
-                dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) },
+                dwFlags: if up {
+                    KEYEVENTF_KEYUP
+                } else {
+                    KEYBD_EVENT_FLAGS(0)
+                },
                 time: 0,
                 dwExtraInfo: 0,
             },
         },
     };
-    let inputs = [ev(VK_CONTROL, false), ev(key, false), ev(key, true), ev(VK_CONTROL, true)];
+    let inputs = [
+        ev(VK_CONTROL, false),
+        ev(key, false),
+        ev(key, true),
+        ev(VK_CONTROL, true),
+    ];
     unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) == inputs.len() as u32 }
+}
+
+/// 统一 Windows 写回执行器（正向 `Alt+E` 优化与 8 秒撤销写回唯一共用入口）。
+pub fn write_back_focused_input_verified(
+    req: &VerifiedWritebackRequest<'_>,
+) -> VerifiedWritebackOutcome {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_A, VK_V};
+
+    let fallback_copy = |reason: WritebackFallbackReason| -> VerifiedWritebackOutcome {
+        if write_clipboard_unicode_text(req.replacement_text, false).is_some() {
+            VerifiedWritebackOutcome::FallbackClipboardOnly(reason)
+        } else {
+            VerifiedWritebackOutcome::ClipboardWriteFailed
+        }
+    };
+
+    let (tx, rx) = mpsc::sync_channel(1);
+    let precheck = if uia_worker_sender()
+        .try_send(UiaRequest::VerifyAndTryWriteback {
+            anchor: req.anchor.clone(),
+            expected_current_text: req.expected_current_text.map(str::to_owned),
+            new_text: req.replacement_text.to_owned(),
+            allow_remount_bounds_fallback: req.allow_remount_bounds_fallback,
+            reply: tx,
+        })
+        .is_ok()
+    {
+        rx.recv_timeout(Duration::from_millis(req.uia_timeout_ms))
+            .unwrap_or(UiaPrecheckDecision::AbortToClipboard(
+                WritebackFallbackReason::FocusDrifted,
+            ))
+    } else {
+        UiaPrecheckDecision::AbortToClipboard(WritebackFallbackReason::FocusDrifted)
+    };
+
+    match precheck {
+        UiaPrecheckDecision::CompletedViaUiaSetValue => {
+            return VerifiedWritebackOutcome::WrittenInPlace(WritebackMethod::UiaValuePattern);
+        }
+        UiaPrecheckDecision::AbortToClipboard(reason) => {
+            return fallback_copy(reason);
+        }
+        UiaPrecheckDecision::ProceedSimulatedPaste => {}
+    }
+
+    // 1) 等待物理修饰键（尤其是触发热键中的 Alt / Ctrl）彻底松开，防止合成为 Ctrl+Alt+A / Ctrl+Alt+V
+    let mut modifiers_clear = false;
+    for _ in 0..24 {
+        if !any_modifier_physically_down() {
+            modifiers_clear = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    if !modifiers_clear {
+        return fallback_copy(WritebackFallbackReason::ModifierStillHeld);
+    }
+
+    // 2) 备份原有多格式剪贴板快照，并写入带历史隔离标记的临时粘贴文本
+    let Some(pre_paste_backup) = snapshot_clipboard() else {
+        return fallback_copy(WritebackFallbackReason::SimulatedInputBlocked);
+    };
+    let Some(written_seq) = write_clipboard_unicode_text(req.replacement_text, true) else {
+        return VerifiedWritebackOutcome::ClipboardWriteFailed;
+    };
+
+    // 3) 发键前最后一微秒同步复核前台进程与窗口未发生切窗漂移
+    let still_anchored = || -> bool {
+        unsafe { current_foreground_focus_snapshot() }.is_some_and(|(pid, wid, _, _)| {
+            pid == req.anchor.pid && req.anchor.window_id.is_none_or(|exp| exp == wid)
+        })
+    };
+    if !still_anchored() || any_modifier_physically_down() {
+        let _ = restore_clipboard_if_unchanged(&pre_paste_backup, written_seq);
+        return fallback_copy(WritebackFallbackReason::FocusDrifted);
+    }
+
+    // 4) 执行 Ctrl+A -> 28ms -> 复核焦点 -> Ctrl+V（任一步被 UIPI 拦截则保留明文在剪贴板供手动粘贴）
+    if !send_ctrl_chord(VK_A) {
+        let _ = write_clipboard_unicode_text(req.replacement_text, false);
+        return VerifiedWritebackOutcome::FallbackClipboardOnly(
+            WritebackFallbackReason::SimulatedInputBlocked,
+        );
+    }
+    std::thread::sleep(Duration::from_millis(28));
+    if !still_anchored() {
+        let _ = restore_clipboard_if_unchanged(&pre_paste_backup, written_seq);
+        return fallback_copy(WritebackFallbackReason::FocusDrifted);
+    }
+    if !send_ctrl_chord(VK_V) {
+        let _ = write_clipboard_unicode_text(req.replacement_text, false);
+        return VerifiedWritebackOutcome::FallbackClipboardOnly(
+            WritebackFallbackReason::SimulatedInputBlocked,
+        );
+    }
+
+    // 5) 450ms 异步无损还原用户原剪贴板（留足 Chromium/CEF Browser -> Renderer Mojo IPC 粘贴读取时间）
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(450));
+        let _ = restore_clipboard_if_unchanged(&pre_paste_backup, written_seq);
+    });
+
+    VerifiedWritebackOutcome::WrittenInPlace(WritebackMethod::SimulatedPaste)
 }
 
 /// Why the Ctrl+A / Ctrl+C capture was not attempted.
@@ -2805,8 +3420,14 @@ mod tests {
 
     #[test]
     fn win32_click_anchor_and_agent_yield_atomic_bridge_stay_consistent() {
-        assert!(bounds_match_click_logical((200.0, 760.0, 860.0, 880.0), Some((210.0, 800.0))));
-        assert!(!bounds_match_click_logical((200.0, 760.0, 860.0, 880.0), Some((400.0, 300.0))));
+        assert!(bounds_match_click_logical(
+            (200.0, 760.0, 860.0, 880.0),
+            Some((210.0, 800.0))
+        ));
+        assert!(!bounds_match_click_logical(
+            (200.0, 760.0, 860.0, 880.0),
+            Some((400.0, 300.0))
+        ));
         set_agent_coexistence_yielding(true);
         assert!(is_agent_coexistence_yielding());
         set_agent_coexistence_yielding(false);
@@ -2820,7 +3441,9 @@ mod tests {
             assert!(is_hglobal_clipboard_format(fmt));
         }
         // CF_BITMAP, CF_METAFILEPICT, CF_PALETTE, CF_ENHMETAFILE, owner-display, private & GDI ranges are not
-        for fmt in [2u32, 3, 9, 14, 0x80, 0x82, 0x83, 0x8E, 0x200, 0x2FF, 0x300, 0x3FF] {
+        for fmt in [
+            2u32, 3, 9, 14, 0x80, 0x82, 0x83, 0x8E, 0x200, 0x2FF, 0x300, 0x3FF,
+        ] {
             assert!(!is_hglobal_clipboard_format(fmt));
         }
     }
@@ -2832,12 +3455,32 @@ mod tests {
             assert!(!is_qualifying_keyboard_vkey(mouse_or_dummy));
         }
         // Pure modifiers (Shift/Ctrl/Alt/CapsLock/Win) must NEVER count as typing strikes
-        for modifier in [0x10usize, 0x11, 0x12, 0x14, 0x5B, 0x5C, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5] {
+        for modifier in [
+            0x10usize, 0x11, 0x12, 0x14, 0x5B, 0x5C, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5,
+        ] {
             assert!(!is_qualifying_keyboard_vkey(modifier));
         }
         // Standard typing keys (Backspace=0x08, Enter=0x0D, Space=0x20, 'A'=0x41, VK_PROCESSKEY=0xE5) MUST count
         for valid_key in [0x08usize, 0x0D, 0x20, 0x41, 0x5A, 0xE5] {
             assert!(is_qualifying_keyboard_vkey(valid_key));
         }
+    }
+
+    #[test]
+    fn writeback_router_and_own_synthetic_suppression_guard_behave_deterministically() {
+        assert_eq!(
+            resolve_writeback_strategy("WorkBuddy", "Chrome_WidgetWin_1", true),
+            WritebackStrategy::SimulatedPaste
+        );
+        assert_eq!(
+            resolve_writeback_strategy("chrome", "textarea", true),
+            WritebackStrategy::UiaSetValueWithVerify
+        );
+
+        SELF_SYNTHETIC_SUPPRESS_UNTIL_TICK.store(1_000, Ordering::Release);
+        assert!(is_own_synthetic_raw_input_suppressed(900));
+        assert!(is_own_synthetic_raw_input_suppressed(1_000));
+        assert!(!is_own_synthetic_raw_input_suppressed(1_001));
+        SELF_SYNTHETIC_SUPPRESS_UNTIL_TICK.store(0, Ordering::Release);
     }
 }

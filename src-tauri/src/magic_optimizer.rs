@@ -20,11 +20,203 @@ pub const MAX_IGNORED_BEFORE_MUTE: u8 = 3;
 
 static CAST_GENERATION: AtomicU64 = AtomicU64::new(1);
 
+/// Windows 采集时刻锁定的聚焦输入控件身份锚点（纯值类型，整数逻辑像素保证 `Eq` 派生，零裸 COM 指针残留）。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct WindowsInputAnchor {
+    pub pid: i32,
+    pub window_id: Option<u32>,
+    /// 外层可编辑容器（`role="textbox"` / `Edit` / `Document`）的 UIA `RuntimeId`。
+    pub uia_runtime_id: Option<Vec<i32>>,
+    /// 采集时刻 `GetGUIThreadInfo` 的 `hwndFocus`（或控件 `NativeWindowHandle`）。
+    pub focus_hwnd: Option<isize>,
+    /// 外层输入框取整逻辑坐标 `(left, top, right, bottom)`，用于 8 秒撤销阶段富文本节点重挂载辅助校验。
+    pub composer_bounds_pt: Option<(i32, i32, i32, i32)>,
+    /// 采集阶段是否通过 UIA `ValuePattern` / `TextPattern` 成功读到文本。
+    pub captured_via_uia: bool,
+    /// 采集完成时刻的脱敏硬件按键计数快照，用于无 UIA 文本的自绘控件防篡改校验。
+    pub keydown_seq_at_capture: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WritebackStrategy {
+    /// 先走 `IUIAutomationValuePattern::SetValue`，并实时回读校验控件值是否生效。
+    UiaSetValueWithVerify,
+    /// 跳过 `SetValue`，直接走事务型剪贴板写入 + `Ctrl+A` / `Ctrl+V` + 延迟无损还原。
+    SimulatedPaste,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WritebackMethod {
+    UiaValuePattern,
+    SimulatedPaste,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WritebackFallbackReason {
+    FocusDrifted,
+    DraftModified,
+    UnsafeTargetVetoed,
+    ModifierStillHeld,
+    SimulatedInputBlocked,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VerifiedWritebackOutcome {
+    WrittenInPlace(WritebackMethod),
+    FallbackClipboardOnly(WritebackFallbackReason),
+    ClipboardWriteFailed,
+}
+
+/// 写回分流判定器：决定目标控件应走 `SimulatedPaste`（剪贴板 + `Ctrl+V`）还是 `UiaSetValueWithVerify`。
+///
+/// ### 判定依据（Decision Basis）
+/// 1. **自维护草稿状态宿主白名单（`PASTE_REQUIRED_PROCESS_PREFIXES`）**：
+///    `WorkBuddy`（5.12.3 及同系 Chromium/CEF 富文本宿主）在 UIA 层暴露了可写的 `ValuePattern`，
+///    但 `ValuePattern::SetValue` 仅由 Blink 直接改写 DOM 文本节点，不派发编辑器依赖的
+///    `ClipboardEvent('paste')` / `InputEvent('insertFromPaste')` 事务，导致内部会话 Draft Store
+///    与发送按钮可用性停留在旧草稿。对此类宿主必须直接跳过 `SetValue` 走模拟粘贴，且**不能**依赖
+///    `SetValue` 后 UIA 回读判等（因 DOM 已被改写，UIA 回读会假阳性返回新文本）。
+/// 2. **无 `ValuePattern` 的可编辑富文本/原生文档控件**：
+///    如 Windows 11 记事本 `RichEditD2DPT` 或仅暴露 `TextPattern` 的 `contenteditable` 容器，
+///    本身不支持 `ValuePattern::SetValue`，直接路由至模拟粘贴实现原位写回。
+///
+/// ### 失效边界（Failure Boundaries）
+/// - **新增未知双源草稿应用**：若未来某新桌面应用未列入 `PASTE_REQUIRED_PROCESS_PREFIXES`，且同样暴露了
+///   不联动内部 Store 的可写 `ValuePattern`，`SetValue` 实时回读无法识破其内部 Store 滞后，需将其进程名
+///   前缀补充至白名单（或识别其特定编辑器 DOM `ClassName` 特征）。
+/// - **自定义覆盖 `Ctrl+A` / `Ctrl+V` 快捷键的宿主**：模拟粘贴依赖宿主输入框遵循 Windows 标准全选与粘贴热键；
+///   终端模拟器已由上游 `is_terminal_host_app_name` 严格豁免，绝不进入本函数。
+/// - **高完整性（管理员）目标窗口（UIPI 边界）**：当目标进程以管理员运行而本应用为普通权限时，`SendInput`
+///   会被内核 UIPI 拦截，此时执行器会自动检测 `SendInput` 返回值并降级至 `clipboard_fallback`（仅复制不丢字）。
+pub fn resolve_writeback_strategy(
+    process_stem: &str,
+    element_class: &str,
+    has_writable_value_pattern: bool,
+) -> WritebackStrategy {
+    if requires_paste_writeback(process_stem, element_class) || !has_writable_value_pattern {
+        WritebackStrategy::SimulatedPaste
+    } else {
+        WritebackStrategy::UiaSetValueWithVerify
+    }
+}
+
+pub fn requires_paste_writeback(process_stem: &str, element_class: &str) -> bool {
+    let stem = process_stem
+        .trim()
+        .trim_end_matches(".exe")
+        .trim_end_matches(".EXE")
+        .to_ascii_lowercase();
+    const PASTE_REQUIRED_PROCESS_PREFIXES: &[&str] = &["workbuddy"];
+    if !stem.is_empty()
+        && PASTE_REQUIRED_PROCESS_PREFIXES
+            .iter()
+            .any(|prefix| stem == *prefix || stem.starts_with(prefix))
+    {
+        return true;
+    }
+
+    // Quill / Slate / Draft.js 等即使在宿主容器中暴露了合成 ValuePattern，直写 DOM 也会破坏其内部 Delta/Model 树
+    let cls = element_class.to_ascii_lowercase();
+    const PASTE_REQUIRED_EDITOR_CLASSES: &[&str] = &["ql-editor", "slate-editor", "drafteditor"];
+    PASTE_REQUIRED_EDITOR_CLASSES
+        .iter()
+        .any(|token| cls.contains(token))
+}
+
+/// 语义化草稿一致性比对：
+/// 折叠 Windows 剪贴板 / UIA TextPattern / HTML contenteditable 常见的 `\r\n` vs `\n` 换行差异、
+/// `&nbsp;` (`\u{00A0}`) 空格序列化差异，以及 ProseMirror 段落末尾自动追加的尾部换行符，
+/// 但严格保留正文中任何真实字符、标点或空格增删的敏感度。
+pub fn drafts_semantically_equal(live: &str, expected: &str) -> bool {
+    fn normalize(raw: &str) -> String {
+        let mut out = String::with_capacity(raw.len());
+        let mut chars = raw.chars().peekable();
+        while let Some(ch) = chars.next() {
+            match ch {
+                '\r' => {
+                    if chars.peek() == Some(&'\n') {
+                        let _ = chars.next();
+                    }
+                    out.push('\n');
+                }
+                '\u{00A0}' => out.push(' '),
+                other => out.push(other),
+            }
+        }
+        out.trim_end_matches('\n').to_string()
+    }
+    normalize(live) == normalize(expected)
+}
+
+/// 焦点控件身份一致性校验：
+/// 1. 优先精确比对可编辑容器的 UIA `RuntimeId`；
+/// 2. 在 8 秒撤销场景（`allow_remount_bounds_fallback = true`）下，若富文本编辑器因前次粘贴重挂载了节点导致
+///    `RuntimeId` 刷新，则要求 `focus_hwnd` 严格一致且新旧输入框位于同一水平列（重叠率 >= 75%，垂直偏移 <= 160pt），
+///    既兼容粘贴后 DOM 重挂载，又严密阻断同窗口切换至顶部搜索栏或侧边会话框。
+pub fn anchor_matches_live_target(
+    anchor: &WindowsInputAnchor,
+    live_pid: i32,
+    live_window_id: Option<u32>,
+    live_runtime_id: Option<&[i32]>,
+    live_focus_hwnd: Option<isize>,
+    live_bounds_pt: Option<(i32, i32, i32, i32)>,
+    allow_remount_bounds_fallback: bool,
+) -> bool {
+    if anchor.pid <= 0 || live_pid != anchor.pid {
+        return false;
+    }
+    if let (Some(exp_wid), Some(cur_wid)) = (anchor.window_id, live_window_id) {
+        if exp_wid != cur_wid {
+            return false;
+        }
+    }
+
+    if let (Some(exp_rid), Some(cur_rid)) = (anchor.uia_runtime_id.as_deref(), live_runtime_id) {
+        if exp_rid == cur_rid {
+            return true;
+        }
+        if !allow_remount_bounds_fallback {
+            return false;
+        }
+    } else if let (Some(exp_hwnd), Some(cur_hwnd)) = (anchor.focus_hwnd, live_focus_hwnd) {
+        if exp_hwnd != 0 && exp_hwnd == cur_hwnd {
+            return true;
+        }
+        if !allow_remount_bounds_fallback {
+            return false;
+        }
+    } else if anchor.uia_runtime_id.is_none() && anchor.focus_hwnd.is_none() {
+        // 兼容未携带控件细粒度锚点的降级快照（仍受顶层 pid + window_id + 实时草稿文本双重约束）
+        return true;
+    }
+
+    if allow_remount_bounds_fallback {
+        let hwnd_ok = match (anchor.focus_hwnd, live_focus_hwnd) {
+            (Some(eh), Some(ch)) if eh != 0 && ch != 0 => eh == ch,
+            _ => true,
+        };
+        if hwnd_ok {
+            if let (Some((al, at, ar, ab)), Some((bl, bt, br, bb))) =
+                (anchor.composer_bounds_pt, live_bounds_pt)
+            {
+                let aw = f64::from((ar - al).max(1));
+                let bw = f64::from((br - bl).max(1));
+                let overlap_w = f64::from((ar.min(br) - al.max(bl)).max(0));
+                let overlap_ratio = overlap_w / aw.min(bw);
+                let vert_delta = (at - bt).abs().min((ab - bb).abs());
+                return overlap_ratio >= 0.75 && vert_delta <= 160;
+            }
+        }
+    }
+    false
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SourceAnchor {
     pub pid: i32,
     pub window_id: Option<u32>,
     pub app_name: String,
+    pub win_input_anchor: Option<WindowsInputAnchor>,
 }
 
 #[derive(Debug, Clone)]
@@ -628,6 +820,7 @@ impl MagicOptimizerController {
             } else {
                 probe.app_name.clone()
             },
+            win_input_anchor: None,
         };
         self.phase = MagicPhase::SuggestReady {
             anchor,
@@ -1530,6 +1723,7 @@ pub fn trigger_magic_shortcut(app: &AppHandle) {
                 pid,
                 window_id: probe.window_id,
                 app_name: probe.app_name,
+                win_input_anchor: None,
             });
             {
                 let mut ctrl = state.magic.lock().unwrap();
@@ -1644,42 +1838,36 @@ pub fn undo_last_magic_optimization_internal(app: &AppHandle) -> Result<bool, St
 
     #[cfg(target_os = "windows")]
     {
-        use tauri_plugin_clipboard_manager::ClipboardExt;
-        let fg = ForegroundTarget::read();
-        let (cur_pid, cur_win) = fg.identity();
-        let same_focus = cur_pid == Some(vault.anchor.pid)
-            && (vault.anchor.window_id.is_none() || cur_win == vault.anchor.window_id);
-        {
-            let act = state.activity.lock().unwrap();
-            act.mark_self_copy();
-        }
-        if same_focus
-            && !fg.secure_field
-            && crate::windows_native::try_write_uia_focused_value(
-                vault.anchor.pid,
-                &vault.original_text,
-                120,
-            )
-        {
-            emit_magic_state(app);
-        } else {
-            if let Err(err) = app.clipboard().write_text(vault.original_text.clone()) {
+        match execute_windows_verified_writeback(
+            app,
+            &vault.anchor,
+            vault.optimized_text.as_deref(),
+            &vault.original_text,
+            true,
+        ) {
+            Ok(true) => {
+                emit_magic_state(app);
+            }
+            Ok(false) => {
+                show_transient_failure(
+                    app,
+                    if is_en {
+                        "✦ Original text copied back to clipboard—press Ctrl+V to restore"
+                            .to_string()
+                    } else {
+                        "✦ 原文已复制回剪贴板，切回原输入框按 Ctrl+V 即可恢复".to_string()
+                    },
+                );
+            }
+            Err(err) => {
                 return restore_undo_after_clipboard_failure(
                     app,
                     vault,
                     prev_phase,
-                    err.to_string(),
+                    err,
                     is_en,
                 );
             }
-            show_transient_failure(
-                app,
-                if is_en {
-                    "✦ Original text copied back to clipboard—press Ctrl+V to restore".to_string()
-                } else {
-                    "✦ 原文已复制回剪贴板，切回原输入框按 Ctrl+V 即可恢复".to_string()
-                },
-            );
         }
     }
 
@@ -1689,6 +1877,54 @@ pub fn undo_last_magic_optimization_internal(app: &AppHandle) -> Result<bool, St
     state.audio.trigger(SfxCue::PromptCopied);
     update_stats_and_persist(app, |s| s.undone = s.undone.saturating_add(1));
     Ok(true)
+}
+
+/// Windows 正向 `Alt+E` 优化写回与 8 秒撤销恢复的唯一共享事务入口：
+/// - `Ok(true)`：已通过分流器完成原位写回（`WorkBuddy` 等走 `Ctrl+A`/`Ctrl+V` 模拟粘贴同步草稿状态，标准控件走 `SetValue`）；
+/// - `Ok(false)`：焦点漂移、草稿已被修改、修饰键未释放或 UIPI 拦截，已安全降级为仅写入剪贴板（`clipboard_fallback`）；
+/// - `Err(err)`：极端剪贴板占用导致复制兜底也失败。
+#[cfg(target_os = "windows")]
+fn execute_windows_verified_writeback(
+    app: &AppHandle,
+    anchor: &SourceAnchor,
+    expected_current_text: Option<&str>,
+    replacement_text: &str,
+    allow_remount_bounds_fallback: bool,
+) -> Result<bool, String> {
+    use tauri_plugin_clipboard_manager::ClipboardExt;
+
+    {
+        let st = app.state::<SharedAppState>();
+        let act = st.activity.lock().unwrap();
+        act.mark_self_copy();
+        act.mark_self_synthetic_keys(Duration::from_millis(650));
+    }
+
+    let fallback_anchor = WindowsInputAnchor {
+        pid: anchor.pid,
+        window_id: anchor.window_id,
+        captured_via_uia: true,
+        ..Default::default()
+    };
+    let win_anchor = anchor.win_input_anchor.as_ref().unwrap_or(&fallback_anchor);
+
+    match crate::windows_native::write_back_focused_input_verified(
+        &crate::windows_native::VerifiedWritebackRequest {
+            anchor: win_anchor,
+            expected_current_text,
+            replacement_text,
+            allow_remount_bounds_fallback,
+            uia_timeout_ms: 160,
+        },
+    ) {
+        VerifiedWritebackOutcome::WrittenInPlace(_) => Ok(true),
+        VerifiedWritebackOutcome::FallbackClipboardOnly(_) => Ok(false),
+        VerifiedWritebackOutcome::ClipboardWriteFailed => app
+            .clipboard()
+            .write_text(replacement_text.to_string())
+            .map(|_| false)
+            .map_err(|e| e.to_string()),
+    }
 }
 
 /// 撤回时写剪贴板失败：原文既没回写也没进剪贴板，必须放回保险箱并恢复撤回前的状态，
@@ -1763,6 +1999,14 @@ async fn run_magic_cast_pipeline(app: AppHandle) {
             .text_value
             .clone()
             .filter(|s| s.trim().chars().count() >= MIN_MANUAL_CAST_CHARS);
+        #[cfg(target_os = "windows")]
+        let mut win_captured_anchor = crate::windows_native::capture_uia_input_anchor(
+            pid,
+            probe.window_id,
+            120,
+        );
+        #[cfg(target_os = "windows")]
+        let had_uia_text = text.is_some();
 
         #[cfg(target_os = "macos")]
         if text.is_none() {
@@ -1803,6 +2047,16 @@ async fn run_magic_cast_pipeline(app: AppHandle) {
             return Err("empty_input");
         };
 
+        #[cfg(target_os = "windows")]
+        let win_input_anchor = {
+            win_captured_anchor.captured_via_uia = had_uia_text;
+            win_captured_anchor.keydown_seq_at_capture =
+                crate::windows_native::read_keydown_counter().0;
+            Some(win_captured_anchor)
+        };
+        #[cfg(not(target_os = "windows"))]
+        let win_input_anchor: Option<WindowsInputAnchor> = None;
+
         Ok((
             SourceAnchor {
                 pid,
@@ -1812,6 +2066,7 @@ async fn run_magic_cast_pipeline(app: AppHandle) {
                 } else {
                     probe.app_name
                 },
+                win_input_anchor,
             },
             valid_text,
         ))
@@ -2080,8 +2335,10 @@ async fn run_magic_cast_pipeline(app: AppHandle) {
     }
 
     // 4) D-08 焦点锚定二次校验 + 原子覆盖回写 / 切窗安全复制降级 + 350ms 剪贴板无损还原
-    {
+    #[cfg_attr(not(target_os = "windows"), allow(unused_variables))]
+    let expected_raw_for_verify = {
         let mut ctrl = state.magic.lock().unwrap();
+        let orig = ctrl.vault.as_ref().map(|v| v.original_text.clone());
         if let Some(vault) = ctrl.vault.as_mut() {
             vault.optimized_text = Some(optimized.clone());
         }
@@ -2089,7 +2346,8 @@ async fn run_magic_cast_pipeline(app: AppHandle) {
             anchor: anchor.clone(),
             role_title: final_role_badge.clone(),
         };
-    }
+        orig
+    };
     emit_magic_state(&app);
 
     let anchor_for_paste = anchor.clone();
@@ -2141,35 +2399,14 @@ async fn run_magic_cast_pipeline(app: AppHandle) {
         }
         #[cfg(target_os = "windows")]
         {
-            use tauri_plugin_clipboard_manager::ClipboardExt;
-            let fg = ForegroundTarget::read();
-            let probe = window_perch::probe_focused_editable_input(&fg);
-            let same_anchor = probe.pid == Some(anchor_for_paste.pid)
-                && (anchor_for_paste.window_id.is_none()
-                    || probe.window_id == anchor_for_paste.window_id)
-                && !probe.is_secure
-                && !probe.is_terminal;
-
-            {
-                let st = app_for_paste.state::<SharedAppState>();
-                let act = st.activity.lock().unwrap();
-                act.mark_self_copy();
-            }
-
-            if same_anchor
-                && crate::windows_native::try_write_uia_focused_value(
-                    anchor_for_paste.pid,
-                    &optimized_for_paste,
-                    120,
-                )
-            {
-                return Some(true);
-            }
-            app_for_paste
-                .clipboard()
-                .write_text(optimized_for_paste)
-                .ok()
-                .map(|_| false)
+            execute_windows_verified_writeback(
+                &app_for_paste,
+                &anchor_for_paste,
+                expected_raw_for_verify.as_deref(),
+                &optimized_for_paste,
+                false,
+            )
+            .ok()
         }
         #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         {
@@ -2518,5 +2755,127 @@ mod tests {
         assert_eq!(relay_req.model_name, "sena-free-flash");
         assert_eq!(relay_req.api_key, "device_relay_uuid_2026_0001_valid");
         assert_eq!(relay_req.api_base_url, "https://relay.example.org/v1");
+    }
+
+    #[test]
+    fn issue20_writeback_strategy_routes_workbuddy_and_non_valuepattern_to_paste_while_keeping_standard_controls_fast() {
+        // WorkBuddy 5.12.3 及企业/便携衍生可执行文件名必须跳过 ValuePattern::SetValue 直走模拟粘贴
+        assert_eq!(
+            resolve_writeback_strategy("WorkBuddy", "Chrome_WidgetWin_1", true),
+            WritebackStrategy::SimulatedPaste
+        );
+        assert_eq!(
+            resolve_writeback_strategy("workbuddy.exe", "ProseMirror", true),
+            WritebackStrategy::SimulatedPaste
+        );
+        assert_eq!(
+            resolve_writeback_strategy("WorkBuddy-5.12.3", "", true),
+            WritebackStrategy::SimulatedPaste
+        );
+
+        // 无可写 ValuePattern 的富文本或 Win11 RichEditD2DPT 同样走模拟粘贴
+        assert_eq!(
+            resolve_writeback_strategy("notepad", "RichEditD2DPT", false),
+            WritebackStrategy::SimulatedPaste
+        );
+
+        // 暴露可写 ValuePattern 的经典记事本、浏览器输入框、Cursor 保持 SetValue + 实时回读快路径零退化
+        assert_eq!(
+            resolve_writeback_strategy("notepad", "Edit", true),
+            WritebackStrategy::UiaSetValueWithVerify
+        );
+        assert_eq!(
+            resolve_writeback_strategy("chrome", "textarea", true),
+            WritebackStrategy::UiaSetValueWithVerify
+        );
+        assert_eq!(
+            resolve_writeback_strategy("msedge", "prompt-textarea", true),
+            WritebackStrategy::UiaSetValueWithVerify
+        );
+        assert_eq!(
+            resolve_writeback_strategy("Cursor", "inputarea monaco-mouse-cursor-text", true),
+            WritebackStrategy::UiaSetValueWithVerify
+        );
+    }
+
+    #[test]
+    fn issue20_draft_semantic_equality_tolerates_crlf_nbsp_and_trailing_newline_but_catches_real_edits_and_sent_empty() {
+        // CRLF / LF、contenteditable &nbsp; (\u{00A0}) 与 ProseMirror 尾部换行应判为同一草稿
+        assert!(drafts_semantically_equal(
+            "第一行\r\n第二行\u{00A0}内容\n",
+            "第一行\n第二行 内容"
+        ));
+
+        // 流式等待期间用户多敲一个字符、多敲一个尾部空格，或按回车已发送（变为空串）必须严格拦截回退至 clipboard_fallback
+        assert!(!drafts_semantically_equal("帮我优化这段话 ", "帮我优化这段话"));
+        assert!(!drafts_semantically_equal("帮我优化这段话2", "帮我优化这段话"));
+        assert!(!drafts_semantically_equal("", "帮我优化这段话"));
+    }
+
+    #[test]
+    fn issue20_anchor_verification_blocks_same_window_search_bar_steal_and_allows_undo_remount_in_same_column() {
+        let anchor = WindowsInputAnchor {
+            pid: 7788,
+            window_id: Some(1024),
+            uia_runtime_id: Some(vec![42, 65590, 901]),
+            focus_hwnd: Some(0x20480),
+            composer_bounds_pt: Some((280, 620, 960, 720)),
+            captured_via_uia: true,
+            keydown_seq_at_capture: 15,
+        };
+
+        // 1) 原输入框 RuntimeId 完全一致 -> 放行
+        assert!(anchor_matches_live_target(
+            &anchor,
+            7788,
+            Some(1024),
+            Some(&[42, 65590, 901]),
+            Some(0x20480),
+            Some((280, 620, 960, 720)),
+            false,
+        ));
+
+        // 2) 同进程同顶层窗口内，用户点进了顶部搜索框（RuntimeId 变为 305，y=48..84）-> 正向写回与撤销均必须严格拦截！
+        assert!(!anchor_matches_live_target(
+            &anchor,
+            7788,
+            Some(1024),
+            Some(&[42, 65590, 305]),
+            Some(0x20480),
+            Some((280, 48, 720, 84)),
+            false,
+        ));
+        assert!(!anchor_matches_live_target(
+            &anchor,
+            7788,
+            Some(1024),
+            Some(&[42, 65590, 305]),
+            Some(0x20480),
+            Some((280, 48, 720, 84)),
+            true,
+        ));
+
+        // 3) 8 秒撤销场景：前次 Ctrl+V 粘贴导致富文本节点重挂载刷新了 RuntimeId (901 -> 944)，
+        //    但 focus_hwnd 不变且仍处于同一底部对话输入列（水平重叠率 100%，高度仅因优化后多行长高上移 48pt）-> 允许进入草稿文本比对！
+        assert!(anchor_matches_live_target(
+            &anchor,
+            7788,
+            Some(1024),
+            Some(&[42, 65590, 944]),
+            Some(0x20480),
+            Some((280, 572, 960, 720)),
+            true,
+        ));
+
+        // 4) 切往其他进程或窗口 -> 严格拦截
+        assert!(!anchor_matches_live_target(
+            &anchor,
+            9900,
+            Some(1024),
+            Some(&[42, 65590, 901]),
+            Some(0x20480),
+            Some((280, 620, 960, 720)),
+            true,
+        ));
     }
 }
