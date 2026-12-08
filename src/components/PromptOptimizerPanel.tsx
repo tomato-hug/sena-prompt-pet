@@ -1465,8 +1465,8 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
         const msg =
           targetMode === 'official_relay'
             ? locale === 'en'
-              ? 'Please enter a valid HTTPS relay gateway URL.'
-              : '请填写有效的 HTTPS 中转网关地址。'
+              ? 'Enter a valid https:// relay gateway URL, or leave empty to use the built-in free relay.'
+              : '请填写以 https:// 开头的中转网关地址，或留空使用默认官方免费通道。'
             : targetMode === 'custom'
               ? t.missingCustomFieldsHint
               : t.missingDeepseekKeyHint;
