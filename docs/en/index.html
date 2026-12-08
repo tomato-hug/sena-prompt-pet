@@ -263,8 +263,8 @@ footer a{color:var(--mut)}
         <div class="dcard hot">
           <h3>① Direct download<span class="badge">Recommended</span></h3>
           <p>Pick your OS, click, install, done. Served straight from GitHub Releases.</p>
-          <a class="dlbtn" id="dl-mac" href="https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.2.1/SenaPromptPet_2.2.1_aarch64.dmg" target="_blank" rel="noopener">🍎 Download for macOS<small id="dl-mac-sub">Apple Silicon · .dmg · GitHub official</small></a>
-          <a class="dlbtn" id="dl-win" href="https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.2.1/SenaPromptPet_2.2.1_x64-setup.exe" target="_blank" rel="noopener">🪟 Download for Windows<small id="dl-win-sub">x64 · installer .exe · GitHub official</small></a>
+          <a class="dlbtn" id="dl-mac" href="https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.3.0-beta.3/SenaPromptPet_2.3.0-beta.3_aarch64.dmg" target="_blank" rel="noopener">🍎 Download for macOS<small id="dl-mac-sub">Apple Silicon · .dmg · GitHub official</small></a>
+          <a class="dlbtn" id="dl-win" href="https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.3.0-beta.3/SenaPromptPet_2.3.0-beta.3_x64-setup.exe" target="_blank" rel="noopener">🪟 Download for Windows<small id="dl-win-sub">x64 · installer .exe · GitHub official</small></a>
           <p class="robenote" id="robenote">Checking your connection to GitHub…</p>
           <details>
             <summary>Mirror lines (for slow GitHub connections)</summary>
@@ -307,8 +307,8 @@ footer a{color:var(--mut)}
         </div>
         <p class="warn">⚠️ On v2.1.4 or earlier? Auto-update no longer works on those builds — download the latest above and install over it (your settings and data are kept). Auto-update works normally from v2.1.5 on.</p>
       </div>
-      <p class="rollback" style="background:#12351f;border:1px solid #4ade80;color:#bbf7d0;border-radius:10px;padding:10px 14px;font-size:14px;line-height:1.6">v2.2.0 was withdrawn — please overwrite-install <b>v2.2.1</b> (your data is kept). All five skins are back, and the official free relay is built in.</p>
-      <p class="vernote" id="vernote">Latest version <span id="ver">v2.2.1</span> · <a href="https://github.com/tomato-hug/sena-prompt-pet/releases" target="_blank" rel="noopener">All releases</a></p>
+      <p class="rollback" style="background:#12351f;border:1px solid #4ade80;color:#bbf7d0;border-radius:10px;padding:10px 14px;font-size:14px;line-height:1.6">v2.3.0-beta.3 is now the stable release: it fixes Windows rich-text editor writeback (e.g. WorkBuddy) and adds 3-step first-run onboarding plus relay quota governance. Please overwrite-install (your data is kept); v2.2.0 was withdrawn — do not use it.</p>
+      <p class="vernote" id="vernote">Latest version <span id="ver">v2.3.0-beta.3</span> · <a href="https://github.com/tomato-hug/sena-prompt-pet/releases" target="_blank" rel="noopener">All releases</a></p>
       <p style="text-align:center;margin-top:14px"><a href="https://alternativeto.net/software/sena-prompt-pet/about/?utm_source=badge&utm_medium=referral" target="_blank" rel="noopener"><img src="https://alternativeto.net/static/badges/badge-compact-color.svg" alt="Sena Prompt Pet | AlternativeTo" width="244" height="79" style="width:244px;height:79px"></a></p>
     </div>
   </div>
@@ -352,9 +352,9 @@ footer a{color:var(--mut)}
   var API='https://api.github.com/repos/tomato-hug/sena-prompt-pet';
   var GH_DL='https://github.com/tomato-hug/sena-prompt-pet/releases/download';
   var curPrefix='';
-  var rawMacUrl=GH_DL+'/v2.2.1/SenaPromptPet_2.2.1_aarch64.dmg';
-  var rawWinUrl=GH_DL+'/v2.2.1/SenaPromptPet_2.2.1_x64-setup.exe';
-  var rawProbeUrl=GH_DL+'/v2.2.1/latest-stable.json';
+  var rawMacUrl=GH_DL+'/v2.3.0-beta.3/SenaPromptPet_2.3.0-beta.3_aarch64.dmg';
+  var rawWinUrl=GH_DL+'/v2.3.0-beta.3/SenaPromptPet_2.3.0-beta.3_x64-setup.exe';
+  var rawProbeUrl=GH_DL+'/v2.3.0-beta.3/latest-stable.json';
   function applyLinks(){
     document.getElementById('dl-mac').href=curPrefix+rawMacUrl;
     document.getElementById('dl-win').href=curPrefix+rawWinUrl;
@@ -417,7 +417,7 @@ footer a{color:var(--mut)}
   setTimeout(probeRoutes,2600);
   // One-click install prompt (hand it to Claude / ChatGPT / any AI assistant)
   function buildPrompt(){
-    var v=(document.getElementById('ver').textContent||'v2.2.1').trim();
+    var v=(document.getElementById('ver').textContent||'v2.3.0-beta.3').trim();
     var vn=v.replace(/^v/i,'');
     var mac='SenaPromptPet_'+vn+'_aarch64.dmg';
     var win='SenaPromptPet_'+vn+'_x64-setup.exe';

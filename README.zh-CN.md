@@ -65,10 +65,10 @@ JWT（access token 15 分钟过期 + refresh token 轮换）；接口层
 
 | 平台 | 发布版本 | 安装包 |
 | --- | --- | --- |
-| macOS 13+ · Apple Silicon | v2.2.1 正式版 | [下载 DMG（已通过 Apple 公证）](https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.2.1/SenaPromptPet_2.2.1_aarch64.dmg) |
-| Windows 10（1809+）/ 11 · x64 | v2.2.1 正式版 | [下载 Windows 安装程序（EXE）](https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.2.1/SenaPromptPet_2.2.1_x64-setup.exe) |
+| macOS 13+ · Apple Silicon | v2.3.0-beta.3 正式版 | [下载 DMG（已通过 Apple 公证）](https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.3.0-beta.3/SenaPromptPet_2.3.0-beta.3_aarch64.dmg) |
+| Windows 10（1809+）/ 11 · x64 | v2.3.0-beta.3 正式版 | [下载 Windows 安装程序（EXE）](https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.3.0-beta.3/SenaPromptPet_2.3.0-beta.3_x64-setup.exe) |
 
-**桌面 v2.2.1** 修复了 v2.2.0 撤回的自动角色路由问题，五套皮肤全部回归（含第 5 套「草莓甜心」，专属道具与舞蹈），官方免费中转已内置（每月 100 次、零配置）。[完整更新日志](CHANGELOG.md)
+**桌面 v2.3.0-beta.3**（已转正为正式版）修复 Windows 富文本编辑器写回问题（Issue #20，如 WorkBuddy），新增 3 步首登引导、三通道模型卡片与官方中转配额治理（每月 100 次、零配置），五套皮肤保留。[完整更新日志](CHANGELOG.md)
 
 最新版 macOS 和 Windows 安装包可从[星奈下载页](https://sena.douqu.online/)获取。
 

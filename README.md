@@ -6,8 +6,8 @@
 
 **No matter how smart models get, the first sentence is still written by a human.** That first sentence — the prompt — is the last mile between what you mean and what AI understands. **Sena Prompt Pet** owns that last mile: type a rough draft in any text field, press `⌥E`, and it becomes a structured, professional prompt right where you type. Then Sena stays by your input box, playing piano as you type.
 
-[![Download for macOS](https://img.shields.io/badge/Download-macOS_DMG-0D9488?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.2.1/SenaPromptPet_2.2.1_aarch64.dmg)
-[![Download for Windows](https://img.shields.io/badge/Download-Windows_EXE-2563EB?style=for-the-badge&logo=data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0id2hpdGUiPjxwYXRoIGQ9Ik0zIDUuNWw4LTEuMXY3LjFIM3pNMTIuNSA0LjJMMjEgM3Y4LjVoLTguNXpNMyAxM2g4djcuMWwtOC0xLjF6TTEyLjUgMTNIMjF2OC41bC04LjUtMS4yeiIvPjwvc3ZnPg==&logoColor=white)](https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.2.1/SenaPromptPet_2.2.1_x64-setup.exe)
+[![Download for macOS](https://img.shields.io/badge/Download-macOS_DMG-0D9488?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.3.0-beta.3/SenaPromptPet_2.3.0-beta.3_aarch64.dmg)
+[![Download for Windows](https://img.shields.io/badge/Download-Windows_EXE-2563EB?style=for-the-badge&logo=data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0id2hpdGUiPjxwYXRoIGQ9Ik0zIDUuNWw4LTEuMXY3LjFIM3pNMTIuNSA0LjJMMjEgM3Y4LjVoLTguNXpNMyAxM2g4djcuMWwtOC0xLjF6TTEyLjUgMTNIMjF2OC41bC04LjUtMS4yeiIvPjwvc3ZnPg==&logoColor=white)](https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.3.0-beta.3/SenaPromptPet_2.3.0-beta.3_x64-setup.exe)
 [![Watch the demo](https://img.shields.io/badge/▶_Watch-68s_Demo-FF0000?style=for-the-badge&logo=youtube&logoColor=white)](https://youtu.be/QXDlOvP1Ojg)
 [![Bilibili demo](https://img.shields.io/badge/▶_Bilibili-Demo_Video-00A1D6?style=for-the-badge&logo=bilibili&logoColor=white)](https://www.bilibili.com/video/BV1HRkmzFExi)
 
@@ -66,10 +66,10 @@ wrong password, and lockout paths.
 
 | Platform | Release | Installer |
 | --- | --- | --- |
-| macOS 13+ · Apple Silicon | v2.2.1 stable | [Download the Apple-notarized DMG](https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.2.1/SenaPromptPet_2.2.1_aarch64.dmg) |
-| Windows 10 (1809+) / 11 · x64 | v2.2.1 stable | [Download the Windows installer (EXE)](https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.2.1/SenaPromptPet_2.2.1_x64-setup.exe) |
+| macOS 13+ · Apple Silicon | v2.3.0-beta.3 stable | [Download the Apple-notarized DMG](https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.3.0-beta.3/SenaPromptPet_2.3.0-beta.3_aarch64.dmg) |
+| Windows 10 (1809+) / 11 · x64 | v2.3.0-beta.3 stable | [Download the Windows installer (EXE)](https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.3.0-beta.3/SenaPromptPet_2.3.0-beta.3_x64-setup.exe) |
 
-**Desktop v2.2.1** fixes the auto-role routing issue behind the v2.2.0 withdrawal, brings back all five skins (incl. the 5th, "Berry Patissier") with per-skin props and signature dances, and builds in the official free relay (100/month, zero setup). [Full changelog](CHANGELOG.md)
+**Desktop v2.3.0-beta.3** (now the stable release) fixes Windows rich-text editor writeback (Issue #20, e.g. WorkBuddy), adds a 3-step first-run guide, 3-channel model cards and official-relay quota governance (100/month, zero setup), and keeps all five skins. [Full changelog](CHANGELOG.md)
 
 Get the latest macOS and Windows installers from the [desktop download page](https://sena.douqu.online/en/).
 
