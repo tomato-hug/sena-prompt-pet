@@ -339,4 +339,160 @@ class SenaImeAndRelayTest {
         }
         assertEquals(32, engine.currentRawBuffer().length)
     }
+
+    @Test
+    fun aaptDecompressedPlainTsvAndGzipStreamsBothLoadFullLexicon() {
+        val gzCandidates = listOf(
+            java.io.File("src/main/assets/ime_dict/zh_lexicon.tsv.gz"),
+            java.io.File("app/src/main/assets/ime_dict/zh_lexicon.tsv.gz"),
+            java.io.File("android/app/src/main/assets/ime_dict/zh_lexicon.tsv.gz"),
+        )
+        val gzFile = gzCandidates.firstOrNull { it.isFile }
+        assertNotNull("Expected zh_lexicon.tsv.gz on disk", gzFile)
+
+        val (gzSyls, gzPhrases) = java.io.FileInputStream(gzFile!!).use {
+            SenaPinyinImeEngine.loadCustomStreamForTesting(it)
+        }
+        assertTrue("Expected >= 410 syllables from GZIP, got $gzSyls", gzSyls >= 410)
+        assertTrue("Expected >= 140k phrases from GZIP, got $gzPhrases", gzPhrases >= 140_000)
+
+        val plainBytes = java.util.zip.GZIPInputStream(java.io.FileInputStream(gzFile)).use { it.readBytes() }
+        assertTrue(String(plainBytes, 0, 16, Charsets.UTF_8).startsWith("# SenaIME"))
+        val (plainSyls, plainPhrases) = java.io.ByteArrayInputStream(plainBytes).use {
+            SenaPinyinImeEngine.loadCustomStreamForTesting(it)
+        }
+        assertEquals(gzSyls, plainSyls)
+        assertEquals(gzPhrases, plainPhrases)
+    }
+
+    @Test
+    fun all64TwoKeyT9CombinationsPreserveKeystrokeLetterCountAndPreventGeaBug() {
+        SenaPinyinImeEngine.forceEmergencySeedForTesting()
+        try {
+            val seedEngine = SenaPinyinImeEngine()
+            for (d1 in '2'..'9') {
+                for (d2 in '2'..'9') {
+                    seedEngine.clear()
+                    seedEngine.appendKey(d1, ImeKeyboardLayout.T9_PINYIN)
+                    seedEngine.appendKey(d2, ImeKeyboardLayout.T9_PINYIN)
+                    val snap = seedEngine.decodeCurrent(ImeKeyboardLayout.T9_PINYIN)
+                    val letterCount = snap.displayComposing.count { it.isLetter() }
+                    assertTrue(
+                        "Seed T9 $d1$d2 violated keystroke conservation: '${snap.displayComposing}' ($letterCount letters)",
+                        letterCount <= 2
+                    )
+                    assertFalse(
+                        "Seed T9 $d1$d2 emitted forbidden 'ge'a'/'gea': ${snap.displayComposing}",
+                        snap.displayComposing.replace("'", "") == "gea"
+                    )
+                }
+            }
+        } finally {
+            SenaPinyinImeEngine.resetLexiconCacheForTesting()
+        }
+
+        val engine = SenaPinyinImeEngine()
+        assertEquals(LexiconSource.FULL_ASSET_GZ, SenaPinyinImeEngine.loadedSource())
+
+        for (digit in '2'..'9') {
+            engine.clear()
+            val s1 = engine.appendKey(digit, ImeKeyboardLayout.T9_PINYIN)
+            assertEquals(1, s1.displayComposing.count { it.isLetter() || it.isDigit() })
+            assertTrue(
+                "1-key T9 $digit sidebar leaked multi-letter items: ${s1.t9SidebarSyllables}",
+                s1.t9SidebarSyllables.all { it.length == 1 }
+            )
+        }
+
+        for (d1 in '2'..'9') {
+            for (d2 in '2'..'9') {
+                engine.clear()
+                engine.appendKey(d1, ImeKeyboardLayout.T9_PINYIN)
+                val snap = engine.appendKey(d2, ImeKeyboardLayout.T9_PINYIN)
+                val letterCount = snap.displayComposing.count { it.isLetter() }
+                assertTrue(
+                    "Full T9 $d1$d2 violated keystroke conservation: '${snap.displayComposing}' ($letterCount letters)",
+                    letterCount <= 2
+                )
+                assertTrue(
+                    "Full T9 $d1$d2 sidebar leaked >2-letter syllable: ${snap.t9SidebarSyllables}",
+                    snap.t9SidebarSyllables.all { it.length <= 2 }
+                )
+            }
+        }
+
+        engine.clear()
+        engine.appendKey('4', ImeKeyboardLayout.T9_PINYIN)
+        val snap42 = engine.appendKey('2', ImeKeyboardLayout.T9_PINYIN)
+        assertEquals("ha", snap42.displayComposing)
+        assertEquals("哈", snap42.candidates.first().text)
+        assertTrue(
+            "Expected '嘎' in top 8 for T9 42, got ${snap42.candidates.take(8).map { it.text }}",
+            snap42.candidates.take(8).any { it.text == "嘎" }
+        )
+        assertTrue(snap42.t9SidebarSyllables.containsAll(listOf("ha", "ga")))
+
+        val lockedGa = engine.lockT9SyllableFilter("ga", ImeKeyboardLayout.T9_PINYIN)
+        assertEquals("ga", lockedGa.displayComposing)
+        assertEquals("嘎", lockedGa.candidates.first().text)
+
+        engine.clear()
+        for (ch in "33") engine.appendKey(ch, ImeKeyboardLayout.T9_PINYIN)
+        val snap33 = engine.decodeCurrent(ImeKeyboardLayout.T9_PINYIN)
+        assertEquals("de", snap33.displayComposing)
+        assertEquals("的", snap33.candidates.first().text)
+
+        engine.clear()
+        for (ch in "32") engine.appendKey(ch, ImeKeyboardLayout.T9_PINYIN)
+        assertEquals("大", engine.decodeCurrent(ImeKeyboardLayout.T9_PINYIN).candidates.first().text)
+
+        engine.clear()
+        for (ch in "7464") engine.appendKey(ch, ImeKeyboardLayout.T9_PINYIN)
+        val snap7464 = engine.decodeCurrent(ImeKeyboardLayout.T9_PINYIN)
+        assertEquals("qing", snap7464.displayComposing)
+        assertEquals("请", snap7464.candidates.first().text)
+
+        engine.clear()
+        for (ch in "844") engine.appendKey(ch, ImeKeyboardLayout.T9_PINYIN)
+        val snap844 = engine.decodeCurrent(ImeKeyboardLayout.T9_PINYIN)
+        assertTrue(
+            "Expected <=3 letters for 3-key T9 '844', got '${snap844.displayComposing}'",
+            snap844.displayComposing.count { it.isLetter() } <= 3
+        )
+    }
+
+    @Test
+    fun twentySixKeySingleSyllablesNeverSplitIntoZeroInitialNoisePhrases() {
+        val engine = SenaPinyinImeEngine()
+
+        val cases = listOf(
+            "xie" to "写",
+            "jie" to "接",
+            "tian" to "天",
+            "xian" to "先",
+            "bian" to "边",
+            "yue" to "月",
+            "guan" to "关",
+            "qing" to "请",
+            "shang" to "上",
+            "sheng" to "生",
+        )
+        for ((py, expectedTop) in cases) {
+            engine.clear()
+            for (ch in py) engine.appendKey(ch, ImeKeyboardLayout.QWERTY_PINYIN)
+            val snap = engine.decodeCurrent(ImeKeyboardLayout.QWERTY_PINYIN)
+            assertEquals("26-key '$py' should not split into multi-syllable", py, snap.displayComposing)
+            assertEquals("26-key '$py' unexpected #1 candidate", expectedTop, snap.candidates.first().text)
+        }
+
+        engine.clear()
+        for (ch in "xian") engine.appendKey(ch, ImeKeyboardLayout.QWERTY_PINYIN)
+        assertTrue(engine.decodeCurrent(ImeKeyboardLayout.QWERTY_PINYIN).candidates.take(8).any { it.text == "西安" })
+
+        engine.clear()
+        for (ch in "xi'an") engine.appendKey(ch, ImeKeyboardLayout.QWERTY_PINYIN)
+        val xianQuote = engine.decodeCurrent(ImeKeyboardLayout.QWERTY_PINYIN)
+        assertEquals("xi'an", xianQuote.displayComposing)
+        assertEquals("西安", xianQuote.candidates.first().text)
+    }
 }

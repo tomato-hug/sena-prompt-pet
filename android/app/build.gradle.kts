@@ -122,6 +122,10 @@ android {
         jvmTarget = "17"
     }
 
+    androidResources {
+        noCompress += "gz"
+    }
+
     sourceSets {
         getByName("main") {
             jniLibs.srcDirs("src/main/jniLibs")

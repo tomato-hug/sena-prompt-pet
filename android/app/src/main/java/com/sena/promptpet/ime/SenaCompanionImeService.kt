@@ -1837,7 +1837,11 @@ class SenaCompanionImeService : InputMethodService() {
         clearAssociations()
         val ic = currentInputConnection ?: return
         if (pinyinEngine.isComposing) {
-            val raw = pinyinEngine.currentRawBuffer()
+            if (activeLayout == ImeKeyboardLayout.T9_PINYIN) {
+                selectCandidateAtIndex(0)
+                return
+            }
+            val raw = pinyinEngine.currentRawBuffer().replace("'", "")
             pinyinEngine.clear()
             lockedT9SylUi = null
             ic.commitText(raw, 1)
