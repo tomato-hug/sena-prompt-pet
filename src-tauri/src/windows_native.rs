@@ -2758,7 +2758,7 @@ unsafe fn verify_and_try_uia_writeback(
     let vp_opt = focused_elem
         .GetCachedPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
         .ok()
-        .filter(is_value_pattern_writable);
+        .filter(|vp| is_value_pattern_writable(vp));
 
     match resolve_writeback_strategy(&proc_stem, &elem_cls, vp_opt.is_some()) {
         WritebackStrategy::SimulatedPaste => UiaPrecheckDecision::ProceedSimulatedPaste,
