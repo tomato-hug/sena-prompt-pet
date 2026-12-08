@@ -4,6 +4,7 @@ pub mod audio_engine;
 mod companion_activity;
 mod companion_config;
 pub mod credential_store;
+pub mod device_anchor;
 pub mod input_sensor;
 pub mod magic_optimizer;
 pub mod minisign_verify;
@@ -1697,7 +1698,7 @@ fn get_user_preferences(
         });
     }
     let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
-    let loaded = user_settings::load_preferences(&dir);
+    let loaded = user_settings::load_preferences_with_device_anchor(&dir);
     if loaded.exists_on_disk {
         state.prefs_exists_on_disk.store(true, Ordering::Release);
         state.audio.update_settings(loaded.preferences.audio.clone());
@@ -2953,6 +2954,28 @@ fn toggle_optimizer_window(
 }
 
 #[tauri::command]
+fn get_device_anchor_status(
+    app: AppHandle,
+    state: State<'_, SharedAppState>,
+) -> device_anchor::DeviceAnchorStatus {
+    let dir = app.path().app_config_dir().ok();
+    let existing_cid = state
+        .user_prefs
+        .lock()
+        .ok()
+        .map(|p| p.install_client_id.clone());
+    let status = device_anchor::get_device_anchor_status(dir.as_deref(), existing_cid.as_deref());
+    if let Ok(mut guard) = state.user_prefs.lock() {
+        if user_settings::is_valid_install_client_id(&status.anchor_id)
+            && guard.install_client_id != status.anchor_id
+        {
+            guard.install_client_id = status.anchor_id.clone();
+        }
+    }
+    status
+}
+
+#[tauri::command]
 async fn test_llm_connection(req: ConnectionTestRequest) -> Result<ConnectionTestResult, String> {
     prompt_engine::test_model_connection(req).await
 }
@@ -3240,7 +3263,8 @@ pub fn run() {
                 state.activity.lock().unwrap().preference = initial_comp_enabled;
                 state.audio.set_companion_enabled(initial_comp_enabled);
 
-                let loaded_prefs = user_settings::load_preferences(&cfg_dir);
+                device_anchor::set_runtime_config_dir(cfg_dir.clone());
+                let loaded_prefs = user_settings::load_preferences_with_device_anchor(&cfg_dir);
                 state
                     .audio
                     .update_settings(loaded_prefs.preferences.audio.clone());
@@ -3588,6 +3612,7 @@ pub fn run() {
             undo_last_magic_optimization,
             mute_magic_for_current_app,
             toggle_optimizer_window,
+            get_device_anchor_status,
             test_llm_connection,
             stream_optimize_prompt,
             get_onboarding_state,

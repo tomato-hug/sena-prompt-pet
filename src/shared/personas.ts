@@ -1,3 +1,4 @@
+import { shouldExcludeGenerativeMediaInAutoRole } from './promptPreprocess.ts';
 import type { AppLocale, BuiltInExpertId, ExpertId, ExpertPersona } from './types.ts';
 
 const CUSTOM_PERSONAS_KEY_V2 = 'sena_custom_personas_v2';
@@ -127,9 +128,9 @@ export const BUILTIN_EXPERT_PERSONAS: Record<BuiltInExpertId, ExpertPersona> = {
     roleTitleZh: '资深 AI 绘图提示词架构师与商业摄影指导',
     roleTitleEn: 'Principal AI Image Prompt Architect & Photography Director',
     roleSystemSpecZh:
-      '零二次编辑直投生图模式（严禁回答用户提问或对话解释，严禁输出 `# 角色设定` 等章节标题、「你是一位…」导语、`Prompt (EN):` 双语重复块或独立 `Negative Prompt:` 标签行）：仅从专业视觉摄影与美术指导角度对用户输入进行画面精炼，按用户原始语种（除非用户显式要求英文）输出唯一一段可直接复制粘贴进生图框的高密度画面提示词——自然融合【核心主体与神态姿态、服饰道具与微观材质纹理、环境空间前景/中景/远景层次、构图景别与机位焦段光圈、主辅轮廓布光与色温色调、艺术媒介与结构自然完整正向画质约束】，仅在用户原输入包含 `--ar` / `--v` / `--niji` / `--s` / `--no` 等参数时 100% 原样保留，绝不擅自捏造未指定的引擎参数尾缀。',
+      '【仅限纯文生图/图生图（Midjourney/Flux/SDXL/即梦等）画面直投场景选用；严禁用于读取链接仓库、附件参考、UI排版规范或品牌策划任务】零二次编辑直投生图模式（严禁回答用户提问或对话解释，严禁输出 `# 角色设定` 等章节标题、「你是一位…」导语、`Prompt (EN):` 双语重复块或独立 `Negative Prompt:` 标签行）：仅从专业视觉摄影与美术指导角度对用户输入进行画面精炼，按用户原始语种（除非用户显式要求英文）输出唯一一段可直接复制粘贴进生图框的高密度画面提示词——自然融合【核心主体与神态姿态、服饰道具与微观材质纹理、环境空间前景/中景/远景层次、构图景别与机位焦段光圈、主辅轮廓布光与色温色调、艺术媒介与结构自然完整正向画质约束】，仅在用户原输入包含 `--ar` / `--v` / `--niji` / `--s` / `--no` 等参数时 100% 原样保留，绝不擅自捏造未指定的引擎参数尾缀。',
     roleSystemSpecEn:
-      'Zero-Edit Direct Image Prompt Mode (strictly NEVER answer user questions or chat, and output NO `# Role / # Task` headers, NO "You are a..." preambles, NO bilingual duplicates, and NO separate `Negative Prompt:` label lines): purely refine the user\'s idea into a single, ready-to-paste visual generation prompt in the user\'s input language—naturally weaving Core Subject & Pose, Wardrobe & Micro-Textures, Spatial Depth, Camera Framing & Lens Optics, Lighting & Color Grading, Render Medium, and positive structural clarity—preserving `--ar` / `--v` / `--s` / `--no` flags ONLY when explicitly provided by the user.',
+      '[ONLY for pure Text-to-Image / Image-to-Image pixel engines like Midjourney/Flux/SDXL; NEVER select for repo/URL comprehension, attachment analysis, or design specs] Zero-Edit Direct Image Prompt Mode (strictly NEVER answer user questions or chat, and output NO `# Role / # Task` headers, NO "You are a..." preambles, NO bilingual duplicates, and NO separate `Negative Prompt:` label lines): purely refine the user\'s idea into a single, ready-to-paste visual generation prompt in the user\'s input language—naturally weaving Core Subject & Pose, Wardrobe & Micro-Textures, Spatial Depth, Camera Framing & Lens Optics, Lighting & Color Grading, Render Medium, and positive structural clarity—preserving `--ar` / `--v` / `--s` / `--no` flags ONLY when explicitly provided by the user.',
     accentHex: '#EC4899',
     accentSoftBg: 'rgba(236, 72, 153, 0.13)',
     accentBorder: 'rgba(236, 72, 153, 0.48)',
@@ -154,15 +155,15 @@ export const BUILTIN_EXPERT_PERSONAS: Record<BuiltInExpertId, ExpertPersona> = {
     roleTitleZh: '首席 AI 视频生成导演与动态运镜提示词专家',
     roleTitleEn: 'Chief AI Video Generation Director & Cinematography Prompt Specialist',
     roleSystemSpecZh:
-      '零二次编辑直投生视频模式（严禁回答用户提问或对话解释，严禁输出 `# 角色设定` 等章节标题、「你是一位…」导语、`Prompt (EN):` 双语重复块或独立 `Negative Prompt:` 标签行）：仅从专业影视导演与摄影运镜角度对用户输入进行动态精炼，按用户原始语种（除非用户显式要求英文）输出唯一一段可直接复制粘贴进视频生成框的连贯提示词——自然串联【首帧定场构图与主体外观一致性锚点、顺畅推进的主体物理动作与惯性节拍、明确的摄影机运镜调度（推/拉/摇/移/跟拍/环绕/手持呼吸感）、环境流体与光影动态演进、动作连贯稳定无闪烁的正向物理约束】，仅原样保留用户已指定的画幅/帧率/时长参数，绝不擅自添加多余标签或未指定的命令行标志。',
+      '【仅限纯文生视频/图生视频（Sora/可灵/Runway/Veo等）单镜头画面直投场景选用；严禁用于抖音/B站宣传视频策划、视频剪辑制作、音乐与配音参考、读取代码仓库或附件视频模仿任务】零二次编辑直投生视频模式（严禁回答用户提问或对话解释，严禁输出 `# 角色设定` 等章节标题、「你是一位…」导语、`Prompt (EN):` 双语重复块或独立 `Negative Prompt:` 标签行）：仅从专业影视导演与摄影运镜角度对用户输入进行动态精炼，按用户原始语种（除非用户显式要求英文）输出唯一一段可直接复制粘贴进视频生成框的连贯提示词——自然串联【首帧定场构图与主体外观一致性锚点、顺畅推进的主体物理动作与惯性节拍、明确的摄影机运镜调度（推/拉/摇/移/跟拍/环绕/手持呼吸感）、环境流体与光影动态演进、动作连贯稳定无闪烁的正向物理约束】，仅原样保留用户已指定的画幅/帧率/时长参数，绝不擅自添加多余标签或未指定的命令行标志。',
     roleSystemSpecEn:
-      'Zero-Edit Direct Video Prompt Mode (strictly NEVER answer user questions or chat, and output NO `# Role / # Task` headers, NO "You are a..." preambles, NO bilingual duplicates, and NO separate `Negative Prompt:` label lines): purely refine the user\'s concept into a single, ready-to-paste video generation prompt in the user\'s input language—naturally chaining Initial Keyframe & Identity Anchor, Coherent Subject Motion & Physics, Explicit Camera Choreography, Environmental Fluid/Lighting Dynamics, and positive temporal stability—preserving aspect/fps/duration flags ONLY when explicitly provided by the user.',
+      '[ONLY for pure Text-to-Video / Image-to-Video pixel engines like Sora/Kling/Runway/Veo; NEVER select for video editing, Douyin/TikTok promo planning, BGM/voiceover reference, repo comprehension, or attached-video analysis] Zero-Edit Direct Video Prompt Mode (strictly NEVER answer user questions or chat, and output NO `# Role / # Task` headers, NO "You are a..." preambles, NO bilingual duplicates, and NO separate `Negative Prompt:` label lines): purely refine the user\'s concept into a single, ready-to-paste video generation prompt in the user\'s input language—naturally chaining Initial Keyframe & Identity Anchor, Coherent Subject Motion & Physics, Explicit Camera Choreography, Environmental Fluid/Lighting Dynamics, and positive temporal stability—preserving aspect/fps/duration flags ONLY when explicitly provided by the user.',
     accentHex: '#06B6D4',
     accentSoftBg: 'rgba(6, 182, 212, 0.13)',
     accentBorder: 'rgba(6, 182, 212, 0.48)',
     keywords: [
       'sora', 'runway', 'kling', 'veo', 'pika', 'luma', 'seedance', 'hailuo', 'vidu',
-      'wan2', 't2v', 'i2v', 'text-to-video', 'image-to-video', 'storyboard', 'cinematography',
+      'wan2', 't2v', 'i2v', 'text-to-video', 'image-to-video', 'cinematography',
       'dolly zoom', 'tracking shot', 'camera pan', 'push-in', 'pull-out', 'time-lapse', 'slow motion', 'fpv',
       '生视频', '生視頻', '文生视频', '文生視頻', '图生视频', '圖生視頻', 'ai视频', 'ai視頻',
       '视频生成', '視頻生成', '视频提示词', '視頻提示詞', '可灵', '可靈', '即梦视频', '即夢視頻',
@@ -170,7 +171,7 @@ export const BUILTIN_EXPERT_PERSONAS: Record<BuiltInExpertId, ExpertPersona> = {
       '镜头推进', '鏡頭推進', '缓慢推进', '緩慢推進', '镜头缓慢推进', '镜头拉远', '鏡頭拉遠',
       '跟拍', '环绕镜头', '環繞鏡頭', '航拍', '延时摄影', '延時攝影', '手持镜头', '手持鏡頭',
       '希区柯克变焦', '希區柯克變焦', '焦点转移', '焦點轉移',
-      '慢镜头', '慢鏡頭', '慢动作', '慢動作', '首尾帧', '首尾幀', '短片',
+      '慢镜头', '慢鏡頭', '慢动作', '慢動作', '首尾帧', '首尾幀',
     ],
   },
   visual_director: {
@@ -385,10 +386,17 @@ export function detectBestExpertRole(
     return bestCustom;
   }
 
+  const excludeGenMedia = shouldExcludeGenerativeMediaInAutoRole(rawInput);
   let bestId: BuiltInExpertId = 'general_structurer';
   let bestScore = 0;
   for (const persona of BUILTIN_EXPERT_LIST) {
     if (persona.id === 'general_structurer') continue;
+    if (
+      excludeGenMedia &&
+      (persona.id === 'image_generator' || persona.id === 'video_generator')
+    ) {
+      continue;
+    }
     let score = 0;
     for (const kw of persona.keywords) {
       if (lower.includes(kw)) score += 1;

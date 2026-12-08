@@ -4,6 +4,12 @@
 
 ---
 
+## [2.2.1] — 智能匹配角色路由准入门禁修复、官方免费中转零配置客户端内置与五套皮肤正式版回归
+
+- **智能匹配角色路由准入门禁与多模态任务保护（`prompt_preprocess.rs` / `prompt_engine.rs` / `promptPreprocess.ts` / `promptService.ts`）**：修复 `v2.2.0` 在「智能匹配（Auto）」模式下将包含「抖音宣传视频制作、代码仓库/URL 吸收理解、参考视频剪辑风格/配乐/配音模仿」等协作指令诉求误判至 `video_generator`（AI 生视频直投模式）的问题；新增 Stage 0 生成式媒体排除门禁、对话型自动匹配系统提示词隔离与后置 `@role:` 回退护栏，同时在 `extract_must_keep_tokens` 中完整保留带中文弯引号包裹的 `https?://` 链接（不影响手动显式点选 `AI 生图` / `AI 生视频` 或纯 Sora/可灵/Midjourney 画面直投提示词）。
+- **正式版内置官方免费中转客户端与全链路配额同步（`promptService.ts` / `prompt_engine.rs` / `magic_optimizer.rs` / `PromptOptimizerPanel.tsx` / `OnboardingWizard.tsx`）**：开箱默认启用免注册官方免费中转通道（单设备每月 100 次、零文本留存，随时可一键切换自带 DeepSeek / OpenAI 兼容 / 本地 Ollama 接口免费无限使用）；打通 Tauri 原生桌面端与 `⌥E` / `Alt+E` 魔法快捷键的 `X-Sena-Quota-*` 实时配额头解析、耗尽状态快照同步与温和切换引导，并将快捷键 BYOK DeepSeek 默认模型统一对齐至 `deepseek-flash`。
+- **双源自动更新清单与五套重绘皮肤全量回归（`docs/updates/latest-stable.json` / `docs/updates/latest.json` / `app_updater.rs`）**：五套二头身重绘皮肤（含第 5 套「草莓甜心 Berry Patissier」）及专属器物与热门舞随 `v2.2.1` 正式回归；同步升级 `latest-stable.json` 与 `latest.json` 双通道签名更新清单，并将官方自定义域名 `sena.douqu.online` 纳入更新器可信发布页白名单。
+
 ## [2.2.0] — 二头身站姿与五套专属道具全量重构、新增第 5 套「草莓甜心」皮肤、V6 头颈肩腰一体热门舞、9 大专家精绘换装与幼狐三姐妹差异化升级
 
 - **2.0 二头身自然站姿与五套皮肤独立定制服饰/器物重构（`bake_sprites.mjs` / `skin_props_and_outfits_v2.mjs`）**：移除旧版手办圆盘底座，升级为柔和透明接触投影与自然微内八站姿；统一重绘紧凑斗篷式短上衣与圆弧郁金香花苞裙，并为全部 5 套皮肤各自定制专属伴读典籍、下午茶品饮器物、施法灵杖与扒边伴写乐器/键盘（共 `5 × 58 = 290` 条 Retina `@2x` WebP 动作序列帧）。

@@ -26,6 +26,72 @@ import type {
 
 export const CURRENT_PREFS_SCHEMA_VERSION = 2;
 export const USER_PREFS_LOCAL_KEY_V1 = 'sena_user_prefs_mirror_v1';
+export const INSTALL_CLIENT_ID_LOCAL_KEY_V1 = 'sena_install_client_id_v1';
+
+let cachedRuntimeInstallClientId = '';
+
+export function isValidInstallClientId(raw?: string | null): boolean {
+  if (typeof raw !== 'string') return false;
+  return /^[a-zA-Z0-9_-]{16,128}$/.test(raw.trim());
+}
+
+export function generateAnonymousInstallClientId(): string {
+  const cryptoObj = typeof globalThis !== 'undefined' ? globalThis.crypto : undefined;
+  if (cryptoObj && typeof cryptoObj.randomUUID === 'function') {
+    return cryptoObj.randomUUID();
+  }
+  const bytes = new Uint8Array(16);
+  if (cryptoObj && typeof cryptoObj.getRandomValues === 'function') {
+    cryptoObj.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < 16; i += 1) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+export function ensureInstallClientId(preferred?: string | null): string {
+  if (isValidInstallClientId(preferred)) {
+    const clean = preferred!.trim();
+    cachedRuntimeInstallClientId = clean;
+    if (typeof localStorage !== 'undefined') {
+      try {
+        localStorage.setItem(INSTALL_CLIENT_ID_LOCAL_KEY_V1, clean);
+      } catch {
+        // ignore storage quota errors
+      }
+    }
+    return clean;
+  }
+  if (typeof localStorage !== 'undefined') {
+    try {
+      const stored = localStorage.getItem(INSTALL_CLIENT_ID_LOCAL_KEY_V1);
+      if (isValidInstallClientId(stored)) {
+        cachedRuntimeInstallClientId = stored!.trim();
+        return cachedRuntimeInstallClientId;
+      }
+    } catch {
+      // ignore storage read errors
+    }
+  }
+  if (isValidInstallClientId(cachedRuntimeInstallClientId)) {
+    return cachedRuntimeInstallClientId;
+  }
+  const generated = generateAnonymousInstallClientId();
+  cachedRuntimeInstallClientId = generated;
+  if (typeof localStorage !== 'undefined') {
+    try {
+      localStorage.setItem(INSTALL_CLIENT_ID_LOCAL_KEY_V1, generated);
+    } catch {
+      // ignore storage quota errors
+    }
+  }
+  return generated;
+}
 export const AGENT_BRIDGE_PORT = 27431;
 export const DEFAULT_MAGIC_SHORTCUT = 'Alt+E';
 export const SENA_GITHUB_REPO_URL = 'https://github.com/tomato-hug/sena-prompt-pet';
@@ -250,7 +316,7 @@ export function buildOnboardingChecklist(params: {
     {
       id: 'model',
       done:
-        usingOfficialRelay ||
+        (usingOfficialRelay && hasModelConfig) ||
         (hasModelConfig && (prefs.onboarding?.keyVerifiedAtMs ?? 0) > 0),
     },
   ];
@@ -292,11 +358,23 @@ export function hasConfiguredApiKey(
 }
 
 export function hasReadyModelChannel(
-  profile?: ClientProfileMirror | null
+  profile?: ClientProfileMirror | null,
+  opts: { relayGatewayConfigured?: boolean } = {}
 ): boolean {
   const ms = profile?.modelSettings;
   if (!ms) return false;
-  if (ms.providerMode === 'official_relay') return true;
+  if (ms.providerMode === 'official_relay') {
+    if (typeof opts.relayGatewayConfigured === 'boolean') {
+      return opts.relayGatewayConfigured;
+    }
+    const envUrl =
+      typeof import.meta !== 'undefined'
+        ? (import.meta as unknown as { env?: Record<string, string> }).env
+            ?.VITE_SENA_RELAY_URL
+        : undefined;
+    const candidate = (ms.relayBaseUrl || '').trim() || (envUrl || '').trim();
+    return Boolean(candidate && /^https?:\/\//i.test(candidate));
+  }
   return hasConfiguredApiKey(profile);
 }
 
@@ -333,8 +411,9 @@ export function sanitizeUserPreferences(
 
   const releaseChannel: ReleaseChannel =
     raw?.releaseChannel === 'beta' ? 'beta' : 'stable';
-  const installClientId =
-    typeof raw?.installClientId === 'string' ? raw.installClientId.trim() : '';
+  const installClientId = ensureInstallClientId(
+    typeof raw?.installClientId === 'string' ? raw.installClientId : null
+  );
 
   return {
     schemaVersion: CURRENT_PREFS_SCHEMA_VERSION,
@@ -368,12 +447,20 @@ export function shouldAutoOpenOnboarding(
   prefs: StoredUserPreferences,
   opts: { nowMs?: number; hasModelConfig?: boolean } = {}
 ): boolean {
-  const hasModelConfig =
-    opts.hasModelConfig ?? hasConfiguredApiKey(prefs.clientProfile);
-  if (hasModelConfig || isOnboardingActivated(prefs)) return false;
+  const hasByokKey = hasConfiguredApiKey(prefs.clientProfile);
+  if (hasByokKey || isOnboardingActivated(prefs)) return false;
   const onboarding = prefs.onboarding ?? DEFAULT_ONBOARDING_STATE;
-  if (onboarding.status === 'pending') return true;
+  const hasModelConfig =
+    opts.hasModelConfig ?? hasReadyModelChannel(prefs.clientProfile);
+  if (onboarding.status === 'pending') {
+    const isOfficialRelay =
+      (prefs.clientProfile?.modelSettings?.providerMode ?? 'official_relay') ===
+      'official_relay';
+    if (!isOfficialRelay && hasModelConfig) return false;
+    return true;
+  }
   if (onboarding.status !== 'skipped') return false;
+  if (hasModelConfig) return false;
   const nowMs = opts.nowMs ?? Date.now();
   const lastNudge = Math.max(
     onboarding.updatedAtMs,

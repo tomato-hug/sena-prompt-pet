@@ -2,13 +2,14 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
+<meta property="og:image" content="https://sena.douqu.online/assets/screenshots/perch-actions-demo.gif">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>星奈 Sena Prompt Pet — 按一下 ⌥E，大白话原地变成专业提示词</title>
 <meta name="description" content="开源提示词优化工具：在任何输入框打一句大白话，按 ⌥E 原地改写成结构化专业提示词——Claude Code、Cursor、ChatGPT 都能用。附带一只打字弹钢琴的桌宠。Mac / Windows 免费，国内直连下载。">
 <meta property="og:title" content="星奈 Sena Prompt Pet — 按一下 ⌥E，大白话变专业提示词">
 <meta property="og:description" content="在任何输入框按 ⌥E，口语草稿原地变成专业提示词。免费开源，Mac / Windows 双端。">
 <meta property="og:type" content="website">
-<meta property="og:url" content="https://tomato-hug.github.io/sena-prompt-pet/">
+<meta property="og:url" content="https://sena.douqu.online/">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎹</text></svg>">
 <style>
 :root{--bg:#0a0a10;--bg2:#10101a;--card:#15151f;--card2:#1a1a26;--line:#262635;--txt:#f2f2f7;--mut:#a7a7ba;--dim:#7c7c92;--acc:#ffd75e;--acc2:#ffb347;--vio:#8b7cf6}
@@ -39,6 +40,13 @@ h1 .hl{background:linear-gradient(92deg,var(--acc),var(--acc2) 55%,var(--vio));-
 .stats{display:flex;gap:12px;justify-content:center;flex-wrap:wrap;margin-top:26px;font-size:13.5px;color:var(--dim)}
 .stats span{border:1px solid var(--line);background:rgba(255,255,255,.02);padding:6px 13px;border-radius:99px}
 .stats b{color:var(--txt)}
+.heropiano{margin:34px auto 6px;max-width:880px}
+.heropiano img{width:100%;border-radius:20px;box-shadow:0 24px 70px rgba(13,148,136,.35),0 8px 28px rgba(0,0,0,.45);border:1px solid rgba(255,255,255,.08)}
+.heropiano figcaption{margin-top:12px;color:var(--mut);font-size:14px}
+.skinsimg{margin:26px auto 0;max-width:920px}
+.skinsimg img{width:100%;border-radius:20px;box-shadow:0 20px 60px rgba(0,0,0,.4);border:1px solid rgba(255,255,255,.08)}
+.skinrow{display:flex;flex-wrap:wrap;gap:10px;justify-content:center;margin-top:18px}
+.skinrow span{background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.1);border-radius:999px;padding:7px 16px;font-size:14px}
 .vidbox{max-width:880px;margin:44px auto 0;border-radius:18px;overflow:hidden;border:1px solid var(--line);box-shadow:0 30px 80px rgba(0,0,0,.55);background:#000}
 .vidbox video{display:block;width:100%;height:auto}
 .vidcap{font-size:13px;color:var(--dim);margin-top:12px;text-align:center}
@@ -47,6 +55,16 @@ h2{font-size:clamp(24px,3.4vw,34px);font-weight:800;text-align:center}
 .lead{text-align:center;color:var(--mut);max-width:660px;margin:12px auto 0;font-size:16px}
 .cmp{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:34px}
 @media(max-width:720px){.cmp{grid-template-columns:1fr}}
+@media(max-width:720px){
+  .navin{flex-wrap:wrap;gap:8px;padding:10px 14px}
+  .navlinks{gap:12px;font-size:13px;flex-wrap:wrap}
+  .navlinks a:not(.navstar):not(.langsw){display:none}
+  header.hero{padding:52px 16px 28px}
+  .wrap{padding:0 14px}
+  section{padding:44px 0 4px}
+  .btn{padding:12px 20px;font-size:15px}
+}
+
 .cmp .box{border-radius:16px;padding:22px;font-size:15px;line-height:1.8}
 .cmp .before{background:var(--card);border:1px solid var(--line);color:var(--mut)}
 .cmp .after{background:linear-gradient(160deg,#1d1a10,#15151f 60%);border:1px solid rgba(255,215,94,.45);color:var(--txt)}
@@ -119,13 +137,32 @@ summary{cursor:pointer;color:var(--mut);font-size:13px}
 footer{border-top:1px solid var(--line);margin-top:70px;padding:30px 20px 44px;text-align:center;color:var(--dim);font-size:13.5px}
 footer a{color:var(--mut)}
 </style>
+<script>
+(function(){try{
+  var pref=localStorage.getItem('sena-lang');
+  var isEn=location.pathname.indexOf('/en/')!==-1;
+  if(!pref){
+    var l=(navigator.language||'zh').toLowerCase();
+    pref=l.indexOf('zh')===0?'zh':'en';
+  }
+  if(pref==='en'&&!isEn){location.replace('en/'+location.search+location.hash);}
+  if(pref==='zh'&&isEn){location.replace('../'+location.search+location.hash);}
+  document.addEventListener('click',function(e){
+    var a=e.target.closest&&e.target.closest('a[href]');
+    if(!a)return;
+    var h=a.getAttribute('href')||'';
+    if(h.indexOf('en/')===0||h==='/en/'||h.endsWith('/en/'))localStorage.setItem('sena-lang','en');
+    if(h==='../'||h==='./'||h==='/')localStorage.setItem('sena-lang','zh');
+  });
+}catch(e){}})();
+</script>
 </head>
 <body>
 <nav><div class="navin">
   <div class="logo">🎹 星奈 <span>Sena Prompt Pet</span></div>
   <div class="navlinks">
     <a href="#how">怎么用</a><a href="#features">功能</a><a href="#download">下载</a><a href="#faq">常见问题</a>
-    <a href="en/">English</a>
+    <a href="en/" class="langsw">English</a>
     <a class="navstar" href="https://github.com/tomato-hug/sena-prompt-pet" target="_blank" rel="noopener">⭐ Star</a>
   </div>
 </div></nav>
@@ -141,9 +178,13 @@ footer a{color:var(--mut)}
       <a class="btn btn-s" href="https://github.com/tomato-hug/sena-prompt-pet" target="_blank" rel="noopener">⭐ GitHub 点 Star</a>
     </div>
     <div class="stats">
-      <span><b>700+</b> 次下载</span><span>macOS 已通过 <b>Apple 公证</b></span><span><b>Apache-2.0</b> 开源</span><span><b>零</b>键码留存</span>
+      <span><b>800+</b> 次下载</span><span>macOS 已通过 <b>Apple 公证</b></span><span><b>Apache-2.0</b> 开源</span><span><b>零</b>键码留存</span>
     </div>
-    <div class="vidbox"><video src="sena-promo-zh.mp4" controls playsinline preload="metadata"></video></div>
+    <figure class="heropiano">
+      <img src="en/piano-senas.png" alt="五套皮肤的星奈坐在发光的钢琴键盘上" loading="eager">
+      <figcaption>五只星奈，一台钢琴——她会跟着你的打字节奏弹 17 首名曲。</figcaption>
+    </figure>
+    <div class="vidbox"><video src="sena-promo-zh.mp4" poster="poster-zh.jpg" controls playsinline preload="metadata"></video></div>
     <p class="vidcap">68 秒看懂：大白话进去，专业提示词出来——顺带一只打字弹钢琴的桌宠。</p>
   </div>
 </header>
@@ -182,11 +223,25 @@ footer a{color:var(--mut)}
     <div class="feats">
       <div class="feat"><div class="ic">🎯</div><h3>9 类专家风格 + 自定义</h3><p>写代码、写文案、做分析、AI 绘画……按场景切换改写风格，也可以自己定义。</p></div>
       <div class="feat"><div class="ic">🛡️</div><h3>保真管线</h3><p>链接、代码块、文件路径、参数数字原样通过。改的是结构，不是你的事实。</p></div>
-      <div class="feat"><div class="ic">🔒</div><h3>零键码留存</h3><p>桌宠只读系统按键计数器感知节奏，物理上不知道你按了什么键。API Key 存系统钥匙串，不落明文。</p></div>
+      <div class="feat"><div class="ic">🔒</div><h3>零键码留存</h3><p>桌宠只读系统按键计数器感知节奏，物理上不知道你按了什么键。API Key 只存本机，不落明文，只发往你自配的模型接口。</p></div>
       <div class="feat"><div class="ic">🔌</div><h3>模型自己选</h3><p>默认 DeepSeek，支持通义、Kimi 等 OpenAI 兼容接口，也能接本地 Ollama 断网使用。无账号、无订阅。</p></div>
-      <div class="feat"><div class="ic">🎹</div><h3>17 首名曲 · 4 套皮肤</h3><p>《土耳其进行曲》到《卡农》，按你的打字节奏演奏。58 组动作、6 大性格，占屏幕但赚回票价。</p></div>
+      <div class="feat"><div class="ic">🎹</div><h3>17 首名曲 · 5 套皮肤</h3><p>《土耳其进行曲》到《卡农》，按你的打字节奏演奏。五套皮肤带专属舞蹈、6 大性格，占屏幕但赚回票价。</p></div>
       <div class="feat"><div class="ic">⚡</div><h3>原生轻量 · 国内直连</h3><p>Tauri（Rust + React）构建，体积小；四级国内回退源自动更新，不挂梯子也能下载升级，全程签名校验。</p></div>
     </div>
+  </div>
+</section>
+
+<section id="skins">
+  <div class="wrap">
+    <h2>认识五只星奈</h2>
+    <p class="lead">星月学院、青瓷云鹤、锦鲤灯会、山海星图，还有新登场的草莓甜心——五套全部重绘，每套带专属道具和舞蹈。随时换，她照样弹琴陪你。</p>
+    <figure class="skinsimg">
+      <img src="assets/screenshots/skins-switcher.png" alt="星奈五套皮肤：星月学院、青瓷云鹤、锦鲤灯会、山海星图、草莓甜心" loading="lazy">
+    </figure>
+    <div class="skinrow">
+      <span>🌙 星月学院</span><span>🦩 青瓷云鹤</span><span>🏮 锦鲤灯会</span><span>✨ 山海星图</span><span>🍓 草莓甜心</span>
+    </div>
+    <p class="lead" style="margin-top:18px">想做自己的皮肤？导入功能已在路线图上，社区作品收在 <a href="https://github.com/tomato-hug/awesome-sena" target="_blank" rel="noopener">Awesome Sena</a>。</p>
   </div>
 </section>
 
@@ -202,8 +257,8 @@ footer a{color:var(--mut)}
       <div class="dcard hot">
         <h3>① 直接下载<span class="badge">推荐</span></h3>
         <p>选系统，点一下，装好就能用。默认国内高速直连线路，不挂梯子。</p>
-        <a class="dlbtn" id="dl-mac" href="https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.1.9/SenaPromptPet_2.1.9_aarch64.dmg" target="_blank" rel="noopener">🍎 下载 macOS 版<small id="dl-mac-sub">Apple Silicon · .dmg</small></a>
-        <a class="dlbtn" id="dl-win" href="https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.1.9/SenaPromptPet_2.1.9_x64-setup.exe" target="_blank" rel="noopener">🪟 下载 Windows 版<small id="dl-win-sub">x64 · 安装包 .exe</small></a>
+        <a class="dlbtn" id="dl-mac" href="https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.2.1/SenaPromptPet_2.2.1_aarch64.dmg" target="_blank" rel="noopener">🍎 下载 macOS 版<small id="dl-mac-sub">Apple Silicon · .dmg</small></a>
+        <a class="dlbtn" id="dl-win" href="https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.2.1/SenaPromptPet_2.2.1_x64-setup.exe" target="_blank" rel="noopener">🪟 下载 Windows 版<small id="dl-win-sub">x64 · 安装包 .exe</small></a>
         <p class="robenote" id="robenote">正在为你测速选最快线路…</p>
         <details>
           <summary>手动切换下载线路</summary>
@@ -246,7 +301,8 @@ footer a{color:var(--mut)}
       </div>
       <p class="warn">⚠️ 还在用 v2.1.4 或更早版本？那些版本的自动更新已失效——下载上方最新版覆盖安装即可（设置和数据保留）。v2.1.5 起自动更新正常。</p>
     </div>
-    <p class="vernote" id="vernote">最新版本 <span id="ver">v2.1.9</span> · <a href="https://github.com/tomato-hug/sena-prompt-pet/releases" target="_blank" rel="noopener">全部版本</a></p>
+    <p class="rollback" style="background:#12351f;border:1px solid #4ade80;color:#bbf7d0;border-radius:10px;padding:10px 14px;font-size:14px;line-height:1.6">v2.2.0 已撤回，请覆盖安装 <b>v2.2.1</b>（数据保留）。五套皮肤已随修复版回归，官方免费中转已内置。</p>
+    <p class="vernote" id="vernote">最新版本 <span id="ver">v2.2.1</span> · <a href="https://github.com/tomato-hug/sena-prompt-pet/releases" target="_blank" rel="noopener">全部版本</a></p>
     <p style="text-align:center;margin-top:14px"><a href="https://alternativeto.net/software/sena-prompt-pet/about/?utm_source=badge&utm_medium=referral" target="_blank" rel="noopener"><img src="https://alternativeto.net/static/badges/badge-compact-color.svg" alt="Sena Prompt Pet | AlternativeTo" width="244" height="79" style="width:244px;height:79px"></a></p>
   </div>
 </section>
@@ -256,7 +312,7 @@ footer a{color:var(--mut)}
     <h2>常见问题</h2>
     <div class="faq">
       <details><summary>星奈会读我打的所有字吗？</summary><p>不会。改写只在你按 ⌥E 时对当前输入框的草稿发生。桌宠靠系统按键计数器感知节奏，物理上不知道你按了哪个键，没有键码记录。</p></details>
-      <details><summary>能用哪些模型？</summary><p>默认 DeepSeek；支持通义、Kimi 等 OpenAI 兼容接口，也能接本地 Ollama 完全断网使用。Key 存在系统钥匙串，不落明文。</p></details>
+      <details><summary>能用哪些模型？</summary><p>装上即可用：官方免费中转每月 100 次、零配置、不存储文本。也可以自带 Key 接 DeepSeek、通义、Kimi 等 OpenAI 兼容接口，或接本地 Ollama 完全断网使用——自带 Key 免费不限，Key 存在本机、不落明文，只发往你自配的模型接口。</p></details>
       <details><summary>改错了怎么办？</summary><p>8 秒内一键撤回，原文完整恢复。链接、代码、数字有保真管线保护。遇到改坏的案例，欢迎去 GitHub 提 Issue——失败案例对我们最有价值。</p></details>
       <details><summary>真的免费吗？</summary><p>真免费，Apache-2.0 开源，无账号无订阅。唯一的成本是你自己的模型 API 用量（本地 Ollama 则为零）。好用的话点个 Star，帮我们冲 50 上 Product Hunt。</p></details>
       <details><summary>国内下载要梯子吗？</summary><p>不用。本页默认就是国内高速直连线路并自动测速选最快；应用内更新也有四级回退源，签名校验齐全。</p></details>
@@ -276,6 +332,7 @@ footer a{color:var(--mut)}
     <div class="links">
       <a href="https://github.com/tomato-hug/sena-prompt-pet" target="_blank" rel="noopener">⭐ GitHub — tomato-hug/sena-prompt-pet</a>
       <a href="https://x.com/senaprompt" target="_blank" rel="noopener">𝕏 @senaprompt</a>
+      <a href="https://github.com/tomato-hug/sena-prompt-pet/discussions" target="_blank" rel="noopener">💬 Discussions</a>
       <a href="https://www.youtube.com/@SenaPromptPet" target="_blank" rel="noopener">▶ YouTube</a>
       <a href="https://github.com/tomato-hug/sena-prompt-pet/issues" target="_blank" rel="noopener">🐛 提 Issue</a>
       <a href="mailto:wreedeamico@gmail.com">✉️ wreedeamico@gmail.com</a>
@@ -293,8 +350,9 @@ footer a{color:var(--mut)}
   var API='https://api.github.com/repos/tomato-hug/sena-prompt-pet';
   var GH_DL='https://github.com/tomato-hug/sena-prompt-pet/releases/download';
   var curPrefix='https://gh-proxy.com/';
-  var rawMacUrl=GH_DL+'/v2.1.9/SenaPromptPet_2.1.9_aarch64.dmg';
-  var rawWinUrl=GH_DL+'/v2.1.9/SenaPromptPet_2.1.9_x64-setup.exe';
+  var rawMacUrl=GH_DL+'/v2.2.1/SenaPromptPet_2.2.1_aarch64.dmg';
+  var rawWinUrl=GH_DL+'/v2.2.1/SenaPromptPet_2.2.1_x64-setup.exe';
+  var rawProbeUrl=GH_DL+'/v2.2.1/latest-stable.json';
   function applyLinks(){
     document.getElementById('dl-mac').href=curPrefix+rawMacUrl;
     document.getElementById('dl-win').href=curPrefix+rawWinUrl;
@@ -332,12 +390,13 @@ footer a{color:var(--mut)}
     }
     btns.forEach(function(btn,i){
       var prefix=btn.getAttribute('data-prefix')||'';
-      var url=prefix+rawWinUrl;
+      var url=prefix+rawProbeUrl;
       var t0=Date.now();
       var ctrl=('AbortController' in window)?new AbortController():null;
       var timer=ctrl?setTimeout(function(){ctrl.abort()},7000):null;
-      fetch(url,{headers:{'Range':'bytes=0-1023'},mode:'no-cors',cache:'no-store',signal:ctrl?ctrl.signal:undefined}).then(function(){
+      fetch(url,{mode:'no-cors',cache:'no-store',signal:ctrl?ctrl.signal:undefined}).then(function(){
         if(timer)clearTimeout(timer);
+        if(ctrl)ctrl.abort();
         results[i]=Date.now()-t0;
         var d=btn.querySelector('[data-dot]'); if(d)d.className='rdot ok';
         done();
@@ -352,14 +411,14 @@ footer a{color:var(--mut)}
   setTimeout(probeRoutes,2600);
   // 一键复制安装提示词（发给 WorkBuddy / 豆包等 AI 助手）
   function buildPrompt(){
-    var v=(document.getElementById('ver').textContent||'v2.1.9').trim();
+    var v=(document.getElementById('ver').textContent||'v2.2.1').trim();
     var vn=v.replace(/^v/i,'');
     var mac='SenaPromptPet_'+vn+'_aarch64.dmg';
     var win='SenaPromptPet_'+vn+'_x64-setup.exe';
     var base='https://github.com/tomato-hug/sena-prompt-pet/releases/download/'+v+'/';
     var mirrors=['https://gh-proxy.com/','https://ghfast.top/','https://gh-proxy.org/','https://gh.noki.icu/','https://gh.idayer.com/',''];
     function urls(f){ return mirrors.map(function(m,i){ return '  '+(i+1)+'. '+(m?m+base+f:base+f+'（GitHub 官方源）'); }).join('\n'); }
-    return '请帮我下载并安装「星奈 Sena Prompt Pet」'+v+'（一款开源的提示词优化 + 音乐桌宠工具，Apache-2.0，官网 https://tomato-hug.github.io/sena-prompt-pet/ ）。\n\n'
+    return '请帮我下载并安装「星奈 Sena Prompt Pet」'+v+'（一款开源的提示词优化 + 音乐桌宠工具，Apache-2.0，官网 https://sena.douqu.online/ ）。\n\n'
       +'第一步：判断我的操作系统，按对应地址下载（每个系统给了 6 条线路）：\n'
       +'· macOS（Apple Silicon）下载 '+mac+'：\n'+urls(mac)+'\n'
       +'· Windows 10/11（x64）下载 '+win+'：\n'+urls(win)+'\n\n'
@@ -387,6 +446,7 @@ footer a{color:var(--mut)}
     document.getElementById('ver').textContent=tag;
     rawMacUrl=GH_DL+'/'+tag+'/SenaPromptPet_'+v+'_aarch64.dmg';
     rawWinUrl=GH_DL+'/'+tag+'/SenaPromptPet_'+v+'_x64-setup.exe';
+    rawProbeUrl=GH_DL+'/'+tag+'/latest-stable.json';
     applyLinks();
     refreshPrompt();
     probeRoutes();
@@ -396,17 +456,7 @@ footer a{color:var(--mut)}
       document.getElementById('starnum').textContent='· '+d.stargazers_count+' stars';
     }
   }).catch(function(){});
-  fetch(API+'/releases/latest').then(function(r){return r.json()}).then(function(d){
-    if(!d || !d.assets) return;
-    document.getElementById('ver').textContent=d.tag_name;
-    d.assets.forEach(function(a){
-      if(/\.dmg$/i.test(a.name)) rawMacUrl=a.browser_download_url;
-      if(/\.exe$/i.test(a.name)) rawWinUrl=a.browser_download_url;
-    });
-    applyLinks();
-    refreshPrompt();
-    return fetch(API+'/releases?per_page=100');
-  }).then(function(r){ return r ? r.json() : null; }).then(function(rels){
+  fetch(API+'/releases?per_page=100').then(function(r){return r.ok?r.json():null}).then(function(rels){
     if(!rels || !rels.length) return;
     var dmg=0, exe=0;
     rels.forEach(function(rel){

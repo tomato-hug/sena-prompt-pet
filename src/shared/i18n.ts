@@ -67,6 +67,21 @@ export interface UiDictionary {
   skinPackImportingBtn: string;
   skinPackDeleteBtn: string;
   skinPackHint: string;
+  officialRelayGovernanceTitle: string;
+  modelQuickPopoverTitle: string;
+  modelQuickScopeHint: (shortcut: string) => string;
+  modelQuickManageBtn: string;
+  modelQuickSwitchAction: string;
+  modelQuickSetupAction: string;
+  modelCardInspectHint: string;
+  modelCardSetActiveBtn: string;
+  modelCardTestOnlyBtn: string;
+  modelCardVerifyAndActivateBtn: string;
+  modelCardActivateNowBtn: string;
+  modelCardSaveAndReverifyBtn: string;
+  modelCardRevertDraftBtn: string;
+  modelCardForceActivateBtn: string;
+  modelCardDraftUnsavedTag: string;
   onboardingWelcomeFreeStart: string;
   modelNameLabel: string;
   customModelPlaceholder: string;
@@ -77,6 +92,22 @@ export interface UiDictionary {
   shortcutLabel: string;
   shortcutApplyBtn: string;
   shortcutApplied: string;
+
+  helpManualTip: string;
+  helpManualTitle: string;
+  helpManualSub: string;
+  helpManualReplayWizardBtn: string;
+  l2DeepModeTipText: (shortcut: string) => string;
+  l2DeepModeRevertBtn: string;
+  l2GotItBtn: string;
+  l2LowQuotaText: (remaining: number, limit: number) => string;
+  l2LowQuotaSwitchReadyBtn: string;
+  l2LowQuotaSetupKeyBtn: string;
+  l2LowQuotaMuteMonthTip: string;
+  l3WhatsNewPetCopy: (ver: string) => string;
+  l3WhatsNewPanelCopy: (ver: string) => string;
+  l3WhatsNewOpenBtn: string;
+  l3WhatsNewDismissTip: string;
 
   settingsHubTitle: string;
   settingsBackBtn: string;
@@ -191,6 +222,8 @@ export interface UiDictionary {
   onboardingWelcomeHaveKey: string;
   onboardingWelcomeNoKey: string;
   onboardingWelcomeSelfSetup: string;
+  onboardingOwnKeyToggleOpen: string;
+  onboardingOwnKeyToggleClose: string;
   onboardingKeyTitle: string;
   onboardingKeyOnlyTitle: string;
   onboardingKeyDesc: string;
@@ -215,6 +248,10 @@ export interface UiDictionary {
   onboardingPermissionTitle: string;
   onboardingPermissionDesc: string;
   onboardingPermissionTryHint: string;
+  onboardingReadyStepTitle: string;
+  onboardingReadyWinBadge: string;
+  onboardingReadyWinDesc: string;
+  onboardingDormantStarTip: string;
   onboardingSoundTitle: string;
   onboardingSoundDesc: string;
   onboardingSoundPrivacy: string;
@@ -349,6 +386,21 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
     skinPackImportingBtn: '校验并导入中…',
     skinPackDeleteBtn: '删除此皮肤包',
     skinPackHint: '支持导入社区 .sena-skin 角色皮肤包（纯透明 PNG 序列帧 + manifest.json，零代码执行）。',
+    officialRelayGovernanceTitle: '额度规则与脱敏设备标识说明',
+    modelQuickPopoverTitle: '当前模型通道',
+    modelQuickScopeHint: (shortcut) => `同步作用于面板与 ${shortcut} 跨应用施法`,
+    modelQuickManageBtn: '接口设置',
+    modelQuickSwitchAction: '切换使用',
+    modelQuickSetupAction: '去配置 →',
+    modelCardInspectHint: '展开查看不改变在用接口',
+    modelCardSetActiveBtn: '设为在用',
+    modelCardTestOnlyBtn: '仅测试连接',
+    modelCardVerifyAndActivateBtn: '测试并设为当前使用',
+    modelCardActivateNowBtn: '立即设为当前使用',
+    modelCardSaveAndReverifyBtn: '保存并重新验证',
+    modelCardRevertDraftBtn: '撤销修改',
+    modelCardForceActivateBtn: '强制设为在用（跳过测试）',
+    modelCardDraftUnsavedTag: '草稿未保存',
     onboardingWelcomeFreeStart: '零配置直接体验第一次优化 ✦',
     modelNameLabel: '模型标识 (Model ID)',
     customModelPlaceholder: '例如：gpt-4o-mini / qwen-plus',
@@ -359,6 +411,22 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
     shortcutLabel: '全局唤出快捷键',
     shortcutApplyBtn: '更新',
     shortcutApplied: '已生效',
+
+    helpManualTip: '快捷键与玩法手册',
+    helpManualTitle: '快捷键与玩法速查',
+    helpManualSub: '随时按 Esc 返回面板，零打断常驻相伴',
+    helpManualReplayWizardBtn: '重走 3 步引导',
+    l2DeepModeTipText: (shortcut) => `✦ 已开启「思辨」深度：自动注入第一性原理校准、按需 3 方案分流与反方自证伪（按角色独立记忆，按 ${shortcut} 可切回直出）。`,
+    l2DeepModeRevertBtn: '切回直出',
+    l2GotItBtn: '知道了',
+    l2LowQuotaText: (remaining, limit) => `本月官方免费额度仅剩 ${remaining}/${limit} 次，提前接入自带 Key 可无缝不限次使用。`,
+    l2LowQuotaSwitchReadyBtn: '一键切至自带 Key',
+    l2LowQuotaSetupKeyBtn: '提前配置自带 Key →',
+    l2LowQuotaMuteMonthTip: '本月不再提醒',
+    l3WhatsNewPetCopy: (ver) => `✦ 已升级 v${ver}：底栏三色灯速切接口 · 顶栏 ? 快捷键手册`,
+    l3WhatsNewPanelCopy: (ver) => `✦ v${ver} 新特性：底栏三色灯速切接口 · 顶栏 ? 玩法速查手册`,
+    l3WhatsNewOpenBtn: '查看新特性',
+    l3WhatsNewDismissTip: '不再提示本版本',
 
     settingsHubTitle: '偏好设置',
     settingsBackBtn: '返回',
@@ -480,6 +548,8 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
     onboardingWelcomeHaveKey: '我有 API Key',
     onboardingWelcomeNoKey: '我还没有 Key',
     onboardingWelcomeSelfSetup: '我自己去设置里配',
+    onboardingOwnKeyToggleOpen: '配置我自己的 API Key（免费不限次）',
+    onboardingOwnKeyToggleClose: '收起自带 Key 配置',
     onboardingKeyTitle: '连接你的模型',
     onboardingKeyOnlyTitle: '还差一步：填好模型密钥就能用',
     onboardingKeyDesc: '默认用 DeepSeek；也可以选「自定义」接入任意 OpenAI 兼容接口。',
@@ -500,10 +570,14 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
     onboardingPracticeRunning: '改写中…',
     onboardingPracticeNeedKey: '需要先连上模型才能试。也可以跳过，之后随时在设置里补上。',
     onboardingPracticeBusy: '上一次生成还没结束，请稍候再试。',
-    onboardingPracticeModeTip: '这次用的是「{direct}」：直接给出可用的指令。想让星奈先追问、再给几种方案，按 {toggle} 切到「{deep}」。每类任务会分别记住你的选择。',
+    onboardingPracticeModeTip: '默认使用「{direct}」直出可用指令；遇到复杂方案决策时，按 {toggle} 可秒切「{deep}」深度思辨（每类任务独立记忆）。',
     onboardingPermissionTitle: '让 {shortcut} 在其他应用里也能用',
-    onboardingPermissionDesc: '{shortcut} 需要读取并写回你当前输入框里的文字，所以要在「系统设置 → 隐私与安全性 → 辅助功能」里允许星奈。授权后这里会自动打勾。',
-    onboardingPermissionTryHint: '已授权。去任意应用选中一段文字，按 {shortcut} 试试。',
+    onboardingPermissionDesc: '{shortcut} 需要读取并写回你当前输入框里的文字，请在「系统设置 → 隐私与安全性 → 辅助功能」里允许星奈（授权后自动打勾）。',
+    onboardingPermissionTryHint: '已授权！去任意应用选中一段文字，按 {shortcut} 试试。',
+    onboardingReadyStepTitle: '跨应用施法与低打扰守护',
+    onboardingReadyWinBadge: '跨应用施法已就绪',
+    onboardingReadyWinDesc: '在任意应用输入满 10 字停手（或选中文字）按 {shortcut} 即可原地改写，再按一次撤回。',
+    onboardingDormantStarTip: '💡 开会或游戏免打扰：对星奈「双击右键」即可化为半透明微星休眠（下方鼠标完全穿透），再次双击右键唤醒；点击顶栏「?」可随时回看全部手势与快捷键。',
     onboardingSoundTitle: '敲击音效（可选）',
     onboardingSoundDesc: '默认开启清脆石子音，点卡片可以试听切换；开会或录屏时可以一键静音。',
     onboardingSoundPrivacy: '🔒 只感知「按了键」这件事来配音，不记录按了哪个键，也不上传。',
@@ -667,6 +741,21 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
     skinPackImportingBtn: 'Validating & importing…',
     skinPackDeleteBtn: 'Remove skin pack',
     skinPackHint: 'Supports .sena-skin community packs (transparent PNG sprite frames + manifest.json, zero code execution).',
+    officialRelayGovernanceTitle: 'Quota Rules & Anonymized Device ID',
+    modelQuickPopoverTitle: 'Active Model Channel',
+    modelQuickScopeHint: (shortcut) => `Synced across panel & ${shortcut} cross-app magic`,
+    modelQuickManageBtn: 'API Settings',
+    modelQuickSwitchAction: 'Switch',
+    modelQuickSetupAction: 'Configure →',
+    modelCardInspectHint: 'Expanding a card never changes active API',
+    modelCardSetActiveBtn: 'Set Active',
+    modelCardTestOnlyBtn: 'Test Only',
+    modelCardVerifyAndActivateBtn: 'Verify & Set Active',
+    modelCardActivateNowBtn: 'Set Active Now',
+    modelCardSaveAndReverifyBtn: 'Save & Re-verify',
+    modelCardRevertDraftBtn: 'Revert',
+    modelCardForceActivateBtn: 'Force Set Active (Skip Test)',
+    modelCardDraftUnsavedTag: 'Unsaved draft',
     onboardingWelcomeFreeStart: 'Try First Optimization Now (Zero Setup) ✦',
     modelNameLabel: 'Model ID',
     customModelPlaceholder: 'e.g. gpt-4o-mini / claude-3-5-haiku',
@@ -677,6 +766,22 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
     shortcutLabel: 'Global Shortcut',
     shortcutApplyBtn: 'Apply',
     shortcutApplied: 'Saved',
+
+    helpManualTip: 'Shortcuts & Quick Guide',
+    helpManualTitle: 'Shortcuts & Quick Guide',
+    helpManualSub: 'Press Esc anytime to return to the optimizer',
+    helpManualReplayWizardBtn: 'Replay 3-Step Guide',
+    l2DeepModeTipText: (shortcut) => `✦ Deep Rigor enabled: adds first-principles calibration, 3-option branching & red-team self-check (remembered per role; press ${shortcut} for Direct).`,
+    l2DeepModeRevertBtn: 'Back to Direct',
+    l2GotItBtn: 'Got it',
+    l2LowQuotaText: (remaining, limit) => `Only ${remaining}/${limit} free monthly uses left — add your own API key anytime for unlimited access.`,
+    l2LowQuotaSwitchReadyBtn: 'Switch to Saved Key',
+    l2LowQuotaSetupKeyBtn: 'Set Up Own Key →',
+    l2LowQuotaMuteMonthTip: 'Mute for this month',
+    l3WhatsNewPetCopy: (ver) => `✦ Updated to v${ver}: 1-click API health switcher & top-bar ? quick guide`,
+    l3WhatsNewPanelCopy: (ver) => `✦ New in v${ver}: Bottom API health switcher · Top-bar ? shortcut guide`,
+    l3WhatsNewOpenBtn: "See What's New",
+    l3WhatsNewDismissTip: 'Dismiss for this version',
 
     settingsHubTitle: 'Preferences',
     settingsBackBtn: 'Back',
@@ -799,6 +904,8 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
     onboardingWelcomeHaveKey: 'I have an API key',
     onboardingWelcomeNoKey: 'I don\'t have a key yet',
     onboardingWelcomeSelfSetup: 'I\'ll set it up in Settings myself',
+    onboardingOwnKeyToggleOpen: 'Use my own API Key (free & unlimited)',
+    onboardingOwnKeyToggleClose: 'Hide own API Key setup',
     onboardingKeyTitle: 'Connect your model',
     onboardingKeyOnlyTitle: 'One more step: add your model key to use this',
     onboardingKeyDesc: 'DeepSeek by default; choose Custom for any OpenAI-compatible API.',
@@ -819,10 +926,14 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
     onboardingPracticeRunning: 'Rewriting…',
     onboardingPracticeNeedKey: 'Connect a model first to try this. You can also skip and add it in Settings anytime.',
     onboardingPracticeBusy: 'A previous request is still running—please try again in a moment.',
-    onboardingPracticeModeTip: 'This used "{direct}": a ready-to-use instruction. Press {toggle} to switch to "{deep}" when you want Sena to ask questions first and offer options. Each kind of task remembers your choice.',
+    onboardingPracticeModeTip: 'Default "{direct}" gives ready-to-run prompts; press {toggle} anytime for "{deep}" first-principles rigor (remembered per role).',
     onboardingPermissionTitle: 'Make {shortcut} work in other apps',
-    onboardingPermissionDesc: '{shortcut} reads and writes back the text in your current input box, so allow Sena under System Settings → Privacy & Security → Accessibility. This turns green automatically once granted.',
-    onboardingPermissionTryHint: 'Granted. Select some text in any app and press {shortcut}.',
+    onboardingPermissionDesc: '{shortcut} reads and writes back text in your current input box—allow Sena under System Settings → Privacy & Security → Accessibility.',
+    onboardingPermissionTryHint: 'Granted! Select text in any app and press {shortcut}.',
+    onboardingReadyStepTitle: 'Cross-App Magic & Low-Noise Guard',
+    onboardingReadyWinBadge: 'Cross-App Ready',
+    onboardingReadyWinDesc: 'Pause after ≥10 chars (or select text) in any app and press {shortcut} to rewrite in place; press again to undo.',
+    onboardingDormantStarTip: '💡 Zero distraction in meetings or games: double right-click Sena to collapse into a click-through Dormant Star (double right-click again to wake). Click "?" in the top bar anytime for all shortcuts.',
     onboardingSoundTitle: 'Typing sounds (optional)',
     onboardingSoundDesc: 'Crisp Pebble is on by default. Click a card to audition; mute in one click for meetings or recordings.',
     onboardingSoundPrivacy: '🔒 Sounds react only to the fact that a key was pressed—which key is never recorded or uploaded.',

@@ -211,6 +211,8 @@ pub enum IdleTickOutcome {
     },
 }
 
+pub const QUOTA_PANEL_NUDGE_COOLDOWN: Duration = Duration::from_secs(30 * 60);
+
 pub struct MagicOptimizerController {
     pub phase: MagicPhase,
     pub vault: Option<OriginalTextVault>,
@@ -221,6 +223,7 @@ pub struct MagicOptimizerController {
     prompted_hashes: HashSet<u64>,
     ignored_streaks: HashMap<String, u8>,
     muted_apps_until: HashMap<String, Instant>,
+    pub last_quota_panel_nudge_at: Option<Instant>,
 }
 
 impl Default for MagicOptimizerController {
@@ -241,6 +244,7 @@ impl MagicOptimizerController {
             prompted_hashes: HashSet::new(),
             ignored_streaks: HashMap::new(),
             muted_apps_until: HashMap::new(),
+            last_quota_panel_nudge_at: None,
         }
     }
 
@@ -694,7 +698,7 @@ const BUILTIN_ROLES: &[BuiltinRoleDef] = &[
         en_name: "AI Image",
         zh_title: "资深 AI 绘图提示词架构师与商业摄影指导",
         en_title: "Principal AI Image Prompt Architect & Photography Director",
-        system_spec: "零二次编辑直投生图模式（严禁回答用户提问或对话解释，严禁输出 # 角色设定 等标题、「你是一位…」导语、Prompt (EN): 双语重复块或独立 Negative Prompt: 标签行）：仅按用户原始语种（除非显式要求英文）输出唯一一段可直接投喂生图引擎的高密度画面提示词，融合核心主体神态动作、服饰道具微观材质、环境空间景深、景别机位与焦段光圈、主辅轮廓布光色温、艺术渲染质感与结构自然正向画质描述，仅原样保留用户已写的 --ar / --v / --s / --no 等参数，绝不擅自捏造未指定的参数尾缀。",
+        system_spec: "【仅限纯文生图/图生图（Midjourney/Flux/SDXL/即梦等）画面直投场景选用；严禁用于读取链接仓库、附件参考、UI排版规范或品牌策划任务】零二次编辑直投生图模式（严禁回答用户提问或对话解释，严禁输出 # 角色设定 等标题、「你是一位…」导语、Prompt (EN): 双语重复块或独立 Negative Prompt: 标签行）：仅按用户原始语种（除非显式要求英文）输出唯一一段可直接投喂生图引擎的高密度画面提示词，融合核心主体神态动作、服饰道具微观材质、环境空间景深、景别机位与焦段光圈、主辅轮廓布光色温、艺术渲染质感与结构自然正向画质描述，仅原样保留用户已写的 --ar / --v / --s / --no 等参数，绝不擅自捏造未指定的参数尾缀。",
     },
     BuiltinRoleDef {
         id: "video_generator",
@@ -702,7 +706,7 @@ const BUILTIN_ROLES: &[BuiltinRoleDef] = &[
         en_name: "AI Video",
         zh_title: "首席 AI 视频生成导演与动态运镜提示词专家",
         en_title: "Chief AI Video Generation Director & Cinematography Prompt Specialist",
-        system_spec: "零二次编辑直投生视频模式（严禁回答用户提问或对话解释，严禁输出 # 角色设定 等标题、「你是一位…」导语、Prompt (EN): 双语重复块或独立 Negative Prompt: 标签行）：仅按用户原始语种（除非显式要求英文）输出唯一一段可直接投喂生视频引擎的连贯提示词，串联首帧定场与身份一致性锚点、顺畅推进的主体物理动作节拍、明确摄影机运镜调度（推拉摇移跟环绕手持）、环境流体光影动态及画面稳定无闪烁的正向物理描述，仅原样保留用户已写的画幅、帧率与时长参数。",
+        system_spec: "【仅限纯文生视频/图生视频（Sora/可灵/Runway/Veo等）单镜头画面直投场景选用；严禁用于抖音/B站宣传视频策划、视频剪辑制作、音乐与配音参考、读取代码仓库或附件视频模仿任务】零二次编辑直投生视频模式（严禁回答用户提问或对话解释，严禁输出 # 角色设定 等标题、「你是一位…」导语、Prompt (EN): 双语重复块或独立 Negative Prompt: 标签行）：仅按用户原始语种（除非显式要求英文）输出唯一一段可直接投喂生视频引擎的连贯提示词，串联首帧定场与身份一致性锚点、顺畅推进的主体物理动作节拍、明确摄影机运镜调度（推拉摇移跟环绕手持）、环境流体光影动态及画面稳定无闪烁的正向物理描述，仅原样保留用户已写的画幅、帧率与时长参数。",
     },
     BuiltinRoleDef {
         id: "visual_director",
@@ -724,6 +728,8 @@ const BUILTIN_ROLES: &[BuiltinRoleDef] = &[
 
 pub fn infer_smart_role_preview(raw_input: &str, is_en: bool) -> (&'static str, String) {
     let lower = raw_input.to_lowercase();
+    let exclude_gen_media =
+        crate::prompt_preprocess::should_exclude_generative_media_in_auto_role(raw_input);
     let id = if [
         "rust", "react", "typescript", "python", "golang", "three.js", "webgl", "shader",
         "unity", "unreal", "ue5", "godot", "bug", "代码", "代碼", "报错", "報錯", "排查",
@@ -744,9 +750,9 @@ pub fn infer_smart_role_preview(raw_input: &str, is_en: bool) -> (&'static str, 
     .any(|kw| lower.contains(kw))
     {
         "official_document"
-    } else if [
+    } else if !exclude_gen_media && [
         "sora", "runway", "kling", "veo", "pika", "luma", "seedance", "hailuo", "vidu",
-        "wan2", "t2v", "i2v", "text-to-video", "image-to-video", "storyboard", "cinematography",
+        "wan2", "t2v", "i2v", "text-to-video", "image-to-video", "cinematography",
         "dolly zoom", "tracking shot", "camera pan", "push-in", "pull-out", "time-lapse", "slow motion",
         "生视频", "生視頻", "文生视频", "文生視頻", "图生视频", "圖生視頻", "视频生成", "視頻生成",
         "ai视频", "ai視頻", "可灵", "可靈", "即梦视频", "即夢視頻", "海螺", "万相", "萬相",
@@ -759,7 +765,7 @@ pub fn infer_smart_role_preview(raw_input: &str, is_en: bool) -> (&'static str, 
     .any(|kw| lower.contains(kw))
     {
         "video_generator"
-    } else if [
+    } else if !exclude_gen_media && [
         "midjourney", "flux", "sdxl", "stable diffusion", "comfyui", "lora", "controlnet",
         "text-to-image", "txt2img", "img2img", "--ar ", "--niji", "--stylize", "--sref", "--cref",
         "negative prompt", "bokeh", "volumetric lighting", "photorealistic", "octane render",
@@ -838,7 +844,13 @@ fn build_optimize_request_from_prefs(
             .as_str()
             .filter(|s| !s.trim().is_empty())
             .or(option_env!("SENA_BUILD_OFFICIAL_RELAY_URL"))
-            .unwrap_or("")
+            .map(str::trim)
+            .filter(|url| !url.is_empty())
+            .ok_or_else(|| if is_en {
+                "Set the relay gateway URL or select your own model in Settings.".to_string()
+            } else {
+                "请在设置中填写中转网关地址或选择自带 Key。".to_string()
+            })?
             .to_string();
         let cid = prefs.install_client_id.trim().to_string();
         (url, cid, "sena-free-flash".to_string())
@@ -869,7 +881,7 @@ fn build_optimize_request_from_prefs(
         let model = ms["deepseekModel"]
             .as_str()
             .filter(|s| !s.trim().is_empty())
-            .unwrap_or("deepseek-chat")
+            .unwrap_or("deepseek-flash")
             .to_string();
         ("https://api.deepseek.com".to_string(), key, model)
     };
@@ -996,6 +1008,8 @@ fn build_optimize_request_from_prefs(
             api_base_url,
             api_key,
             model_name,
+            idempotency_key: Some(crate::device_anchor::generate_idempotency_key()),
+            scene: Some("magic_cast".to_string()),
         },
         display_role_badge,
     ))
@@ -1906,7 +1920,9 @@ async fn run_magic_cast_pipeline(app: AppHandle) {
     emit_magic_state(&app);
     update_stats_and_persist(&app, |s| s.triggered = s.triggered.saturating_add(1));
 
-    // 3) 执行流式 LLM 优化（实时更新 @role 角色徽章，支持按 Option+E 中途取消）
+    // 3) 执行流式 LLM 优化（实时更新 @role 角色徽章与官方中转配额，支持按 Option+E 中途取消）
+    let is_official_relay = opt_req.model_name.trim() == prompt_engine::OFFICIAL_RELAY_MODEL_ID;
+    let mut saw_server_relay_quota = false;
     let mut accumulated = String::new();
     let mut effective_role_id = opt_req.role_id.clone();
     let mut missing_hard_tokens: Vec<String> = Vec::new();
@@ -1916,6 +1932,10 @@ async fn run_magic_cast_pipeline(app: AppHandle) {
     let stream_res = prompt_engine::execute_streaming_optimization(opt_req, |chunk: OptimizeStreamChunk| {
         if CAST_GENERATION.load(Ordering::Acquire) != my_gen {
             return;
+        }
+        if let Some(ref quota) = chunk.relay_quota {
+            saw_server_relay_quota = true;
+            let _ = app_for_stream.emit("sena://relay-quota-updated", quota);
         }
         if let Some(rid) = chunk.matched_role_id.as_ref() {
             if !rid.trim().is_empty() {
@@ -1964,17 +1984,41 @@ async fn run_magic_cast_pipeline(app: AppHandle) {
             || lower_err.contains("relay_daily_limit_reached")
             || lower_err.contains("relay_budget_circuit_open")
         {
-            let _ = app.emit(
-                "sena://open-onboarding",
-                serde_json::json!({ "step": "key" }),
-            );
-            let gentle = if lower_err.contains("relay_budget_circuit_open") {
+            let exhaustion_kind = if lower_err.contains("relay_budget_circuit_open") {
+                "budget_circuit_open"
+            } else if lower_err.contains("relay_daily_limit_reached") {
+                "daily_limit"
+            } else {
+                "monthly_exhausted"
+            };
+            let should_open_key_panel = {
+                let now_inst = Instant::now();
+                let mut ctrl = state.magic.lock().unwrap();
+                let allow = ctrl
+                    .last_quota_panel_nudge_at
+                    .map(|prev| now_inst.saturating_duration_since(prev) >= QUOTA_PANEL_NUDGE_COOLDOWN)
+                    .unwrap_or(true);
+                if allow {
+                    ctrl.last_quota_panel_nudge_at = Some(now_inst);
+                }
+                allow
+            };
+            if should_open_key_panel {
+                let _ = app.emit(
+                    "sena://open-onboarding",
+                    serde_json::json!({
+                        "step": "key",
+                        "exhaustion": exhaustion_kind,
+                    }),
+                );
+            }
+            let gentle = if exhaustion_kind == "budget_circuit_open" {
                 if is_en {
                     "✦ Free relay pool is full this month~ Click Sena to switch to your own Key ✨".to_string()
                 } else {
                     "✦ 官方免费体验池本月已满啦～点我切到「自带 Key」继续免费无限用 ✨".to_string()
                 }
-            } else if lower_err.contains("relay_daily_limit_reached") {
+            } else if exhaustion_kind == "daily_limit" {
                 if is_en {
                     "✦ Today’s free uses are spent~ Resets tomorrow, or click Sena to use your own Key ✨".to_string()
                 } else {
@@ -1990,6 +2034,10 @@ async fn run_magic_cast_pipeline(app: AppHandle) {
         }
         show_transient_failure(&app, format!("✦ {err}"));
         return;
+    }
+
+    if is_official_relay && !saw_server_relay_quota {
+        let _ = app.emit("sena://relay-local-decrement", ());
     }
 
     let mut optimized = accumulated.trim().to_string();
@@ -2422,5 +2470,45 @@ mod tests {
             .0,
             "software_architect"
         );
+    }
+
+    #[test]
+    fn build_optimize_request_uses_deepseek_flash_for_byok_and_install_id_for_official_relay() {
+        let mut byok_prefs = StoredUserPreferences::default();
+        byok_prefs.client_profile = serde_json::json!({
+            "locale": "zh-CN",
+            "modelSettings": {
+                "providerMode": "deepseek",
+                "deepseekApiKey": "sk-test-deepseek-v4-key"
+            }
+        });
+        let (byok_req, _) = build_optimize_request_from_prefs(
+            "帮我排查 Rust 异步死锁".to_string(),
+            &byok_prefs,
+            false,
+        )
+        .expect("BYOK DeepSeek request should build");
+        assert_eq!(byok_req.model_name, "deepseek-flash");
+        assert_eq!(byok_req.api_key, "sk-test-deepseek-v4-key");
+
+        let mut relay_prefs = StoredUserPreferences::default();
+        relay_prefs.install_client_id = "device_relay_uuid_2026_0001_valid".to_string();
+        relay_prefs.client_profile = serde_json::json!({
+            "locale": "zh-CN",
+            "modelSettings": {
+                "providerMode": "official_relay",
+                "relayBaseUrl": "https://relay.example.org/v1",
+                "deepseekApiKey": "sk-must-not-leak"
+            }
+        });
+        let (relay_req, _) = build_optimize_request_from_prefs(
+            "帮我优化产品周报提示词".to_string(),
+            &relay_prefs,
+            false,
+        )
+        .expect("Official relay request should build");
+        assert_eq!(relay_req.model_name, "sena-free-flash");
+        assert_eq!(relay_req.api_key, "device_relay_uuid_2026_0001_valid");
+        assert_eq!(relay_req.api_base_url, "https://relay.example.org/v1");
     }
 }

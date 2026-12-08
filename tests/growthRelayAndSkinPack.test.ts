@@ -62,6 +62,8 @@ test('Priority 1: fresh install defaults to official_relay with zero-config read
   assert.equal(DEFAULT_MODEL_SETTINGS.providerMode, 'official_relay');
   assert.equal(FREE_RELAY_MONTHLY_LIMIT, 100);
   assert.equal(DEFAULT_USER_PREFERENCES.releaseChannel, 'stable');
+
+  // Uninjected bare Node environment (without Vite build-time VITE_SENA_RELAY_URL) accurately reports false
   assert.equal(
     hasReadyModelChannel({
       locale: 'zh-CN',
@@ -69,10 +71,33 @@ test('Priority 1: fresh install defaults to official_relay with zero-config read
       customPersonas: [],
       thinkingDepthMap: {},
     }),
+    false
+  );
+  const uninjectedEp = resolveActiveEndpoint(
+    DEFAULT_MODEL_SETTINGS,
+    'device-alpha-001-uuid'
+  );
+  assert.equal(uninjectedEp.isOfficialRelay, true);
+  assert.equal(uninjectedEp.isComplete, false);
+
+  // Build-injected / configured official relay URL is ready out of the box with zero setup
+  assert.equal(
+    hasReadyModelChannel(
+      {
+        locale: 'zh-CN',
+        modelSettings: DEFAULT_MODEL_SETTINGS,
+        customPersonas: [],
+        thinkingDepthMap: {},
+      },
+      { relayGatewayConfigured: true }
+    ),
     true
   );
-
-  const ep = resolveActiveEndpoint(DEFAULT_MODEL_SETTINGS, 'device-alpha-001-uuid');
+  const configuredRelayUrl = `${TEST_ORIGIN.replace('http:', 'https:')}/v1`;
+  const ep = resolveActiveEndpoint(
+    { ...DEFAULT_MODEL_SETTINGS, relayBaseUrl: configuredRelayUrl },
+    'device-alpha-001-uuid'
+  );
   assert.equal(ep.isOfficialRelay, true);
   assert.equal(ep.isComplete, true);
 

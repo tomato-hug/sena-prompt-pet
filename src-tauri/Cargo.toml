@@ -1,6 +1,6 @@
 [package]
 name = "sena-prompt-pet"
-version = "2.3.0-beta.2"
+version = "2.3.0-beta.3"
 description = "星奈 · 桌面伴侣与专业角色提示词优化助手"
 authors = ["tomato-hug"]
 license = "Apache-2.0"

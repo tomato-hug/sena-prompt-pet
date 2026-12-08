@@ -75,6 +75,27 @@ fn unseal_secret(hex_str: &str) -> String {
     String::from_utf8(bytes).unwrap_or_default()
 }
 
+pub(crate) fn seal_payload(plain: &str) -> String {
+    seal_secret(plain)
+}
+
+pub(crate) fn unseal_payload(hex_str: &str) -> String {
+    unseal_secret(hex_str)
+}
+
+pub(crate) fn os_keychain_get(service: &str, account: &str) -> Option<String> {
+    keychain_backend::get_secret(service, account)
+}
+
+pub(crate) fn os_keychain_set(service: &str, account: &str, secret: &str) -> Result<(), String> {
+    keychain_backend::set_secret(service, account, secret)
+}
+
+#[allow(dead_code)]
+pub(crate) fn os_keychain_delete(service: &str, account: &str) -> Result<(), String> {
+    keychain_backend::delete_secret(service, account)
+}
+
 pub fn load_credentials(config_dir: &Path, use_os_keychain: bool) -> ApiCredentials {
     let vault = read_vault_file(config_dir);
     let mut deepseek = unseal_secret(&vault.deepseek_hex);

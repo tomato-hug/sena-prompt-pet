@@ -1,147 +1,174 @@
-# 星奈 · 提示词优化助手（Sena Prompt Pet）
+<div align="center">
 
-简体中文 | [English](README.en.md) · [下载与版本](#当前版本与下载)
+<img src="docs/assets/hero-banner.png" alt="Sena Prompt Pet — press Option+E, rough drafts become structured prompts" width="100%">
 
+### Type a rough draft. Press `⌥E`. Get a structured prompt — right where you type.
+
+**Sena Prompt Pet** is an open-source desktop companion that turns sloppy drafts into professional AI prompts in any text field,
+then stays by your input box playing piano as you type.
+
+[![Download for macOS](https://img.shields.io/badge/Download-macOS_DMG-0D9488?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.2.1/SenaPromptPet_2.2.1_aarch64.dmg)
+[![Download for Windows](https://img.shields.io/badge/Download-Windows_EXE-2563EB?style=for-the-badge&logo=data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0id2hpdGUiPjxwYXRoIGQ9Ik0zIDUuNWw4LTEuMXY3LjFIM3pNMTIuNSA0LjJMMjEgM3Y4LjVoLTguNXpNMyAxM2g4djcuMWwtOC0xLjF6TTEyLjUgMTNIMjF2OC41bC04LjUtMS4yeiIvPjwvc3ZnPg==&logoColor=white)](https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.2.1/SenaPromptPet_2.2.1_x64-setup.exe)
+[![Watch the demo](https://img.shields.io/badge/▶_Watch-68s_Demo-FF0000?style=for-the-badge&logo=youtube&logoColor=white)](https://youtu.be/QXDlOvP1Ojg)
+[![Bilibili demo](https://img.shields.io/badge/▶_Bilibili-Demo_Video-00A1D6?style=for-the-badge&logo=bilibili&logoColor=white)](https://www.bilibili.com/video/BV1HRkmzFExi)
+
+[![Stars](https://img.shields.io/github/stars/tomato-hug/sena-prompt-pet?style=flat-square&color=F59E0B)](https://github.com/tomato-hug/sena-prompt-pet/stargazers)
+[![Downloads](https://img.shields.io/github/downloads/tomato-hug/sena-prompt-pet/total?style=flat-square&color=0D9488&label=downloads)](https://github.com/tomato-hug/sena-prompt-pet/releases)
+[![Latest release](https://img.shields.io/github/v/release/tomato-hug/sena-prompt-pet?style=flat-square&color=0D9488&label=release)](https://github.com/tomato-hug/sena-prompt-pet/releases/latest)
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-6366F1?style=flat-square)](LICENSE)
 [![CI](https://github.com/tomato-hug/sena-prompt-pet/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/tomato-hug/sena-prompt-pet/actions/workflows/ci.yml)
-[![Windows Native](https://github.com/tomato-hug/sena-prompt-pet/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/tomato-hug/sena-prompt-pet/actions/workflows/windows.yml)
-[![Release Updates](https://github.com/tomato-hug/sena-prompt-pet/actions/workflows/release-updater.yml/badge.svg)](https://github.com/tomato-hug/sena-prompt-pet/actions/workflows/release-updater.yml)
-[![GitHub Stars](https://img.shields.io/github/stars/tomato-hug/sena-prompt-pet?style=social)](https://github.com/tomato-hug/sena-prompt-pet)
-[![Desktop release](https://img.shields.io/github/v/release/tomato-hug/sena-prompt-pet?label=Desktop&color=0D9488)](https://github.com/tomato-hug/sena-prompt-pet/releases/latest)
-[![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-0D9488.svg)](LICENSE)
-[![Tauri v2](https://img.shields.io/badge/Tauri_v2-Rust_%2B_React-F59E0B.svg)](src-tauri/)
-[![Skins & Music](https://img.shields.io/badge/陪伴体验-4套皮肤_%2B_17首键盘名曲-6366F1.svg)](#1-拉满日常情绪价值指尖键盘音乐--鲜活桌宠陪伴)
-[![QQ 交流群](https://img.shields.io/badge/QQ交流群-512365124-12B7F5.svg)](#-社区交流与问题反馈)
+[![Tauri v2](https://img.shields.io/badge/Tauri_v2-Rust_%2B_React-F59E0B?style=flat-square)](src-tauri/)
+[![Discussions](https://img.shields.io/github/discussions/tomato-hug/sena-prompt-pet?style=flat-square&color=6366F1)](https://github.com/tomato-hug/sena-prompt-pet/discussions)
 
-**在当前输入框写下草稿，按 macOS 的 `⌥E` 或 Windows 的 `Alt+E`，星奈就会把它改写成结构化的 AI 提示词。**
+[English](README.md) · [简体中文](README.zh-CN.md) · [Website](https://sena.douqu.online/en/) · [Demo video](https://youtu.be/QXDlOvP1Ojg) · [Discussions](https://github.com/tomato-hug/sena-prompt-pet/discussions) · [Awesome Sena](https://github.com/tomato-hug/awesome-sena)
 
-在 Cursor 编辑器、ChatGPT 网页等支持的输入框里，你可以直接写回结果，也可以打开独立浮窗编辑。9 种内置专家风格和你创建的自定义风格可以跨应用复用。桌面上的星奈会跟着打字弹奏 17 首曲子，有 4 套皮肤和 6 种性格可选。
-
-```text
-你输入的大白话：
-帮我写个登录功能，要安全一点，顺便把报错处理好
-
-使用「架构编程」风格后：
-实现用户登录模块：密码使用 bcrypt 加盐哈希存储，登录态采用
-JWT（access token 15 分钟过期 + refresh token 轮换）；接口层
-统一异常处理，区分参数校验失败（400）、凭证错误（401）、
-账号锁定（423，连续失败 5 次锁定 15 分钟）；补充单元测试覆盖
-正常登录、密码错误、锁定触发三条路径。
-```
-
-## 当前版本与下载
-
-| 平台 | 发布版本 | 安装包 |
-| --- | --- | --- |
-| macOS 13+ · Apple Silicon | v2.1.10 正式版 | [下载 DMG（已通过 Apple 公证）](https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.1.10/SenaPromptPet_2.1.10_aarch64.dmg) |
-| Windows 10（1809+）/ 11 · x64 | v2.1.10 正式版 | [下载 Windows 安装程序（EXE）](https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.1.10/SenaPromptPet_2.1.10_x64-setup.exe) |
-
-**桌面 v2.1.10** 将常用专家放在优化面板首行，最多可置顶三个角色。想留出屏幕空间时，在星奈身上连续点两下鼠标右键，她就会缩成一颗星，再点两下即可唤醒。持续打字时，三只小狐狸会依次探头。[完整更新日志](CHANGELOG.md)
-
-最新版 macOS 和 Windows 安装包可从[星奈下载页](https://tomato-hug.github.io/sena-prompt-pet/)获取。
+</div>
 
 ---
 
-## 产品实机界面预览
+<div align="center">
 
-<table>
-  <tr>
-    <th align="center">✨ 提示词专业优化浮窗 · 官定/自定义风格与智能匹配</th>
-    <th align="center">🎨 四套国潮与学院皮肤 · 即点即换桌宠陪伴</th>
-  </tr>
-  <tr>
-    <td align="center"><img src="docs/assets/screenshots/optimizer-panel.png" width="420" alt="星奈提示词专业优化浮窗与角色匹配"></td>
-    <td align="center"><img src="docs/assets/screenshots/skins-switcher.png" width="420" alt="星奈四套皮肤切换与隐私活动设置"></td>
-  </tr>
-</table>
+<img src="docs/en/option-e-demo.gif" alt="Pressing Option+E turns a rough draft into a structured prompt in place" width="720">
 
-<table>
-  <tr>
-    <th align="center">🦊 趴框伴读动态演示 · 随输入节奏切换「伴读 → 聆听 → 枕袖小憩」</th>
-  </tr>
-  <tr>
-    <td align="center"><img src="docs/assets/screenshots/perch-actions-demo.gif" width="520" alt="星奈贴附输入框沿三阶段动态对比"></td>
-  </tr>
-</table>
+*One hotkey, in place, with an 8-second undo. Works in Cursor, Claude Code, ChatGPT, Feishu and other supported fields.*
 
----
+</div>
 
-## 为什么需要星奈（Sena Prompt Pet）？
-
-传统桌面宠物「只有动画没有生产力」，而网页端提示词工具或聊天会话内的调优提示词又受限于「必须频繁复制粘贴、切窗口、换会话就失效」：
-
-| 高频痛点场景 | 传统娱乐桌面宠物 | 网页工具 / 单一会话调优 | **星奈（Sena 开源方案）** |
+| ⌨️ One-Key Optimization | 🎹 Keyboard Piano | 🦊 Living Companion | 🔒 Privacy by Design |
 | :--- | :--- | :--- | :--- |
-| **工作流情绪价值** | 仅有单调机械敲击动画 | 冰冷表单界面，枯燥无陪伴感 | **键盘音乐 × 鲜活桌宠双陪伴**：打字即弹奏 17 首半音阶名曲，4 套国潮/学院皮肤 + 6 大性格与 364 条双语台词暖心回应 |
-| **优化提示词的操作摩擦** | 无 AI 提示词能力 | 需复制草稿、切换窗口再粘回结果 | 在支持的输入框按 `⌥E`（macOS）或 `Alt+E`（Windows）即可写回结果，8 秒内可撤回。 |
-| **优化风格定制与保真度** | — | 风格单一，改写易吞掉 URL、代码或硬约束 | **9 大官定专家 + 无限自定义优化风格**，搭配**门控式零漂移保真流水线**守护只读硬约束 |
-| **跨软件、跨会话复用** | 固定悬浮，不感知当前编辑框 | 提示词模板通常只在当前会话可用 | 在支持的编辑器、桌面客户端和浏览器输入框之间复用同一套专家风格。 |
-| **按键隐私与密钥安全** | 部分全局 Hook 易触发防毒或记录键码 | API Key 或历史草稿托管在第三方云端 | **物理级去识别化感知**：底层仅统计匿名敲击频率（零键码留存），API Key 仅保存在本机配置目录（混淆存储，只发给你配置的模型接口） |
+| `⌥E` / `Alt+E` rewrites your draft in place — 9 expert personas + unlimited custom styles | Your typing rhythm plays 17 classical pieces note by note | 5 skins with signature dances, 6 personalities, 364 bilingual lines | Counts keystrokes, never logs keycodes; keys stay local, sent only to your chosen API |
 
 ---
 
-## 三大核心亮点
+**Write a rough draft in a text field, then press `⌥E` on macOS or `Alt+E` on Windows to turn it into a structured AI prompt.**
 
-### 1. 拉满日常情绪价值：指尖键盘音乐 × 鲜活桌宠陪伴
-
-- **打字即演奏的键盘音乐厅**：内置 **清脆石子音（专注轴体）**、**古典三角钢琴**、**晶莹八音盒（钢片琴）**、**浮游和弦琴** 四大敲击音色模式，收录 **17 首世界名曲真半音阶逐键连奏**（兼容 8–12 键/秒快打与慢打，停手满 2 秒自动平滑归零重开，支持按拼音/作曲家检索与全曲轮换）。
-- **四套高精国潮与学院皮肤**：内置 **星月学院、青瓷云鹤、锦鲤灯会、山海星图** 四套可即时切换皮肤，每套均含 **58 组动作序列帧**、专属四足接地透视案几与双层站台、60fps 独立呼吸入出场星芒（`StarCursorController`）及 9 大专家专属动态挂件层。
-- **有分寸感的灵动互动与正交本地人格系统**：支持贴附输入框沿伴读（打字伴写 → 停笔 2 秒侧耳聆听 → 6 秒枕袖小憩）、自由桌面安全边界轻漫步、拖拽拎起惯性摆角、36 帧吹气散雾品茗与理耳伸懒腰微动作、摸头/戳脸颊/点狐尾三分区互动与三连抚摸星彩欢呼；内置 **6 大性格底色预设 + 4 套主题扩展微包（护眼番茄钟、深夜防破防、二十四节气彩蛋、国风清雅）共 364 条中英双语台词**，支持右键长按或托盘一键切换性格、打扰度与 1 小时气泡免打扰，以及 `.senapack.json` 词包导入导出。
-
-### 2. 极致便捷的 AI 提示词优化：快捷键一键触发 × 官定与自定义风格
-
-无需打断当前编码或对话心流，无需在多个会话间来回复制粘贴：
+Sena can write the result back into supported fields, such as a Cursor editor or a ChatGPT conversation. You can also work in a floating panel. Take the same nine built-in expert styles and your own custom styles from one app to the next. The desktop pet plays 17 pieces as you type and comes with five skins and six personalities.
 
 ```text
-  [在支持的编辑器或聊天输入框内写好草稿]
-                     │
-       ┌─────────────┴─────────────┐
-       ▼                           ▼
-  macOS 按 ⌥E / Windows 按 Alt+E   macOS 按 ⌥Space / Windows 按 Alt+S
-  【原位一键魔法优化模式】      【独立悬浮工作台模式】
-  ├─ 自动读取当前焦点输入框     ├─ 自由切换官定/自定义风格与直出/思辨深度
-  ├─ Stage 0 本地零损耗规整     ├─ 实时 SSE 流式生成与硬约束缺失对账提示
-  ├─ 匹配官定或自定义专家风格   └─ 一键复制结果并自动收起浮窗（支持钉住）
-  └─ 流式重写并原位写回输入框（附 8 秒一键撤回原稿保护）
+You type:
+write me a login feature, make it secure, handle errors properly
+
+With the Software Architecture style:
+Implement a user login module: store passwords with bcrypt + per-user
+salt; session via JWT (15-min access token + rotating refresh token);
+unified API error handling distinguishing validation failures (400),
+bad credentials (401), and account lockout (423 after 5 failed
+attempts, 15-min lock). Add unit tests covering successful login,
+wrong password, and lockout paths.
 ```
 
-- **官定专家矩阵 + 自定义提示词优化风格**：
-  - **9 大官定领域专家风格**：`架构编程`、`产品需求`、`深度调研`、`公文撰写`、`文案沟通`、`AI 生图`、`AI 生视频`、`视觉设计`、`通用专家`，支持 **`✦ 智能匹配`** 根据草稿意图毫秒级自动路由并透传专属重构准则；
-  - **自定义专属优化风格**：点击 `+ 自定义` 即可创建你的私人角色名称、专属系统优化准则与触发关键词（例如“硬件结构评审师”“小红书爆款主笔”“学术润色顾问”），一次配置永久复用。
-- **门控式零漂移保真流水线**：内置 `<1ms` Stage 0 本地零损耗规整、五类原样保真自动豁免（短句、校对翻译、纯代码/SQL/正则、文风模仿、超长文本）、单流 `@triage:` 口语自我反悔消噪，以及最多 **16 项只读硬约束词（URL、路径、精确参数）后验对账与一键补回**。
-- **开放模型接入**：开箱默认支持 DeepSeek 接口，同时支持切换任意 **OpenAI 兼容自定义 Base URL 与 Model ID**（如 OpenAI、Claude 兼容网关、通义千问、本地 Ollama 等）。
+## Current releases and downloads
 
-### 3. 跨平台技术底座 × 跨应用、跨会话无缝优化
+| Platform | Release | Installer |
+| --- | --- | --- |
+| macOS 13+ · Apple Silicon | v2.2.1 stable | [Download the Apple-notarized DMG](https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.2.1/SenaPromptPet_2.2.1_aarch64.dmg) |
+| Windows 10 (1809+) / 11 · x64 | v2.2.1 stable | [Download the Windows installer (EXE)](https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.2.1/SenaPromptPet_2.2.1_x64-setup.exe) |
 
-- **跨应用复用风格**。在编辑器或网页聊天中使用同一套专家风格。如果目标控件无法原位写回，可以打开独立优化浮窗，生成后复制结果。
-- **安全隔离终端 CLI**：在贴框与原位写回时主动识别并隔离 Terminal / iTerm2 等命令行 PTY 窗口，杜绝向 Shell 误注入指令。
+**Desktop v2.2.1** fixes the auto-role routing issue behind the v2.2.0 withdrawal, brings back all five skins (incl. the 5th, "Berry Patissier") with per-skin props and signature dances, and builds in the official free relay (100/month, zero setup). [Full changelog](CHANGELOG.md)
+
+Get the latest macOS and Windows installers from the [desktop download page](https://sena.douqu.online/en/).
 
 ---
 
-## 平台支持
+## Product Showcase
 
-| 平台 | 可以怎样使用星奈 |
+<table>
+  <tr>
+    <th align="center">✨ Floating Prompt Optimizer · Official & Custom Personas</th>
+    <th align="center">🎨 5 Switchable Skins · Each with a Signature Dance</th>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/assets/screenshots/optimizer-panel-en.png" width="420" alt="Sena floating prompt optimizer panel and auto-matched expert persona"></td>
+    <td align="center"><img src="docs/assets/screenshots/skins-switcher.png" width="420" alt="Sena 5 switchable skins and privacy-first activity settings"></td>
+  </tr>
+</table>
+
+<table>
+  <tr>
+    <th align="center">🦊 Rim-Perching Companion · Rhythm-Aware Transitions (Read Along → Listen → Nap)</th>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/assets/screenshots/perch-actions-demo.gif" width="520" alt="Sena three-phase rim-perching animations"></td>
+  </tr>
+</table>
+
+---
+
+## Why Sena Prompt Pet?
+
+Classic desktop pets bring charm without utility, while web-based prompt tools trap your workflow in repetitive tab-switching, copy-pasting, and isolated chat threads:
+
+| Daily Pain Point | Classic Desktop Pets | Web Prompt Tools / Single-Thread Prompts | **Sena (Open Source)** |
+| :--- | :--- | :--- | :--- |
+| **Emotional Value & Joy** | Repetitive basic tap loops | Sterile forms with zero companionship | **Keyboard Music × Living Companion**: play 17 chromatic classical pieces as you type, paired with 5 skins, 6 personas & 364 bilingual lines |
+| **Prompting Friction** | No prompt tools | Copy the draft, switch windows, then paste the result back | In supported fields, `⌥E` (macOS) or `Alt+E` (Windows) writes back the result. You have eight seconds to undo. |
+| **Style Control & Fidelity** | — | Rigid templates; rewrites often drop URLs, code, or exact specs | **9 Official Expert Personas + Unlimited Custom Styles**, backed by a **Gated Zero-Drift Fidelity Pipeline** |
+| **Cross-App & Cross-Session** | Static overlay unaware of active inputs | Custom instructions tied to one app or chat | Reuse the same expert styles across supported editors, desktop clients, and browser fields. |
+| **Privacy & Key Security** | Intrusive hooks may log raw keycodes | Prompts & API keys hosted on third-party clouds | **De-identified by Design**: counts anonymous KPM via `AtomicU32` (zero keycode logging); keeps API keys only in the local config folder (obfuscated, sent only to the model API you configure). Since v2.2.1 the stable build includes the official free relay (100 optimizations/month, zero setup); BYOK remains free and unlimited. |
+
+---
+
+## Three Core Highlights
+
+### 1. Emotional Value: Chromatic Keyboard Music & Living Companion
+
+- **Turn Every Keystroke into Music**: Choose from four tactile/musical modes—**Crisp Pebble Switch**, **Classical Grand Piano**, **Celesta Music Box**, and **Floating Chord Flow**—performing **17 world-famous classical pieces** note-by-note in true chromatic pitch (adapts smoothly to 8–12 keys/sec bursts and resets cleanly after a 2s pause).
+- **5 Handcrafted Skins**: Switch instantly between **Moonlit Academy**, **Celadon Cranes**, **Koi Lantern**, **Shanhai Star Atlas**, and **Berry Patissier** in Settings—each featuring tailored seamless outfits, grounded 2-tier credence desks & daises, a live 60fps spawn/despawn star cursor, and 9 domain-specific expert prop overlays.
+- **Warm, Non-Intrusive Presence & Orthogonal Persona Engine**: Perches gently along your active input rim, strolls safely within desktop bounds, sips steaming tea with gentle steam-blow physics, and responds to zoned head-pats / cheek-pokes / tail-taps plus 3-hit combo cheers; ships with **6 temperament presets + 4 mountable micro-packs (Pomodoro Eye-Care, Late-Night Coder Shield, 24 Solar Terms Almanac, Guochao Elegance) totaling 364 bilingual (`zh-CN` / `en`) lines**, right-click-hold / tray quick switching, 1-hour speech mute, and `.senapack.json` pack sharing.
+
+### 2. Zero-Friction AI Prompt Optimization: 1-Key Hotkey & Custom Styles
+
+Refine prompts right where you work—no copy-pasting, no switching windows, and no polluting your active coding or chat thread:
+
+```text
+  [Type a rough draft in a supported editor or chat field]
+                           │
+            ┌──────────────┴──────────────┐
+            ▼                             ▼
+  macOS ⌥E / Windows Alt+E         macOS ⌥Space / Windows Alt+S
+  [In-Place Magic Mode]            [Floating Workbench Mode]
+  ├─ Reads focused input draft     ├─ Pick Official/Custom Style & Direct/Deep mode
+  ├─ Stage 0 <1ms lossless clean   ├─ Live SSE streaming + hard-constraint check
+  ├─ Applies Official/Custom style └─ 1-click copy & auto-hide (or pin window)
+  └─ Streams & writes back in place (with 8-second 1-click OriginalTextVault undo)
+```
+
+- **Official Expert Personas + Custom Optimization Styles**:
+  - **9 Official Domain Personas**: `Code & Arch`, `Product & PRD`, `Research`, `Official Doc`, `Copy & Comm`, `AI Image`, `AI Video`, `Visual & Art`, and `General Pro`, with **`✦ Auto Match`** routing your draft automatically;
+  - **Custom Styles & Guidelines**: Click `+ Custom` to define your own role name, domain optimization rules, and trigger keywords—tailored once and available everywhere.
+- **Gated Zero-Drift Fidelity Pipeline**: Combines `<1ms` deterministic local normalization, 5 automatic raw-fidelity bypasses (short phrases, proofreading/translation, pure code/SQL/regex, style mimicry, ultra-long inputs), inline `@triage:` self-correction denoising, and post-stream verification for up to **16 read-only hard constraints** (URLs, paths, exact identifiers).
+- **Bring Your Own Model**: Supports **DeepSeek** out of the box plus any **OpenAI-compatible Base URL & Model ID** (OpenAI, Claude-compatible gateways, Qwen, local Ollama, etc.).
+
+### 3. Cross-Platform Foundation & Cross-Session Continuity
+
+- **Reuse styles across apps.** Apply the same expert style in an editor or a browser chat. If the field does not support in-place editing, open the floating panel and copy the result.
+- **Terminal CLI Safety Isolation**: Actively excludes terminal emulators (Terminal, iTerm2, PTY CLIs) from automatic rim-attachment and keystroke write-back to prevent accidental shell command execution.
+
+---
+
+## Platform support
+
+| Platform | How to use Sena |
 | --- | --- |
-| **macOS** | 在支持「辅助功能」的编辑框旁贴附桌宠、原位改写，或用 `⌥Space` 打开独立面板。安装镜像和自动更新包中的应用都在发版时通过 Gatekeeper 检查。 |
-| **Windows** | 在支持 UI Automation 的编辑框用 `Alt+E` 原位改写。遇到自绘控件或权限较高的窗口时，可使用独立面板复制结果。 |
-| **Web 工作台** | 在 macOS、Windows 或 Linux 浏览器本地体验提示词优化、皮肤和键盘音效。启动命令见下方。 |
-| **其他原生平台** | Linux 桌面适配仍在规划中，iOS 处于早期核心适配阶段。 |
+| **macOS** | Sena can perch beside and rewrite text in fields that support Accessibility. Press `⌥Space` to open the floating panel. The release workflow checks the disk image and the app inside the updater archive with Gatekeeper. |
+| **Windows** | Press `Alt+E` in fields that support UI Automation. For custom controls or elevated windows, use the floating panel and copy the result. |
+| **Web workbench** | Run the prompt optimizer locally in a macOS, Windows, or Linux browser to try the skins and typing sounds. See the commands below. |
+| **Other native platforms** | Linux desktop support is planned. iOS work is at the shared-core stage. |
 
 ---
 
-## 3 分钟快速开始
+## 3-Minute Quick Start
 
-### 安装后第一次使用
+### First launch
 
-桌面版首次启动时，在引导中连接 DeepSeek 或其他兼容 OpenAI 的模型接口，即可试写第一段提示词。
+On desktop, the setup wizard walks you through connecting DeepSeek or another OpenAI-compatible model and trying your first prompt.
 
-- **macOS**　打开 DMG，将星奈拖入「应用程序」并从那里启动。首次使用外部输入框贴附或原位优化时，按系统提示授予「辅助功能」权限。
-- **Windows**　双击 EXE，按提示为当前用户安装。按 `Alt+S` 或单击托盘图标可以打开优化面板。
+- **macOS** — Open the DMG, drag Sena into Applications, and launch it from there. Grant Accessibility permission when prompted to use input-field tracking or in-place rewriting.
+- **Windows** — Run the EXE to install Sena for the current user. Press `Alt+S` or click the tray icon to open the optimizer.
 
-桌面用户从 v2.1.5 至 v2.1.9 升级时，可在应用内选择「检查更新」。v2.1.4 及更早版本需要下载安装包覆盖安装一次。
+If you have desktop v2.1.5 through v2.1.9, choose **Check for updates** in the app. For v2.1.4 and earlier, install the current desktop package over your existing copy once.
 
-### 从源码启动 Web 工作台
-
-只需本地安装 **Node.js 22+**，30 秒即可启动完整交互工作台：
+### Run the web workbench from source
 
 ```bash
 git clone https://github.com/tomato-hug/sena-prompt-pet.git
@@ -150,23 +177,20 @@ npm install
 npm run dev
 ```
 
-浏览器打开 **`http://localhost:1420`** 即可体验提示词优化与星奈全套皮肤互动。
+Open **`http://localhost:1420`** in your browser to use the Prompt Optimizer and interactive Sena companion workbench immediately.
 
 <details>
-<summary>从源码编译原生 Tauri v2 桌面应用（需 Node.js 22+ 与 Rust stable）</summary>
+<summary>Build Native Tauri v2 Desktop App from Source (Requires Node.js 22+ & Rust stable)</summary>
 
 ```bash
-# 若尚未安装 Rust 工具链，可先执行：
-# curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
-
-# 1. 运行前端伴随与预规整单测 + Rust 核心层测试
+# 1. Run frontend companion/preprocessing unit tests & Rust core tests
 npm run test:companion
 cargo test --manifest-path src-tauri/Cargo.toml
 
-# 2. 启动原生双透明窗口开发热重载模式
+# 2. Launch native dual-transparent-window dev mode
 npm run tauri dev
 
-# 3. 构建生产环境桌面应用包
+# 3. Build production desktop bundle
 npm run tauri build
 ```
 
@@ -174,73 +198,63 @@ npm run tauri build
 
 ---
 
-## 仓库结构与延伸文档
+## Repository Structure & Documentation
 
 ```text
 src/
-  ├─ windows/          三入口视图：透明桌宠窗 (pet)、独立优化浮窗 (optimizer)、Web 预览台 (workbench)
-  ├─ components/       提示词优化面板、偏好设置中心、角色渲染器与首次启动引导向导
-  ├─ companion/        伴随行为引擎、24 条情境规则与本地人格热加载监听
-  └─ shared/           9 大官定 + 自定义角色库、门控零漂移预规整、双语词典 (zh-CN / en)
+  ├─ windows/          Three entry views: pet window, floating optimizer, and browser workbench
+  ├─ components/       PromptOptimizerPanel, Settings Hub, SenaCharacter renderer & Onboarding Wizard
+  ├─ companion/        Companion rule engine, 24 activity rules & live persona hot-reload
+  └─ shared/           9 official + custom personas, zero-drift preprocessing & i18n (zh-CN / en)
 src-tauri/src/
-  ├─ magic_optimizer.rs  ⌥E 原位一键魔法优化状态机与 8 秒原稿撤回槽 (OriginalTextVault)
-  ├─ prompt_engine.rs    无 CORS 多模型 SSE 流式重写引擎与连通性探测
-  ├─ prompt_preprocess.rs Stage 0 本地零损耗规整、ChaosScore 门控与硬约束指纹提取
-  ├─ window_perch.rs     macOS AXObserver 输入框沿识别、水平滑轨拖动与临界阻尼弹簧跟随
-  ├─ input_sensor.rs     物理级去识别化匿名敲击频率感知器（零键码记录）
-  ├─ audio_engine.rs     49 键真半音阶名曲连奏与多音色低延迟音频合成引擎
-  ├─ credential_store.rs 本机凭据文件存储（默认）与可选系统 Keychain 封装
-  └─ app_updater.rs      BLAKE2b-512 + Ed25519 (Minisign) 双源签名校验自动更新器
-public/sprites/        星月学院、青瓷云鹤、锦鲤灯会、山海星图四套皮肤 WebP 序列帧
-docs/                  伴随人格规范、设计文档、实机截图与赞助资产
-scripts/               精灵图/音效烘焙、Minisign 更新清单生成与版本发布辅助脚本
-tests/                 伴随状态机、预规整保真度、滑轨交互与偏好设置自动化测试
+  ├─ magic_optimizer.rs  ⌥E in-place magic optimization state machine & 8s OriginalTextVault undo
+  ├─ prompt_engine.rs    CORS-free multi-provider SSE streaming engine & connection tester
+  ├─ prompt_preprocess.rs Stage 0 lossless normalizer, ChaosScore gate & hard-constraint fingerprinter
+  ├─ window_perch.rs     macOS AXObserver input-rim tracking, rail sliding & damped spring follower
+  ├─ input_sensor.rs     De-identified anonymous KPM activity sensor (zero keycode logging)
+  ├─ audio_engine.rs     49-key chromatic classical sequencer & low-latency audio synthesizer
+  ├─ credential_store.rs local obfuscated credential file (default) & optional OS Keychain
+  └─ app_updater.rs      BLAKE2b-512 + Ed25519 (Minisign) verified dual-endpoint updater
+public/sprites/        WebP sprite sheets for all 5 built-in skins
+docs/                  Companion persona spec, UI design docs, screenshots & sponsor assets
+scripts/               Sprite/SFX bakers, Minisign manifest generator & release helpers
+tests/                 Automated tests for companion engine, preprocessing fidelity & interactions
 ```
 
-- **[星奈贴墙行为、数据契约与 108 条双语台词矩阵](docs/companion-persona.md)** · **[角色视觉与 UI 设计规范](docs/design/character-and-ui-spec.md)** · **[动效与细节画面专项规范](docs/design/motion-and-visual-polish-spec.md)**
-- **[贡献指南](CONTRIBUTING.md)** · **[社区行为准则](CODE_OF_CONDUCT.md)** · **[安全与隐私边界说明](SECURITY.md)** · **[更新日志](CHANGELOG.md)**
+- **[Companion Behavior, Data Contracts & 108 Bilingual Lines](docs/companion-persona.md)** · **[Character & UI Design Spec](docs/design/character-and-ui-spec.md)** · **[Motion & Visual Polish Spec](docs/design/motion-and-visual-polish-spec.md)**
+- **[Contributing](CONTRIBUTING.md)** · **[Code of Conduct](CODE_OF_CONDUCT.md)** · **[Security & Privacy Policy](SECURITY.md)** · **[Changelog](CHANGELOG.md)**
 
 ---
 
-## 💬 社区交流与问题反馈
+## 💬 Community & Feedback
 
-- **GitHub Discussions（自定义优化风格分享 / 新皮肤与曲目许愿 / 使用交流）**：[进入 Discussions](https://github.com/tomato-hug/sena-prompt-pet/discussions)
-- **GitHub Issues（提交可复现 Bug 与客户端适配反馈）**：[提交 Issue](https://github.com/tomato-hug/sena-prompt-pet/issues)
-- **问题反馈与开发交流 QQ 群** **`512365124`**，欢迎交流自定义角色、新皮肤与曲包内测。
-- 如果星奈帮你省下了改提示词的时间，欢迎给项目一颗 ⭐。我们希望带着 50 颗 Star 登上 Product Hunt。
-
----
-
-## ☕ 支持与打赏（Support & Sponsor）
-
-星奈采用 **Apache-2.0** 许可，应用无广告。模型 API Key 保存在本机配置中，发起模型请求时发送给你选择的 API 服务。
-
-如果星奈的键盘琴音与桌面陪伴给你带来了好心情，或通过一键优化帮你省下了反复切窗口改提示词的时间，欢迎通过微信或支付宝请作者喝杯热可可——所有打赏将全部用于分担 Apple Developer 签名公证年费、新皮肤绘制与音效制作成本；支持者可备注 **GitHub ID 或昵称** 列入 [SPONSORS.md](SPONSORS.md) 鸣谢榜（支持匿名）。
-
-<details>
-<summary><b>👉 点击展开：微信收款码 / 支付宝收款码</b></summary>
-<br>
-
-| 微信收款码（微信扫一扫） | 支付宝收款码（支付宝扫一扫） |
-| :---: | :---: |
-| <img src="docs/assets/sponsor/wechat-reward.png" width="220" alt="微信收款码"> | <img src="docs/assets/sponsor/alipay-reward.png" width="220" alt="支付宝收款码"> |
-
-</details>
+- **GitHub Discussions**: [Share custom optimization styles, request skins/music & ask questions](https://github.com/tomato-hug/sena-prompt-pet/discussions)
+- **GitHub Issues**: [Submit reproducible bug reports & app-compatibility feedback](https://github.com/tomato-hug/sena-prompt-pet/issues)
+- **QQ group `512365124`** for setup questions, custom styles, and previews of new skins and music packs.
+- If Sena saves you time, a ⭐ helps others find it. We’re aiming for 50 stars before our Product Hunt launch.
 
 ---
 
-## 🙏 致谢（Acknowledgments）
+## ☕ Support & Sponsor
 
-- **开源灵感**：感谢 [ayangweb/BongoCat](https://github.com/ayangweb/BongoCat) 与 [liwenka1/bongo-cat-next](https://github.com/liwenka1/bongo-cat-next) 在桌面伴侣工程架构上的先行探索，以及 [LangGPT](https://github.com/langgptai/LangGPT) 在结构化角色提示词领域的启发。
-- **核心开源组件**：感谢 `Tauri v2`、`Rust`、`Tokio`、`Reqwest`、`React`、`TypeScript`、`Vite` 与 `Lucide Icons`。完整致谢与赞助者名单见 [SPONSORS.md](SPONSORS.md)。
+Sena Prompt Pet is **Apache-2.0 licensed and ad-free**. It stores your model API key on your device and sends it to the API service you choose when it makes a model request.
+
+If Sena's keyboard melodies brighten your coding sessions or one-hotkey prompt optimization saves you daily copy-pasting, a ⭐ on GitHub is the best support right now — it helps more people find the project. Tips via WeChat Pay / Alipay are available in the [Chinese README](README.zh-CN.md).
 
 ---
 
-## 开源许可
+## 🙏 Acknowledgments
 
-本项目源码基于 [Apache License 2.0](LICENSE) 开源发布。原创角色美术资源、音频素材与第三方开源组件遵循 [NOTICE](NOTICE) 中所载明的权利与许可说明。
+- **Open-Source Inspiration**: Thanks to [ayangweb/BongoCat](https://github.com/ayangweb/BongoCat) and [liwenka1/bongo-cat-next](https://github.com/liwenka1/bongo-cat-next) for pioneering lightweight desktop companion patterns, and [LangGPT](https://github.com/langgptai/LangGPT) for structured persona prompt design inspiration.
+- **Core Libraries**: Built with `Tauri v2`, `Rust`, `Tokio`, `Reqwest`, `React`, `TypeScript`, `Vite`, and `Lucide Icons`. See [SPONSORS.md](SPONSORS.md) for full acknowledgments.
 
-## 隐私与社区皮肤生态 (`.sena-skin`)
+---
 
-- **隐私承诺**：**官方中转不存储文本；自带 Key 直连数据不经我方服务器**（官方免费版默认每月 100 次免注册即开即用，随时可切换自带 API Key 免费不限次）。
-- **社区皮肤包**：在「设置 → 桌宠外观 → 导入皮肤包 (`.sena-skin`)」即可导入自定义角色皮肤，格式规范详见 [`docs/sena-skin-spec.md`](docs/sena-skin-spec.md)，官方示例包位于 `examples/skins/celadon-cranes.sena-skin`。
+## License
+
+Source code is licensed under the [Apache License 2.0](LICENSE). Original character artwork, audio assets, and third-party dependencies remain subject to the terms documented in [NOTICE](NOTICE).
+
+## Privacy & Community Skin Packs (`.sena-skin`)
+
+- **Privacy Guarantee**: Official free relay streams in memory with **zero prompt text logging**; Bring-Your-Own-Key connects directly to your provider without touching our servers.
+- **Community Skin Packs**: Import custom character skins via **Settings -> Companion -> Import Skin Pack (`.sena-skin`)** (transparent sprite frames + `manifest.json`, zero code execution; see [`docs/sena-skin-spec.md`](docs/sena-skin-spec.md)).

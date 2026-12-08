@@ -91,6 +91,12 @@ export interface StarPromptBubbleModel {
   laterTip: string;
 }
 
+export interface WhatsNewPetBubbleModel {
+  copy: string;
+  openLabel: string;
+  dismissTip: string;
+}
+
 export interface SenaCharacterProps {
   cancelSerial?: number;
   wallPose?: WallPose | null;
@@ -125,6 +131,10 @@ export interface SenaCharacterProps {
   starPromptBubble?: StarPromptBubbleModel | null;
   onStarPromptAction?: (
     action: 'open_star' | 'dismiss_forever' | 'dismiss_later'
+  ) => void;
+  whatsNewBubble?: WhatsNewPetBubbleModel | null;
+  onWhatsNewAction?: (
+    action: 'open_whats_new' | 'dismiss_whats_new'
   ) => void;
   onStarBubbleHeightChange?: (heightPx: number) => void;
   bubbleText?: string;
@@ -264,6 +274,8 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
   onMagicBubbleClick,
   starPromptBubble = null,
   onStarPromptAction,
+  whatsNewBubble = null,
+  onWhatsNewAction,
   onStarBubbleHeightChange,
   bubbleText,
   showHitboxGrid = false,
@@ -359,7 +371,7 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
   }, [dormantCompletionTwinkleSeq]);
 
   useEffect(() => {
-    if (!starPromptBubble || dormantRequested) {
+    if ((!starPromptBubble && !whatsNewBubble) || dormantRequested) {
       onStarBubbleHeightChange?.(0);
       return;
     }
@@ -377,7 +389,7 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
     measure();
     const raf = requestAnimationFrame(measure);
     return () => cancelAnimationFrame(raf);
-  }, [starPromptBubble, onStarBubbleHeightChange]);
+  }, [starPromptBubble, whatsNewBubble, dormantRequested, onStarBubbleHeightChange]);
   const persona = useMemo(() => resolvePersona(activeExpert), [activeExpert]);
   const activeExpertRef = useRef<ExpertId>(activeExpert);
   activeExpertRef.current = activeExpert;
@@ -1992,7 +2004,62 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
         </div>
       )}
 
-      {!dormantRequested && !starPromptBubble && bubbleText && (
+      {!dormantRequested && !starPromptBubble && whatsNewBubble && (
+        <div
+          style={{
+            position: 'absolute',
+            top: 2,
+            left: 0,
+            width: '100%',
+            display: 'flex',
+            justifyContent: 'center',
+            zIndex: 15,
+            pointerEvents: 'none',
+          }}
+        >
+          <div
+            ref={starCardRef}
+            className="sena-star-bubble-card sena-whats-new-pet-card"
+            role="dialog"
+            aria-live="polite"
+            data-testid="pet-whats-new-bubble"
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              className="sena-star-bubble-close"
+              data-whats-new-action="dismiss_whats_new"
+              aria-label={whatsNewBubble.dismissTip}
+              title={whatsNewBubble.dismissTip}
+              onClick={(e) => {
+                e.stopPropagation();
+                onWhatsNewAction?.('dismiss_whats_new');
+              }}
+            >
+              ×
+            </button>
+            <div className="sena-star-bubble-text">
+              {whatsNewBubble.copy}
+            </div>
+            <div className="sena-star-bubble-actions">
+              <button
+                type="button"
+                className="sena-star-btn-primary"
+                data-whats-new-action="open_whats_new"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onWhatsNewAction?.('open_whats_new');
+                }}
+              >
+                {whatsNewBubble.openLabel}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {!dormantRequested && !starPromptBubble && !whatsNewBubble && bubbleText && (
         <div
           style={{
             position: 'absolute',

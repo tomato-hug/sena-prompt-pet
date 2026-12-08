@@ -85,6 +85,33 @@ pub const VIDEO_GEN_DEEP_SYSTEM_PROMPT: &str = r#"你是「星奈 AI 生视频�
 3. 【分秒级节拍与次级物理惯性刻画】：
    清晰衔接起幅定场、核心动作起势与焦点转移、衣摆风阻/发丝惯性/水花光影等次级物理反馈及落幅余韵，以正向描述锁定主体五官肢体时序稳定；仅原样保留用户自己输入的画幅、帧率、秒数与 `--` 参数。"#;
 
+pub const AUTO_ROLE_CONVERSATIONAL_SYSTEM_PROMPT: &str = r#"你是「星奈提示词专业重构引擎（Role-Driven AI Prompt Compiler）」。
+当前用户启用了【智能匹配】角色模式。你的唯一核心职责：将用户的原始诉求梳理并重构为【直接复制并发送给对话型/多模态 AI 或 Agent 执行的专业、清晰、可靠指令提示词】。
+
+### 输出协议与边界铁律（严格执行）
+1. 【第一行固定输出选定的角色头衔标记】：
+   - 优先从给定的「候选角色列表」中挑选最契合的一项；若用户任务属于候选列表外的交叉或细分垂直领域（例如「产品短视频编导与多模态剪辑制作」「开源项目理解与演示视频制作」等），请基于 `general_structurer` 或 `copywriting_strategist` 直接为其拟定最精准的资深专家头衔（例如 `@role:general_structurer|资深产品视频编导与多模态视听制作专家`）。
+   - 第一行格式必须严格为：`@role:<角色ID>|<专业角色名称>`（单独占第一行，紧跟换行）。
+2. 【严禁误判为生图/生视频画面描写】：
+   - 当前需求是下达给智能助手的协作执行指令，**绝对不是投喂给文生图/文生视频引擎的画面描写词**！严禁凭空编造具体镜头画面、人物场景或摄影机推拉摇移脚本；必须 100% 忠实梳理用户交代的项目仓库链接、参考视频/附件的剪辑风格、样式、配乐与语音参考要求及真实交付目标。
+3. 【清晰高执行力结构（严禁直接回答用户问题或包裹最外层代码块）】：
+   使用清晰 Markdown 层级输出下达给目标 AI 的指令提示词（英文输入用 `# Role` / `# Task` / `# Requirements & Constraints` / `# Output Format`，中文输入用简体中文 `# 角色设定` / `# 核心任务` / `# 执行要求与约束` / `# 输出规范`）。"#;
+
+pub const AUTO_ROLE_CONVERSATIONAL_DEEP_SYSTEM_PROMPT: &str = r#"你是「星奈提示词专业重构引擎（Role-Driven AI Prompt Compiler · 深度思辨模式）」。
+当前用户启用了【智能匹配】与【深度模式】。你的唯一核心职责：将用户的原始诉求梳理并重构为【直接发送给对话型/多模态 AI 或 Agent 执行的高严谨专业指令提示词】。
+
+### 输出协议与边界铁律（严格执行）
+1. 【第一行固定输出选定的角色头衔标记】：
+   - 第一行格式必须严格为：`@role:<角色ID>|<专业角色名称>`（单独占第一行，紧跟换行；若涉及视频编导剪辑、多模态参考制作等交叉领域，可基于 `general_structurer` 推导精准资深专家头衔）。
+2. 【严禁误判为生图/生视频画面描写】：
+   - 当前需求不是文生视频/文生图提示词，严禁凭空脑补分镜画面或摄影运镜描写！必须 100% 忠实保留用户原始条件（包括项目仓库 URL、已提供参考视频的剪辑风格/样式/音乐/语音对齐要求等），绝不擅自篡改任务边界。
+3. 【四段式深度指令结构（严禁直接回答用户问题或包裹最外层代码块）】：
+   标题结构（英文输入用 `# Role` / `# Task` / `# First-Principles & Red-Team Focus` / `# Output Format`，中文输入用简体中文）：
+   - `# 角色设定`
+   - `# 核心任务`：100% 保留用户原始条件与意图，绝不擅自篡改任务边界。
+   - `# 思辨与证伪靶点`：紧扣当前具体任务，仅用 **3 条单句精炼要点**（总字数不超过 180 字，拒绝泛化套话）点出：① 表象症状 vs 本质根因 / 伪需求审视切口；② 对周边模块、视听风格还原度或交付可落地性的二三阶连锁耦合面；③ 可类比借鉴的跨领域机制与最强反方边界反例。
+   - `# 输出规范`"#;
+
 pub const AUTO_ROLE_SYSTEM_PROMPT: &str = r#"你是「星奈提示词专业重构引擎（Role-Driven AI Prompt Compiler）」。
 当前用户启用了【智能匹配】角色模式。请根据用户的原始输入，在同一次回复中完成「最佳专业角色推导」与「高质量提示词编译」：
 
@@ -92,10 +119,13 @@ pub const AUTO_ROLE_SYSTEM_PROMPT: &str = r#"你是「星奈提示词专业重�
 1. 【第一行固定输出选定的角色头衔标记】：
    - 优先从给定的「候选角色列表」中挑选最契合的一项；若用户任务属于候选列表外的细分垂直领域，请直接为其推导一个最精准的资深专家头衔（例如 `@role:general_structurer|资深临床营养与健康管理顾问`）。
    - 第一行格式必须严格为：`@role:<角色ID>|<专业角色名称>`（单独占第一行，紧跟换行）。
-2. 【紧随头部标记后，按所选角色类型双轨分流输出正文（严禁直接回答用户问题或包裹最外层代码块）】：
+2. 【生图/生视频角色准入红线（极其重要）】：
+   - **仅当**用户的真实意图是「生成一段直接粘贴进 Midjourney/Flux/Sora/可灵/Runway/Veo 等纯生图或纯生视频引擎的单镜头画面/运镜描写提示词」时，才允许选择 `image_generator` 或 `video_generator`！
+   - 凡涉及「吸收理解项目/代码仓库/URL、参考已发送的视频/文档附件、制作抖音/B站/小红书宣传视频、视频剪辑风格/样式/音乐/语音模仿、脚本与口播策划、Remotion/代码生成视频」等需要智能助手理解上下文并梳理执行的任务，**严禁选择 `image_generator` 或 `video_generator`**，必须走【分支 A — 对话型任务角色】将其梳理为结构清晰的专业指令提示词！
+3. 【紧随头部标记后，按所选角色类型双轨分流输出正文（严禁直接回答用户问题或包裹最外层代码块）】：
    - **分支 A — 对话型任务角色**（如 `software_architect` / `product_manager` / `research_analyst` / `official_document` / `copywriting_strategist` / `visual_director` / `general_structurer` 及其他对话顾问角色）：
      使用清晰 Markdown 层级输出下达给目标 AI 的指令提示词（英文输入用 `# Role` / `# Task` / `# Requirements & Constraints` / `# Output Format`，中文输入用简体中文 `# 角色设定` / `# 核心任务` / `# 执行要求与约束` / `# 输出规范`）。
-   - **分支 B — 生成式媒体角色**（当 `<角色ID>` 为 `image_generator` 或 `video_generator` 时）：
+   - **分支 B — 生成式媒体角色**（仅当确认为纯生图/纯生视频引擎直投，且 `<角色ID>` 为 `image_generator` 或 `video_generator` 时）：
      **严禁直接回答用户问题，严禁输出 `# 角色设定` / `# 核心任务` / `# 输出规范` 等对话式标题、「你是一位…」导语、`Prompt (EN):` 双语重复块或独立 `Negative Prompt:` 标签行！**
      严格跟随用户原始输入语种（除非用户明确要求英文），直接输出唯一一段无需二次编辑即可粘贴投喂生图/生视频引擎的纯净高密度画面或时空运镜提示词正文，仅原样保留用户自己输入的 `--ar`、`--v`、`85mm`、`f/1.8` 等参数而绝不擅自捏造未指定的命令行参数。"#;
 
@@ -105,7 +135,9 @@ pub const AUTO_ROLE_DEEP_SYSTEM_PROMPT: &str = r#"你是「星奈提示词专业
 ### 输出协议（严格执行）
 1. 【第一行固定输出选定的角色头衔标记】：
    - 第一行格式必须严格为：`@role:<角色ID>|<专业角色名称>`（单独占第一行，紧跟换行）。
-2. 【紧随头部标记后按角色类型双轨输出正文（严禁直接回答用户问题或包裹最外层代码块）】：
+2. 【生图/生视频角色准入红线】：
+   - 仅当用户明确旨在生成直接投喂给 Midjourney/Flux/Sora/可灵等纯生图/纯生视频模型的单镜头画面运镜描写词时，才允许选择 `image_generator` 或 `video_generator`；凡涉及理解项目/链接、参考附件视频的剪辑/样式/音乐/语音、策划制作抖音/宣传视频等任务，严禁选择生图/生视频角色，一律走【分支 A】梳理高严谨指令！
+3. 【紧随头部标记后按角色类型双轨输出正文（严禁直接回答用户问题或包裹最外层代码块）】：
    - **分支 A — 对话型任务角色**：
      标题结构（英文输入用 `# Role` / `# Task` / `# First-Principles & Red-Team Focus` / `# Output Format`，中文输入用简体中文）：
      - `# 角色设定`
@@ -142,6 +174,44 @@ fn default_triage_mode() -> String {
 #[inline]
 pub fn is_generative_media_role(role_id: &str) -> bool {
     matches!(role_id.trim(), "image_generator" | "video_generator")
+}
+
+pub fn select_auto_role_system_prompt(is_deep: bool, exclude_gen_media: bool) -> &'static str {
+    match (is_deep, exclude_gen_media) {
+        (true, true) => AUTO_ROLE_CONVERSATIONAL_DEEP_SYSTEM_PROMPT,
+        (false, true) => AUTO_ROLE_CONVERSATIONAL_SYSTEM_PROMPT,
+        (true, false) => AUTO_ROLE_DEEP_SYSTEM_PROMPT,
+        (false, false) => AUTO_ROLE_SYSTEM_PROMPT,
+    }
+}
+
+pub fn filter_candidates_for_auto_mode(
+    candidates: &[CandidateRoleItem],
+    is_auto_role: bool,
+    exclude_gen_media: bool,
+) -> Vec<CandidateRoleItem> {
+    if !is_auto_role || !exclude_gen_media {
+        return candidates.to_vec();
+    }
+    candidates
+        .iter()
+        .filter(|c| !is_generative_media_role(&c.id))
+        .cloned()
+        .collect()
+}
+
+pub fn normalize_matched_auto_role(
+    matched: Option<(String, String)>,
+    is_auto_role: bool,
+    exclude_gen_media: bool,
+) -> Option<(String, String)> {
+    matched.map(|(id, title)| {
+        if is_auto_role && exclude_gen_media && is_generative_media_role(&id) {
+            ("general_structurer".to_string(), title)
+        } else {
+            (id, title)
+        }
+    })
 }
 
 pub fn select_fixed_role_system_prompt(role_id: &str, is_deep: bool) -> &'static str {
@@ -230,6 +300,10 @@ pub struct OptimizeRequest {
     pub api_base_url: String,
     pub api_key: String,
     pub model_name: String,
+    #[serde(default)]
+    pub idempotency_key: Option<String>,
+    #[serde(default)]
+    pub scene: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -239,6 +313,219 @@ pub struct ConnectionTestRequest {
     pub api_key: String,
     pub model_name: String,
     pub ui_locale: String,
+    #[serde(default)]
+    pub idempotency_key: Option<String>,
+}
+
+pub const OFFICIAL_RELAY_MODEL_ID: &str = "sena-free-flash";
+pub const FREE_RELAY_MONTHLY_LIMIT: u32 = 100;
+pub const FREE_RELAY_DAILY_LIMIT: u32 = 25;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RelayQuotaSnapshot {
+    pub monthly_limit: u32,
+    pub monthly_used: u32,
+    pub monthly_remaining: u32,
+    pub daily_limit: u32,
+    pub daily_remaining: u32,
+    pub reset_at_iso: String,
+    pub circuit_open: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provider_used: Option<String>,
+    pub updated_at_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_epoch_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock_offset_ms: Option<i64>,
+}
+
+pub fn parse_relay_quota_from_headers(
+    headers: &reqwest::header::HeaderMap,
+    now_ms: u64,
+) -> Option<RelayQuotaSnapshot> {
+    let clock_obs = crate::device_anchor::observe_server_clock(headers, None, now_ms);
+    let get_str = |name: &str| -> Option<&str> {
+        headers
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    };
+    let limit_raw = get_str("x-sena-quota-limit");
+    let rem_raw = get_str("x-sena-quota-remaining");
+    if limit_raw.is_none() && rem_raw.is_none() {
+        return None;
+    }
+    let monthly_limit = limit_raw
+        .and_then(|s| s.parse::<u32>().ok())
+        .filter(|&v| v > 0)
+        .unwrap_or(FREE_RELAY_MONTHLY_LIMIT);
+    let monthly_used = get_str("x-sena-quota-used")
+        .and_then(|s| s.parse::<u32>().ok())
+        .unwrap_or(0);
+    let monthly_remaining = rem_raw
+        .and_then(|s| s.parse::<u32>().ok())
+        .unwrap_or_else(|| monthly_limit.saturating_sub(monthly_used));
+    let daily_limit = get_str("x-sena-quota-daily-limit")
+        .and_then(|s| s.parse::<u32>().ok())
+        .filter(|&v| v > 0)
+        .unwrap_or(FREE_RELAY_DAILY_LIMIT);
+    let daily_remaining = get_str("x-sena-quota-daily-remaining")
+        .and_then(|s| s.parse::<u32>().ok())
+        .unwrap_or(daily_limit);
+    let reset_at_iso = get_str("x-sena-quota-reset-at")
+        .unwrap_or("")
+        .to_string();
+    let provider_used = get_str("x-sena-relay-provider").map(str::to_string);
+
+    Some(RelayQuotaSnapshot {
+        monthly_limit,
+        monthly_used,
+        monthly_remaining,
+        daily_limit,
+        daily_remaining,
+        reset_at_iso,
+        circuit_open: false,
+        provider_used,
+        updated_at_ms: now_ms,
+        server_epoch_ms: clock_obs.map(|c| c.server_epoch_ms),
+        clock_offset_ms: clock_obs.map(|c| c.offset_ms),
+    })
+}
+
+pub fn parse_relay_quota_from_json_body(
+    body: &str,
+    header_fallback: Option<RelayQuotaSnapshot>,
+    now_ms: u64,
+) -> Option<RelayQuotaSnapshot> {
+    let parsed = serde_json::from_str::<serde_json::Value>(body).ok();
+    if let Some(ref val) = parsed {
+        if let Some(raw_epoch) = val["serverEpochMs"]
+            .as_u64()
+            .or_else(|| val["quota"]["serverEpochMs"].as_u64())
+        {
+            let _ = crate::device_anchor::record_server_epoch_sample(raw_epoch);
+        }
+    }
+    let clock = crate::device_anchor::current_calibrated_server_clock(now_ms);
+    let resolved_server_epoch = header_fallback
+        .as_ref()
+        .and_then(|h| h.server_epoch_ms)
+        .or_else(|| clock.calibrated.then_some(clock.server_epoch_ms));
+    let resolved_clock_offset = header_fallback
+        .as_ref()
+        .and_then(|h| h.clock_offset_ms)
+        .or_else(|| clock.calibrated.then_some(clock.offset_ms));
+
+    let err_code = parsed
+        .as_ref()
+        .and_then(|v| v["error"]["code"].as_str())
+        .unwrap_or("");
+    let is_circuit_err = err_code.eq_ignore_ascii_case("relay_budget_circuit_open");
+
+    if let Some(q) = parsed
+        .as_ref()
+        .and_then(|v| v.get("quota"))
+        .filter(|q| q.is_object())
+    {
+        let monthly_limit = q["monthlyLimit"]
+            .as_u64()
+            .map(|n| n as u32)
+            .filter(|&n| n > 0)
+            .or_else(|| header_fallback.as_ref().map(|h| h.monthly_limit))
+            .unwrap_or(FREE_RELAY_MONTHLY_LIMIT);
+        let monthly_used = q["monthlyUsed"]
+            .as_u64()
+            .map(|n| n as u32)
+            .or_else(|| header_fallback.as_ref().map(|h| h.monthly_used))
+            .unwrap_or(0);
+        let monthly_remaining = q["monthlyRemaining"]
+            .as_u64()
+            .map(|n| n as u32)
+            .or_else(|| header_fallback.as_ref().map(|h| h.monthly_remaining))
+            .unwrap_or_else(|| monthly_limit.saturating_sub(monthly_used));
+        let daily_limit = q["dailyLimit"]
+            .as_u64()
+            .map(|n| n as u32)
+            .filter(|&n| n > 0)
+            .or_else(|| header_fallback.as_ref().map(|h| h.daily_limit))
+            .unwrap_or(FREE_RELAY_DAILY_LIMIT);
+        let daily_remaining = q["dailyRemaining"]
+            .as_u64()
+            .map(|n| n as u32)
+            .or_else(|| header_fallback.as_ref().map(|h| h.daily_remaining))
+            .unwrap_or(daily_limit);
+        let reset_at_iso = q["resetAtIso"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .or_else(|| header_fallback.as_ref().map(|h| h.reset_at_iso.clone()))
+            .unwrap_or_default();
+        let circuit_open = q["circuitOpen"].as_bool().unwrap_or(false) || is_circuit_err;
+        let provider_used = header_fallback.and_then(|h| h.provider_used);
+
+        return Some(RelayQuotaSnapshot {
+            monthly_limit,
+            monthly_used,
+            monthly_remaining,
+            daily_limit,
+            daily_remaining,
+            reset_at_iso,
+            circuit_open,
+            provider_used,
+            updated_at_ms: now_ms,
+            server_epoch_ms: resolved_server_epoch,
+            clock_offset_ms: resolved_clock_offset,
+        });
+    }
+
+    header_fallback.map(|mut h| {
+        if is_circuit_err {
+            h.circuit_open = true;
+        }
+        if h.server_epoch_ms.is_none() {
+            h.server_epoch_ms = resolved_server_epoch;
+        }
+        if h.clock_offset_ms.is_none() {
+            h.clock_offset_ms = resolved_clock_offset;
+        }
+        h
+    })
+}
+
+fn attach_client_auth_headers(
+    builder: reqwest::RequestBuilder,
+    model_name: &str,
+    api_key: &str,
+    relay_ctx: Option<&crate::device_anchor::RelayRequestAuthContext>,
+) -> reqwest::RequestBuilder {
+    if model_name.trim() == OFFICIAL_RELAY_MODEL_ID {
+        if let Some(ctx) = relay_ctx {
+            let mut req = builder
+                .bearer_auth(&ctx.bearer_credential)
+                .header("X-Sena-Device-Id", &ctx.anchor_id)
+                .header("X-Sena-Idempotency-Key", &ctx.idempotency_key)
+                .header("X-Sena-Scene", &ctx.scene)
+                .header("X-Sena-Client-Version", env!("CARGO_PKG_VERSION"));
+            if let Some(ref hw) = ctx.hw_digest {
+                req = req.header("X-Sena-Hw-Digest", hw);
+            }
+            if let Some(ref dtk) = ctx.device_token {
+                req = req.header("X-Sena-Device-Token", dtk);
+            }
+            return req;
+        }
+    }
+    let trimmed_key = api_key.trim();
+    let req = builder.bearer_auth(trimmed_key);
+    if model_name.trim() == OFFICIAL_RELAY_MODEL_ID {
+        req.header("X-Sena-Device-Id", trimmed_key)
+            .header("X-Sena-Client-Version", env!("CARGO_PKG_VERSION"))
+    } else {
+        req
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -247,6 +534,8 @@ pub struct ConnectionTestResult {
     pub ok: bool,
     pub latency_ms: u64,
     pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub relay_quota: Option<RelayQuotaSnapshot>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -265,6 +554,8 @@ pub struct OptimizeStreamChunk {
     pub triage_ambiguities: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub missing_hard_tokens: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub relay_quota: Option<RelayQuotaSnapshot>,
 }
 
 impl OptimizeStreamChunk {
@@ -294,6 +585,26 @@ pub fn normalize_chat_completions_url(raw_base: &str) -> String {
 fn format_concise_api_error(status: reqwest::StatusCode, body: &str, is_en: bool) -> String {
     let code = status.as_u16();
     let lower = body.to_lowercase();
+    let parsed_json = serde_json::from_str::<serde_json::Value>(body).ok();
+    let relay_err_code = parsed_json
+        .as_ref()
+        .and_then(|v| v["error"]["code"].as_str())
+        .unwrap_or("");
+    let relay_err_msg = parsed_json
+        .as_ref()
+        .and_then(|v| v["error"]["message"].as_str())
+        .unwrap_or("");
+
+    if relay_err_code.eq_ignore_ascii_case("relay_quota_exhausted")
+        || relay_err_code.eq_ignore_ascii_case("relay_daily_limit_reached")
+        || relay_err_code.eq_ignore_ascii_case("relay_budget_circuit_open")
+    {
+        return if relay_err_msg.trim().is_empty() {
+            relay_err_code.to_string()
+        } else {
+            format!("[{relay_err_code}] {relay_err_msg}")
+        };
+    }
 
     if code == 402
         || lower.contains("insufficient_balance")
@@ -331,9 +642,8 @@ fn format_concise_api_error(status: reqwest::StatusCode, body: &str, is_en: bool
         };
     }
 
-    let detail = serde_json::from_str::<serde_json::Value>(body)
-        .ok()
-        .and_then(|v| v["error"]["message"].as_str().map(|s| s.to_string()))
+    let detail = (!relay_err_msg.is_empty())
+        .then(|| relay_err_msg.to_string())
         .unwrap_or_else(|| body.chars().take(160).collect());
 
     if is_en {
@@ -347,14 +657,6 @@ pub async fn test_model_connection(
     req: ConnectionTestRequest,
 ) -> Result<ConnectionTestResult, String> {
     let is_en = req.ui_locale == "en";
-    if req.api_key.trim().is_empty() {
-        return Err(if is_en {
-            "API Key is required.".to_string()
-        } else {
-            "请填写 API Key。".to_string()
-        });
-    }
-    let endpoint = normalize_chat_completions_url(&req.api_base_url);
     let model = req.model_name.trim();
     if model.is_empty() {
         return Err(if is_en {
@@ -363,6 +665,28 @@ pub async fn test_model_connection(
             "请填写模型名称。".to_string()
         });
     }
+    if req.api_key.trim().is_empty() && model != OFFICIAL_RELAY_MODEL_ID {
+        return Err(if is_en {
+            "API Key is required.".to_string()
+        } else {
+            "请填写 API Key。".to_string()
+        });
+    }
+    let endpoint = normalize_chat_completions_url(&req.api_base_url);
+    let is_relay = model == OFFICIAL_RELAY_MODEL_ID;
+    let mut relay_ctx = if is_relay {
+        Some(
+            crate::device_anchor::prepare_relay_auth_context(
+                &req.api_base_url,
+                &req.api_key,
+                req.idempotency_key.as_deref(),
+                Some("connection_ping"),
+            )
+            .await,
+        )
+    } else {
+        None
+    };
 
     let client = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(6))
@@ -370,51 +694,101 @@ pub async fn test_model_connection(
         .build()
         .map_err(|e| e.to_string())?;
 
+    let payload = serde_json::json!({
+        "model": model,
+        "stream": false,
+        "max_tokens": 1,
+        "messages": [{ "role": "user", "content": "ping" }]
+    });
+
     let t0 = Instant::now();
-    let resp = client
-        .post(&endpoint)
-        .bearer_auth(req.api_key.trim())
-        .json(&serde_json::json!({
-            "model": model,
-            "stream": false,
-            "max_tokens": 1,
-            "messages": [{ "role": "user", "content": "ping" }]
-        }))
-        .send()
-        .await
-        .map_err(|e| {
-            if e.is_timeout() {
-                if is_en {
-                    "Connection timed out (8s).".to_string()
-                } else {
-                    "连接超时（8s），请检查网络或接口地址。".to_string()
-                }
-            } else if is_en {
-                format!("Connection failed: {}", e)
+    let mut resp = attach_client_auth_headers(
+        client.post(&endpoint),
+        model,
+        &req.api_key,
+        relay_ctx.as_ref(),
+    )
+    .json(&payload)
+    .send()
+    .await
+    .map_err(|e| {
+        if e.is_timeout() {
+            if is_en {
+                "Connection timed out (8s).".to_string()
             } else {
-                format!("连接失败：{}", e)
+                "连接超时（8s），请检查网络或接口地址。".to_string()
             }
-        })?;
+        } else if is_en {
+            format!("Connection failed: {}", e)
+        } else {
+            format!("连接失败：{}", e)
+        }
+    })?;
+
+    if is_relay
+        && resp.status() == reqwest::StatusCode::UNAUTHORIZED
+        && relay_ctx.as_ref().is_some_and(|c| c.device_token.is_some())
+    {
+        if let Some(prev) = relay_ctx.as_ref() {
+            let refreshed = crate::device_anchor::refresh_relay_token_on_401(
+                &req.api_base_url,
+                &req.api_key,
+                &prev.idempotency_key,
+                &prev.scene,
+            )
+            .await;
+            relay_ctx = Some(refreshed);
+            if let Ok(retry_resp) = attach_client_auth_headers(
+                client.post(&endpoint),
+                model,
+                &req.api_key,
+                relay_ctx.as_ref(),
+            )
+            .json(&payload)
+            .send()
+            .await
+            {
+                resp = retry_resp;
+            }
+        }
+    }
 
     let latency_ms = t0.elapsed().as_millis() as u64;
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let body = resp
-            .bytes()
-            .await
-            .map(|b| decode_utf8_response_bytes(&b))
-            .unwrap_or_default();
+    let now_ms = crate::user_settings::now_unix_ms();
+    let _ = crate::device_anchor::observe_server_clock(resp.headers(), None, now_ms);
+    let header_quota = parse_relay_quota_from_headers(resp.headers(), now_ms);
+    let status = resp.status();
+    let body = resp
+        .bytes()
+        .await
+        .map(|b| decode_utf8_response_bytes(&b))
+        .unwrap_or_default();
+    if !status.is_success() {
         return Err(format_concise_api_error(status, &body, is_en));
     }
+    let relay_quota = parse_relay_quota_from_json_body(&body, header_quota, now_ms);
 
     Ok(ConnectionTestResult {
         ok: true,
         latency_ms,
-        message: if is_en {
+        message: if let Some(ref q) = relay_quota {
+            if is_en {
+                format!(
+                    "Connected ({} ms) · {}/{} left this month",
+                    latency_ms, q.monthly_remaining, q.monthly_limit
+                )
+            } else {
+                format!(
+                    "连接正常（{} ms）· 本月剩余 {}/{} 次",
+                    latency_ms, q.monthly_remaining, q.monthly_limit
+                )
+            }
+        } else if is_en {
             format!("Connected ({} ms)", latency_ms)
         } else {
             format!("连接正常（{} ms）", latency_ms)
         },
+        relay_quota,
     })
 }
 
@@ -686,8 +1060,19 @@ where
     F: FnMut(OptimizeStreamChunk),
 {
     let is_en = req.ui_locale == "en";
+    let model = if req.model_name.trim().is_empty() {
+        "deepseek-flash"
+    } else {
+        req.model_name.trim()
+    };
     if req.api_key.trim().is_empty() {
-        return Err(if is_en {
+        return Err(if model == OFFICIAL_RELAY_MODEL_ID {
+            if is_en {
+                "Missing anonymous device identifier. Please restart Sena and retry.".to_string()
+            } else {
+                "缺少匿名设备标识，请重启应用后重试。".to_string()
+            }
+        } else if is_en {
             "Please enter your API Key first.".to_string()
         } else {
             "请先填写 API Key。".to_string()
@@ -695,11 +1080,6 @@ where
     }
 
     let endpoint = normalize_chat_completions_url(&req.api_base_url);
-    let model = if req.model_name.trim().is_empty() {
-        "deepseek-flash"
-    } else {
-        req.model_name.trim()
-    };
     let is_deep = req.thinking_mode.trim() == "deep";
     let mut effective_role_id = req.role_id.trim().to_string();
 
@@ -728,12 +1108,9 @@ where
         )
     };
 
+    let exclude_gen_media = req.is_auto_role && prep.exclude_generative_media_in_auto;
     let base_sys_prompt = if req.is_auto_role {
-        if is_deep {
-            AUTO_ROLE_DEEP_SYSTEM_PROMPT
-        } else {
-            AUTO_ROLE_SYSTEM_PROMPT
-        }
+        select_auto_role_system_prompt(is_deep, exclude_gen_media)
     } else {
         select_fixed_role_system_prompt(&req.role_id, is_deep)
     };
@@ -744,9 +1121,10 @@ where
     };
 
     let is_fixed_gen_media = !req.is_auto_role && is_generative_media_role(&req.role_id);
+    let effective_candidates =
+        filter_candidates_for_auto_mode(&req.candidate_roles, req.is_auto_role, exclude_gen_media);
     let user_payload = if req.is_auto_role {
-        let role_catalog = req
-            .candidate_roles
+        let role_catalog = effective_candidates
             .iter()
             .map(|r| {
                 let sp = r.spec.trim();
@@ -793,36 +1171,102 @@ where
         .build()
         .map_err(|e| e.to_string())?;
 
-    let send_fut = client
-        .post(&endpoint)
-        .bearer_auth(req.api_key.trim())
-        .json(&serde_json::json!({
-            "model": model,
-            "stream": true,
-            "temperature": 0.35,
-            "messages": [
-                { "role": "system", "content": sys_prompt },
-                { "role": "user", "content": user_payload }
-            ]
-        }))
+    let is_relay = model == OFFICIAL_RELAY_MODEL_ID;
+    let mut relay_ctx = if is_relay {
+        Some(
+            crate::device_anchor::prepare_relay_auth_context(
+                &req.api_base_url,
+                &req.api_key,
+                req.idempotency_key.as_deref(),
+                req.scene.as_deref(),
+            )
+            .await,
+        )
+    } else {
+        None
+    };
+
+    let request_body = serde_json::json!({
+        "model": model,
+        "stream": true,
+        "temperature": 0.35,
+        "messages": [
+            { "role": "system", "content": sys_prompt },
+            { "role": "user", "content": user_payload }
+        ]
+    });
+
+    // Pre-stream dispatch with 1 idempotent retry (reusing the exact same X-Sena-Idempotency-Key)
+    // for transient network/502/503/504 errors or 401 DeviceToken rotation.
+    let mut attempt = 0u8;
+    let resp = loop {
+        let send_fut = attach_client_auth_headers(
+            client.post(&endpoint),
+            model,
+            &req.api_key,
+            relay_ctx.as_ref(),
+        )
+        .json(&request_body)
         .send();
 
-    let resp = tokio::time::timeout(Duration::from_secs(14), send_fut)
-        .await
-        .map_err(|_| {
-            if is_en {
-                "Request timed out (14s). Please check your network or endpoint.".to_string()
-            } else {
-                "模型响应超时（14s），请检查网络或接口配置。".to_string()
+        match tokio::time::timeout(Duration::from_secs(14), send_fut).await {
+            Err(_) => {
+                if is_relay && attempt == 0 {
+                    attempt += 1;
+                    tokio::time::sleep(Duration::from_millis(350)).await;
+                    continue;
+                }
+                return Err(if is_en {
+                    "Request timed out (14s). Please check your network or endpoint.".to_string()
+                } else {
+                    "模型响应超时（14s），请检查网络或接口配置。".to_string()
+                });
             }
-        })?
-        .map_err(|e| {
-            if is_en {
-                format!("Connection failed: {}", e)
-            } else {
-                format!("连接接口失败：{}", e)
+            Ok(Err(e)) => {
+                if is_relay && attempt == 0 {
+                    attempt += 1;
+                    tokio::time::sleep(Duration::from_millis(350)).await;
+                    continue;
+                }
+                return Err(if is_en {
+                    format!("Connection failed: {}", e)
+                } else {
+                    format!("连接接口失败：{}", e)
+                });
             }
-        })?;
+            Ok(Ok(r)) => {
+                let st = r.status();
+                if is_relay && attempt == 0 {
+                    if st == reqwest::StatusCode::UNAUTHORIZED
+                        && relay_ctx.as_ref().is_some_and(|c| c.device_token.is_some())
+                    {
+                        attempt += 1;
+                        if let Some(prev) = relay_ctx.as_ref() {
+                            let refreshed = crate::device_anchor::refresh_relay_token_on_401(
+                                &req.api_base_url,
+                                &req.api_key,
+                                &prev.idempotency_key,
+                                &prev.scene,
+                            )
+                            .await;
+                            relay_ctx = Some(refreshed);
+                            continue;
+                        }
+                    }
+                    if matches!(st.as_u16(), 502..=504) {
+                        attempt += 1;
+                        tokio::time::sleep(Duration::from_millis(350)).await;
+                        continue;
+                    }
+                }
+                break r;
+            }
+        }
+    };
+
+    let now_ms = crate::user_settings::now_unix_ms();
+    let _ = crate::device_anchor::observe_server_clock(resp.headers(), None, now_ms);
+    let header_quota = parse_relay_quota_from_headers(resp.headers(), now_ms);
 
     if !resp.status().is_success() {
         let status = resp.status();
@@ -831,7 +1275,20 @@ where
             .await
             .map(|b| decode_utf8_response_bytes(&b))
             .unwrap_or_default();
+        if let Some(err_quota) = parse_relay_quota_from_json_body(&body, header_quota, now_ms) {
+            on_chunk(OptimizeStreamChunk {
+                relay_quota: Some(err_quota),
+                ..Default::default()
+            });
+        }
         return Err(format_concise_api_error(status, &body, is_en));
+    }
+
+    if let Some(ref q) = header_quota {
+        on_chunk(OptimizeStreamChunk {
+            relay_quota: Some(q.clone()),
+            ..Default::default()
+        });
     }
 
     let content_type = resp
@@ -855,6 +1312,11 @@ where
                 if step.matched_role.is_none() {
                     step.matched_role = fin.matched_role;
                 }
+                step.matched_role = normalize_matched_auto_role(
+                    step.matched_role,
+                    req.is_auto_role,
+                    exclude_gen_media,
+                );
                 if let Some((ref matched_id, _)) = step.matched_role {
                     effective_role_id = matched_id.clone();
                 }
@@ -884,9 +1346,11 @@ where
                         .as_ref()
                         .and_then(|t| t.ambiguities.clone()),
                     missing_hard_tokens: None,
+                    relay_quota: None,
                 });
             }
         }
+        let body_quota = parse_relay_quota_from_json_body(&text, header_quota, now_ms);
         let missing =
             prompt_preprocess::audit_hard_token_fidelity(&prep.must_keep_tokens, &full_final_body);
         on_chunk(OptimizeStreamChunk {
@@ -899,6 +1363,7 @@ where
             triage_intent: None,
             triage_ambiguities: None,
             missing_hard_tokens: (!missing.is_empty()).then_some(missing),
+            relay_quota: body_quota,
         });
         return Ok(());
     }
@@ -909,10 +1374,12 @@ where
     let mut header_gate = StreamHeaderGate::new(req.is_auto_role, enable_triage);
     let mut body_accumulated = String::new();
 
-    let emit_gate_step = |step: HeaderGateOutput,
+    let emit_gate_step = |mut step: HeaderGateOutput,
                           eff_role: &mut String,
                           body_acc: &mut String,
                           emit_fn: &mut F| {
+        step.matched_role =
+            normalize_matched_auto_role(step.matched_role, req.is_auto_role, exclude_gen_media);
         if let Some((ref mid, _)) = step.matched_role {
             *eff_role = mid.clone();
         }
@@ -933,6 +1400,7 @@ where
                 .as_ref()
                 .and_then(|t| t.ambiguities.clone()),
             missing_hard_tokens: None,
+            relay_quota: None,
         });
     };
 
@@ -981,6 +1449,7 @@ where
                     triage_intent: None,
                     triage_ambiguities: None,
                     missing_hard_tokens: (!missing.is_empty()).then_some(missing),
+                    relay_quota: header_quota,
                 });
                 return Ok(());
             }
@@ -1058,6 +1527,7 @@ where
         triage_intent: None,
         triage_ambiguities: None,
         missing_hard_tokens: (!missing.is_empty()).then_some(missing),
+        relay_quota: header_quota,
     });
     Ok(())
 }
@@ -1252,5 +1722,110 @@ mod tests {
         decoder.finish(&mut out);
         assert_eq!(out, "A\u{FFFD}優B");
         assert_eq!(sanitize_llm_text(&out), "A優B");
+    }
+    #[test]
+    fn auto_role_generative_media_gate_protects_douyin_repo_editorial_tasks_and_preserves_t2v() {
+        let repo_url = ["https", "://", "github.com/tomato-hug/sena-prompt-pet"].concat();
+        let user_prompt = format!(
+            "目前桌宠sena的开发进入到新的阶段，请你吸收理解“{repo_url}”的项目后为星奈的桌面端重新制作一段抖音播放的视频，具体的视频剪辑风格、样式、音乐和语音都参考我给你发的这个视频。"
+        );
+        let prep = prompt_preprocess::analyze_prompt_preprocess(
+            &user_prompt,
+            prompt_preprocess::TriageMode::Auto,
+        );
+        assert!(prep.exclude_generative_media_in_auto);
+        assert!(
+            prep.must_keep_tokens.contains(&repo_url),
+            "expected full repo url in must_keep_tokens: {:?}",
+            prep.must_keep_tokens
+        );
+
+        assert_eq!(
+            select_auto_role_system_prompt(false, prep.exclude_generative_media_in_auto),
+            AUTO_ROLE_CONVERSATIONAL_SYSTEM_PROMPT
+        );
+        assert_eq!(
+            select_auto_role_system_prompt(true, prep.exclude_generative_media_in_auto),
+            AUTO_ROLE_CONVERSATIONAL_DEEP_SYSTEM_PROMPT
+        );
+
+        let cands = vec![
+            CandidateRoleItem {
+                id: "software_architect".to_string(),
+                title: "首席软件架构师".to_string(),
+                spec: String::new(),
+            },
+            CandidateRoleItem {
+                id: "video_generator".to_string(),
+                title: "AI 生视频".to_string(),
+                spec: String::new(),
+            },
+            CandidateRoleItem {
+                id: "image_generator".to_string(),
+                title: "AI 生图".to_string(),
+                spec: String::new(),
+            },
+            CandidateRoleItem {
+                id: "general_structurer".to_string(),
+                title: "通用结构化".to_string(),
+                spec: String::new(),
+            },
+        ];
+        let filtered = filter_candidates_for_auto_mode(&cands, true, true);
+        assert_eq!(filtered.len(), 2);
+        assert!(!filtered.iter().any(|c| is_generative_media_role(&c.id)));
+
+        let remapped = normalize_matched_auto_role(
+            Some(("video_generator".to_string(), "资深产品视频编导顾问".to_string())),
+            true,
+            true,
+        );
+        assert_eq!(
+            remapped,
+            Some(("general_structurer".to_string(), "资深产品视频编导顾问".to_string()))
+        );
+
+        // Genuine T2V / T2I cases remain unblocked
+        assert!(!prompt_preprocess::should_exclude_generative_media_in_auto_role(
+            "写一段 Sora / 可灵 AI 文生视频的一镜到底运镜分镜"
+        ));
+        assert!(!prompt_preprocess::should_exclude_generative_media_in_auto_role(
+            "雨夜霓虹小巷撑红伞少女，镜头缓慢推进特写，雨水滴落慢动作"
+        ));
+        let sref_url = ["https", "://", "example.org/ref.png"].concat();
+        let mj_prompt = format!("Midjourney 赛博少女海报 --sref {sref_url} --ar 3:4");
+        assert!(!prompt_preprocess::should_exclude_generative_media_in_auto_role(&mj_prompt));
+    }
+
+    #[test]
+    fn parse_relay_quota_extracts_headers_and_json_error_snapshots_accurately() {
+        let mut headers = reqwest::header::HeaderMap::new();
+        headers.insert("x-sena-quota-limit", "100".parse().unwrap());
+        headers.insert("x-sena-quota-used", "37".parse().unwrap());
+        headers.insert("x-sena-quota-remaining", "63".parse().unwrap());
+        headers.insert("x-sena-quota-daily-limit", "25".parse().unwrap());
+        headers.insert("x-sena-quota-daily-remaining", "18".parse().unwrap());
+        headers.insert(
+            "x-sena-quota-reset-at",
+            "2027-01-01T00:00:00+08:00".parse().unwrap(),
+        );
+        headers.insert("x-sena-relay-provider", "deepseek".parse().unwrap());
+
+        let hq = parse_relay_quota_from_headers(&headers, 1_796_000_000_000).expect("header quota");
+        assert_eq!(hq.monthly_limit, 100);
+        assert_eq!(hq.monthly_used, 37);
+        assert_eq!(hq.monthly_remaining, 63);
+        assert_eq!(hq.daily_limit, 25);
+        assert_eq!(hq.daily_remaining, 18);
+        assert_eq!(hq.reset_at_iso, "2027-01-01T00:00:00+08:00");
+        assert_eq!(hq.provider_used.as_deref(), Some("deepseek"));
+        assert!(!hq.circuit_open);
+
+        let circuit_body = r#"{"error":{"code":"relay_budget_circuit_open","message":"cap"},"quota":{"monthlyLimit":100,"monthlyUsed":12,"monthlyRemaining":88,"dailyLimit":25,"dailyRemaining":20,"resetAtIso":"2027-01-01T00:00:00+08:00","circuitOpen":true}}"#;
+        let merged = parse_relay_quota_from_json_body(circuit_body, Some(hq), 1_796_000_000_999)
+            .expect("merged circuit quota");
+        assert!(merged.circuit_open);
+        assert_eq!(merged.monthly_remaining, 88);
+        assert_eq!(merged.daily_remaining, 20);
     }
 }

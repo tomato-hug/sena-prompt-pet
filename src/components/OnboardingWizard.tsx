@@ -1,8 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
+  AlertTriangle,
   ArrowRight,
   Check,
+  ChevronDown,
   ExternalLink,
   KeyRound,
   Music,
@@ -12,11 +14,24 @@ import {
   VolumeX,
   Wand2,
 } from 'lucide-react';
+import {
+  detectIsMac,
+  formatShortcutForDisplay,
+  visibleWizardSteps,
+  type CompactWizardStep,
+} from '../shared/helpCatalog';
 import type { UiDictionary } from '../shared/i18n';
 import {
   DEFAULT_DEEPSEEK_MODEL,
   loadRelayQuotaSnapshot,
+  looksReadyForAutoTest,
+  type RelayExhaustionKind,
+  resolveActiveEndpoint,
 } from '../shared/promptService';
+import {
+  buildRelayExhaustionCallout,
+  type ByokFallbackMode,
+} from '../shared/relayExhaustionUx';
 import type {
   AppLocale,
   AudioSettings,
@@ -24,60 +39,16 @@ import type {
   ModelProviderMode,
   ModelSettings,
   PerchSettingsStatus,
+  RelayQuotaSnapshot,
   TypingToneMode,
-} from '../shared/types';
+} from './../shared/types';
 
-/** full = 首登完整引导；key = 用户没密钥却主动用了功能时，只弹“填密钥”这一步。 */
+/** full = 首登 3 步极简引导；key = 用户没密钥或免费额度耗尽时主动用了功能，直达“配置自有密钥”单步面板。 */
 export type OnboardingEntry = 'full' | 'key';
-
-type WizardStep = 'welcome' | 'key' | 'practice' | 'permission' | 'sound';
 
 export const DEEPSEEK_API_KEYS_URL = 'https://platform.deepseek.com/api_keys';
 
-export function detectIsMac(): boolean {
-  return typeof navigator !== 'undefined' && /Mac/i.test(navigator.userAgent);
-}
-
-/** 把 "Alt+E" 这类存储格式转成当前系统习惯的显示方式。 */
-export function formatShortcutForDisplay(raw: string, isMac: boolean): string {
-  const parts = (raw || 'Alt+E').split('+').map((p) => p.trim()).filter(Boolean);
-  if (!isMac) return parts.join('+');
-  const map: Record<string, string> = {
-    alt: '⌥',
-    option: '⌥',
-    cmd: '⌘',
-    command: '⌘',
-    super: '⌘',
-    meta: '⌘',
-    commandorcontrol: '⌘',
-    ctrl: '⌃',
-    control: '⌃',
-    shift: '⇧',
-  };
-  return parts.map((p) => map[p.toLowerCase()] ?? p.toUpperCase()).join('');
-}
-
-/** 粘贴的内容看起来像完整配置时才自动测连接，避免半截 Key 也发请求。 */
-export function looksReadyForAutoTest(settings: ModelSettings): boolean {
-  if (settings.providerMode === 'official_relay') {
-    return Boolean((settings.relayBaseUrl ?? '').trim());
-  }
-  if (settings.providerMode === 'custom') {
-    return Boolean(
-      settings.customBaseUrl.trim() &&
-        settings.customModelName.trim() &&
-        settings.customApiKey.trim()
-    );
-  }
-  const key = settings.deepseekApiKey.trim();
-  return key.startsWith('sk-') && key.length >= 20;
-}
-
-export function visibleWizardSteps(isMac: boolean): WizardStep[] {
-  return isMac
-    ? ['welcome', 'key', 'practice', 'permission', 'sound']
-    : ['welcome', 'key', 'practice', 'sound'];
-}
+export { detectIsMac, formatShortcutForDisplay, looksReadyForAutoTest, visibleWizardSteps };
 
 export interface OnboardingWizardProps {
   t: UiDictionary;
@@ -86,12 +57,16 @@ export interface OnboardingWizardProps {
   isMac: boolean;
   magicShortcut: string;
   settings: ModelSettings;
+  relayQuota?: RelayQuotaSnapshot;
+  exhaustionKind?: RelayExhaustionKind;
+  clientId?: string;
   hasModelConfig: boolean;
   audio: AudioSettings;
   perchStatus: PerchSettingsStatus;
   isTestingConn: boolean;
   connTestResult: ConnectionTestResult | null;
   onUpdateModelSettings: (patch: Partial<ModelSettings>) => void;
+  onQuickSwitchReadyByok?: (targetMode: ByokFallbackMode) => void;
   onTestConnection: () => Promise<void>;
   onRunPractice: (text: string, onUpdate: (partial: string) => void) => Promise<string>;
   onUpdateAudio: (patch: Partial<AudioSettings>) => void;
@@ -107,16 +82,21 @@ export interface OnboardingWizardProps {
 
 export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
   t,
+  locale,
   entry,
   isMac,
   magicShortcut,
   settings,
+  relayQuota,
+  exhaustionKind = null,
+  clientId,
   hasModelConfig,
   audio,
   perchStatus,
   isTestingConn,
   connTestResult,
   onUpdateModelSettings,
+  onQuickSwitchReadyByok,
   onTestConnection,
   onRunPractice,
   onUpdateAudio,
@@ -130,7 +110,49 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
   onCloseKeyOnly,
 }) => {
   const steps = useMemo(() => visibleWizardSteps(isMac), [isMac]);
-  const [step, setStep] = useState<WizardStep>(entry === 'key' ? 'key' : 'welcome');
+  const quotaSnap = relayQuota ?? loadRelayQuotaSnapshot();
+
+  const exhaustionCallout = useMemo(
+    () =>
+      buildRelayExhaustionCallout({
+        settings,
+        quota: quotaSnap,
+        explicitErrorOrKind: exhaustionKind,
+        clientId,
+        locale,
+      }),
+    [settings, quotaSnap, exhaustionKind, clientId, locale]
+  );
+
+  const officialRelayReady = useMemo(
+    () =>
+      resolveActiveEndpoint(
+        {
+          ...settings,
+          providerMode: 'official_relay',
+        },
+        clientId
+      ).isComplete,
+    [settings, clientId]
+  );
+
+  const [step, setStep] = useState<CompactWizardStep>('welcome');
+  const [showInlineByok, setShowInlineByok] = useState<boolean>(
+    () => entry === 'key' || (!officialRelayReady && !hasModelConfig)
+  );
+  // 当因免费额度耗尽唤起单步填 Key 面板时，自动将检视标签聚焦到推荐的自有 Key 通道（如自带 DeepSeek），
+  // 避免把用户停留在已耗尽的官方中转地址覆盖框上，且在用户未输入前不污染原有 providerMode。
+  const [keyTabOverride, setKeyTabOverride] = useState<ModelProviderMode | null>(
+    () =>
+      entry === 'key' &&
+      settings.providerMode === 'official_relay' &&
+      exhaustionCallout
+        ? exhaustionCallout.ctaTargetMode
+        : null
+  );
+  const effectiveKeyMode: ModelProviderMode =
+    keyTabOverride ?? settings.providerMode;
+
   const [showGetKey, setShowGetKey] = useState(false);
   const [practiceInput, setPracticeInput] = useState(t.onboardingPracticeSample);
   const [practiceOutput, setPracticeOutput] = useState('');
@@ -143,7 +165,6 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
   const currentToneMode: TypingToneMode = audio.typingToneMode ?? 'pebble';
   const masterVolumePct = Math.round(audio.interactionVolume * 100);
 
-  // 自动测连接：测试函数每次渲染都是新闭包（带最新 settings），定时器触发时取最新的那个。
   const latestTestRef = useRef(onTestConnection);
   latestTestRef.current = onTestConnection;
   const latestSettingsRef = useRef(settings);
@@ -161,6 +182,10 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
   );
 
   const runTest = () => {
+    if (keyTabOverride && keyTabOverride !== latestSettingsRef.current.providerMode) {
+      onUpdateModelSettings({ providerMode: keyTabOverride });
+      setKeyTabOverride(null);
+    }
     testRequestedHereRef.current = true;
     void latestTestRef.current();
   };
@@ -173,25 +198,11 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
     }, 700);
   };
 
-  const nextStepAfter = (current: WizardStep): WizardStep | null => {
-    let idx = steps.indexOf(current) + 1;
-    while (idx < steps.length) {
-      const candidate = steps[idx];
-      // 没有可用模型时练习做不了；已授权时授权步骤没有必要。
-      const skip =
-        (candidate === 'practice' && !hasModelConfig) ||
-        (candidate === 'permission' && perchStatus.accessibilityTrusted);
-      if (!skip) return candidate;
-      idx += 1;
-    }
-    return null;
-  };
-
   const goNext = () => {
-    const next = nextStepAfter(step);
-    if (next) {
+    const idx = steps.indexOf(step);
+    if (idx >= 0 && idx + 1 < steps.length) {
       setShowGetKey(false);
-      setStep(next);
+      setStep(steps[idx + 1]);
     } else {
       onComplete();
     }
@@ -205,22 +216,19 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
     }
   };
 
-  // 本步骤里发起的测试通过后，稍等片刻自动前进（单步模式下直接关闭）。
   useEffect(() => {
-    if (!connTestResult?.ok || !testRequestedHereRef.current || step !== 'key') return;
+    if (!connTestResult?.ok || !testRequestedHereRef.current) return;
     testRequestedHereRef.current = false;
     if (advanceTimerRef.current) window.clearTimeout(advanceTimerRef.current);
     advanceTimerRef.current = window.setTimeout(() => {
       advanceTimerRef.current = null;
       if (entry === 'key') {
         onCloseKeyOnly();
-      } else {
-        goNext();
+      } else if (step === 'welcome') {
+        setStep('practice');
       }
-    }, 800);
-    // goNext 依赖的 hasModelConfig 此时已为 true；只在结果变化时触发。
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [connTestResult]);
+    }, 650);
+  }, [connTestResult, entry, onCloseKeyOnly, step]);
 
   const handleRunPractice = async () => {
     const text = practiceInput.trim();
@@ -240,14 +248,16 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
   };
 
   const stepIndex = steps.indexOf(step);
-  const isLastStep = nextStepAfter(step) === null;
+  const isLastStep = stepIndex === steps.length - 1;
 
-  const keyCard = (
-    <section className="sena-settings-card sena-onboarding-card">
+  const renderKeyConfigBox = (isStandaloneKeyModal: boolean) => (
+    <div className={isStandaloneKeyModal ? '' : 'sena-onboarding-byok-drawer'}>
       <div className="sena-settings-card-head">
         <div className="sena-settings-card-title">
           <KeyRound size={13} color="var(--role-accent)" />
-          <span>{entry === 'key' ? t.onboardingKeyOnlyTitle : t.onboardingKeyTitle}</span>
+          <span>
+            {isStandaloneKeyModal ? t.onboardingKeyOnlyTitle : t.onboardingKeyTitle}
+          </span>
         </div>
         <button
           type="button"
@@ -259,11 +269,6 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
           <span>{isTestingConn ? t.testingConnBtn : t.testConnBtn}</span>
         </button>
       </div>
-
-      <ul className="sena-onboarding-trust-list">
-        <li>{t.onboardingPrivacyLocal}</li>
-        <li>{t.onboardingPrivacyEndpoint}</li>
-      </ul>
 
       {showGetKey ? (
         <div className="sena-onboarding-getkey">
@@ -282,15 +287,18 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
               <ExternalLink size={11} />
               <span>{t.onboardingGetKeyOpenBtn}</span>
             </button>
-            <button type="button" className="sena-mini-btn" onClick={() => setShowGetKey(false)}>
+            <button
+              type="button"
+              className="sena-mini-btn"
+              onClick={() => setShowGetKey(false)}
+            >
               {t.onboardingGetKeyBack}
             </button>
           </div>
         </div>
       ) : (
         <>
-          <p className="sena-helper-note">{t.onboardingKeyDesc}</p>
-          <div className="sena-segmented-tabs">
+          <div className="sena-segmented-tabs is-3col">
             {(
               [
                 ['official_relay', t.modeOfficialRelayLabel],
@@ -301,15 +309,20 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
               <button
                 key={modeKey}
                 type="button"
-                className={`sena-seg-tab ${settings.providerMode === modeKey ? 'is-active' : ''}`}
-                onClick={() => onUpdateModelSettings({ providerMode: modeKey })}
+                className={`sena-seg-tab ${
+                  effectiveKeyMode === modeKey ? 'is-active' : ''
+                }`}
+                onClick={() => {
+                  setKeyTabOverride(null);
+                  onUpdateModelSettings({ providerMode: modeKey });
+                }}
               >
                 {label}
               </button>
             ))}
           </div>
 
-          {settings.providerMode === 'official_relay' ? (
+          {effectiveKeyMode === 'official_relay' ? (
             <div className="sena-relay-ready-box">
               <div className="sena-relay-ready-head">
                 <span className="sena-relay-ready-title">
@@ -317,46 +330,59 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                   <span>{t.officialRelayCardTitle}</span>
                 </span>
                 <span className="sena-relay-quota-pill">
-                  {(() => {
-                    const q = loadRelayQuotaSnapshot();
-                    return t.officialRelayQuotaBadge
-                      .replace('{remaining}', String(q.monthlyRemaining))
-                      .replace('{limit}', String(q.monthlyLimit));
-                  })()}
+                  {t.officialRelayQuotaBadge
+                    .replace('{remaining}', String(quotaSnap.monthlyRemaining))
+                    .replace('{limit}', String(quotaSnap.monthlyLimit))}
                 </span>
               </div>
-              <p className="sena-helper-note">{t.officialRelayCardSub}</p>
               <div className="sena-field-group">
                 <label>{t.officialRelayEndpointLabel}</label>
                 <input
                   type="text"
                   value={settings.relayBaseUrl ?? ''}
-                  onChange={(e) =>
-                    onUpdateModelSettings({ relayBaseUrl: e.target.value })
-                  }
+                  onChange={(e) => {
+                    setKeyTabOverride(null);
+                    onUpdateModelSettings({
+                      providerMode: 'official_relay',
+                      relayBaseUrl: e.target.value,
+                    });
+                  }}
+                  onPaste={scheduleAutoTest}
                   placeholder={t.officialRelayEndpointPlaceholder}
                   className="sena-text-input"
                 />
               </div>
-              <p className="sena-privacy-highlight">
-                🛡️ {t.officialRelayPrivacyStatement}
-              </p>
             </div>
-          ) : settings.providerMode === 'deepseek' ? (
+          ) : effectiveKeyMode === 'deepseek' ? (
             <>
               <div className="sena-field-group">
                 <label>API Key ({DEFAULT_DEEPSEEK_MODEL})</label>
                 <input
                   type="password"
-                  autoFocus
+                  autoFocus={isStandaloneKeyModal}
                   value={settings.deepseekApiKey}
-                  onChange={(e) => onUpdateModelSettings({ deepseekApiKey: e.target.value })}
+                  onChange={(e) => {
+                    setKeyTabOverride(null);
+                    onUpdateModelSettings({
+                      providerMode: 'deepseek',
+                      deepseekApiKey: e.target.value,
+                    });
+                  }}
                   onPaste={scheduleAutoTest}
                   placeholder={t.apiKeyPlaceholder}
                   className="sena-text-input"
                 />
               </div>
-              <p className="sena-helper-note">{t.onboardingKeyAutoTestHint}</p>
+              <div className="sena-perch-row">
+                <span className="sena-helper-note">{t.onboardingKeyAutoTestHint}</span>
+                <button
+                  type="button"
+                  className="sena-text-link"
+                  onClick={() => setShowGetKey(true)}
+                >
+                  {t.onboardingNoKeyLink}
+                </button>
+              </div>
             </>
           ) : (
             <>
@@ -366,7 +392,13 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                   <input
                     type="text"
                     value={settings.customModelName}
-                    onChange={(e) => onUpdateModelSettings({ customModelName: e.target.value })}
+                    onChange={(e) => {
+                      setKeyTabOverride(null);
+                      onUpdateModelSettings({
+                        providerMode: 'custom',
+                        customModelName: e.target.value,
+                      });
+                    }}
                     placeholder={t.customModelPlaceholder}
                     className="sena-text-input"
                   />
@@ -376,7 +408,13 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                   <input
                     type="text"
                     value={settings.customBaseUrl}
-                    onChange={(e) => onUpdateModelSettings({ customBaseUrl: e.target.value })}
+                    onChange={(e) => {
+                      setKeyTabOverride(null);
+                      onUpdateModelSettings({
+                        providerMode: 'custom',
+                        customBaseUrl: e.target.value,
+                      });
+                    }}
                     placeholder={t.customBaseUrlPlaceholder}
                     className="sena-text-input"
                   />
@@ -386,8 +424,15 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                 <label>API Key</label>
                 <input
                   type="password"
+                  autoFocus={isStandaloneKeyModal}
                   value={settings.customApiKey}
-                  onChange={(e) => onUpdateModelSettings({ customApiKey: e.target.value })}
+                  onChange={(e) => {
+                    setKeyTabOverride(null);
+                    onUpdateModelSettings({
+                      providerMode: 'custom',
+                      customApiKey: e.target.value,
+                    });
+                  }}
                   onPaste={scheduleAutoTest}
                   placeholder={t.apiKeyPlaceholder}
                   className="sena-text-input"
@@ -398,26 +443,60 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
           )}
 
           {connTestResult && (
-            <div className={`sena-conn-status ${connTestResult.ok ? 'is-ok' : 'is-err'}`}>
+            <div
+              className={`sena-conn-status ${
+                connTestResult.ok ? 'is-ok' : 'is-err'
+              }`}
+            >
               {connTestResult.ok ? '✓ ' : ''}
               {connTestResult.message}
             </div>
           )}
-
-          {settings.providerMode === 'deepseek' && (
-            <button type="button" className="sena-text-link" onClick={() => setShowGetKey(true)}>
-              {t.onboardingNoKeyLink}
-            </button>
-          )}
         </>
       )}
-    </section>
+    </div>
   );
 
   if (entry === 'key') {
     return (
       <div className="sena-onboarding-shell" data-testid="onboarding-wizard">
-        {keyCard}
+        {exhaustionCallout && (
+          <div
+            className="sena-exhaustion-callout"
+            data-testid="onboarding-exhaustion-callout"
+            role="status"
+          >
+            <div className="sena-exhaustion-callout-head">
+              <AlertTriangle size={13} className="sena-exhaustion-callout-icon" />
+              <span className="sena-exhaustion-callout-title">
+                {exhaustionCallout.headline}
+              </span>
+            </div>
+            <p className="sena-exhaustion-callout-desc">
+              {exhaustionCallout.resetScheduleText}
+            </p>
+            {exhaustionCallout.ctaAction === 'quick_switch' &&
+              onQuickSwitchReadyByok && (
+                <button
+                  type="button"
+                  className="sena-mini-btn is-primary"
+                  onClick={() =>
+                    onQuickSwitchReadyByok(exhaustionCallout.ctaTargetMode)
+                  }
+                >
+                  <KeyRound size={11} />
+                  <span>{exhaustionCallout.ctaLabel}</span>
+                </button>
+              )}
+          </div>
+        )}
+        <section className="sena-settings-card sena-onboarding-card">
+          {renderKeyConfigBox(true)}
+          <ul className="sena-onboarding-trust-list">
+            <li>{t.onboardingPrivacyLocal}</li>
+            <li>{t.onboardingPrivacyEndpoint}</li>
+          </ul>
+        </section>
         <div className="sena-onboarding-footer">
           <span />
           <button type="button" className="sena-mini-btn" onClick={onCloseKeyOnly}>
@@ -455,24 +534,47 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
         </button>
       </div>
 
+      {/* Step 1/3: 开箱免费通道确认 + 按需折叠自有 Key 配置 */}
       {step === 'welcome' && (
         <section className="sena-settings-card sena-onboarding-card">
           <div className="sena-settings-card-title">
             <Sparkles size={13} color="var(--role-accent)" />
-            <span>{t.onboardingWelcomeHeadline.replace('{shortcut}', shortcutLabel)}</span>
+            <span>
+              {t.onboardingWelcomeHeadline.replace('{shortcut}', shortcutLabel)}
+            </span>
           </div>
           <p className="sena-helper-note">{t.onboardingWelcomeSub}</p>
+
+          {officialRelayReady && (
+            <div className="sena-relay-ready-box is-compact">
+              <div className="sena-relay-ready-head">
+                <span className="sena-relay-ready-title">
+                  <span className="sena-health-dot is-green" aria-hidden="true" />
+                  <span>{t.officialRelayCardTitle}</span>
+                </span>
+                <span className="sena-relay-quota-pill">
+                  {t.officialRelayQuotaBadge
+                    .replace('{remaining}', String(quotaSnap.monthlyRemaining))
+                    .replace('{limit}', String(quotaSnap.monthlyLimit))}
+                </span>
+              </div>
+            </div>
+          )}
+
           <ul className="sena-onboarding-trust-list">
             <li>{t.onboardingPrivacyLocal}</li>
             <li>{t.onboardingPrivacyEndpoint}</li>
             <li>{t.onboardingPrivacyNoTracking}</li>
           </ul>
+
           <div className="sena-onboarding-choice-stack">
             <button
               type="button"
               className="sena-mini-btn is-primary sena-onboarding-next-btn"
               onClick={() => {
-                onUpdateModelSettings({ providerMode: 'official_relay' });
+                if (!hasModelConfig && officialRelayReady) {
+                  onUpdateModelSettings({ providerMode: 'official_relay' });
+                }
                 setShowGetKey(false);
                 setStep('practice');
               }}
@@ -480,37 +582,50 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
               <span>{t.onboardingWelcomeFreeStart}</span>
               <ArrowRight size={12} />
             </button>
+
             <button
               type="button"
               className="sena-mini-btn"
+              aria-expanded={showInlineByok}
               onClick={() => {
-                onUpdateModelSettings({ providerMode: 'deepseek' });
-                setShowGetKey(false);
-                setStep('key');
+                setShowInlineByok((prev) => {
+                  const nextOpen = !prev;
+                  if (nextOpen && settings.providerMode === 'official_relay') {
+                    onUpdateModelSettings({ providerMode: 'deepseek' });
+                  }
+                  return nextOpen;
+                });
               }}
             >
-              <span>{t.onboardingWelcomeHaveKey}</span>
+              <KeyRound size={11} />
+              <span>
+                {showInlineByok
+                  ? t.onboardingOwnKeyToggleClose
+                  : t.onboardingOwnKeyToggleOpen}
+              </span>
+              <ChevronDown
+                size={11}
+                className={`sena-more-chevron ${showInlineByok ? 'is-open' : ''}`}
+              />
             </button>
+          </div>
+
+          {showInlineByok && renderKeyConfigBox(false)}
+
+          <div className="sena-perch-row">
+            <span />
             <button
               type="button"
-              className="sena-mini-btn"
-              onClick={() => {
-                onUpdateModelSettings({ providerMode: 'deepseek' });
-                setShowGetKey(true);
-                setStep('key');
-              }}
+              className="sena-text-link"
+              onClick={onOpenSettings}
             >
-              {t.onboardingWelcomeNoKey}
-            </button>
-            <button type="button" className="sena-text-link" onClick={onOpenSettings}>
               {t.onboardingWelcomeSelfSetup}
             </button>
           </div>
         </section>
       )}
 
-      {step === 'key' && keyCard}
-
+      {/* Step 2/3: 先试一次实感改写 */}
       {step === 'practice' && (
         <section className="sena-settings-card sena-onboarding-card">
           <div className="sena-settings-card-title">
@@ -534,29 +649,45 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
               >
                 <Wand2 size={11} />
                 <span>
-                  {practiceRunning ? t.onboardingPracticeRunning : t.onboardingPracticeRunBtn}
+                  {practiceRunning
+                    ? t.onboardingPracticeRunning
+                    : t.onboardingPracticeRunBtn}
                 </span>
               </button>
               {practiceOutput && (
-                <div className="sena-onboarding-practice-output">{practiceOutput}</div>
-              )}
-              {practiceError && <div className="sena-conn-status is-err">{practiceError}</div>}
-              {practiceDone && (
-                <div className="sena-onboarding-tip-box">
-                  <Sparkles size={12} color="var(--role-accent)" />
-                  <span>
-                    {t.onboardingPracticeModeTip
-                      .replace('{direct}', t.modeDirectShort)
-                      .replace('{deep}', t.modeDeepShort)
-                      .replace('{toggle}', modeToggleLabel)}
-                  </span>
+                <div className="sena-onboarding-practice-output">
+                  {practiceOutput}
                 </div>
               )}
+              {practiceError && (
+                <div className="sena-conn-status is-err">{practiceError}</div>
+              )}
+              <div className="sena-onboarding-tip-box">
+                <Sparkles size={12} color="var(--role-accent)" />
+                <span>
+                  {practiceDone
+                    ? t.onboardingPracticeModeTip
+                        .replace('{direct}', t.modeDirectShort)
+                        .replace('{deep}', t.modeDeepShort)
+                        .replace('{toggle}', modeToggleLabel)
+                    : t.onboardingPracticeModeTip
+                        .replace('{direct}', t.modeDirectShort)
+                        .replace('{deep}', t.modeDeepShort)
+                        .replace('{toggle}', modeToggleLabel)}
+                </span>
+              </div>
             </>
           ) : (
             <>
               <p className="sena-helper-note">{t.onboardingPracticeNeedKey}</p>
-              <button type="button" className="sena-mini-btn" onClick={() => setStep('key')}>
+              <button
+                type="button"
+                className="sena-mini-btn"
+                onClick={() => {
+                  setShowInlineByok(true);
+                  setStep('welcome');
+                }}
+              >
                 {t.onboardingKeyTitle}
               </button>
             </>
@@ -564,134 +695,122 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
         </section>
       )}
 
-      {step === 'permission' && (
+      {/* Step 3/3: 跨应用贴框施法就绪 + 一键静音与双击右键化星休眠定心丸 */}
+      {step === 'ready' && (
         <section className="sena-settings-card sena-onboarding-card">
           <div className="sena-settings-card-head">
             <div className="sena-settings-card-title">
               <ShieldCheck size={13} color="var(--role-accent)" />
-              <span>{t.onboardingPermissionTitle.replace('{shortcut}', shortcutLabel)}</span>
+              <span>{t.onboardingReadyStepTitle}</span>
             </div>
-            {perchStatus.accessibilityTrusted ? (
+            {isMac ? (
+              perchStatus.accessibilityTrusted ? (
+                <span className="sena-ax-ok-badge">
+                  <Check size={10} style={{ display: 'inline', marginRight: 2 }} />
+                  {t.perchAxGrantedBadge}
+                </span>
+              ) : null
+            ) : (
               <span className="sena-ax-ok-badge">
                 <Check size={10} style={{ display: 'inline', marginRight: 2 }} />
-                {t.perchAxGrantedBadge}
+                {t.onboardingReadyWinBadge}
               </span>
-            ) : null}
+            )}
           </div>
-          <p className="sena-helper-note">
-            {t.onboardingPermissionDesc.replace('{shortcut}', shortcutLabel)}
-          </p>
-          {perchStatus.accessibilityTrusted ? (
-            <div className="sena-onboarding-tip-box">
-              <Sparkles size={12} color="var(--role-accent)" />
-              <span>{t.onboardingPermissionTryHint.replace('{shortcut}', shortcutLabel)}</span>
-            </div>
-          ) : (
-            <button
-              type="button"
-              className="sena-mini-btn is-primary"
-              onClick={() => void onGrantAccessibility()}
-            >
-              {t.perchAxGrantBtn}
-            </button>
-          )}
-          <div className="sena-switch-stack">
-            <label className="sena-switch-row is-compact">
-              <span className="sena-switch-title">{t.perchToggleLabel}</span>
-              <input
-                type="checkbox"
-                className="sena-switch-input"
-                checked={perchStatus.autoPerchEnabled}
-                onChange={(e) => void onToggleAutoPerch(e.target.checked)}
-              />
-            </label>
-            <span className="sena-helper-note">{t.perchHelperHint}</span>
-          </div>
-        </section>
-      )}
 
-      {step === 'sound' && (
-        <section className="sena-settings-card sena-onboarding-card">
-          <div className="sena-settings-card-head">
-            <div className="sena-settings-card-title">
-              <Music size={13} color="var(--role-accent)" />
-              <span>{t.onboardingSoundTitle}</span>
+          {isMac ? (
+            <>
+              <p className="sena-helper-note">
+                {t.onboardingPermissionDesc.replace('{shortcut}', shortcutLabel)}
+              </p>
+              {perchStatus.accessibilityTrusted ? (
+                <div className="sena-onboarding-tip-box">
+                  <Sparkles size={12} color="var(--role-accent)" />
+                  <span>
+                    {t.onboardingPermissionTryHint.replace(
+                      '{shortcut}',
+                      shortcutLabel
+                    )}
+                  </span>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  className="sena-mini-btn is-primary"
+                  onClick={() => void onGrantAccessibility()}
+                >
+                  {t.perchAxGrantBtn}
+                </button>
+              )}
+            </>
+          ) : (
+            <p className="sena-helper-note">
+              {t.onboardingReadyWinDesc.replace('{shortcut}', shortcutLabel)}
+            </p>
+          )}
+
+          <label className="sena-switch-row is-compact">
+            <span className="sena-switch-title">{t.perchToggleLabel}</span>
+            <input
+              type="checkbox"
+              className="sena-switch-input"
+              checked={perchStatus.autoPerchEnabled}
+              onChange={(e) => void onToggleAutoPerch(e.target.checked)}
+            />
+          </label>
+
+          <div className="sena-integration-block">
+            <div className="sena-perch-row">
+              <div className="sena-settings-card-title">
+                <Music size={12} color="var(--role-accent)" />
+                <span>
+                  {t.onboardingSoundTitle}
+                  {audio.enabled ? ` (${masterVolumePct}%)` : ''}
+                </span>
+              </div>
+              <button
+                type="button"
+                className="sena-mini-pill-btn"
+                onClick={() => onUpdateAudio({ enabled: !audio.enabled })}
+              >
+                {audio.enabled ? <VolumeX size={10} /> : <Volume2 size={10} />}
+                <span>
+                  {audio.enabled ? t.onboardingMuteBtn : t.onboardingUnmuteBtn}
+                </span>
+              </button>
             </div>
-            {audio.enabled && (
-              <div className="sena-header-volume">
-                <Volume2 size={12} color="#64748b" />
-                <input
-                  type="range"
-                  min={5}
-                  max={100}
-                  step={5}
-                  aria-label={t.sfxVolumeLabel}
-                  value={masterVolumePct}
-                  onChange={(e) => {
-                    const v = Number(e.target.value) / 100;
-                    onUpdateAudio({
-                      interactionVolume: v,
-                      typingVolume: Math.round(v * 72) / 100,
-                    });
-                  }}
-                  className="sena-volume-slider"
-                />
-                <span className="sena-volume-pct">{masterVolumePct}%</span>
+
+            {audio.enabled && audio.typingSoundEnabled && (
+              <div className="sena-tone-cards-grid">
+                {(
+                  [
+                    ['pebble', '🪨', t.sfxTonePebbleShort],
+                    ['piano', '🎹', t.sfxTonePianoShort],
+                    ['music_box', '🎐', t.sfxToneMusicBoxShort],
+                    ['chord_flow', '✨', t.sfxToneChordFlowShort],
+                  ] as Array<[TypingToneMode, string, string]>
+                ).map(([modeKey, emoji, titleText]) => (
+                  <button
+                    key={modeKey}
+                    type="button"
+                    className={`sena-tone-card ${
+                      currentToneMode === modeKey ? 'is-active' : ''
+                    }`}
+                    onClick={() => onSelectToneMode(modeKey)}
+                  >
+                    <span className="sena-tone-emoji" aria-hidden="true">
+                      {emoji}
+                    </span>
+                    <span className="sena-tone-card-title">{titleText}</span>
+                  </button>
+                ))}
               </div>
             )}
           </div>
 
-          <p className="sena-helper-note">{t.onboardingSoundDesc}</p>
-          <div className="sena-onboarding-security-note">{t.onboardingSoundPrivacy}</div>
-
-          <button
-            type="button"
-            className={`sena-mini-btn ${audio.enabled ? '' : 'is-primary'}`}
-            onClick={() => onUpdateAudio({ enabled: !audio.enabled })}
-          >
-            {audio.enabled ? <VolumeX size={11} /> : <Volume2 size={11} />}
-            <span>{audio.enabled ? t.onboardingMuteBtn : t.onboardingUnmuteBtn}</span>
-          </button>
-
-          {audio.enabled && (
-            <label className="sena-switch-row is-compact">
-              <span className="sena-switch-title">{t.sfxTypingToggleLabel}</span>
-              <input
-                type="checkbox"
-                className="sena-switch-input"
-                checked={audio.typingSoundEnabled}
-                onChange={(e) => onUpdateAudio({ typingSoundEnabled: e.target.checked })}
-              />
-            </label>
-          )}
-
-          {audio.enabled && audio.typingSoundEnabled && (
-            <div className="sena-tone-cards-grid">
-              {(
-                [
-                  ['pebble', '🪨', t.sfxTonePebbleShort, t.sfxTonePebbleSub],
-                  ['piano', '🎹', t.sfxTonePianoShort, t.sfxTonePianoSub],
-                  ['music_box', '🎐', t.sfxToneMusicBoxShort, t.sfxToneMusicBoxSub],
-                  ['chord_flow', '✨', t.sfxToneChordFlowShort, t.sfxToneChordFlowSub],
-                ] as Array<[TypingToneMode, string, string, string]>
-              ).map(([modeKey, emoji, titleText, subText]) => (
-                <button
-                  key={modeKey}
-                  type="button"
-                  className={`sena-tone-card ${currentToneMode === modeKey ? 'is-active' : ''}`}
-                  onClick={() => onSelectToneMode(modeKey)}
-                >
-                  <span className="sena-tone-emoji" aria-hidden="true">
-                    {emoji}
-                  </span>
-                  <span className="sena-tone-card-body">
-                    <span className="sena-tone-card-title">{titleText}</span>
-                    <span className="sena-tone-card-sub">{subText}</span>
-                  </span>
-                </button>
-              ))}
-            </div>
-          )}
+          <div className="sena-onboarding-security-note">
+            {t.onboardingDormantStarTip}
+          </div>
         </section>
       )}
 
@@ -706,11 +825,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
             onClick={goNext}
           >
             <span>
-              {isLastStep
-                ? t.onboardingFinishBtn
-                : step === 'key' && !hasModelConfig
-                  ? t.onboardingLaterBtn
-                  : t.onboardingNextBtn}
+              {isLastStep ? t.onboardingFinishBtn : t.onboardingNextBtn}
             </span>
             {!isLastStep && <ArrowRight size={12} />}
           </button>
