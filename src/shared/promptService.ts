@@ -562,7 +562,7 @@ export async function testModelConnection(
 
   const start = performance.now();
   const ctrl = new AbortController();
-  const timer = window.setTimeout(() => ctrl.abort(), 8000);
+  const timer = globalThis.setTimeout(() => ctrl.abort(), 8000);
   try {
     const reqHeaders: Record<string, string> = {
       'Content-Type': 'application/json',
@@ -570,6 +570,8 @@ export async function testModelConnection(
     };
     if (ep.isOfficialRelay) {
       reqHeaders['X-Sena-Device-Id'] = ep.apiKey;
+      reqHeaders['X-Sena-Idempotency-Key'] = idempotencyKey;
+      reqHeaders['X-Sena-Scene'] = 'connection_ping';
     }
     const resp = await fetch(normalizeEndpoint(ep.apiBaseUrl), {
       method: 'POST',
@@ -602,7 +604,7 @@ export async function testModelConnection(
       relayQuota: savedQuota,
     };
   } finally {
-    window.clearTimeout(timer);
+    globalThis.clearTimeout(timer);
   }
 }
 
@@ -744,6 +746,8 @@ export async function runRolePromptOptimization(params: {
   locale: AppLocale;
   settings: ModelSettings;
   clientId?: string;
+  deviceToken?: string;
+  hwDigest?: string;
   idempotencyKey?: string;
   scene?: 'panel_optimize' | 'onboarding_practice';
   onUpdate: (partialText: string) => void;
@@ -946,6 +950,14 @@ export async function runRolePromptOptimization(params: {
   };
   if (ep.isOfficialRelay) {
     reqHeaders['X-Sena-Device-Id'] = ep.apiKey;
+    reqHeaders['X-Sena-Idempotency-Key'] = effectiveIdempotencyKey;
+    reqHeaders['X-Sena-Scene'] = effectiveScene;
+    if (params.deviceToken?.trim()) {
+      reqHeaders['X-Sena-Device-Token'] = params.deviceToken.trim();
+    }
+    if (params.hwDigest?.trim()) {
+      reqHeaders['X-Sena-Hw-Digest'] = params.hwDigest.trim();
+    }
   }
   const resp = await fetch(endpoint, {
     method: 'POST',
