@@ -1,3 +1,4 @@
+import { CollapsibleHintBody, CollapsibleHintTrigger } from './CollapsibleHint';
 import { CompanionSettings } from './CompanionSettings';
 import { HelpCheatSheetDrawer } from './HelpCheatSheetDrawer';
 import { OnboardingWizard, detectIsMac, formatShortcutForDisplay } from './OnboardingWizard';
@@ -53,10 +54,12 @@ import {
   attemptQuickSwitchChannel,
   createModelDraftFromSettings,
   deriveModelChannelViewState,
+  INITIAL_INSPECTING_CHANNEL_MODE,
   inspectChannelCard,
   isRelayQuotaExhausted,
   resolveVerifyAndCommitChannel,
   revertChannelDraft,
+  toggleInspectChannelCard,
   updateModelDraftFields,
   type ModelDraftFields,
 } from '../shared/modelChannelState';
@@ -138,6 +141,7 @@ import {
   MagicThinkingSetting,
   ModelProviderMode,
   ModelSettings,
+  PerchSelfCheckReport,
   PerchSettingsStatus,
   PianoPieceId,
   PointerSide,
@@ -267,7 +271,14 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
     createModelDraftFromSettings(loadModelSettings())
   );
   const [inspectingProviderMode, setInspectingProviderMode] =
-    useState<ModelProviderMode>(() => loadModelSettings().providerMode);
+    useState<ModelProviderMode | null>(INITIAL_INSPECTING_CHANNEL_MODE);
+  const [openHints, setOpenHints] = useState<Record<string, boolean>>({});
+  const toggleHint = useCallback((hintId: string) => {
+    setOpenHints((prev) => ({ ...prev, [hintId]: !prev[hintId] }));
+  }, []);
+  const [isCheckingPerch, setIsCheckingPerch] = useState(false);
+  const [perchDiagReport, setPerchDiagReport] =
+    useState<PerchSelfCheckReport | null>(null);
   const [verifyingProviderMode, setVerifyingProviderMode] =
     useState<ModelProviderMode | null>(null);
   const [cardTestResultByMode, setCardTestResultByMode] = useState<
@@ -526,7 +537,6 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
             setSettings(cp.modelSettings);
             saveModelSettings(cp.modelSettings);
             setModelDraft(createModelDraftFromSettings(cp.modelSettings));
-            setInspectingProviderMode(cp.modelSettings.providerMode);
           }
           if (Array.isArray(cp.customPersonas)) {
             setCustomRoles(cp.customPersonas);
@@ -1336,9 +1346,6 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
           : {}),
       })
     );
-    if (patch.providerMode) {
-      setInspectingProviderMode(patch.providerMode);
-    }
     setConnTestResult(null);
     setErrorMsg(null);
   };
@@ -1376,15 +1383,18 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
     ]
   );
 
-  // 打开模型接口设置并展开目标通道卡片（纯检视态，绝不修改已生效的 settings.providerMode）
-  const openModelSettingsCard = useCallback((targetMode: ModelProviderMode) => {
-    setShowModelQuickPopover(false);
-    setShowHelpManual(false);
-    setShowOnboarding(false);
-    setInspectingProviderMode((cur) => inspectChannelCard(cur, targetMode));
-    setSettingsTab('model');
-    setShowSettings(true);
-  }, []);
+  // 打开模型接口设置：targetMode=null 时保持三张通道卡默认全部收起；传入具体通道时精准展开目标卡片
+  const openModelSettingsCard = useCallback(
+    (targetMode: ModelProviderMode | null = null) => {
+      setShowModelQuickPopover(false);
+      setShowHelpManual(false);
+      setShowOnboarding(false);
+      setInspectingProviderMode((cur) => inspectChannelCard(cur, targetMode));
+      setSettingsTab('model');
+      setShowSettings(true);
+    },
+    []
+  );
 
   const handlePatchModelDraft = useCallback(
     (mode: ModelProviderMode, patch: Partial<ModelDraftFields>) => {
@@ -1433,7 +1443,6 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
       setSettings(decision.committedSettings);
       saveModelSettings(decision.committedSettings);
       syncAllToDisk({ settings: decision.committedSettings });
-      setInspectingProviderMode(decision.committedSettings.providerMode);
       setErrorMsg(null);
       setShowModelQuickPopover(false);
       flashModelSwitchToast(decision.toastMessage);
@@ -1513,7 +1522,6 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
         setSettings(decision.committedSettings);
         saveModelSettings(decision.committedSettings);
         syncAllToDisk({ settings: decision.committedSettings });
-        setInspectingProviderMode(decision.committedSettings.providerMode);
         setErrorMsg(null);
         flashModelSwitchToast(decision.toastMessage);
       }
@@ -1727,6 +1735,7 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
           [targetMode]: testRes.message || outcome.message,
         }));
         if (outcome.reason === 'verify_failed_rollback') {
+          setInspectingProviderMode(targetMode);
           setCardRollbackLockByMode((prev) => ({
             ...prev,
             [targetMode]: true,
@@ -1959,6 +1968,55 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
       'request_accessibility_permission'
     ).catch(() => null);
     if (res) setPerchStatus(res);
+  };
+
+  const handleRunPerchSelfCheck = async () => {
+    if (isCheckingPerch) return;
+    setIsCheckingPerch(true);
+    try {
+      if (isTauriRuntime()) {
+        const { invoke } = await import('@tauri-apps/api/core');
+        const report = await invoke<PerchSelfCheckReport>(
+          'diagnose_and_heal_perch',
+          { autoEnableIfPaused: true }
+        );
+        setPerchDiagReport(report);
+        const refreshed = await invoke<PerchSettingsStatus>(
+          'get_perch_settings'
+        ).catch(() => null);
+        if (refreshed) setPerchStatus(refreshed);
+      } else {
+        setPerchDiagReport({
+          trigger: 'manual_ui',
+          anomalyCode: 'healthy_perched',
+          outcome: 'already_healthy',
+          perchedAfter: true,
+          targetApp: 'BrowserPreview',
+          targetPid: null,
+          targetSource: 'preview_stub',
+          actionsTaken: ['browser_preview_noop'],
+          userHintZh: '当前为网页预览模式；桌面原生运行时将自动检测并修复外部输入框伴读状态。',
+          userHintEn:
+            'Browser preview mode; native desktop runtime will diagnose and heal external input-box perching.',
+        });
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setPerchDiagReport({
+        trigger: 'manual_ui',
+        anomalyCode: 'no_external_window',
+        outcome: 'blocked_by_environment',
+        perchedAfter: false,
+        targetApp: null,
+        targetPid: null,
+        targetSource: null,
+        actionsTaken: [],
+        userHintZh: `自检执行异常：${msg}`,
+        userHintEn: `Self-check failed: ${msg}`,
+      });
+    } finally {
+      setIsCheckingPerch(false);
+    }
   };
 
   const handlePasteFromClipboard = async () => {
@@ -2332,15 +2390,14 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
     !showSettings &&
     !showHelpManual;
 
-  const roleBadgeText = useMemo(() => {
+  const roleBadgeTooltip = useMemo(() => {
     if (selectedRole === 'auto') {
       if (isGenerating && !llmMatchedRole) {
         return t.autoMatchingBadge;
       }
-      if (llmMatchedRole?.title) {
-        return `${t.autoMatchedPrefix}${llmMatchedRole.title}`;
-      }
-      return `${t.autoMatchedPrefix}${getPersonaRoleTitle(effectiveRole, locale)}`;
+      const fullTitle =
+        llmMatchedRole?.title || getPersonaRoleTitle(effectiveRole, locale);
+      return `${t.autoMatchedPrefix}${fullTitle}`;
     }
     return getPersonaRoleTitle(effectiveRole, locale);
   }, [
@@ -2351,6 +2408,23 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
     locale,
     t.autoMatchingBadge,
     t.autoMatchedPrefix,
+  ]);
+
+  const roleBadgeText = useMemo(() => {
+    if (selectedRole === 'auto') {
+      if (isGenerating && !llmMatchedRole) {
+        return t.autoMatchingBadge;
+      }
+      return `✦ ${getPersonaLabel(effectiveRole, locale)}`;
+    }
+    return getPersonaLabel(effectiveRole, locale);
+  }, [
+    selectedRole,
+    isGenerating,
+    llmMatchedRole,
+    effectiveRole,
+    locale,
+    t.autoMatchingBadge,
   ]);
 
   const masterVolumePct = Math.round(userPrefs.audio.interactionVolume * 100);
@@ -2594,7 +2668,7 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
               setShowModelQuickPopover(false);
               setShowHelpManual(false);
               if (!showSettings) {
-                setInspectingProviderMode(settings.providerMode);
+                setInspectingProviderMode(INITIAL_INSPECTING_CHANNEL_MODE);
                 setSettingsTab('all');
               }
               setShowSettings((s) => !s);
@@ -2928,15 +3002,33 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
                         })}
                       </div>
 
-                      <p className="sena-sfx-mode-hint">
-                        {currentToneMode === 'piano'
-                          ? t.sfxTonePianoHint
-                          : currentToneMode === 'music_box'
-                            ? t.sfxToneMusicBoxHint
-                            : currentToneMode === 'chord_flow'
-                              ? t.sfxToneChordFlowHint
-                              : t.sfxTonePebbleHint}
-                      </p>
+                      <div>
+                        <CollapsibleHintTrigger
+                          hintId="sfx-tone-hint"
+                          open={Boolean(openHints['sfx-tone-hint'])}
+                          onToggle={() => toggleHint('sfx-tone-hint')}
+                          label={t.hintToneDetail}
+                          ariaLabel={
+                            openHints['sfx-tone-hint']
+                              ? t.hintCollapseInfo
+                              : `${t.hintMoreInfo}: ${t.hintToneDetail}`
+                          }
+                        />
+                        <CollapsibleHintBody
+                          hintId="sfx-tone-hint"
+                          open={Boolean(openHints['sfx-tone-hint'])}
+                        >
+                          <p className="sena-sfx-mode-hint">
+                            {currentToneMode === 'piano'
+                              ? t.sfxTonePianoHint
+                              : currentToneMode === 'music_box'
+                                ? t.sfxToneMusicBoxHint
+                                : currentToneMode === 'chord_flow'
+                                  ? t.sfxToneChordFlowHint
+                                  : t.sfxTonePebbleHint}
+                          </p>
+                        </CollapsibleHintBody>
+                      </div>
 
                       {isMelodicMode && (
                         <div className="sena-repertoire-panel">
@@ -3143,14 +3235,31 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
                     <Cpu size={13} color={activeAccent} />
                     <span>{t.apiSettingsTitle}</span>
                   </div>
-                  <span className="sena-model-inspect-hint">
-                    {t.modelCardInspectHint}
-                  </span>
+                  <CollapsibleHintTrigger
+                    hintId="model-scope-privacy"
+                    open={Boolean(openHints['model-scope-privacy'])}
+                    onToggle={() => toggleHint('model-scope-privacy')}
+                    label={t.hintScopeAndPrivacy}
+                    ariaLabel={
+                      openHints['model-scope-privacy']
+                        ? t.hintCollapseInfo
+                        : `${t.hintMoreInfo}: ${t.hintScopeAndPrivacy}`
+                    }
+                  />
                 </div>
 
-                <div className="sena-model-scope-strip">
-                  {t.modelQuickScopeHint(magicShortcutDisplay)}
-                </div>
+                <CollapsibleHintBody
+                  hintId="model-scope-privacy"
+                  open={Boolean(openHints['model-scope-privacy'])}
+                >
+                  <p style={{ margin: '0 0 4px' }}>{t.modelCardInspectHint}</p>
+                  <p style={{ margin: '0 0 4px' }}>
+                    {t.modelQuickScopeHint(magicShortcutDisplay)}
+                  </p>
+                  <p style={{ margin: 0 }}>
+                    🛡️ {t.officialRelayPrivacyStatement}
+                  </p>
+                </CollapsibleHintBody>
 
                 <div className="sena-channel-cards-stack">
                   {channelView.orderedChannels.map((ch) => {
@@ -3177,14 +3286,14 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
                           aria-expanded={ch.isInspecting}
                           onClick={() =>
                             setInspectingProviderMode((cur) =>
-                              inspectChannelCard(cur, ch.mode)
+                              toggleInspectChannelCard(cur, ch.mode)
                             )
                           }
                           onKeyDown={(e) => {
                             if (e.key === 'Enter' || e.key === ' ') {
                               e.preventDefault();
                               setInspectingProviderMode((cur) =>
-                                inspectChannelCard(cur, ch.mode)
+                                toggleInspectChannelCard(cur, ch.mode)
                               );
                             }
                           }}
@@ -3246,9 +3355,6 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
                             {ch.mode === 'official_relay' ? (
                               <>
                                 <div className="sena-relay-ready-head">
-                                  <span className="sena-helper-note">
-                                    {t.officialRelayCardSub}
-                                  </span>
                                   <div className="sena-relay-quota-pills">
                                     <span className="sena-relay-quota-pill">
                                       {t.officialRelayQuotaBadge
@@ -3265,6 +3371,17 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
                                       {relayGovernanceDisclosure.dailyQuotaBadge}
                                     </span>
                                   </div>
+                                  <CollapsibleHintTrigger
+                                    hintId="relay-rules-quota"
+                                    open={Boolean(openHints['relay-rules-quota'])}
+                                    onToggle={() => toggleHint('relay-rules-quota')}
+                                    label={t.hintRulesAndQuota}
+                                    ariaLabel={
+                                      openHints['relay-rules-quota']
+                                        ? t.hintCollapseInfo
+                                        : `${t.hintMoreInfo}: ${t.hintRulesAndQuota}`
+                                    }
+                                  />
                                 </div>
                                 <div
                                   className="sena-relay-quota-bar"
@@ -3333,19 +3450,27 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
                                     className="sena-text-input"
                                   />
                                 </div>
-                                <div
-                                  className="sena-relay-governance-box"
-                                  data-testid="official-relay-governance-box"
+                                <CollapsibleHintBody
+                                  hintId="relay-rules-quota"
+                                  open={Boolean(openHints['relay-rules-quota'])}
                                 >
-                                  <div className="sena-relay-governance-title">
-                                    {t.officialRelayGovernanceTitle}
+                                  <p style={{ margin: '0 0 6px' }}>
+                                    {t.officialRelayCardSub}
+                                  </p>
+                                  <div
+                                    className="sena-relay-governance-box"
+                                    data-testid="official-relay-governance-box"
+                                  >
+                                    <div className="sena-relay-governance-title">
+                                      {t.officialRelayGovernanceTitle}
+                                    </div>
+                                    <ul className="sena-relay-governance-list">
+                                      <li>{relayGovernanceDisclosure.anchorSummaryLine}</li>
+                                      <li>{relayGovernanceDisclosure.resetRuleLine}</li>
+                                      <li>{relayGovernanceDisclosure.zeroLogAndByokLine}</li>
+                                    </ul>
                                   </div>
-                                  <ul className="sena-relay-governance-list">
-                                    <li>{relayGovernanceDisclosure.anchorSummaryLine}</li>
-                                    <li>{relayGovernanceDisclosure.resetRuleLine}</li>
-                                    <li>{relayGovernanceDisclosure.zeroLogAndByokLine}</li>
-                                  </ul>
-                                </div>
+                                </CollapsibleHintBody>
                               </>
                             ) : ch.mode === 'deepseek' ? (
                               <div className="sena-field-group">
@@ -3525,9 +3650,6 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
                   })}
                 </div>
 
-                <p className="sena-privacy-highlight">
-                  🛡️ {t.officialRelayPrivacyStatement}
-                </p>
               </section>
             )}
 
@@ -3548,9 +3670,30 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
                     <Sparkles size={13} color={activeAccent} />
                     <span>{t.magicSectionTitle}</span>
                   </div>
-                  <span className="sena-magic-shortcut-badge">
-                    {userPrefs.magicOptimize.shortcut}
-                  </span>
+                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    <CollapsibleHintTrigger
+                      hintId="magic-rules-stats"
+                      open={
+                        openHints['magic-rules-stats'] ??
+                        (userPrefs.magicOptimize.enabled &&
+                          !userPrefs.magicOptimize.consentGranted)
+                      }
+                      onToggle={() =>
+                        setOpenHints((prev) => {
+                          const cur =
+                            prev['magic-rules-stats'] ??
+                            (userPrefs.magicOptimize.enabled &&
+                              !userPrefs.magicOptimize.consentGranted);
+                          return { ...prev, 'magic-rules-stats': !cur };
+                        })
+                      }
+                      label={t.hintMagicRulesAndStats}
+                      ariaLabel={t.hintMagicRulesAndStats}
+                    />
+                    <span className="sena-magic-shortcut-badge">
+                      {userPrefs.magicOptimize.shortcut}
+                    </span>
+                  </div>
                 </div>
 
                 <div className="sena-switch-stack">
@@ -3558,9 +3701,6 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
                     <div className="sena-switch-copy">
                       <span className="sena-switch-title">
                         {t.magicEnableLabel}
-                      </span>
-                      <span className="sena-helper-note">
-                        {t.magicEnableSubHint}
                       </span>
                     </div>
                     <input
@@ -3578,9 +3718,6 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
                       <span className="sena-switch-title">
                         {t.magicConsentLabel}
                       </span>
-                      <span className="sena-helper-note">
-                        {t.magicConsentSubHint}
-                      </span>
                     </div>
                     <input
                       type="checkbox"
@@ -3593,6 +3730,21 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
                       }
                     />
                   </label>
+
+                  <CollapsibleHintBody
+                    hintId="magic-rules-stats"
+                    open={
+                      openHints['magic-rules-stats'] ??
+                      (userPrefs.magicOptimize.enabled &&
+                        !userPrefs.magicOptimize.consentGranted)
+                    }
+                  >
+                    <p style={{ margin: '0 0 4px' }}>{t.magicEnableSubHint}</p>
+                    <p style={{ margin: '0 0 6px' }}>{t.magicConsentSubHint}</p>
+                    <div className="sena-magic-stats-strip">
+                      {t.magicStatsSummary(userPrefs.magicOptimize.stats)}
+                    </div>
+                  </CollapsibleHintBody>
 
                   <div className="sena-grid-2">
                     <div className="sena-field-group">
@@ -3711,9 +3863,6 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
                     </div>
                   </div>
 
-                  <div className="sena-magic-stats-strip">
-                    {t.magicStatsSummary(userPrefs.magicOptimize.stats)}
-                  </div>
                 </div>
               </section>
             )}
@@ -3729,27 +3878,48 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
                 </div>
 
                 <div className="sena-switch-stack">
-                  <label className="sena-switch-row">
-                    <div className="sena-switch-copy">
-                      <span className="sena-switch-title">
-                        {t.autoClearToggleLabel}
-                      </span>
-                      <span className="sena-helper-note">
-                        {t.autoClearSubHint}
-                      </span>
-                    </div>
-                    <input
-                      type="checkbox"
-                      className="sena-switch-input"
-                      checked={userPrefs.autoClearOnOpen}
-                      onChange={(e) => handleToggleAutoClear(e.target.checked)}
-                    />
-                  </label>
+                  <div>
+                    <label className="sena-switch-row">
+                      <div className="sena-switch-copy">
+                        <span className="sena-label-with-hint">
+                          <span className="sena-switch-title">
+                            {t.autoClearToggleLabel}
+                          </span>
+                          <CollapsibleHintTrigger
+                            hintId="sys-autoclear"
+                            open={Boolean(openHints['sys-autoclear'])}
+                            onToggle={() => toggleHint('sys-autoclear')}
+                            ariaLabel={`${t.hintMoreInfo}: ${t.autoClearToggleLabel}`}
+                          />
+                        </span>
+                      </div>
+                      <input
+                        type="checkbox"
+                        className="sena-switch-input"
+                        checked={userPrefs.autoClearOnOpen}
+                        onChange={(e) => handleToggleAutoClear(e.target.checked)}
+                      />
+                    </label>
+                    <CollapsibleHintBody
+                      hintId="sys-autoclear"
+                      open={Boolean(openHints['sys-autoclear'])}
+                    >
+                      {t.autoClearSubHint}
+                    </CollapsibleHintBody>
+                  </div>
 
                   <div className="sena-integration-block">
                     <label className="sena-switch-row is-compact">
-                      <span className="sena-switch-title">
-                        {t.agentBridgeToggleLabel}
+                      <span className="sena-label-with-hint">
+                        <span className="sena-switch-title">
+                          {t.agentBridgeToggleLabel}
+                        </span>
+                        <CollapsibleHintTrigger
+                          hintId="sys-agent-bridge"
+                          open={Boolean(openHints['sys-agent-bridge'])}
+                          onToggle={() => toggleHint('sys-agent-bridge')}
+                          ariaLabel={`${t.hintMoreInfo}: ${t.agentBridgeToggleLabel}`}
+                        />
                       </span>
                       <input
                         type="checkbox"
@@ -3760,9 +3930,12 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
                         }
                       />
                     </label>
-                    <p className="sena-helper-note">
+                    <CollapsibleHintBody
+                      hintId="sys-agent-bridge"
+                      open={Boolean(openHints['sys-agent-bridge'])}
+                    >
                       {t.agentBridgeHelperHint}
-                    </p>
+                    </CollapsibleHintBody>
                     <div className="sena-inline-btn-group">
                       <button
                         type="button"
@@ -3789,8 +3962,16 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
                       <div className="sena-integration-block">
                         <div className="sena-perch-row">
                           <label className="sena-switch-row is-compact is-flex1">
-                            <span className="sena-switch-title">
-                              {t.perchToggleLabel}
+                            <span className="sena-label-with-hint">
+                              <span className="sena-switch-title">
+                                {t.perchToggleLabel}
+                              </span>
+                              <CollapsibleHintTrigger
+                                hintId="sys-perch"
+                                open={Boolean(openHints['sys-perch'])}
+                                onToggle={() => toggleHint('sys-perch')}
+                                ariaLabel={`${t.hintMoreInfo}: ${t.perchToggleLabel}`}
+                              />
                             </span>
                             <input
                               type="checkbox"
@@ -3802,24 +3983,58 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
                             />
                           </label>
                         </div>
+                        <CollapsibleHintBody
+                          hintId="sys-perch"
+                          open={Boolean(openHints['sys-perch'])}
+                        >
+                          {t.perchHelperHint}
+                        </CollapsibleHintBody>
                         <div className="sena-perch-row">
-                          <span className="sena-helper-note">
-                            {t.perchHelperHint}
-                          </span>
-                          {perchStatus.accessibilityTrusted ? (
-                            <span className="sena-ax-ok-badge">
-                              {t.perchAxGrantedBadge}
-                            </span>
-                          ) : (
+                          <div className="sena-perch-actions-inline">
+                            {perchStatus.accessibilityTrusted ? (
+                              <span className="sena-ax-ok-badge">
+                                {t.perchAxGrantedBadge}
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                className="sena-mini-btn"
+                                onClick={() => void handleGrantAccessibility()}
+                              >
+                                {t.perchAxGrantBtn}
+                              </button>
+                            )}
                             <button
                               type="button"
                               className="sena-mini-btn"
-                              onClick={() => void handleGrantAccessibility()}
+                              data-testid="perch-self-check-btn"
+                              disabled={isCheckingPerch}
+                              onClick={() => void handleRunPerchSelfCheck()}
                             >
-                              {t.perchAxGrantBtn}
+                              <Activity size={11} style={{ marginRight: 4 }} />
+                              {isCheckingPerch
+                                ? t.perchSelfCheckingBtn
+                                : t.perchSelfCheckBtn}
                             </button>
-                          )}
+                          </div>
                         </div>
+                        {perchDiagReport && (
+                          <div
+                            className={`sena-perch-diag-box ${
+                              perchDiagReport.perchedAfter ||
+                              perchDiagReport.outcome === 'already_healthy' ||
+                              perchDiagReport.outcome === 'recovered'
+                                ? 'is-healthy'
+                                : 'is-warn'
+                            }`}
+                            data-testid="perch-self-check-report"
+                            role="status"
+                          >
+                            {locale === 'en'
+                              ? perchDiagReport.userHintEn
+                              : perchDiagReport.userHintZh}
+                          </div>
+                        )}
                       </div>
 
                       <div className="sena-shortcut-row">
@@ -3847,14 +4062,18 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
 
                   <div className="sena-integration-block">
                     <div className="sena-perch-row">
-                      <div className="sena-switch-copy">
+                      <span className="sena-label-with-hint">
                         <span className="sena-switch-title">
                           {t.onboardingReopenLabel}
                         </span>
-                        <span className="sena-helper-note">
-                          {t.onboardingReopenHint}
-                        </span>
-                      </div>
+                        <CollapsibleHintTrigger
+                          hintId="sys-onboarding"
+                          open={Boolean(openHints['sys-onboarding'])}
+                          onToggle={() => toggleHint('sys-onboarding')}
+                          label={t.hintOnboardingProgress}
+                          ariaLabel={`${t.hintMoreInfo}: ${t.hintOnboardingProgress}`}
+                        />
+                      </span>
                       <button
                         type="button"
                         className="sena-mini-btn"
@@ -3867,29 +4086,35 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
                         {t.onboardingReopenBtn}
                       </button>
                     </div>
-                    <ul className="sena-onboarding-checklist">
-                      {buildOnboardingChecklist({
-                        prefs: userPrefs,
-                        hasModelConfig: resolveActiveEndpoint(
-                          settings,
-                          userPrefs.installClientId
-                        ).isComplete,
-                        isMac,
-                        accessibilityTrusted: perchStatus.accessibilityTrusted,
-                      }).map((item) => (
-                        <li key={item.id} className={item.done ? 'is-done' : ''}>
-                          <span aria-hidden="true">{item.done ? '✓' : '○'}</span>
-                          <span>
-                            {(item.id === 'model'
-                              ? t.onboardingChecklistModel
-                              : item.id === 'permission'
-                                ? t.onboardingChecklistPermission
-                                : t.onboardingChecklistFirstMagic
-                            ).replace('{shortcut}', magicShortcutDisplay)}
-                          </span>
-                        </li>
-                      ))}
-                    </ul>
+                    <CollapsibleHintBody
+                      hintId="sys-onboarding"
+                      open={Boolean(openHints['sys-onboarding'])}
+                    >
+                      <p style={{ margin: '0 0 6px' }}>{t.onboardingReopenHint}</p>
+                      <ul className="sena-onboarding-checklist">
+                        {buildOnboardingChecklist({
+                          prefs: userPrefs,
+                          hasModelConfig: resolveActiveEndpoint(
+                            settings,
+                            userPrefs.installClientId
+                          ).isComplete,
+                          isMac,
+                          accessibilityTrusted: perchStatus.accessibilityTrusted,
+                        }).map((item) => (
+                          <li key={item.id} className={item.done ? 'is-done' : ''}>
+                            <span aria-hidden="true">{item.done ? '✓' : '○'}</span>
+                            <span>
+                              {(item.id === 'model'
+                                ? t.onboardingChecklistModel
+                                : item.id === 'permission'
+                                  ? t.onboardingChecklistPermission
+                                  : t.onboardingChecklistFirstMagic
+                              ).replace('{shortcut}', magicShortcutDisplay)}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </CollapsibleHintBody>
                   </div>
 
                   <div className="sena-integration-block">
@@ -4031,7 +4256,10 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
           <section className="sena-role-section" ref={roleSectionRef}>
             <div className="sena-role-meta-row">
               <span className="sena-section-label">{t.roleBarLabel}</span>
-              <span className="sena-active-role-badge">
+              <span
+                className="sena-active-role-badge"
+                title={roleBadgeTooltip}
+              >
                 {roleBadgeText}
                 {effectiveRole.isCustom &&
                   selectedRole === effectiveRole.id && (
@@ -4674,7 +4902,7 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
                 <button
                   type="button"
                   className="sena-role-popover-link"
-                  onClick={() => openModelSettingsCard(settings.providerMode)}
+                  onClick={() => openModelSettingsCard(null)}
                 >
                   <Settings size={10} />
                   <span>{t.modelQuickManageBtn}</span>

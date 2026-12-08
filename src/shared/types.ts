@@ -97,6 +97,38 @@ export interface PerchSettingsStatus {
   targetSource?: string | null;
 }
 
+export type PerchAnomalyCode =
+  | 'healthy_perched'
+  | 'companion_or_perch_disabled'
+  | 'ax_permission_untrusted'
+  | 'secure_input_locked'
+  | 'stale_state_gate_cleared'
+  | 'ax_tree_cold_or_stale'
+  | 'target_vetoed_by_safety_rule'
+  | 'top_clearance_clamped'
+  | 'no_external_window'
+  | 'no_writable_composer_found';
+
+export type PerchRecoveryOutcome =
+  | 'already_healthy'
+  | 'recovered'
+  | 'blocked_by_environment'
+  | 'vetoed_intentionally'
+  | 'unresolved_needs_click';
+
+export interface PerchSelfCheckReport {
+  trigger: 'manual_ui' | 'quick_menu' | 'passive_watchdog' | string;
+  anomalyCode: PerchAnomalyCode;
+  outcome: PerchRecoveryOutcome;
+  perchedAfter: boolean;
+  targetApp?: string | null;
+  targetPid?: number | null;
+  targetSource?: string | null;
+  actionsTaken: string[];
+  userHintZh: string;
+  userHintEn: string;
+}
+
 export interface ActivitySnapshotPayload {
   ewmaKpm: number;
   state: PetMotionState;

@@ -4567,3 +4567,124 @@ body,
   border: 1px solid rgba(239, 68, 68, 0.28);
   color: #991b1b;
 }
+
+/* ── 渐进披露折叠说明触发器与抽屉 (CollapsibleHint) + 伴读自检诊断条 ── */
+.sena-label-with-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.sena-hint-icon-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 17px;
+  height: 17px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-tertiary);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background-color 130ms var(--ease-out-snappy),
+    border-color 130ms var(--ease-out-snappy),
+    color 130ms var(--ease-out-snappy),
+    transform 120ms var(--ease-out-snappy);
+}
+
+.sena-hint-icon-trigger:hover {
+  background: var(--surface-sunken);
+  border-color: var(--border-subtle);
+  color: var(--role-accent-solid);
+}
+
+.sena-hint-icon-trigger.is-open {
+  background: var(--role-soft-bg);
+  border-color: var(--role-hairline);
+  color: var(--role-accent-solid);
+}
+
+.sena-hint-pill-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 3.5px;
+  height: 20px;
+  padding: 0 7px 0 5.5px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-sunken);
+  color: var(--ink-secondary);
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background-color 130ms var(--ease-out-snappy),
+    border-color 130ms var(--ease-out-snappy),
+    color 130ms var(--ease-out-snappy),
+    transform 120ms var(--ease-out-snappy);
+}
+
+.sena-hint-pill-trigger:hover {
+  background: var(--surface-raised);
+  border-color: var(--role-hairline);
+  color: var(--role-accent-solid);
+}
+
+.sena-hint-pill-trigger.is-open {
+  background: var(--role-soft-bg);
+  border-color: var(--role-hairline);
+  color: var(--role-accent-solid);
+}
+
+.sena-collapsible-hint-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 6.5px 9px;
+  border-radius: 8px;
+  background: rgba(248, 250, 252, 0.88);
+  border: 1px solid var(--border-faint);
+  font-size: 10.5px;
+  line-height: 1.46;
+  color: var(--ink-secondary);
+  animation: senaPopoverEnter 130ms var(--ease-out-snappy);
+}
+
+.sena-perch-actions-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.sena-perch-diag-box {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6.5px 9px;
+  border-radius: 8px;
+  font-size: 10.5px;
+  line-height: 1.44;
+  border: 1px solid var(--border-subtle);
+  background: rgba(248, 250, 252, 0.92);
+  color: var(--ink-primary);
+  animation: senaPopoverEnter 130ms var(--ease-out-snappy);
+}
+
+.sena-perch-diag-box.is-healthy {
+  background: rgba(236, 253, 245, 0.82);
+  border-color: rgba(16, 185, 129, 0.34);
+  color: #065f46;
+}
+
+.sena-perch-diag-box.is-warn {
+  background: rgba(254, 243, 199, 0.72);
+  border-color: rgba(245, 158, 11, 0.38);
+  color: #92400e;
+}

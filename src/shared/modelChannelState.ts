@@ -55,9 +55,14 @@ export interface ChannelSnapshot {
   lastError: string | null;
 }
 
+/**
+ * 模型接口板块默认检视态：`null` 表示所有接口卡片默认全部收起。
+ */
+export const INITIAL_INSPECTING_CHANNEL_MODE: ModelProviderMode | null = null;
+
 export interface ModelChannelViewState {
   activeMode: ModelProviderMode;
-  inspectingMode: ModelProviderMode;
+  inspectingMode: ModelProviderMode | null;
   toolbarDotTone: ToolbarHealthDotTone;
   toolbarLabel: string;
   toolbarStatusHint: string;
@@ -88,13 +93,26 @@ export function updateModelDraftFields(
 }
 
 /**
- * 仅浏览/展开某张接口卡片时切换检视态，绝不修改已生效的 settings.providerMode。
+ * 显式深链打开某张接口卡片（如从底栏「去配置」或耗尽引导跳入），绝不修改已生效的 settings.providerMode。
  */
 export function inspectChannelCard(
-  _currentInspecting: ModelProviderMode,
-  targetMode: ModelProviderMode
-): ModelProviderMode {
+  _currentInspecting: ModelProviderMode | null,
+  targetMode: ModelProviderMode | null
+): ModelProviderMode | null {
   return targetMode;
+}
+
+/**
+ * 点击模型接口卡片头部时切换展开/收起（手风琴折叠态）：
+ * - 若当前已展开该卡片，再次点击收起为 `null`；
+ * - 若当前处于全收起或展开其他卡片，切换展开目标卡片；
+ * - 全程纯检视态，绝不修改已生效的 `settings.providerMode`。
+ */
+export function toggleInspectChannelCard(
+  currentInspecting: ModelProviderMode | null,
+  targetMode: ModelProviderMode
+): ModelProviderMode | null {
+  return currentInspecting === targetMode ? null : targetMode;
 }
 
 export function applyDraftToChannelSettings(
@@ -232,7 +250,7 @@ export function getChannelTitle(
 export function deriveModelChannelViewState(params: {
   committedSettings: ModelSettings;
   draft: ModelDraftFields;
-  inspectingMode: ModelProviderMode;
+  inspectingMode: ModelProviderMode | null;
   relayQuota?: RelayQuotaSnapshot | null;
   clientId?: string;
   verifyingMode?: ModelProviderMode | null;

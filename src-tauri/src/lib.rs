@@ -245,6 +245,27 @@ pub(crate) fn handle_companion_quick_menu_action(app: &AppHandle, menu_id: &str)
         return true;
     }
 
+    if menu_id == "perch_self_check" {
+        if let Ok(report) = diagnose_and_heal_perch_internal(app, true, "quick_menu") {
+            state.audio.trigger(SfxCue::BubblePop);
+            let hint = if is_en {
+                report.user_hint_en
+            } else {
+                report.user_hint_zh
+            };
+            let _ = app.emit(
+                "sena://companion-persona-switched",
+                CompanionQuickSwitchNotice {
+                    preset_id: None,
+                    tempo_mode: None,
+                    muted_1h: None,
+                    bubble_text: format!("✦ {hint}"),
+                },
+            );
+        }
+        return true;
+    }
+
     let Ok(dir) = app.path().app_config_dir() else {
         return false;
     };
@@ -406,6 +427,19 @@ pub(crate) fn popup_pet_quick_menu_internal(app: &AppHandle) -> Result<(), Strin
     )
     .map_err(|e| e.to_string())?;
 
+    let perch_self_check = MenuItem::with_id(
+        app,
+        "perch_self_check",
+        if is_en {
+            "🩺 Perch Self-Check & Heal"
+        } else {
+            "🩺 伴读自检与修复"
+        },
+        true,
+        None::<&str>,
+    )
+    .map_err(|e| e.to_string())?;
+
     let open_panel = MenuItem::with_id(
         app,
         "toggle_opt",
@@ -419,8 +453,17 @@ pub(crate) fn popup_pet_quick_menu_internal(app: &AppHandle) -> Result<(), Strin
     )
     .map_err(|e| e.to_string())?;
 
-    let menu = Menu::with_items(app, &[&persona_sub, &tempo_sub, &open_settings, &open_panel])
-        .map_err(|e| e.to_string())?;
+    let menu = Menu::with_items(
+        app,
+        &[
+            &persona_sub,
+            &tempo_sub,
+            &perch_self_check,
+            &open_settings,
+            &open_panel,
+        ],
+    )
+    .map_err(|e| e.to_string())?;
     pet_win.popup_menu(&menu).map_err(|e| e.to_string())
 }
 
@@ -2722,6 +2765,109 @@ fn request_accessibility_permission(state: State<'_, SharedAppState>) -> PerchSe
     get_perch_settings(state)
 }
 
+pub(crate) fn diagnose_and_heal_perch_internal(
+    app: &AppHandle,
+    auto_enable_if_paused: bool,
+    trigger: &str,
+) -> Result<window_perch::PerchSelfCheckReport, String> {
+    let state = app.state::<SharedAppState>();
+    if auto_enable_if_paused && state.pet_dormant_atomic.load(Ordering::Acquire) {
+        state.pet_dormant_atomic.store(false, Ordering::Release);
+        let _ = app.emit("sena://pet-toggle-dormant", ());
+    }
+    let pet_dormant = state.pet_dormant_atomic.load(Ordering::Acquire);
+    let real_opt_open = state.optimizer_visible_atomic.load(Ordering::Acquire);
+    let real_magic_lock = state
+        .magic
+        .lock()
+        .map(|m| m.is_perch_lock_needed())
+        .unwrap_or(false);
+    let prev_front_pid = state
+        .previous_frontmost_pid
+        .lock()
+        .ok()
+        .and_then(|g| *g);
+
+    let (permit, companion_enabled, preferred_pid, mut perch_model) = {
+        let g = state
+            .activity
+            .lock()
+            .map_err(|_| "无法锁定伴随状态机".to_string())?;
+        (
+            g.observation_permit(),
+            g.preference,
+            prev_front_pid.or(g.last_external_pid),
+            g.perch.clone(),
+        )
+    };
+
+    let now = Instant::now();
+    let deadline = now + Duration::from_millis(380);
+    let report = permit
+        .probe(deadline, || {
+            perch_model.diagnose_and_heal(
+                trigger,
+                auto_enable_if_paused,
+                companion_enabled,
+                pet_dormant,
+                real_opt_open,
+                real_magic_lock,
+                preferred_pid,
+                now,
+            )
+        })
+        .unwrap_or_else(|| window_perch::PerchSelfCheckReport {
+            trigger: trigger.to_string(),
+            anomaly_code: window_perch::PerchAnomalyCode::AxTreeColdOrStale,
+            outcome: window_perch::PerchRecoveryOutcome::UnresolvedNeedsClick,
+            perched_after: perch_model.is_perched(),
+            target_app: None,
+            target_pid: preferred_pid,
+            target_source: None,
+            actions_taken: vec!["probe_budget_exceeded".to_string()],
+            user_hint_zh: "外部窗口无障碍响应超时；请点击一次目标输入框以触发重新挂载。".to_string(),
+            user_hint_en: "External window accessibility probe timed out; click the target input box once to retry.".to_string(),
+        });
+
+    let reenabled_perch = report
+        .actions_taken
+        .iter()
+        .any(|a| a == "auto_reenabled_perch");
+
+    if let Ok(mut g) = state.activity.lock() {
+        if permit.current() {
+            g.perch = perch_model;
+            if let Some(pid) = report.target_pid {
+                g.last_external_pid = Some(pid);
+            }
+            g.sync_perched();
+            g.send_snapshot();
+        }
+    }
+
+    if reenabled_perch {
+        if let Ok(mut prefs_guard) = state.user_prefs.lock() {
+            prefs_guard.auto_perch_enabled = true;
+            let snapshot = prefs_guard.clone();
+            if let Ok(dir) = app.path().app_config_dir() {
+                std::thread::spawn(move || {
+                    let _ = user_settings::save_preferences(&dir, snapshot);
+                });
+            }
+        }
+    }
+
+    Ok(report)
+}
+
+#[tauri::command]
+fn diagnose_and_heal_perch(
+    app: AppHandle,
+    auto_enable_if_paused: Option<bool>,
+) -> Result<window_perch::PerchSelfCheckReport, String> {
+    diagnose_and_heal_perch_internal(&app, auto_enable_if_paused.unwrap_or(true), "manual_ui")
+}
+
 #[tauri::command]
 fn set_app_locale(
     app: AppHandle,
@@ -3598,6 +3744,7 @@ pub fn run() {
             get_perch_settings,
             set_auto_perch_enabled,
             request_accessibility_permission,
+            diagnose_and_heal_perch,
             set_app_locale,
             update_alpha_mask,
             set_pet_click_through,

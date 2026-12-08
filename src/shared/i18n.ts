@@ -205,6 +205,15 @@ export interface UiDictionary {
   perchAxGrantedBadge: string;
   perchAxGrantBtn: string;
   perchHelperHint: string;
+  perchSelfCheckBtn: string;
+  perchSelfCheckingBtn: string;
+  hintScopeAndPrivacy: string;
+  hintRulesAndQuota: string;
+  hintToneDetail: string;
+  hintMagicRulesAndStats: string;
+  hintOnboardingProgress: string;
+  hintMoreInfo: string;
+  hintCollapseInfo: string;
 
   onboardingTitle: string;
   onboardingSkipBtn: string;
@@ -531,6 +540,15 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
     perchAxGrantedBadge: '辅助功能已授权',
     perchAxGrantBtn: '前往开启权限',
     perchHelperHint: '需授权「辅助功能」以读取外部输入框位置（不读取输入内容）。',
+    perchSelfCheckBtn: '伴读自检',
+    perchSelfCheckingBtn: '自检中…',
+    hintScopeAndPrivacy: '作用域与隐私',
+    hintRulesAndQuota: '额度与匿名标识规则',
+    hintToneDetail: '音色说明',
+    hintMagicRulesAndStats: '规则与统计',
+    hintOnboardingProgress: '进度清单',
+    hintMoreInfo: '查看说明',
+    hintCollapseInfo: '收起说明',
 
     onboardingTitle: '欢迎遇见星奈 · 首次快速设置',
     onboardingSkipBtn: '先跳过，直接体验',
@@ -613,7 +631,7 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
     updaterMirrorPlaceholder: '留空使用内置双源，或填入自有 OSS/COS/CDN HTTPS 前缀…',
     updaterMirrorSavedTip: '镜像源已保存 ✓',
 
-    inputPlaceholder: '输入或粘贴原始需求（⌘ + Enter 生成）…',
+    inputPlaceholder: '输入原始需求（⌘+Enter 生成）…',
     pasteBtn: '粘贴',
     clearBtn: '清空',
     restoreDraftBtn: '恢复上次草稿',
@@ -887,6 +905,15 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
     perchAxGrantBtn: 'Grant Permission',
     perchHelperHint:
       'Requires Accessibility permission to locate external input boxes (never reads text).',
+    perchSelfCheckBtn: 'Self-Check',
+    perchSelfCheckingBtn: 'Checking…',
+    hintScopeAndPrivacy: 'Scope & Privacy',
+    hintRulesAndQuota: 'Quota & Device ID Rules',
+    hintToneDetail: 'Sound Details',
+    hintMagicRulesAndStats: 'Rules & Stats',
+    hintOnboardingProgress: 'Progress',
+    hintMoreInfo: 'Show details',
+    hintCollapseInfo: 'Hide details',
 
     onboardingTitle: 'Welcome to Sena · Quick Setup',
     onboardingSkipBtn: 'Skip for now',
@@ -969,7 +996,7 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
     updaterMirrorPlaceholder: 'Leave empty for built-in dual endpoints, or enter HTTPS CDN prefix…',
     updaterMirrorSavedTip: 'Mirror saved ✓',
 
-    inputPlaceholder: 'Type or paste your request (⌘ + Enter to generate)…',
+    inputPlaceholder: 'Enter raw request (⌘+Enter)…',
     pasteBtn: 'Paste',
     clearBtn: 'Clear',
     restoreDraftBtn: 'Restore draft',

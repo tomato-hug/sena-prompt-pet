@@ -1033,6 +1033,10 @@ impl CompanionActivity {
         strike
     }
 
+    pub(crate) fn observation_permit(&self) -> ObservationPermit {
+        ObservationPermit::new(&self.revision)
+    }
+
     pub fn snapshot(&self) -> ActivitySnapshot {
         if self.sensing {
             self.sensor.snapshot()
@@ -1344,10 +1348,12 @@ pub(crate) async fn run_loop(app: AppHandle, events: Arc<PetOutbox>) {
     let mut last_ax_observer_seq: u64 = 0;
     let mut last_fast_rim_probe_at = previous_step;
     let mut last_typing_activity_at: Option<Instant> = None;
-    // 外部窗口左键点击即时捕获与 Electron AX 树冷唤醒阶梯重探 (+45ms / +175ms / +390ms / +760ms)
+    // 外部窗口左键点击即时捕获、Electron AX 树冷唤醒阶梯重探与连续未命中被动自愈看门狗
     let mut ext_left_press: Option<(f64, f64, Instant, f64)> = None;
     let mut ext_click_origin_at: Option<Instant> = None;
     let mut ext_click_retry_idx: usize = 0;
+    let mut ext_click_typed_since = false;
+    let mut click_miss_watchdog = crate::window_perch::ClickMissWatchdog::default();
 
     loop {
         interval.tick().await;
@@ -1480,6 +1486,7 @@ pub(crate) async fn run_loop(app: AppHandle, events: Arc<PetOutbox>) {
                     }
                     ext_click_origin_at = Some(now);
                     ext_click_retry_idx = 0;
+                    ext_click_typed_since = false;
                 }
             }
 
@@ -1651,8 +1658,10 @@ pub(crate) async fn run_loop(app: AppHandle, events: Arc<PetOutbox>) {
 
         const EXT_CLICK_PROBE_OFFSETS_MS: [u64; 5] = [45, 165, 380, 760, 1280];
         let mut ext_click_probe_due = false;
+        let mut ext_click_retry_exhausted = false;
         if perched_snapshot {
             ext_click_origin_at = None;
+            ext_click_typed_since = false;
         } else if let Some(click_at) = ext_click_origin_at {
             if let Some(&offset_ms) = EXT_CLICK_PROBE_OFFSETS_MS.get(ext_click_retry_idx) {
                 if now.saturating_duration_since(click_at) >= Duration::from_millis(offset_ms) {
@@ -1660,6 +1669,7 @@ pub(crate) async fn run_loop(app: AppHandle, events: Arc<PetOutbox>) {
                     ext_click_retry_idx += 1;
                     if ext_click_retry_idx >= EXT_CLICK_PROBE_OFFSETS_MS.len() {
                         ext_click_origin_at = None;
+                        ext_click_retry_exhausted = true;
                     }
                 }
             } else {
@@ -1813,6 +1823,7 @@ pub(crate) async fn run_loop(app: AppHandle, events: Arc<PetOutbox>) {
 
         if count > 0 {
             last_typing_activity_at = Some(observed_at);
+            ext_click_typed_since = true;
         }
         let ax_observer_dirty = crate::window_perch::take_ax_observer_dirty(&mut last_ax_observer_seq);
         let in_active_typing_rim_window = last_typing_activity_at
@@ -1909,6 +1920,50 @@ pub(crate) async fn run_loop(app: AppHandle, events: Arc<PetOutbox>) {
                 .is_none()
             {
                 model = None;
+            }
+        }
+
+        if let (Some(perch), Some(target)) = (model.as_mut(), target.as_ref()) {
+            if perch.is_perched() {
+                click_miss_watchdog.on_perched_success(target.pid());
+                ext_click_typed_since = false;
+            } else if ext_click_retry_exhausted {
+                let eligible = ext_click_typed_since
+                    || target
+                        .app_name()
+                        .is_some_and(crate::window_perch::is_companion_candidate_host_app);
+                ext_click_typed_since = false;
+                if let Some(ext_pid) = target.pid() {
+                    if click_miss_watchdog.record_probe_exhausted_unperched(
+                        ext_pid,
+                        eligible,
+                        observed_at,
+                    ) {
+                        let real_opt_open = state.optimizer_visible_atomic.load(Ordering::Acquire);
+                        let pet_dormant = state.pet_dormant_atomic.load(Ordering::Acquire);
+                        let real_magic_lock = state
+                            .magic
+                            .lock()
+                            .map(|m| m.is_perch_lock_needed())
+                            .unwrap_or(false);
+                        let heal_deadline = Instant::now() + Duration::from_millis(240);
+                        let healed = permit.probe(heal_deadline, || {
+                            perch.diagnose_and_heal(
+                                "passive_watchdog",
+                                false,
+                                enabled,
+                                pet_dormant,
+                                real_opt_open,
+                                real_magic_lock,
+                                Some(ext_pid),
+                                observed_at,
+                            )
+                        });
+                        if healed.is_some_and(|r| r.perched_after) {
+                            click_miss_watchdog.on_perched_success(Some(ext_pid));
+                        }
+                    }
+                }
             }
         }
 

@@ -394,6 +394,117 @@ pub struct PerchSettingsStatus {
     pub target_source: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PerchAnomalyCode {
+    HealthyPerched,
+    CompanionOrPerchDisabled,
+    AxPermissionUntrusted,
+    SecureInputLocked,
+    StaleStateGateCleared,
+    AxTreeColdOrStale,
+    TargetVetoedBySafetyRule,
+    TopClearanceClamped,
+    NoExternalWindow,
+    NoWritableComposerFound,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PerchRecoveryOutcome {
+    AlreadyHealthy,
+    Recovered,
+    BlockedByEnvironment,
+    VetoedIntentionally,
+    UnresolvedNeedsClick,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PerchSelfCheckReport {
+    pub trigger: String,
+    pub anomaly_code: PerchAnomalyCode,
+    pub outcome: PerchRecoveryOutcome,
+    pub perched_after: bool,
+    pub target_app: Option<String>,
+    pub target_pid: Option<i32>,
+    pub target_source: Option<String>,
+    pub actions_taken: Vec<String>,
+    pub user_hint_zh: String,
+    pub user_hint_en: String,
+}
+
+/// 被动点击未贴框看门狗（防性能抖动指数退避）：
+/// - 仅在外部同一进程 12s 窗口内连续 2 次点击重试阶梯（`+1280ms`）耗尽仍未趴墙，且目标属于伴读宿主或发生敲键时触发一次静默自愈；
+/// - 每个 PID 触发后执行 `30s -> 60s -> 120s` 指数退避，成功趴墙后重置退避计数。
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ClickMissWatchdog {
+    active_pid: Option<i32>,
+    consecutive_misses: u8,
+    first_miss_at: Option<Instant>,
+    cooldown_by_pid: HashMap<i32, (Instant, u8)>,
+}
+
+impl ClickMissWatchdog {
+    pub const MISS_THRESHOLD: u8 = 2;
+    pub const MISS_WINDOW: Duration = Duration::from_secs(12);
+    pub const BASE_COOLDOWN: Duration = Duration::from_secs(30);
+    pub const MAX_COOLDOWN: Duration = Duration::from_secs(120);
+
+    pub fn on_perched_success(&mut self, perched_pid: Option<i32>) {
+        self.active_pid = None;
+        self.consecutive_misses = 0;
+        self.first_miss_at = None;
+        if let Some(pid) = perched_pid {
+            self.cooldown_by_pid.remove(&pid);
+        }
+    }
+
+    pub fn record_probe_exhausted_unperched(
+        &mut self,
+        pid: i32,
+        eligible_host_or_typed: bool,
+        now: Instant,
+    ) -> bool {
+        if pid <= 0 || !eligible_host_or_typed {
+            return false;
+        }
+        if let Some(&(until, _)) = self.cooldown_by_pid.get(&pid) {
+            if now < until {
+                return false;
+            }
+        }
+
+        let expired = self
+            .first_miss_at
+            .is_none_or(|first| now.saturating_duration_since(first) > Self::MISS_WINDOW);
+        if self.active_pid != Some(pid) || expired {
+            self.active_pid = Some(pid);
+            self.consecutive_misses = 1;
+            self.first_miss_at = Some(now);
+            return false;
+        }
+
+        self.consecutive_misses = self.consecutive_misses.saturating_add(1);
+        if self.consecutive_misses < Self::MISS_THRESHOLD {
+            return false;
+        }
+
+        self.consecutive_misses = 0;
+        self.first_miss_at = None;
+        let prev_streak = self
+            .cooldown_by_pid
+            .get(&pid)
+            .map(|&(_, s)| s)
+            .unwrap_or(0);
+        let next_streak = prev_streak.saturating_add(1).min(4);
+        let mult = 1u32 << (next_streak.saturating_sub(1) as u32);
+        let cooldown = (Self::BASE_COOLDOWN * mult).min(Self::MAX_COOLDOWN);
+        self.cooldown_by_pid.insert(pid, (now + cooldown, next_streak));
+        true
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct DetectedRimTarget {
     pub win_logical_x: f64,
@@ -903,6 +1014,18 @@ impl AgentCoexistenceGuard {
     #[inline]
     pub fn is_yielding(&self, now: Instant) -> bool {
         self.yielding_until.is_some_and(|until| now < until)
+    }
+
+    pub fn clear_yielding_for_self_heal(&mut self, now: Instant) -> bool {
+        let was_yielding = self.is_yielding(now);
+        self.window_started_at = None;
+        self.synthetic_pulses_in_window = 0;
+        self.yielding_until = None;
+        #[cfg(target_os = "windows")]
+        {
+            crate::windows_native::set_agent_coexistence_yielding(false);
+        }
+        was_yielding
     }
 }
 
@@ -1903,7 +2026,7 @@ mod macos_ax {
         BROWSERS.iter().any(|b| lower.contains(b))
     }
 
-    fn is_ai_or_chat_companion_app(name: &str) -> bool {
+    pub(super) fn is_ai_or_chat_companion_app(name: &str) -> bool {
         if super::is_terminal_host_app_name(name) {
             return false;
         }
@@ -2415,6 +2538,53 @@ mod macos_ax {
 
     pub(super) fn prewarm_foreground_pid(pid: i32) {
         set_electron_ax_manual_flags(pid);
+    }
+
+    /// 自检恢复专用：清空缓存编辑器句柄、重启 AXObserver 监听订阅，并对目标主进程及焦点子渲染进程重申
+    /// `AXManualAccessibility = true` 与 `AXEnhancedUserInterface = true`。
+    pub(super) fn flush_ax_caches_and_rewarm(pid: Option<i32>) {
+        if let Ok(mut guard) = CACHED_AX_COMPOSER.lock() {
+            *guard = None;
+        }
+        let prev_watch = AX_WATCH_TARGET_PID.load(Ordering::Acquire);
+        if prev_watch > 0 {
+            set_watched_perch_pid(None);
+        }
+        if let Some(target_pid) = pid.filter(|&p| p > 0) {
+            set_electron_ax_manual_flags(target_pid);
+            if may_probe() && is_accessibility_trusted() {
+                unsafe {
+                    let app_el = AXUIElementCreateApplication(target_pid);
+                    if !app_el.is_null() {
+                        let _app_g = CfGuard(app_el);
+                        AXUIElementSetMessagingTimeout(app_el, 0.055);
+                        if let Some(k_focused) = make_cfstring("AXFocusedUIElement") {
+                            let mut focused_el: AXUIElementRef = ptr::null();
+                            if AXUIElementCopyAttributeValue(
+                                app_el,
+                                k_focused.0,
+                                &mut focused_el,
+                            ) == K_AX_ERROR_SUCCESS
+                                && !focused_el.is_null()
+                            {
+                                let _fg = CfGuard(focused_el);
+                                let mut owner_pid: i32 = 0;
+                                if AXUIElementGetPid(focused_el, &mut owner_pid)
+                                    == K_AX_ERROR_SUCCESS
+                                    && owner_pid > 0
+                                    && owner_pid != target_pid
+                                {
+                                    set_electron_ax_manual_flags(owner_pid);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if prev_watch == target_pid {
+                set_watched_perch_pid(Some(target_pid));
+            }
+        }
     }
 
     pub fn prewarm_electron_ax_tree(
@@ -4491,8 +4661,58 @@ impl ForegroundTarget {
         }
     }
 
+    /// 自检恢复专用：当用户从星奈自身的设置面板或右键菜单发起自检（此时 `our_app_frontmost == true`）时，
+    /// 自动回退读取最近活跃的外部宿主 PID 窗口，确保在设置页点击「伴读自检」也能直接诊断并修复外部目标窗口。
+    pub fn read_for_self_check(preferred_external_pid: Option<i32>) -> Self {
+        let live = Self::read();
+        if !live.our_app_frontmost {
+            return live;
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let our_pid = std::process::id() as i32;
+            if let Some(ext_pid) = preferred_external_pid.filter(|&p| p > 0 && p != our_pid) {
+                let ax_trusted = macos_ax::is_accessibility_trusted();
+                let secure_field = ax_trusted && macos_ax::focused_secure_field(ext_pid);
+                let window = if secure_field {
+                    None
+                } else {
+                    macos_ax::find_foreground_window(ext_pid)
+                };
+                if window.is_some() || secure_field {
+                    return Self {
+                        window,
+                        pid: Some(ext_pid),
+                        our_app_frontmost: false,
+                        secure_field,
+                    };
+                }
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = preferred_external_pid;
+        }
+        live
+    }
+
     pub fn pid(&self) -> Option<i32> {
         self.pid
+    }
+
+    pub fn app_name(&self) -> Option<&str> {
+        #[cfg(target_os = "macos")]
+        {
+            self.window.as_ref().map(|w| w.1.as_str())
+        }
+        #[cfg(target_os = "windows")]
+        {
+            self.window.as_ref().map(|w| w.app_name.as_str())
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        {
+            None
+        }
     }
 
     pub fn identity(&self) -> (Option<i32>, Option<u32>) {
@@ -4710,12 +4930,20 @@ pub(crate) fn resolve_perch_rim_or_side_fallback(
         return Some((input_left - 158.0, side_win_y, "side_rim"));
     }
 
-    if already_perched_same_win {
-        let soft_win_y = display_top_y + 28.0;
-        let clamped_grip_y = soft_win_y + PET_RIM_ANCHOR_Y;
-        if input_bottom - clamped_grip_y >= 56.0 {
-            return Some((grip_cx - PET_RIM_ANCHOR_X, soft_win_y, "input_box"));
-        }
+    let _ = already_perched_same_win;
+    let soft_win_y = display_top_y + 28.0;
+    let clamped_grip_y = soft_win_y + PET_RIM_ANCHOR_Y;
+    if input_bottom - clamped_grip_y >= 56.0 {
+        return Some((grip_cx - PET_RIM_ANCHOR_X, soft_win_y, "input_box"));
+    }
+
+    // 窄窗口靠顶紧凑单行输入框（上沿距屏幕顶 `>= 158pt`，保证桌宠 136pt 可见头顶完全低于 24pt 菜单栏且不遮挡文字）：
+    if target_rim_y - display_top_y >= VISIBLE_PERCH_HEADROOM + 22.0 {
+        return Some((
+            grip_cx - PET_RIM_ANCHOR_X,
+            target_rim_y - PET_RIM_ANCHOR_Y,
+            "input_box",
+        ));
     }
     None
 }
@@ -4764,6 +4992,18 @@ pub(crate) fn watch_perched_target_pid(pid: Option<i32>) {
     }
 }
 
+/// 跨模块暴露：判断应用名是否属于典型 AI / 聊天 / 编辑器 / 浏览器伴读宿主（非终端）
+pub(crate) fn is_companion_candidate_host_app(name: &str) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        macos_ax::is_ai_or_chat_companion_app(name)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        !name.trim().is_empty() && !is_terminal_host_app_name(name)
+    }
+}
+
 /// 跨模块暴露：当前台切换至新的外部应用 PID 时，提前异步唤醒 Electron/Chromium 无障碍树
 pub(crate) fn prewarm_foreground_ax(pid: i32) {
     #[cfg(target_os = "macos")]
@@ -4773,6 +5013,24 @@ pub(crate) fn prewarm_foreground_ax(pid: i32) {
     #[cfg(target_os = "windows")]
     {
         crate::windows_native::prewarm_foreground_pid(pid);
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        let _ = pid;
+    }
+}
+
+/// 跨模块暴露：清空失效 AX/UIA 缓存并强制唤醒目标宿主无障碍树
+pub(crate) fn flush_ax_caches_and_rewarm_host(pid: Option<i32>) {
+    #[cfg(target_os = "macos")]
+    {
+        macos_ax::flush_ax_caches_and_rewarm(pid);
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(p) = pid.filter(|&p| p > 0) {
+            crate::windows_native::prewarm_foreground_pid(p);
+        }
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
@@ -6065,6 +6323,337 @@ impl PerchController {
         self.current_logical_pos = Some((next_x, cur_y));
         Some((next_x, cur_y))
     }
+
+    /// 自检恢复阶段 1（纯状态机门控对账与清理）：
+    /// 修复 `optimizer_open` 残留、`magic_cast_active` 孤儿锁、`dragging` 悬空锁、手动拖拽冷却残留与 `AgentYielding` 假阳性礼让锁。
+    pub(crate) fn heal_stuck_gates(
+        &mut self,
+        real_optimizer_open: bool,
+        real_magic_lock_needed: bool,
+        mouse_button_released: bool,
+        now: Instant,
+    ) -> Vec<String> {
+        let mut actions = Vec::new();
+        if self.optimizer_open && !real_optimizer_open {
+            self.optimizer_open = false;
+            actions.push("cleared_stale_optimizer_open".to_string());
+        }
+        if self.magic_cast_active && !real_magic_lock_needed {
+            self.magic_cast_active = false;
+            self.suppress_growth_wake_until = None;
+            actions.push("cleared_stale_magic_lock".to_string());
+        }
+        if self.dragging && mouse_button_released {
+            self.dragging = false;
+            self.rail_sliding = false;
+            actions.push("cleared_orphan_drag_flag".to_string());
+        }
+        if self.manual_drag_pause_until.is_some_and(|until| now < until) {
+            self.manual_drag_pause_until = None;
+            actions.push("cleared_manual_drag_cooldown".to_string());
+        }
+        if self.agent_coexistence.clear_yielding_for_self_heal(now) {
+            actions.push("cleared_agent_yield_lock".to_string());
+        }
+        self.overlay_hold_until = None;
+        self.target_lost_since = None;
+        self.last_probe_at = None;
+        self.last_fast_probe_at = None;
+        self.last_ax_wake_at = None;
+        actions
+    }
+
+    /// 桌宠伴读自检与四阶无损自愈主流程（需在 `ObservationPermit::probe` 预算内调用以保护 AX IPC 超时）：
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn diagnose_and_heal(
+        &mut self,
+        trigger: &str,
+        auto_enable_if_paused: bool,
+        companion_enabled: bool,
+        pet_dormant: bool,
+        real_optimizer_open: bool,
+        real_magic_lock_needed: bool,
+        preferred_external_pid: Option<i32>,
+        now: Instant,
+    ) -> PerchSelfCheckReport {
+        let mut actions = Vec::new();
+        let trigger_str = trigger.to_string();
+
+        // 阶段 1：环境权限与系统安全输入锁校验
+        if !accessibility_trusted() {
+            return PerchSelfCheckReport {
+                trigger: trigger_str,
+                anomaly_code: PerchAnomalyCode::AxPermissionUntrusted,
+                outcome: PerchRecoveryOutcome::BlockedByEnvironment,
+                perched_after: self.is_perched(),
+                target_app: None,
+                target_pid: preferred_external_pid,
+                target_source: None,
+                actions_taken: actions,
+                user_hint_zh: "未获 macOS 辅助功能权限，无法识别外部输入框；请点击「去授权」开启权限。".to_string(),
+                user_hint_en: "macOS Accessibility permission is not granted; click 'Grant' to enable input detection.".to_string(),
+            };
+        }
+
+        if !secure_input_clear() {
+            return PerchSelfCheckReport {
+                trigger: trigger_str,
+                anomaly_code: PerchAnomalyCode::SecureInputLocked,
+                outcome: PerchRecoveryOutcome::BlockedByEnvironment,
+                perched_after: self.is_perched(),
+                target_app: None,
+                target_pid: preferred_external_pid,
+                target_source: None,
+                actions_taken: actions,
+                user_hint_zh: "系统正处于「安全输入 (Secure Input)」锁定态（常见于密码框或终端聚焦），星奈已按隐私规范主动暂停探测。".to_string(),
+                user_hint_en: "macOS Secure Input is active (e.g. password field or terminal focused); perching is paused for privacy.".to_string(),
+            };
+        }
+
+        // 阶段 2：开关与休眠态核查
+        if !self.auto_perch_enabled && auto_enable_if_paused {
+            self.auto_perch_enabled = true;
+            actions.push("auto_reenabled_perch".to_string());
+        }
+        if !companion_enabled || pet_dormant || !self.auto_perch_enabled {
+            return PerchSelfCheckReport {
+                trigger: trigger_str,
+                anomaly_code: PerchAnomalyCode::CompanionOrPerchDisabled,
+                outcome: PerchRecoveryOutcome::BlockedByEnvironment,
+                perched_after: false,
+                target_app: None,
+                target_pid: preferred_external_pid,
+                target_source: None,
+                actions_taken: actions,
+                user_hint_zh: "桌宠处于休眠或已关闭「跟随外部输入框」开关，开启后即可恢复伴读。".to_string(),
+                user_hint_en: "Companion is dormant or 'Follow external input boxes' is turned off.".to_string(),
+            };
+        }
+
+        // 阶段 3：状态机残留门控对账与清理（临时卸载设置面板锁以便完成探针重采样，采样结束后按实恢复）
+        let saved_optimizer_open = self.optimizer_open;
+        let gate_actions = self.heal_stuck_gates(
+            false,
+            real_magic_lock_needed,
+            drag_button_released(),
+            now,
+        );
+        let had_real_stuck_gate = gate_actions.iter().any(|a| {
+            a != "cleared_stale_optimizer_open" || (saved_optimizer_open && !real_optimizer_open)
+        });
+        for act in gate_actions {
+            if act == "cleared_stale_optimizer_open" && real_optimizer_open {
+                continue;
+            }
+            actions.push(act);
+        }
+
+        // 阶段 4：目标宿主窗口定位、AX 缓存冲刷、Electron/Chromium 无障碍树重唤醒与强制重探
+        let fg = ForegroundTarget::read_for_self_check(preferred_external_pid);
+        let target_pid = fg.pid();
+        let fg_app_name = fg.app_name().map(|s| s.to_string());
+
+        if target_pid.is_none() {
+            if real_optimizer_open {
+                self.set_optimizer_open(true, now);
+            }
+            if let Some(cur) = self.active_target.as_ref() {
+                let app = cur.app_name.clone();
+                let src = cur.source.to_string();
+                return PerchSelfCheckReport {
+                    trigger: trigger_str,
+                    anomaly_code: PerchAnomalyCode::HealthyPerched,
+                    outcome: PerchRecoveryOutcome::AlreadyHealthy,
+                    perched_after: true,
+                    target_app: Some(app.clone()),
+                    target_pid,
+                    target_source: Some(src),
+                    actions_taken: actions,
+                    user_hint_zh: format!("伴读状态正常，当前已吸附于「{app}」输入框。"),
+                    user_hint_en: format!("Perching is healthy on '{app}'."),
+                };
+            }
+            return PerchSelfCheckReport {
+                trigger: trigger_str,
+                anomaly_code: PerchAnomalyCode::NoExternalWindow,
+                outcome: PerchRecoveryOutcome::UnresolvedNeedsClick,
+                perched_after: false,
+                target_app: None,
+                target_pid: None,
+                target_source: None,
+                actions_taken: actions,
+                user_hint_zh: "当前未检测到活跃的外部应用窗口；请先点击外部聊天或编辑器输入框，星奈将自动飞往趴墙。".to_string(),
+                user_hint_en: "No active external window detected; click an input box in another app to perch.".to_string(),
+            };
+        }
+
+        if fg.secure_field
+            || fg_app_name
+                .as_deref()
+                .is_some_and(is_terminal_host_app_name)
+        {
+            if real_optimizer_open {
+                self.set_optimizer_open(true, now);
+            }
+            let label = fg_app_name.clone().unwrap_or_else(|| "Terminal/SecureField".to_string());
+            return PerchSelfCheckReport {
+                trigger: trigger_str,
+                anomaly_code: PerchAnomalyCode::TargetVetoedBySafetyRule,
+                outcome: PerchRecoveryOutcome::VetoedIntentionally,
+                perched_after: false,
+                target_app: Some(label.clone()),
+                target_pid,
+                target_source: None,
+                actions_taken: actions,
+                user_hint_zh: format!("目标「{label}」属于终端或密码安全输入区，为防误触命令与保护隐私，已按安全策略主动豁免伴读。"),
+                user_hint_en: format!("Target '{label}' is a terminal or password field and is intentionally excluded for safety."),
+            };
+        }
+
+        let was_perched_before = self.is_perched();
+        #[cfg(target_os = "macos")]
+        if let Some(pid) = target_pid {
+            self.activated_ax_pids.remove(&pid);
+        }
+        flush_ax_caches_and_rewarm_host(target_pid);
+        actions.push("flushed_ax_cache_and_rewarmed_tree".to_string());
+
+        let click_hint = self
+            .active_pending_click_point(now, fg.identity().1)
+            .or_else(current_cursor_logical_position);
+
+        let (probed_outcome, probed_score): (PerchProbeOutcome, Option<u8>) = {
+            #[cfg(target_os = "macos")]
+            {
+                macos_ax::detect_best_perch_target(
+                    &fg,
+                    &mut self.activated_ax_pids,
+                    false,
+                    was_perched_before,
+                    self.observed_composer,
+                    click_hint,
+                    true,
+                )
+            }
+            #[cfg(target_os = "windows")]
+            {
+                if let Some(win) = fg.window.as_ref() {
+                    detect_windows_uia_perch_target(
+                        win,
+                        was_perched_before,
+                        self.observed_composer,
+                        click_hint,
+                        150,
+                    )
+                } else {
+                    (PerchProbeOutcome::default(), None)
+                }
+            }
+            #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+            {
+                let _ = (was_perched_before, click_hint);
+                (PerchProbeOutcome::default(), None)
+            }
+        };
+
+        if probed_score == Some(0) {
+            if real_optimizer_open {
+                self.set_optimizer_open(true, now);
+            }
+            let label = fg_app_name.clone().unwrap_or_else(|| "ExternalApp".to_string());
+            return PerchSelfCheckReport {
+                trigger: trigger_str,
+                anomaly_code: PerchAnomalyCode::TargetVetoedBySafetyRule,
+                outcome: PerchRecoveryOutcome::VetoedIntentionally,
+                perched_after: false,
+                target_app: Some(label.clone()),
+                target_pid,
+                target_source: None,
+                actions_taken: actions,
+                user_hint_zh: format!("「{label}」当前焦点控件为只读区、密码框或浮层菜单，已按安全护栏跳过趴墙。"),
+                user_hint_en: format!("Focused element in '{label}' is read-only, secure, or a popup menu."),
+            };
+        }
+
+        if let Some(raw_target) = probed_outcome.target {
+            if probed_score.unwrap_or(80) >= 45 {
+                let composer = raw_target.composer;
+                let target = self.apply_preferred_rim_ratio(raw_target);
+                let app_label = target.app_name.clone();
+                let src_label = target.source.to_string();
+                let same_app = self
+                    .active_target
+                    .as_ref()
+                    .is_some_and(|old| old.app_name == target.app_name);
+                self.observed_composer = composer;
+                self.last_engaged_at = Some(now);
+                self.target_lost_since = None;
+                self.pending_click = None;
+                if let Some(comp) = composer {
+                    self.soft_memory_target = Some((target.clone(), comp.window_id, now));
+                }
+                self.start_flight_to(target.win_logical_x, target.win_logical_y, same_app);
+                self.active_target = Some(target);
+                if real_optimizer_open {
+                    self.set_optimizer_open(true, now);
+                }
+                actions.push("reacquired_composer_and_started_flight".to_string());
+
+                let (anomaly_code, outcome, zh, en) = if had_real_stuck_gate && !was_perched_before {
+                    (
+                        PerchAnomalyCode::StaleStateGateCleared,
+                        PerchRecoveryOutcome::Recovered,
+                        format!("已清理残留状态锁并恢复伴读：已吸附至「{app_label}」输入框。"),
+                        format!("Cleared stale state lock and restored perching on '{app_label}'."),
+                    )
+                } else if was_perched_before && !had_real_stuck_gate {
+                    (
+                        PerchAnomalyCode::HealthyPerched,
+                        PerchRecoveryOutcome::AlreadyHealthy,
+                        format!("伴读状态正常：已校准「{app_label}」输入框位置。"),
+                        format!("Perching is healthy and calibrated on '{app_label}'."),
+                    )
+                } else {
+                    (
+                        PerchAnomalyCode::AxTreeColdOrStale,
+                        PerchRecoveryOutcome::Recovered,
+                        format!("已唤醒无障碍树并恢复伴读：星奈已飞往「{app_label}」输入框！"),
+                        format!("Rewarmed accessibility tree and restored perching on '{app_label}'!"),
+                    )
+                };
+
+                return PerchSelfCheckReport {
+                    trigger: trigger_str,
+                    anomaly_code,
+                    outcome,
+                    perched_after: true,
+                    target_app: Some(app_label),
+                    target_pid,
+                    target_source: Some(src_label),
+                    actions_taken: actions,
+                    user_hint_zh: zh,
+                    user_hint_en: en,
+                };
+            }
+        }
+
+        if real_optimizer_open {
+            self.set_optimizer_open(true, now);
+        }
+        let label = fg_app_name.unwrap_or_else(|| "当前外部应用".to_string());
+        PerchSelfCheckReport {
+            trigger: trigger_str,
+            anomaly_code: PerchAnomalyCode::NoWritableComposerFound,
+            outcome: PerchRecoveryOutcome::UnresolvedNeedsClick,
+            perched_after: self.is_perched(),
+            target_app: Some(label.clone()),
+            target_pid,
+            target_source: None,
+            actions_taken: actions,
+            user_hint_zh: format!("已刷新「{label}」无障碍节点缓存，但当前未定位到聚焦输入框；请点击一次目标输入框即可自动趴墙。"),
+            user_hint_en: format!("Refreshed accessibility cache for '{label}', but no focused editable input box was found; click the target input box once to perch."),
+        }
+    }
 }
 
 /// Windows 贴框锚点求解器（兼容无顶部菜单栏/无刘海屏幕与 1080p@150% = 720pt 紧凑逻辑高度）：
@@ -7163,5 +7752,105 @@ mod follow_tests {
         );
         assert!(!perch.has_soft_target_memory(t_pwd));
         assert!(!perch.is_perched(), "password veto must release perch immediately");
+    }
+
+    #[test]
+    fn click_miss_watchdog_enforces_two_misses_in_window_and_exponential_backoff() {
+        let mut wd = ClickMissWatchdog::default();
+        let t0 = Instant::now();
+
+        // 非伴读宿主且无敲键：不记入连续未命中，防止桌面/访达普通点击误触发
+        assert!(!wd.record_probe_exhausted_unperched(4100, false, t0));
+
+        // 同一外部 PID 12s 内第 1 次未命中：不触发
+        assert!(!wd.record_probe_exhausted_unperched(4100, true, t0));
+        // 第 2 次未命中（+3s < 12s）：触发第 1 次静默自愈，并进入 30s 退避期
+        let t1 = t0 + Duration::from_secs(3);
+        assert!(wd.record_probe_exhausted_unperched(4100, true, t1));
+
+        // 30s 冷却期内再次连点两次：严格抑制，绝不抖动
+        assert!(!wd.record_probe_exhausted_unperched(4100, true, t1 + Duration::from_secs(5)));
+        assert!(!wd.record_probe_exhausted_unperched(4100, true, t1 + Duration::from_secs(8)));
+
+        // 跨过 30s 冷却后再次 2 连未命中：触发第 2 次自愈，退避翻倍至 60s
+        let t2 = t1 + Duration::from_secs(31);
+        assert!(!wd.record_probe_exhausted_unperched(4100, true, t2));
+        assert!(wd.record_probe_exhausted_unperched(4100, true, t2 + Duration::from_secs(2)));
+
+        // +45s (< 60s) 仍处于二级退避冷却期
+        let t_mid = t2 + Duration::from_secs(45);
+        assert!(!wd.record_probe_exhausted_unperched(4100, true, t_mid));
+        assert!(!wd.record_probe_exhausted_unperched(4100, true, t_mid + Duration::from_secs(1)));
+
+        // 一旦趴墙成功，立即清空该 PID 退避惩罚
+        wd.on_perched_success(Some(4100));
+        let t_reset = t_mid + Duration::from_secs(2);
+        assert!(!wd.record_probe_exhausted_unperched(4100, true, t_reset));
+        assert!(wd.record_probe_exhausted_unperched(4100, true, t_reset + Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn heal_stuck_gates_clears_desynced_optimizer_drag_and_agent_yield_locks() {
+        let mut perch = PerchController::new();
+        perch.set_home_logical_pos(1100.0, 720.0);
+        let t0 = Instant::now();
+
+        // 模拟三类典型卡死：1) 面板已隐藏但 optimizer_open 残留为 true；2) 拖拽冷却未到期；3) AgentYielding 合成脉冲礼让锁卡死
+        perch.set_optimizer_open(true, t0);
+        perch.on_user_manual_drag(980.0, 660.0);
+        perch.note_synthetic_agent_pulses(6, t0);
+        assert!(!perch.can_follow(false, t0));
+        assert!(perch.is_agent_yielding(t0));
+
+        let actions = perch.heal_stuck_gates(false, false, true, t0);
+        assert!(actions.contains(&"cleared_stale_optimizer_open".to_string()));
+        assert!(actions.contains(&"cleared_manual_drag_cooldown".to_string()));
+        assert!(actions.contains(&"cleared_agent_yield_lock".to_string()));
+        assert!(perch.can_follow(false, t0));
+        assert!(!perch.is_agent_yielding(t0));
+
+        // 清理后立即投放外部输入框目标，应当无需重启直接恢复趴墙！
+        let target = DetectedRimTarget {
+            win_logical_x: 420.0,
+            win_logical_y: 500.0,
+            app_name: "Cursor".into(),
+            source: "input_box",
+            composer: Some(ComposerBounds {
+                window_id: 512,
+                left: 300.0,
+                right: 860.0,
+                top: 678.0,
+                bottom: 760.0,
+            }),
+        };
+        perch.note_external_click((460.0, 705.0), t0 + Duration::from_millis(300));
+        perch.observe_probe_outcome_scored(
+            PerchProbeOutcome {
+                target: Some(target),
+                focused_in_overlay: false,
+                window_id: Some(512),
+            },
+            Some(88),
+            t0 + Duration::from_millis(320),
+            false,
+            Some((460.0, 705.0)),
+        );
+        assert!(perch.is_perched());
+    }
+
+    #[test]
+    fn initial_top_of_screen_input_box_soft_clamps_instead_of_dropping_perch() {
+        // 初次点击（already_perched_same_win = false）窄窗口顶部高编辑框或靠顶紧凑搜索框时，应软夹紧吸附而非返回 None
+        let tall_initial = resolve_perch_rim_or_side_fallback(
+            1000.0, 1260.0, 520.0, 1140.0, 150.0, 990.0, 1270.0, 0.0, false,
+        )
+        .expect("initial tall top editor should soft-clamp");
+        assert_eq!((tall_initial.1, tall_initial.2), (28.0, "input_box"));
+
+        let compact_top = resolve_perch_rim_or_side_fallback(
+            980.0, 1250.0, 212.0, 1100.0, 172.0, 960.0, 1270.0, 0.0, false,
+        )
+        .expect("compact narrow-window input box at y=172pt clears 24pt menu bar");
+        assert_eq!(compact_top.2, "input_box");
     }
 }
