@@ -700,7 +700,9 @@ class SenaPinyinImeEngine(
             }
         }
 
-        val pureJianpin = rawClean.length in 2..6 &&
+        val isSingleExactSyllable = syllables.size == 1 && lex.syllableChars.containsKey(syllables[0])
+        val pureJianpin = !isSingleExactSyllable &&
+            rawClean.length in 2..6 &&
             physicalKeyCount <= 6 &&
             rawClean.all { lex.validPrefixes.contains(it.toString()) }
 
