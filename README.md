@@ -2,7 +2,7 @@
 
 <img src="docs/assets/hero-banner.png" alt="Sena Prompt Pet — press Option+E, rough drafts become structured prompts" width="100%">
 
-### The last mile between human words and AI understanding.
+### The last mile between what you mean and what AI understands.
 
 **No matter how smart models get, the first sentence is still written by a human.** That first sentence — the prompt — is the last mile between what you mean and what AI understands. **Sena Prompt Pet** owns that last mile: type a rough draft in any text field, press `⌥E`, and it becomes a structured, professional prompt right where you type. Then Sena stays by your input box, playing piano as you type.
 
