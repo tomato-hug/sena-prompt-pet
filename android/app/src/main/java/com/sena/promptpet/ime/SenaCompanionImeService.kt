@@ -14,7 +14,9 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
+import android.provider.Settings
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
@@ -28,6 +30,7 @@ import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
+import android.widget.PopupWindow
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.view.ViewCompat
@@ -41,9 +44,13 @@ import com.sena.promptpet.core.SenaSkinTheme
 import com.sena.promptpet.core.SkinKeyboardPalette
 import com.sena.promptpet.core.SyncedConfig
 import com.sena.promptpet.ui.PeekingSenaView
+import com.sena.promptpet.ui.SenaTopArrowView
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 /**
  * Sogou-Inspired Minimalist Sena Input Method (`SenaCompanionImeService` v2).
@@ -88,6 +95,7 @@ class SenaCompanionImeService : InputMethodService() {
     private val pinyinEngine: SenaPinyinImeEngine by lazy { SenaPinyinImeEngine(applicationContext) }
     private val icController = SafeInputConnectionController()
     private val clingController = SenaWallClingController()
+    private val roamingController = SenaRoamingStageController()
 
     private var activeLayout: ImeKeyboardLayout = ImeKeyboardLayout.QWERTY_PINYIN
     private var activeTheme: SkinKeyboardPalette = SenaSkinTheme.forSkin("classic")
@@ -106,19 +114,31 @@ class SenaCompanionImeService : InputMethodService() {
     private var rootContainer: LinearLayout? = null
     private var topDividerView: View? = null
     private var composingSyllableTv: TextView? = null
+    private var roleTriggerWrap: FrameLayout? = null
+    private var roleTriggerTv: TextView? = null
+    private var roamingStageFrame: FrameLayout? = null
     private var peekingAvatar: PeekingSenaView? = null
     private var idleRightWrap: LinearLayout? = null
     private var composingRightWrap: LinearLayout? = null
-    private var roleTriggerTv: TextView? = null
     private var inlineHintTv: TextView? = null
     private var undoBtn: TextView? = null
     private var optimizeBtn: TextView? = null
-    private var collapseChevronTv: TextView? = null
+    private var collapseArrowBtn: SenaTopArrowView? = null
     private var candidateScrollView: HorizontalScrollView? = null
     private var candidateRow: LinearLayout? = null
-    private var expandCandChevronTv: TextView? = null
+    private var expandArrowBtn: SenaTopArrowView? = null
     private var deckHostFrame: FrameLayout? = null
     private val qwertyLetterViews = mutableListOf<Pair<Char, TextView>>()
+
+    // Roaming stage state
+    private var lastRoamingTickMs: Long = 0L
+    private var nextPatrolPickMs: Long = 0L
+    private var roamingPausedUntilMs: Long = 0L
+
+    // Floating popups (T9 multi-choice & Candidate magnified cursor)
+    private var t9QuickPopup: PopupWindow? = null
+    private var candPreviewPopup: PopupWindow? = null
+    private var candPreviewTv: TextView? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -128,6 +148,7 @@ class SenaCompanionImeService : InputMethodService() {
     private val clearTransientHintRunnable = Runnable {
         if (!isOptimizingNow && !icController.canUndoNow()) {
             inlineHintTv?.text = ""
+            inlineHintTv?.visibility = View.GONE
         }
     }
 
@@ -135,6 +156,7 @@ class SenaCompanionImeService : InputMethodService() {
         icController.clearUndoVault()
         if (!isOptimizingNow) {
             inlineHintTv?.text = ""
+            inlineHintTv?.visibility = View.GONE
         }
         refreshTopBarState()
     }
@@ -171,6 +193,7 @@ class SenaCompanionImeService : InputMethodService() {
                         autoClearMs = 4500L
                     )
                 }
+                ensureRoamingLoopState()
             }
             refreshTopBarState()
             mainHandler.postDelayed(this, 500L)
@@ -181,6 +204,85 @@ class SenaCompanionImeService : InputMethodService() {
         override fun run() {
             handleBackspaceTap()
             mainHandler.postDelayed(this, 60L)
+        }
+    }
+
+    private val roamingStageRunnable = object : Runnable {
+        override fun run() {
+            val root = rootContainer
+            val avatar = peekingAvatar
+            if (root == null || avatar == null || !root.isAttachedToWindow || root.windowVisibility != View.VISIBLE) {
+                return
+            }
+            val now = SystemClock.uptimeMillis()
+            val dt = if (lastRoamingTickMs == 0L) 33L else (now - lastRoamingTickMs).coerceIn(1L, 80L)
+            lastRoamingTickMs = now
+
+            val isIdleStage = !pinyinEngine.isComposing && activeAssociations.isEmpty() && subPanelMode == SubPanelMode.MAIN_KEYBOARD
+            if (!isIdleStage) {
+                avatar.translationX = 0f
+                avatar.translationY = 0f
+                avatar.scaleX = 1f
+                avatar.rotation = 0f
+                return
+            }
+
+            if (isSystemReducedMotionOrPowerSave() || !roamingController.shouldAnimateStage(1f, false, clingController.state)) {
+                avatar.translationY = 0f
+                avatar.rotation = 0f
+                return
+            }
+
+            val wallNow = System.currentTimeMillis()
+            if (roamingController.isInCorrectionReaction(wallNow)) {
+                val wobble = sin(now * 0.032) * 8.0
+                avatar.rotation = wobble.toFloat()
+                avatar.translationY = 0f
+            } else {
+                avatar.rotation = 0f
+                if (now >= roamingPausedUntilMs) {
+                    val speedPx = when (clingController.state) {
+                        WallClingState.CLING_RESTING -> dp(14).toFloat()
+                        WallClingState.CLING_TYPING -> dp(30).toFloat()
+                        else -> dp(24).toFloat()
+                    }
+                    if (now >= nextPatrolPickMs) {
+                        roamingController.pickNextTarget(minStepPx = dp(24).toFloat())
+                        nextPatrolPickMs = now + 4_500L
+                    }
+                    val arrived = roamingController.step(dt, speedPx)
+                    avatar.translationX = roamingController.currentXPx
+                    avatar.scaleX = if (roamingController.facingRight) 1f else -1f
+                    avatar.translationY = if (arrived) 0f else (-abs(sin(now * 0.015)) * dp(2)).toFloat()
+                    if (arrived) {
+                        val restPause = if (clingController.state == WallClingState.CLING_RESTING) 3_200L else 1_600L
+                        roamingPausedUntilMs = now + restPause
+                        nextPatrolPickMs = roamingPausedUntilMs
+                    }
+                } else {
+                    avatar.translationY = 0f
+                }
+            }
+
+            mainHandler.postDelayed(this, 33L)
+        }
+    }
+
+    private fun isSystemReducedMotionOrPowerSave(): Boolean {
+        val scale = runCatching {
+            Settings.Global.getFloat(contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1.0f)
+        }.getOrDefault(1.0f)
+        if (scale <= 0f) return true
+        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+        return pm?.isPowerSaveMode == true
+    }
+
+    private fun ensureRoamingLoopState() {
+        mainHandler.removeCallbacks(roamingStageRunnable)
+        val isIdleStage = !pinyinEngine.isComposing && activeAssociations.isEmpty() && subPanelMode == SubPanelMode.MAIN_KEYBOARD
+        if (isIdleStage && !isSystemReducedMotionOrPowerSave() && clingController.state != WallClingState.CLING_DORMANT_STILL) {
+            lastRoamingTickMs = SystemClock.uptimeMillis()
+            mainHandler.post(roamingStageRunnable)
         }
     }
 
@@ -222,7 +324,7 @@ class SenaCompanionImeService : InputMethodService() {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.START
-            setPadding(dp(48), dp(2), dp(12), 0)
+            setPadding(dp(44), dp(2), dp(12), 0)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
@@ -231,10 +333,14 @@ class SenaCompanionImeService : InputMethodService() {
         composingSyllableTv = sylStrip
         root.addView(sylStrip)
 
-        // Single Clean 44dp Top Bar with Persistent Left Perched Sena Companion
+        // Single Clean 44dp Top Bar:
+        // Idle:      [Role Pill (>=48x44dp)] [Sena Roaming Stage (weight=1)] [Undo | AI Rewrite | Collapse Arrow (44x44dp)]
+        // Composing: [Sena 28x28dp Far-Left] [Candidate Bar (weight=1) + Expand/Fold Chevron (44x44dp)]
         val topBarRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            clipChildren = false
+            clipToPadding = false
             setPadding(dp(8), 0, dp(4), 0)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -242,8 +348,61 @@ class SenaCompanionImeService : InputMethodService() {
             )
         }
 
+        // 1. Far-left Role Selector Pill (>=48x44dp touch wrapper around 32dp pill)
+        val roleWrap = FrameLayout(this).apply {
+            minimumWidth = dp(48)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                dp(44)
+            )
+            setOnClickListener {
+                SenaHapticEngine.onLightTap(this@SenaCompanionImeService, this)
+                subPanelMode = if (subPanelMode == SubPanelMode.ROLE_PANEL) {
+                    SubPanelMode.MAIN_KEYBOARD
+                } else {
+                    SubPanelMode.ROLE_PANEL
+                }
+                rebuildKeyboardDeck(SenaNativePrefs.loadConfig(this@SenaCompanionImeService))
+                refreshTopBarState()
+                ensureRoamingLoopState()
+            }
+        }
+        val roleBtn = TextView(this).apply {
+            gravity = Gravity.CENTER
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setPadding(dp(10), 0, dp(10), 0)
+            maxLines = 1
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                dp(32),
+                Gravity.CENTER
+            )
+        }
+        roleTriggerTv = roleBtn
+        roleWrap.addView(roleBtn)
+        roleTriggerWrap = roleWrap
+        topBarRow.addView(roleWrap)
+
+        // 2. Sena Free-Roaming Stage (Idle: elastic middle; Composing: 32dp far-left crouch dock)
+        val stageFrame = FrameLayout(this).apply {
+            clipChildren = false
+            clipToPadding = false
+            layoutParams = LinearLayout.LayoutParams(0, dp(44), 1f).apply {
+                marginStart = dp(4)
+                marginEnd = dp(4)
+            }
+            addOnLayoutChangeListener { v, left, _, right, _, _, _, _, _ ->
+                val w = (right - left).toFloat()
+                val avW = (peekingAvatar?.width ?: dp(36)).toFloat()
+                roamingController.updateBounds(w, avW)
+                if (!pinyinEngine.isComposing && activeAssociations.isEmpty()) {
+                    peekingAvatar?.translationX = roamingController.currentXPx
+                }
+            }
+        }
+
         val avatar = PeekingSenaView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(36), dp(36))
+            layoutParams = FrameLayout.LayoutParams(dp(36), dp(36), Gravity.BOTTOM or Gravity.START)
             onOneShotFinished = {
                 val now = System.currentTimeMillis()
                 val next = if (clingController.state == WallClingState.CLING_ENTER) {
@@ -252,6 +411,7 @@ class SenaCompanionImeService : InputMethodService() {
                     clingController.onIdleTick(now, "", pinyinEngine.isComposing, true, false, false)
                 }
                 applyWallClingState(next)
+                ensureRoamingLoopState()
             }
             setOnClickListener {
                 SenaHapticEngine.onLightTap(this@SenaCompanionImeService, this)
@@ -269,54 +429,42 @@ class SenaCompanionImeService : InputMethodService() {
                     }
                     rebuildKeyboardDeck(SenaNativePrefs.loadConfig(this@SenaCompanionImeService))
                     refreshTopBarState()
+                    ensureRoamingLoopState()
                 }
             }
         }
         peekingAvatar = avatar
-        topBarRow.addView(avatar)
-
-        val rightModeFrame = FrameLayout(this).apply {
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
-        }
-
-        // Right Area Mode A: Idle [Role ▾ | Quiet Space | 撤回 | AI帮写 | ⌄]
-        val idleRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
-        }
-
-        val roleBtn = TextView(this).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-            setPadding(dp(8), dp(6), dp(8), dp(6))
-            maxLines = 1
-            setOnClickListener {
-                SenaHapticEngine.onLightTap(this@SenaCompanionImeService, this)
-                subPanelMode = if (subPanelMode == SubPanelMode.ROLE_PANEL) {
-                    SubPanelMode.MAIN_KEYBOARD
-                } else {
-                    SubPanelMode.ROLE_PANEL
-                }
-                rebuildKeyboardDeck(SenaNativePrefs.loadConfig(this@SenaCompanionImeService))
-                refreshTopBarState()
-            }
-        }
-        roleTriggerTv = roleBtn
-        idleRow.addView(roleBtn)
+        stageFrame.addView(avatar)
 
         val hintTv = TextView(this).apply {
             text = ""
+            visibility = View.GONE
+            gravity = Gravity.CENTER_VERTICAL or Gravity.END
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-            setPadding(dp(4), 0, dp(6), 0)
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            setPadding(dp(40), 0, dp(4), 0)
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER_VERTICAL
+            )
         }
         inlineHintTv = hintTv
-        idleRow.addView(hintTv)
+        stageFrame.addView(hintTv)
+
+        roamingStageFrame = stageFrame
+        topBarRow.addView(stageFrame)
+
+        // 3. Right Area Mode A: Idle [撤回 | AI帮写 | 6dp gap | Custom Vector Collapse Button (44x44dp)]
+        val idleRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                dp(44)
+            )
+        }
 
         val undoPill = TextView(this).apply {
             visibility = View.GONE
@@ -350,36 +498,33 @@ class SenaCompanionImeService : InputMethodService() {
         optimizeBtn = optPill
         idleRow.addView(optPill)
 
-        val chevronBtn = TextView(this).apply {
-            text = "⌄"
-            gravity = Gravity.CENTER
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-            layoutParams = LinearLayout.LayoutParams(dp(40), dp(44))
+        val collapseBtn = SenaTopArrowView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(44), dp(44)).apply {
+                marginStart = dp(6)
+            }
             setOnClickListener {
                 SenaHapticEngine.onLightTap(this@SenaCompanionImeService, this)
                 if (subPanelMode != SubPanelMode.MAIN_KEYBOARD) {
                     subPanelMode = SubPanelMode.MAIN_KEYBOARD
                     rebuildKeyboardDeck(SenaNativePrefs.loadConfig(this@SenaCompanionImeService))
                     refreshTopBarState()
+                    ensureRoamingLoopState()
                 } else {
                     requestHideSelf(0)
                 }
             }
         }
-        collapseChevronTv = chevronBtn
-        idleRow.addView(chevronBtn)
+        collapseArrowBtn = collapseBtn
+        idleRow.addView(collapseBtn)
         idleRightWrap = idleRow
-        rightModeFrame.addView(idleRow)
+        topBarRow.addView(idleRow)
 
-        // Right Area Mode B: Composing / Bigram Association Candidate Bar + 44x44dp Expand Target
+        // 4. Right Area Mode B: Composing / Bigram Association Candidate Bar + 44x44dp Expand Vector Target
         val compRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             visibility = View.GONE
-            layoutParams = FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
+            layoutParams = LinearLayout.LayoutParams(0, dp(44), 1f)
         }
         val candScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
@@ -394,11 +539,11 @@ class SenaCompanionImeService : InputMethodService() {
         candScroll.addView(candInner)
         compRow.addView(candScroll)
 
-        val expandBtn = TextView(this).apply {
-            text = "⌄"
-            gravity = Gravity.CENTER
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f)
-            layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
+        val expandBtn = SenaTopArrowView(this).apply {
+            setState(SenaTopArrowView.IconMode.CANDIDATE_CHEVRON, expanded = false, animate = false)
+            layoutParams = LinearLayout.LayoutParams(dp(44), dp(44)).apply {
+                marginStart = dp(4)
+            }
             setOnClickListener {
                 SenaHapticEngine.onLightTap(this@SenaCompanionImeService, this)
                 if (!pinyinEngine.isComposing && activeAssociations.isNotEmpty()) {
@@ -410,16 +555,19 @@ class SenaCompanionImeService : InputMethodService() {
                 } else {
                     SubPanelMode.CANDIDATE_GRID
                 }
-                expandCandChevronTv?.text = if (subPanelMode == SubPanelMode.CANDIDATE_GRID) "⌃" else "⌄"
+                setState(
+                    SenaTopArrowView.IconMode.CANDIDATE_CHEVRON,
+                    expanded = subPanelMode == SubPanelMode.CANDIDATE_GRID,
+                    animate = true
+                )
                 rebuildKeyboardDeck(SenaNativePrefs.loadConfig(this@SenaCompanionImeService))
             }
         }
-        expandCandChevronTv = expandBtn
+        expandArrowBtn = expandBtn
         compRow.addView(expandBtn)
         composingRightWrap = compRow
-        rightModeFrame.addView(compRow)
+        topBarRow.addView(compRow)
 
-        topBarRow.addView(rightModeFrame)
         root.addView(topBarRow)
 
         val divider = View(this).apply {
@@ -452,8 +600,8 @@ class SenaCompanionImeService : InputMethodService() {
         topDividerView?.setBackgroundColor(Color.parseColor(activeTheme.dividerHex))
         composingSyllableTv?.setTextColor(Color.parseColor(activeTheme.textSecondaryHex))
         inlineHintTv?.setTextColor(Color.parseColor(activeTheme.textSecondaryHex))
-        collapseChevronTv?.setTextColor(Color.parseColor(activeTheme.textSecondaryHex))
-        expandCandChevronTv?.setTextColor(Color.parseColor(activeTheme.textSecondaryHex))
+        collapseArrowBtn?.applyColors(activeTheme.textSecondaryHex, activeTheme.keyFuncHex)
+        expandArrowBtn?.applyColors(activeTheme.textSecondaryHex, activeTheme.keyFuncHex)
     }
 
     // =========================================================================
@@ -796,7 +944,7 @@ class SenaCompanionImeService : InputMethodService() {
                 }
             }
             for ((digitLbl, mainLbl, keyCh) in r) {
-                rowView.addView(makeT9Cell(mainLbl, digitLbl) {
+                rowView.addView(makeT9Cell(keyCh, mainLbl, digitLbl) {
                     if (keyCh == '1') {
                         if (pinyinEngine.isComposing) {
                             applyDecodeSnapshot(pinyinEngine.appendKey('\'', ImeKeyboardLayout.T9_PINYIN))
@@ -1088,6 +1236,7 @@ class SenaCompanionImeService : InputMethodService() {
         }
         val cands = snap.candidates
         val candFontSp = if (largeCandidateFont) 17.5f else 15.5f
+        val candItems = mutableListOf<Pair<Int, TextView>>()
 
         var curRow = makeKeyRow(heightDp = 42, bottomMarginDp = 4, scaleRow = false)
         var usedSlots = 0
@@ -1111,22 +1260,20 @@ class SenaCompanionImeService : InputMethodService() {
                 curRow = makeKeyRow(heightDp = 42, bottomMarginDp = 4, scaleRow = false)
                 usedSlots = 0
             }
-            curRow.addView(
-                makeCustomKey(
-                    label = item.text,
-                    weight = span.toFloat(),
-                    fillHex = activeTheme.keyPrimaryHex,
-                    rimHex = activeTheme.keyPrimaryRimHex,
-                    textHex = if (candIdx == 0) activeTheme.accentHex else activeTheme.textPrimaryHex,
-                    textSp = candFontSp,
-                    bold = candIdx == 0
-                ) {
-                    subPanelMode = SubPanelMode.MAIN_KEYBOARD
-                    expandCandChevronTv?.text = "⌄"
-                    selectCandidateAtIndex(candIdx)
-                    rebuildKeyboardDeck(cfg)
+            val tv = TextView(this).apply {
+                text = item.text
+                gravity = Gravity.CENTER
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, candFontSp)
+                setTypeface(null, if (candIdx == 0) Typeface.BOLD else Typeface.NORMAL)
+                setTextColor(Color.parseColor(if (candIdx == 0) activeTheme.accentHex else activeTheme.textPrimaryHex))
+                background = sogouKeyBg(activeTheme.keyPrimaryHex, activeTheme.keyPrimaryRimHex, cornerDp = 6)
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, span.toFloat()).apply {
+                    marginStart = dp(2)
+                    marginEnd = dp(2)
                 }
-            )
+            }
+            candItems.add(candIdx to tv)
+            curRow.addView(tv)
             usedSlots += span
         }
         if (usedSlots > 0) {
@@ -1143,6 +1290,17 @@ class SenaCompanionImeService : InputMethodService() {
         }
 
         scroll.addView(grid)
+        attachCandidateDragGestures(
+            scrollContainer = scroll,
+            candidateViews = candItems,
+            isVerticalGrid = true,
+            onCommitCandidate = { candIdx ->
+                subPanelMode = SubPanelMode.MAIN_KEYBOARD
+                expandArrowBtn?.setState(SenaTopArrowView.IconMode.CANDIDATE_CHEVRON, expanded = false, animate = true)
+                selectCandidateAtIndex(candIdx)
+                rebuildKeyboardDeck(cfg)
+            }
+        )
         body.addView(scroll)
 
         val rightCol = LinearLayout(this).apply {
@@ -1154,13 +1312,13 @@ class SenaCompanionImeService : InputMethodService() {
         }
         rightCol.addView(makeVerticalFuncKey(if (cfg.isEn) "Fold" else "收起", bottomGapDp = 5) {
             subPanelMode = SubPanelMode.MAIN_KEYBOARD
-            expandCandChevronTv?.text = "⌄"
+            expandArrowBtn?.setState(SenaTopArrowView.IconMode.CANDIDATE_CHEVRON, expanded = false, animate = true)
             rebuildKeyboardDeck(cfg)
         })
         rightCol.addView(makeRepeatableBackspaceButton(weight = 1f, verticalStack = true))
         rightCol.addView(makeVerticalFuncKey(if (cfg.isEn) "Clear" else "重输", bottomGapDp = 0) {
             subPanelMode = SubPanelMode.MAIN_KEYBOARD
-            expandCandChevronTv?.text = "⌄"
+            expandArrowBtn?.setState(SenaTopArrowView.IconMode.CANDIDATE_CHEVRON, expanded = false, animate = true)
             clearComposingBuffer()
             rebuildKeyboardDeck(cfg)
         })
@@ -1856,7 +2014,7 @@ class SenaCompanionImeService : InputMethodService() {
 
     private fun handleBackspaceTap() {
         SenaHapticEngine.onKeystroke(this, rootContainer)
-        notifyCompanionKeystroke()
+        notifyCompanionKeystroke(isBackspace = true)
         lastDirectSpaceMs = 0L
         if (pinyinEngine.isComposing) {
             lockedT9SylUi = null
@@ -1865,7 +2023,7 @@ class SenaCompanionImeService : InputMethodService() {
             applyDecodeSnapshot(snap)
             if (subPanelMode == SubPanelMode.CANDIDATE_GRID && snap.rawBuffer.isEmpty()) {
                 subPanelMode = SubPanelMode.MAIN_KEYBOARD
-                expandCandChevronTv?.text = "⌄"
+                expandArrowBtn?.setState(SenaTopArrowView.IconMode.CANDIDATE_CHEVRON, expanded = false, animate = false)
             }
             rebuildKeyboardDeck(SenaNativePrefs.loadConfig(this))
             return
@@ -1916,43 +2074,77 @@ class SenaCompanionImeService : InputMethodService() {
         }
     }
 
+    private fun applyCompanionBarSize(isComposingOrAssoc: Boolean) {
+        val stage = roamingStageFrame ?: return
+        val avatar = peekingAvatar ?: return
+        if (isComposingOrAssoc) {
+            stage.layoutParams = LinearLayout.LayoutParams(dp(32), dp(44))
+            avatar.layoutParams = FrameLayout.LayoutParams(dp(28), dp(28), Gravity.BOTTOM or Gravity.START)
+            avatar.translationX = 0f
+            avatar.translationY = 0f
+            avatar.scaleX = 1f
+            avatar.rotation = 0f
+        } else {
+            stage.layoutParams = LinearLayout.LayoutParams(0, dp(44), 1f).apply {
+                marginStart = dp(4)
+                marginEnd = dp(4)
+            }
+            avatar.layoutParams = FrameLayout.LayoutParams(dp(36), dp(36), Gravity.BOTTOM or Gravity.START)
+            avatar.translationX = roamingController.currentXPx
+        }
+        ensureRoamingLoopState()
+    }
+
     private fun syncTopBarModeVisibility() {
         val candFontSp = if (largeCandidateFont) 19f else 17f
         if (!pinyinEngine.isComposing && activeAssociations.isEmpty()) {
             composingSyllableTv?.visibility = View.GONE
             composingRightWrap?.visibility = View.GONE
+            roleTriggerWrap?.visibility = View.VISIBLE
             idleRightWrap?.visibility = View.VISIBLE
             candidateRow?.removeAllViews()
-            expandCandChevronTv?.text = "⌄"
+            expandArrowBtn?.setState(SenaTopArrowView.IconMode.CANDIDATE_CHEVRON, expanded = false, animate = false)
+            applyCompanionBarSize(isComposingOrAssoc = false)
             return
         }
 
         if (!pinyinEngine.isComposing && activeAssociations.isNotEmpty()) {
             composingSyllableTv?.visibility = View.GONE
+            roleTriggerWrap?.visibility = View.GONE
             idleRightWrap?.visibility = View.GONE
             composingRightWrap?.visibility = View.VISIBLE
-            expandCandChevronTv?.text = "✕"
+            expandArrowBtn?.setState(SenaTopArrowView.IconMode.CLOSE_CROSS, expanded = false, animate = false)
+            applyCompanionBarSize(isComposingOrAssoc = true)
 
             val row = candidateRow ?: return
+            val candScroll = candidateScrollView ?: return
             row.removeAllViews()
-            candidateScrollView?.scrollTo(0, 0)
+            candScroll.scrollTo(0, 0)
+            val assocViews = mutableListOf<Pair<Int, TextView>>()
             activeAssociations.forEachIndexed { idx, assoc ->
-                row.addView(TextView(this).apply {
+                val tv = TextView(this).apply {
                     text = assoc
                     gravity = Gravity.CENTER
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, candFontSp)
                     setTypeface(null, if (idx == 0) Typeface.BOLD else Typeface.NORMAL)
                     setTextColor(Color.parseColor(if (idx == 0) activeTheme.accentHex else activeTheme.textPrimaryHex))
                     setPadding(dp(14), dp(6), dp(14), dp(6))
-                    setOnClickListener {
-                        SenaHapticEngine.onKeystroke(this@SenaCompanionImeService, this)
-                        currentInputConnection?.commitText(assoc, 1)
-                        pinyinEngine.recordUserSelection(assoc)
-                        activeAssociations = pinyinEngine.predictNextWords(assoc, limit = 12)
-                        syncTopBarModeVisibility()
-                    }
-                })
+                }
+                assocViews.add(idx to tv)
+                row.addView(tv)
             }
+            attachCandidateDragGestures(
+                scrollContainer = candScroll,
+                candidateViews = assocViews,
+                isVerticalGrid = false,
+                onCommitCandidate = { idx ->
+                    val chosen = activeAssociations.getOrNull(idx) ?: return@attachCandidateDragGestures
+                    currentInputConnection?.commitText(chosen, 1)
+                    pinyinEngine.recordUserSelection(chosen)
+                    activeAssociations = pinyinEngine.predictNextWords(chosen, limit = 12)
+                    syncTopBarModeVisibility()
+                }
+            )
         }
     }
 
@@ -1974,33 +2166,48 @@ class SenaCompanionImeService : InputMethodService() {
             text = snap.displayComposing
             visibility = View.VISIBLE
         }
+        roleTriggerWrap?.visibility = View.GONE
         idleRightWrap?.visibility = View.GONE
         composingRightWrap?.visibility = View.VISIBLE
-        expandCandChevronTv?.text = if (subPanelMode == SubPanelMode.CANDIDATE_GRID) "⌃" else "⌄"
+        expandArrowBtn?.setState(
+            SenaTopArrowView.IconMode.CANDIDATE_CHEVRON,
+            expanded = subPanelMode == SubPanelMode.CANDIDATE_GRID,
+            animate = false
+        )
+        applyCompanionBarSize(isComposingOrAssoc = true)
 
         val row = candidateRow ?: return
+        val candScroll = candidateScrollView ?: return
         row.removeAllViews()
-        candidateScrollView?.scrollTo(0, 0)
+        candScroll.scrollTo(0, 0)
         val candFontSp = if (largeCandidateFont) 19f else 17f
+        val candViews = mutableListOf<Pair<Int, TextView>>()
 
         snap.candidates.take(30).forEachIndexed { idx, cand ->
             val isPrimary = idx == 0
-            row.addView(TextView(this).apply {
+            val tv = TextView(this).apply {
                 text = cand.text
                 gravity = Gravity.CENTER
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, candFontSp)
                 setTypeface(null, if (isPrimary) Typeface.BOLD else Typeface.NORMAL)
                 setTextColor(Color.parseColor(if (isPrimary) activeTheme.accentHex else activeTheme.textPrimaryHex))
                 setPadding(dp(14), dp(6), dp(14), dp(6))
-                setOnClickListener {
-                    SenaHapticEngine.onKeystroke(this@SenaCompanionImeService, this)
-                    selectCandidateAtIndex(idx)
-                }
-            })
+            }
+            candViews.add(idx to tv)
+            row.addView(tv)
         }
+        attachCandidateDragGestures(
+            scrollContainer = candScroll,
+            candidateViews = candViews,
+            isVerticalGrid = false,
+            onCommitCandidate = { idx ->
+                selectCandidateAtIndex(idx)
+            }
+        )
     }
 
     private fun clearComposingBuffer() {
+        roamingController.triggerCorrectionReaction(System.currentTimeMillis())
         pinyinEngine.clear()
         lockedT9SylUi = null
         activeAssociations = emptyList()
@@ -2025,11 +2232,18 @@ class SenaCompanionImeService : InputMethodService() {
         currentInputConnection?.commitText(text, 1)
     }
 
-    private fun notifyCompanionKeystroke() {
+    private fun notifyCompanionKeystroke(isBackspace: Boolean = false) {
+        val nowMs = System.currentTimeMillis()
+        if (isBackspace) {
+            roamingController.onBackspaceTap(nowMs)
+        } else {
+            roamingController.onNonBackspaceKeystroke()
+        }
         val prev = clingController.state
-        val next = clingController.onKeystroke(System.currentTimeMillis())
+        val next = clingController.onKeystroke(nowMs)
         if (next != prev) {
             peekingAvatar?.applyWallClingState(next)
+            ensureRoamingLoopState()
         }
     }
 
@@ -2058,11 +2272,13 @@ class SenaCompanionImeService : InputMethodService() {
         peekingAvatar?.applySkinAndState(cfg.skin, enterState)
 
         subPanelMode = SubPanelMode.MAIN_KEYBOARD
-        expandCandChevronTv?.text = "⌄"
+        expandArrowBtn?.setState(SenaTopArrowView.IconMode.CANDIDATE_CHEVRON, expanded = false, animate = false)
         inlineHintTv?.text = ""
+        inlineHintTv?.visibility = View.GONE
         rebuildKeyboardDeck(cfg)
         applyDecodeSnapshot(pinyinEngine.decodeCurrent(activeLayout), skipIcComposingUpdate = true)
         refreshTopBarState()
+        ensureRoamingLoopState()
 
         mainHandler.removeCallbacks(idleWatchdogRunnable)
         mainHandler.postDelayed(idleWatchdogRunnable, 500L)
@@ -2071,6 +2287,8 @@ class SenaCompanionImeService : InputMethodService() {
     override fun onFinishInputView(finishingInput: Boolean) {
         mainHandler.removeCallbacks(idleWatchdogRunnable)
         mainHandler.removeCallbacks(backspaceRepeatRunnable)
+        mainHandler.removeCallbacks(roamingStageRunnable)
+        dismissFloatingPopups()
         pinyinEngine.clear()
         lockedT9SylUi = null
         activeAssociations = emptyList()
@@ -2082,6 +2300,7 @@ class SenaCompanionImeService : InputMethodService() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         commitRawOrFirstBeforeSwitch()
+        dismissFloatingPopups()
         super.onConfigurationChanged(newConfig)
     }
 
@@ -2108,7 +2327,10 @@ class SenaCompanionImeService : InputMethodService() {
 
     private fun showInlineHint(msg: String, autoClearMs: Long = 0L) {
         mainHandler.removeCallbacks(clearTransientHintRunnable)
-        inlineHintTv?.text = msg
+        inlineHintTv?.apply {
+            text = msg
+            visibility = if (msg.isBlank()) View.GONE else View.VISIBLE
+        }
         if (autoClearMs > 0L) {
             mainHandler.postDelayed(clearTransientHintRunnable, autoClearMs)
         }
@@ -2260,6 +2482,7 @@ class SenaCompanionImeService : InputMethodService() {
         mainHandler.removeCallbacks(clearUndoUiRunnable)
         val isEn = SenaNativePrefs.loadConfig(this).isEn
         if (ok) {
+            roamingController.triggerCorrectionReaction(System.currentTimeMillis())
             showInlineHint(if (isEn) "Restored" else "已还原原稿", autoClearMs = 2000L)
         }
         refreshTopBarState()
@@ -2272,6 +2495,7 @@ class SenaCompanionImeService : InputMethodService() {
         if (snap.fullText.isBlank() || snap.isTruncated) return
         icController.writeOptimizedPromptAtomically(ic, snap.copy(isSelectionOnly = false), "")
         icController.saveManualUndoSnapshot(snap.fullText)
+        roamingController.triggerCorrectionReaction(System.currentTimeMillis())
         mainHandler.removeCallbacks(clearUndoUiRunnable)
         mainHandler.postDelayed(clearUndoUiRunnable, SafeInputConnectionController.UNDO_WINDOW_MS)
         refreshTopBarState()
@@ -2323,6 +2547,10 @@ class SenaCompanionImeService : InputMethodService() {
             val roleOpen = subPanelMode == SubPanelMode.ROLE_PANEL
             setTextColor(Color.parseColor(if (roleOpen) activeTheme.accentHex else activeTheme.textPrimaryHex))
             setTypeface(null, if (roleOpen) Typeface.BOLD else Typeface.NORMAL)
+            background = flatPillBg(
+                if (roleOpen) activeTheme.accentSoftHex else activeTheme.keyFuncHex,
+                cornerDp = 999
+            )
         }
 
         val canUndo = icController.canUndoNow()
@@ -2343,7 +2571,15 @@ class SenaCompanionImeService : InputMethodService() {
             background = flatPillBg(if (isOptimizingNow) "#DC2626" else activeTheme.accentHex, cornerDp = 999)
         }
 
-        collapseChevronTv?.text = if (subPanelMode != SubPanelMode.MAIN_KEYBOARD) "✕" else "⌄"
+        collapseArrowBtn?.setState(
+            mode = if (subPanelMode != SubPanelMode.MAIN_KEYBOARD) {
+                SenaTopArrowView.IconMode.CLOSE_CROSS
+            } else {
+                SenaTopArrowView.IconMode.COLLAPSE_KEYBOARD
+            },
+            expanded = false,
+            animate = false
+        )
     }
 
     private fun refreshQwertyLetterCase() {
@@ -2526,7 +2762,7 @@ class SenaCompanionImeService : InputMethodService() {
             }
         }
 
-    private fun makeT9Cell(letters: String, digit: String, onTap: () -> Unit): LinearLayout =
+    private fun makeT9Cell(keyChar: Char, letters: String, digit: String, onTap: () -> Unit): LinearLayout =
         LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
@@ -2548,22 +2784,414 @@ class SenaCompanionImeService : InputMethodService() {
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
                 setTextColor(Color.parseColor(activeTheme.textSecondaryHex))
             })
+
+            var downRawX = 0f
+            var downRawY = 0f
+            var popupShown = false
+            var committedByPointerDown = false
+            var activeSpec: T9LongPressMenuSpec? = null
+            var selectedIdx: Int? = null
+            val optionCells = mutableListOf<TextView>()
+            val cellWidthPx = dp(40).toFloat()
+            val cancelThresholdPx = dp(T9LongPressMenuSpec.CANCEL_SLIDE_DOWN_DP.toInt()).toFloat()
+
+            fun refreshPopupSelection(newIdx: Int?) {
+                selectedIdx = newIdx
+                optionCells.forEachIndexed { idx, cell ->
+                    val isSel = newIdx == idx
+                    cell.setTextColor(Color.parseColor(if (isSel) "#FFFFFF" else activeTheme.textPrimaryHex))
+                    cell.setTypeface(null, if (isSel) Typeface.BOLD else Typeface.NORMAL)
+                    cell.background = if (isSel) flatPillBg(activeTheme.accentHex, cornerDp = 8) else null
+                }
+            }
+
+            val longPressTask = Runnable {
+                val anchor = rootContainer ?: return@Runnable
+                if (!anchor.isAttachedToWindow || anchor.windowVisibility != View.VISIBLE) return@Runnable
+                val spec = T9LongPressMenuSpec.forKey(keyChar, pinyinEngine.isComposing) ?: return@Runnable
+                activeSpec = spec
+                popupShown = true
+                parent?.requestDisallowInterceptTouchEvent(true)
+                SenaHapticEngine.onLightTap(this@SenaCompanionImeService, this)
+
+                optionCells.clear()
+                val rowContainer = LinearLayout(this@SenaCompanionImeService).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER
+                    setPadding(dp(6), dp(6), dp(6), dp(6))
+                    background = GradientDrawable().apply {
+                        setColor(Color.parseColor(activeTheme.keyPrimaryHex))
+                        cornerRadius = dp(12).toFloat()
+                        setStroke(dp(1).coerceAtLeast(2), Color.parseColor(activeTheme.dividerHex))
+                    }
+                    elevation = dp(8).toFloat()
+                }
+                for (opt in spec.options) {
+                    val cellTv = TextView(this@SenaCompanionImeService).apply {
+                        text = opt
+                        gravity = Gravity.CENTER
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+                        layoutParams = LinearLayout.LayoutParams(dp(40), dp(42)).apply {
+                            marginStart = dp(2)
+                            marginEnd = dp(2)
+                        }
+                    }
+                    optionCells.add(cellTv)
+                    rowContainer.addView(cellTv)
+                }
+                refreshPopupSelection(spec.defaultIndex)
+
+                rowContainer.measure(
+                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+                )
+                val popW = rowContainer.measuredWidth
+                val popH = rowContainer.measuredHeight
+                val keyLoc = IntArray(2)
+                getLocationInWindow(keyLoc)
+                val screenW = resources.displayMetrics.widthPixels
+                val desiredX = (keyLoc[0] + width / 2 - popW / 2).coerceIn(dp(6), (screenW - popW - dp(6)).coerceAtLeast(dp(6)))
+                val desiredY = (keyLoc[1] - popH - dp(8)).coerceAtLeast(dp(4))
+
+                runCatching { t9QuickPopup?.dismiss() }
+                val popup = PopupWindow(rowContainer, popW, popH, false).apply {
+                    isFocusable = false
+                    isTouchable = false
+                    isClippingEnabled = false
+                    isOutsideTouchable = false
+                }
+                t9QuickPopup = popup
+                runCatching { popup.showAtLocation(anchor, Gravity.NO_GRAVITY, desiredX, desiredY) }
+            }
+
             setOnTouchListener { v, ev ->
                 when (ev.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
                         v.alpha = 0.76f
-                        SenaHapticEngine.onKeystroke(this@SenaCompanionImeService, v)
-                        onTap()
+                        downRawX = ev.rawX
+                        downRawY = ev.rawY
+                        popupShown = false
+                        committedByPointerDown = false
+                        activeSpec = null
+                        selectedIdx = null
+                        mainHandler.removeCallbacks(longPressTask)
+                        mainHandler.postDelayed(longPressTask, T9LongPressMenuSpec.LONG_PRESS_DELAY_MS)
                         true
                     }
-                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    MotionEvent.ACTION_POINTER_DOWN -> {
+                        if (!popupShown && !committedByPointerDown) {
+                            mainHandler.removeCallbacks(longPressTask)
+                            committedByPointerDown = true
+                            v.alpha = 1.0f
+                            SenaHapticEngine.onKeystroke(this@SenaCompanionImeService, v)
+                            onTap()
+                        }
+                        false
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        val spec = activeSpec
+                        if (popupShown && spec != null) {
+                            val nextIdx = T9LongPressMenuSpec.resolveSelectedIndex(
+                                optionCount = spec.options.size,
+                                defaultIndex = spec.defaultIndex,
+                                deltaXPx = ev.rawX - downRawX,
+                                deltaYPx = ev.rawY - downRawY,
+                                cellWidthPx = cellWidthPx,
+                                cancelThresholdPx = cancelThresholdPx
+                            )
+                            if (nextIdx != selectedIdx) {
+                                refreshPopupSelection(nextIdx)
+                                SenaHapticEngine.onLightTap(this@SenaCompanionImeService, v)
+                            }
+                        }
+                        true
+                    }
+                    MotionEvent.ACTION_UP -> {
                         v.alpha = 1.0f
+                        mainHandler.removeCallbacks(longPressTask)
+                        if (!committedByPointerDown) {
+                            val spec = activeSpec
+                            if (popupShown && spec != null) {
+                                val chosenIdx = selectedIdx
+                                runCatching { t9QuickPopup?.dismiss() }
+                                t9QuickPopup = null
+                                if (chosenIdx != null && chosenIdx in spec.options.indices) {
+                                    val chosen = spec.options[chosenIdx]
+                                    SenaHapticEngine.onKeystroke(this@SenaCompanionImeService, v)
+                                    if (pinyinEngine.isComposing) {
+                                        onDigitOrPunctuationPressed(chosen)
+                                    } else {
+                                        commitDirectText(chosen)
+                                    }
+                                }
+                            } else {
+                                SenaHapticEngine.onKeystroke(this@SenaCompanionImeService, v)
+                                onTap()
+                            }
+                        }
+                        popupShown = false
+                        activeSpec = null
+                        selectedIdx = null
+                        true
+                    }
+                    MotionEvent.ACTION_CANCEL -> {
+                        v.alpha = 1.0f
+                        mainHandler.removeCallbacks(longPressTask)
+                        runCatching { t9QuickPopup?.dismiss() }
+                        t9QuickPopup = null
+                        popupShown = false
+                        activeSpec = null
+                        selectedIdx = null
                         true
                     }
                     else -> false
                 }
             }
         }
+
+    private fun attachCandidateDragGestures(
+        scrollContainer: ViewGroup,
+        candidateViews: List<Pair<Int, TextView>>,
+        isVerticalGrid: Boolean,
+        onCommitCandidate: (Int) -> Unit,
+    ) {
+        if (candidateViews.isEmpty()) return
+
+        val touchSlopPx = dp(8).toFloat()
+        val downSwipePx = dp(14).toFloat()
+        val edgeScrollBandPx = dp(32).toFloat()
+        val cancelMarginPx = dp(28).toFloat()
+
+        var activeHoveredIdx: Int? = null
+        var autoScrollDir = 0
+
+        val autoScrollRunnable = object : Runnable {
+            override fun run() {
+                if (isVerticalGrid && autoScrollDir != 0) {
+                    (scrollContainer as? ScrollView)?.scrollBy(0, autoScrollDir * dp(10))
+                    mainHandler.postDelayed(this, 32L)
+                }
+            }
+        }
+
+        fun updateCandidateHighlight(targetIdx: Int?) {
+            if (activeHoveredIdx == targetIdx) return
+            activeHoveredIdx = targetIdx
+            for ((idx, candTv) in candidateViews) {
+                val isHover = idx == targetIdx
+                if (isVerticalGrid) {
+                    candTv.background = if (isHover) {
+                        flatPillBg(activeTheme.accentSoftHex, cornerDp = 6)
+                    } else {
+                        sogouKeyBg(activeTheme.keyPrimaryHex, activeTheme.keyPrimaryRimHex, cornerDp = 6)
+                    }
+                    candTv.setTextColor(Color.parseColor(if (isHover || idx == 0) activeTheme.accentHex else activeTheme.textPrimaryHex))
+                    candTv.setTypeface(null, if (isHover || idx == 0) Typeface.BOLD else Typeface.NORMAL)
+                } else {
+                    candTv.background = if (isHover) flatPillBg(activeTheme.accentSoftHex, cornerDp = 8) else null
+                    candTv.setTextColor(Color.parseColor(if (isHover || idx == 0) activeTheme.accentHex else activeTheme.textPrimaryHex))
+                    candTv.setTypeface(null, if (isHover || idx == 0) Typeface.BOLD else Typeface.NORMAL)
+                }
+            }
+        }
+
+        fun showOrMovePreview(text: String, rawX: Float, rawY: Float) {
+            val anchor = rootContainer ?: return
+            if (!anchor.isAttachedToWindow || anchor.windowVisibility != View.VISIBLE) return
+            val previewTv = candPreviewTv ?: TextView(this).apply {
+                gravity = Gravity.CENTER
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
+                setTypeface(null, Typeface.BOLD)
+                setPadding(dp(16), dp(8), dp(16), dp(8))
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor(activeTheme.keyPrimaryHex))
+                    cornerRadius = dp(12).toFloat()
+                    setStroke(dp(1).coerceAtLeast(2), Color.parseColor(activeTheme.accentHex))
+                }
+                elevation = dp(8).toFloat()
+            }.also { candPreviewTv = it }
+
+            previewTv.text = text
+            previewTv.setTextColor(Color.parseColor(activeTheme.accentHex))
+            previewTv.measure(
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+            )
+            val popW = previewTv.measuredWidth
+            val popH = previewTv.measuredHeight
+            val winLoc = IntArray(2)
+            anchor.getLocationOnScreen(winLoc)
+            val anchorWinLoc = IntArray(2)
+            anchor.getLocationInWindow(anchorWinLoc)
+            val offsetScreenToWinX = anchorWinLoc[0] - winLoc[0]
+            val offsetScreenToWinY = anchorWinLoc[1] - winLoc[1]
+
+            val screenW = resources.displayMetrics.widthPixels
+            val desiredX = (rawX.toInt() + offsetScreenToWinX - popW / 2)
+                .coerceIn(dp(6), (screenW - popW - dp(6)).coerceAtLeast(dp(6)))
+            val desiredY = (rawY.toInt() + offsetScreenToWinY - popH - dp(48)).coerceAtLeast(dp(4))
+
+            val existing = candPreviewPopup
+            if (existing != null && existing.isShowing) {
+                runCatching { existing.update(desiredX, desiredY, popW, popH) }
+            } else {
+                val pop = PopupWindow(previewTv, popW, popH, false).apply {
+                    isFocusable = false
+                    isTouchable = false
+                    isClippingEnabled = false
+                    isOutsideTouchable = false
+                }
+                candPreviewPopup = pop
+                runCatching { pop.showAtLocation(anchor, Gravity.NO_GRAVITY, desiredX, desiredY) }
+            }
+        }
+
+        fun hitTestCandidate(rawX: Float, rawY: Float): Pair<Int, TextView>? {
+            val containerLoc = IntArray(2)
+            scrollContainer.getLocationOnScreen(containerLoc)
+            val cLeft = containerLoc[0].toFloat() - cancelMarginPx
+            val cTop = containerLoc[1].toFloat() - cancelMarginPx
+            val cRight = containerLoc[0].toFloat() + scrollContainer.width + cancelMarginPx
+            val cBottom = containerLoc[1].toFloat() + scrollContainer.height + cancelMarginPx
+            if (rawX < cLeft || rawX > cRight || rawY < cTop || rawY > cBottom) {
+                return null
+            }
+            val loc = IntArray(2)
+            for (pair in candidateViews) {
+                val tv = pair.second
+                if (!tv.isShown) continue
+                tv.getLocationOnScreen(loc)
+                if (rawX >= loc[0] && rawX <= loc[0] + tv.width && rawY >= loc[1] && rawY <= loc[1] + tv.height) {
+                    return pair
+                }
+            }
+            return null
+        }
+
+        for ((candIdx, tv) in candidateViews) {
+            var downRawX = 0f
+            var downRawY = 0f
+            var downTimeMs = 0L
+            var isRoamingDrag = false
+            var swipeExpanded = false
+
+            val longPressTask = Runnable {
+                isRoamingDrag = true
+                scrollContainer.requestDisallowInterceptTouchEvent(true)
+                SenaHapticEngine.onLightTap(this@SenaCompanionImeService, tv)
+                updateCandidateHighlight(candIdx)
+                showOrMovePreview(tv.text.toString(), downRawX, downRawY)
+            }
+
+            tv.setOnTouchListener { v, ev ->
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        downRawX = ev.rawX
+                        downRawY = ev.rawY
+                        downTimeMs = SystemClock.uptimeMillis()
+                        isRoamingDrag = false
+                        swipeExpanded = false
+                        autoScrollDir = 0
+                        v.alpha = 0.76f
+                        mainHandler.removeCallbacks(longPressTask)
+                        mainHandler.postDelayed(longPressTask, 320L)
+                        true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        val dx = ev.rawX - downRawX
+                        val dy = ev.rawY - downRawY
+                        if (!isRoamingDrag) {
+                            if (hypot(dx, dy) > touchSlopPx) {
+                                mainHandler.removeCallbacks(longPressTask)
+                                v.alpha = 1.0f
+                                if (!isVerticalGrid && !swipeExpanded && pinyinEngine.isComposing &&
+                                    dy > downSwipePx && abs(dy) > 1.5f * abs(dx)
+                                ) {
+                                    swipeExpanded = true
+                                    subPanelMode = SubPanelMode.CANDIDATE_GRID
+                                    expandArrowBtn?.setState(
+                                        SenaTopArrowView.IconMode.CANDIDATE_CHEVRON,
+                                        expanded = true,
+                                        animate = true
+                                    )
+                                    rebuildKeyboardDeck(SenaNativePrefs.loadConfig(this@SenaCompanionImeService))
+                                }
+                            }
+                        } else {
+                            val hit = hitTestCandidate(ev.rawX, ev.rawY)
+                            if (hit == null) {
+                                updateCandidateHighlight(null)
+                                runCatching { candPreviewPopup?.dismiss() }
+                            } else {
+                                if (hit.first != activeHoveredIdx) {
+                                    SenaHapticEngine.onLightTap(this@SenaCompanionImeService, hit.second)
+                                }
+                                updateCandidateHighlight(hit.first)
+                                showOrMovePreview(hit.second.text.toString(), ev.rawX, ev.rawY)
+                            }
+                            if (isVerticalGrid) {
+                                val scLoc = IntArray(2)
+                                scrollContainer.getLocationOnScreen(scLoc)
+                                val nextDir = when {
+                                    ev.rawY < scLoc[1] + edgeScrollBandPx -> -1
+                                    ev.rawY > scLoc[1] + scrollContainer.height - edgeScrollBandPx -> 1
+                                    else -> 0
+                                }
+                                if (nextDir != autoScrollDir) {
+                                    autoScrollDir = nextDir
+                                    mainHandler.removeCallbacks(autoScrollRunnable)
+                                    if (nextDir != 0) mainHandler.post(autoScrollRunnable)
+                                }
+                            }
+                        }
+                        true
+                    }
+                    MotionEvent.ACTION_UP -> {
+                        v.alpha = 1.0f
+                        mainHandler.removeCallbacks(longPressTask)
+                        mainHandler.removeCallbacks(autoScrollRunnable)
+                        autoScrollDir = 0
+                        if (isRoamingDrag) {
+                            val chosen = activeHoveredIdx
+                            runCatching { candPreviewPopup?.dismiss() }
+                            updateCandidateHighlight(null)
+                            if (chosen != null) {
+                                SenaHapticEngine.onLightTap(this@SenaCompanionImeService, v)
+                                onCommitCandidate(chosen)
+                            }
+                        } else if (!swipeExpanded &&
+                            hypot(ev.rawX - downRawX, ev.rawY - downRawY) <= touchSlopPx &&
+                            SystemClock.uptimeMillis() - downTimeMs < 320L
+                        ) {
+                            SenaHapticEngine.onLightTap(this@SenaCompanionImeService, v)
+                            onCommitCandidate(candIdx)
+                        }
+                        isRoamingDrag = false
+                        true
+                    }
+                    MotionEvent.ACTION_CANCEL -> {
+                        v.alpha = 1.0f
+                        mainHandler.removeCallbacks(longPressTask)
+                        mainHandler.removeCallbacks(autoScrollRunnable)
+                        autoScrollDir = 0
+                        runCatching { candPreviewPopup?.dismiss() }
+                        updateCandidateHighlight(null)
+                        isRoamingDrag = false
+                        true
+                    }
+                    else -> false
+                }
+            }
+        }
+    }
+
+    private fun dismissFloatingPopups() {
+        runCatching { t9QuickPopup?.dismiss() }
+        t9QuickPopup = null
+        runCatching { candPreviewPopup?.dismiss() }
+        candPreviewPopup = null
+        candPreviewTv = null
+    }
 
     private fun makeVerticalFuncKey(label: String, bottomGapDp: Int, onTap: () -> Unit): TextView =
         TextView(this).apply {
@@ -2594,6 +3222,7 @@ class SenaCompanionImeService : InputMethodService() {
     override fun onDestroy() {
         activeCancel?.set(true)
         mainHandler.removeCallbacksAndMessages(null)
+        dismissFloatingPopups()
         peekingAvatar?.releaseMemoryOnTrim()
         worker.shutdownNow()
         super.onDestroy()

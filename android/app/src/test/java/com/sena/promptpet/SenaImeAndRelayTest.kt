@@ -8,11 +8,14 @@ import com.sena.promptpet.core.SenaSkinTheme
 import com.sena.promptpet.core.SyncedConfig
 import com.sena.promptpet.ime.LexiconSource
 import com.sena.promptpet.ime.SenaPinyinImeEngine
+import com.sena.promptpet.ime.SenaRoamingStageController
 import com.sena.promptpet.ime.SenaWallClingController
+import com.sena.promptpet.ime.T9LongPressMenuSpec
 import com.sena.promptpet.ime.WallClingState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -494,5 +497,65 @@ class SenaImeAndRelayTest {
         val xianQuote = engine.decodeCurrent(ImeKeyboardLayout.QWERTY_PINYIN)
         assertEquals("xi'an", xianQuote.displayComposing)
         assertEquals("西安", xianQuote.candidates.first().text)
+    }
+
+    @Test
+    fun t9LongPressSpecEnforcesMinimalDigitsAndLowercaseLettersAndSlideCancel() {
+        val idle1 = T9LongPressMenuSpec.forKey('1', isComposing = false)!!
+        assertEquals(listOf("。", "？", "1", "！", "、", "@"), idle1.options)
+        assertEquals(2, idle1.defaultIndex)
+
+        val comp1 = T9LongPressMenuSpec.forKey('1', isComposing = true)!!
+        assertEquals(listOf("1", "，", "。", "？", "！"), comp1.options)
+        assertEquals(0, comp1.defaultIndex)
+
+        for (key in '2'..'9') {
+            val spec = T9LongPressMenuSpec.forKey(key, isComposing = false)!!
+            assertEquals(key.toString(), spec.options[spec.defaultIndex])
+            assertTrue(spec.options.all { tok ->
+                tok.length == 1 && (tok[0].isDigit() || tok[0].isLowerCase())
+            })
+        }
+        assertNull(T9LongPressMenuSpec.forKey('0', isComposing = false))
+
+        val spec2 = T9LongPressMenuSpec.forKey('2', isComposing = true)!!
+        assertEquals(2, T9LongPressMenuSpec.resolveSelectedIndex(spec2.options.size, spec2.defaultIndex, 0f, 0f, 100f, 60f))
+        assertEquals(0, T9LongPressMenuSpec.resolveSelectedIndex(spec2.options.size, spec2.defaultIndex, -220f, 0f, 100f, 60f))
+        assertEquals(3, T9LongPressMenuSpec.resolveSelectedIndex(spec2.options.size, spec2.defaultIndex, 180f, 0f, 100f, 60f))
+        assertNull(T9LongPressMenuSpec.resolveSelectedIndex(spec2.options.size, spec2.defaultIndex, 0f, 72f, 100f, 60f))
+    }
+
+    @Test
+    fun roamingStageControllerClampsBoundsFlipsFacingAndReactsToCorrections() {
+        val ctrl = SenaRoamingStageController()
+        ctrl.updateBounds(stageWidth = 300f, avatarWidth = 72f)
+        assertEquals(228f, ctrl.maxXPx, 0.01f)
+
+        val target = ctrl.pickNextTarget(minStepPx = 24f)
+        assertTrue(target in 0f..ctrl.maxXPx)
+        assertTrue(ctrl.facingRight)
+
+        repeat(30) {
+            ctrl.step(dtMs = 50L, speedPxPerSec = 120f)
+        }
+        assertTrue(ctrl.currentXPx in 0f..ctrl.maxXPx)
+
+        ctrl.resetToFarLeft()
+        assertEquals(0f, ctrl.currentXPx, 0.01f)
+        assertTrue(ctrl.facingRight)
+
+        assertFalse(ctrl.onBackspaceTap(1_000L))
+        assertFalse(ctrl.onBackspaceTap(1_200L))
+        assertTrue(ctrl.onBackspaceTap(1_400L))
+        assertTrue(ctrl.isInCorrectionReaction(1_600L))
+        assertFalse(ctrl.isInCorrectionReaction(2_500L))
+
+        ctrl.triggerCorrectionReaction(3_000L)
+        assertTrue(ctrl.isInCorrectionReaction(3_200L))
+
+        assertFalse(ctrl.shouldAnimateStage(0f, false, WallClingState.CLING_LISTENING))
+        assertFalse(ctrl.shouldAnimateStage(1f, true, WallClingState.CLING_LISTENING))
+        assertFalse(ctrl.shouldAnimateStage(1f, false, WallClingState.CLING_DORMANT_STILL))
+        assertTrue(ctrl.shouldAnimateStage(1f, false, WallClingState.CLING_TYPING))
     }
 }
