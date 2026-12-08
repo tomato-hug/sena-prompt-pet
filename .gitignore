@@ -37,8 +37,13 @@ sena-updater.key*
 /latest.json
 !docs/updates/*.json
 
-# Local API Credentials & Environment Files
+# Local API Credentials, Relay SQLite Ledgers & Environment Files
 credentials.vault.json
+device_anchor.vault.json
+relay-gateway/data/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
 .env
 .env.*
 !.env.example

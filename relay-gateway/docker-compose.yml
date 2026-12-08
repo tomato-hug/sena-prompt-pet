@@ -9,8 +9,13 @@ services:
       - .env
     ports:
       - "8787:8787"
+    volumes:
+      - sena-relay-data:/data
     logging:
       driver: "json-file"
       options:
         max-size: "10m"
         max-file: "2"
+
+volumes:
+  sena-relay-data:

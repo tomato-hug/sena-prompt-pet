@@ -5,19 +5,22 @@
 #   3. sudo systemctl daemon-reload && sudo systemctl enable --now sena-relay
 
 [Unit]
-Description=SenaPromptPet Official Free Relay Gateway (Zero-Text-Logging)
+Description=SenaPromptPet Official Free Relay Gateway (Zero-Text-Logging + SQLite WAL Ledger)
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=simple
 WorkingDirectory=/opt/sena-official-relay
+StateDirectory=sena-official-relay
+Environment=SENA_QUOTA_DB_PATH=/var/lib/sena-official-relay/sena_relay_quota.sqlite
 EnvironmentFile=/opt/sena-official-relay/.env
 ExecStart=/usr/bin/env node /opt/sena-official-relay/server.mjs
 Restart=always
 RestartSec=3
 NoNewPrivileges=true
 ProtectSystem=strict
+ReadWritePaths=/var/lib/sena-official-relay
 ProtectHome=true
 PrivateTmp=true
 
