@@ -1,4 +1,5 @@
 import { CompanionSettings } from './CompanionSettings';
+import { HelpCheatSheetDrawer } from './HelpCheatSheetDrawer';
 import { OnboardingWizard, detectIsMac, formatShortcutForDisplay } from './OnboardingWizard';
 import type { OnboardingEntry } from './OnboardingWizard';
 import { UpdateBanner } from './UpdateBanner';
@@ -12,6 +13,7 @@ import {
   ClipboardPaste,
   Copy,
   Cpu,
+  HelpCircle,
   KeyRound,
   Music,
   Pencil,
@@ -30,7 +32,20 @@ import {
   X,
 } from 'lucide-react';
 import { isTauriRuntime, petBridge } from '../shared/bridge';
+import { resolveOnboardingExitStatus } from '../shared/helpCatalog';
 import { I18N_DICT, loadAppLocale, saveAppLocale } from '../shared/i18n';
+import {
+  applyDraftToChannelSettings,
+  attemptQuickSwitchChannel,
+  createModelDraftFromSettings,
+  deriveModelChannelViewState,
+  inspectChannelCard,
+  isRelayQuotaExhausted,
+  resolveVerifyAndCommitChannel,
+  revertChannelDraft,
+  updateModelDraftFields,
+  type ModelDraftFields,
+} from '../shared/modelChannelState';
 import {
   BUILTIN_EXPERT_PERSONAS,
   createCustomPersonaObject,
@@ -221,10 +236,33 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
   const [settings, setSettings] = useState<ModelSettings>(() =>
     loadModelSettings()
   );
+  const [modelDraft, setModelDraft] = useState<ModelDraftFields>(() =>
+    createModelDraftFromSettings(loadModelSettings())
+  );
+  const [inspectingProviderMode, setInspectingProviderMode] =
+    useState<ModelProviderMode>(() => loadModelSettings().providerMode);
+  const [verifyingProviderMode, setVerifyingProviderMode] =
+    useState<ModelProviderMode | null>(null);
+  const [cardTestResultByMode, setCardTestResultByMode] = useState<
+    Partial<Record<ModelProviderMode, ConnectionTestResult | null>>
+  >({});
+  const [cardRollbackLockByMode, setCardRollbackLockByMode] = useState<
+    Partial<Record<ModelProviderMode, boolean>>
+  >({});
+  const [lastErrorByMode, setLastErrorByMode] = useState<
+    Partial<Record<ModelProviderMode, string | null>>
+  >({});
+  const [showModelQuickPopover, setShowModelQuickPopover] = useState(false);
+  const modelQuickTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const modelQuickPopoverRef = useRef<HTMLDivElement | null>(null);
+  const [modelSwitchToast, setModelSwitchToast] = useState<string | null>(null);
+  const modelSwitchToastTimerRef = useRef<number | null>(null);
+
   const [relayQuota, setRelayQuota] = useState<RelayQuotaSnapshot>(() =>
     loadRelayQuotaSnapshot()
   );
   const [showSettings, setShowSettings] = useState(false);
+  const [showHelpManual, setShowHelpManual] = useState(false);
   const [showOnboarding, setShowOnboarding] = useState(false);
   const [onboardingEntry, setOnboardingEntry] = useState<OnboardingEntry>('full');
   const isMac = useMemo(() => detectIsMac(), []);
@@ -304,6 +342,17 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
     roleShelf,
     userPrefs,
   };
+
+  const flashModelSwitchToast = useCallback((message: string) => {
+    if (modelSwitchToastTimerRef.current) {
+      window.clearTimeout(modelSwitchToastTimerRef.current);
+    }
+    setModelSwitchToast(message);
+    modelSwitchToastTimerRef.current = window.setTimeout(() => {
+      setModelSwitchToast(null);
+      modelSwitchToastTimerRef.current = null;
+    }, 1800);
+  }, []);
 
   // 引导里程碑只写本机偏好文件；失败时留日志，不影响当前操作。
   const recordOnboardingMilestone = useCallback((milestone: OnboardingMilestone) => {
@@ -397,7 +446,6 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
           setOnboardingEntry('full');
           setShowOnboarding(true);
           if (preferences.onboarding?.status === 'skipped') {
-            // 被动提醒：记下这次提醒，7 天内不再自动打开。
             void markNativeOnboardingMilestone('reminder_shown', preferences)
               .then((next) => {
                 if (alive) setUserPrefs((prev) => ({ ...prev, onboarding: next }));
@@ -425,6 +473,8 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
           if (cp.modelSettings) {
             setSettings(cp.modelSettings);
             saveModelSettings(cp.modelSettings);
+            setModelDraft(createModelDraftFromSettings(cp.modelSettings));
+            setInspectingProviderMode(cp.modelSettings.providerMode);
           }
           if (Array.isArray(cp.customPersonas)) {
             setCustomRoles(cp.customPersonas);
@@ -472,6 +522,7 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
                   petBridge.emit({ type: 'RELAY_QUOTA_UPDATED', relayQuota: syncedQ });
                 }
                 setOnboardingEntry(ev.payload?.step === 'key' ? 'key' : 'full');
+                setShowHelpManual(false);
                 setShowSettings(false);
                 setShowOnboarding(true);
               }
@@ -495,6 +546,7 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
           );
           const u4 = await listen('sena://open-companion-settings', () => {
             if (alive) {
+              setShowHelpManual(false);
               setShowOnboarding(false);
               setSettingsTab('pet');
               setShowSettings(true);
@@ -562,11 +614,12 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [showSettings]);
+  }, [showSettings, showHelpManual]);
 
   // 每次新打开面板会话（focusSignal 递增）、槽位数变化或自定义角色增删时刷新冻结席位，会话内点选绝不跳位
   useEffect(() => {
     setShowRoleMorePopover(false);
+    setShowModelQuickPopover(false);
     setFrozenSlotIds((prev) =>
       computeSessionFrozenSlotIds({
         allRoles,
@@ -588,6 +641,19 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
     window.addEventListener('pointerdown', onOutsideDown, true);
     return () => window.removeEventListener('pointerdown', onOutsideDown, true);
   }, [showRoleMorePopover]);
+
+  useEffect(() => {
+    if (!showModelQuickPopover) return;
+    const onOutsideDown = (ev: PointerEvent) => {
+      const target = ev.target;
+      if (!(target instanceof Node)) return;
+      if (modelQuickTriggerRef.current?.contains(target)) return;
+      if (modelQuickPopoverRef.current?.contains(target)) return;
+      setShowModelQuickPopover(false);
+    };
+    window.addEventListener('pointerdown', onOutsideDown, true);
+    return () => window.removeEventListener('pointerdown', onOutsideDown, true);
+  }, [showModelQuickPopover]);
 
   const resolvedRoleShelf = useMemo(
     () =>
@@ -689,6 +755,9 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
       if (copyCollapseTimerRef.current) {
         window.clearTimeout(copyCollapseTimerRef.current);
       }
+      if (modelSwitchToastTimerRef.current) {
+        window.clearTimeout(modelSwitchToastTimerRef.current);
+      }
     };
   }, []);
 
@@ -701,6 +770,7 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
       } else if (msg.type === 'RELAY_QUOTA_UPDATED' && msg.relayQuota) {
         setRelayQuota(msg.relayQuota);
       } else if (msg.type === 'OPEN_COMPANION_SETTINGS') {
+        setShowHelpManual(false);
         setShowOnboarding(false);
         setSettingsTab('pet');
         setShowSettings(true);
@@ -728,13 +798,15 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
   const handleFinishOnboarding = useCallback(
     (requested: 'completed' | 'skipped') => {
       setShowOnboarding(false);
-      // 没连上模型就点“完成”，按跳过记，之后仍会按 7 天节奏提醒。
-      const status =
-        requested === 'completed' &&
-        !resolveActiveEndpoint(latestMirrorRef.current.settings).isComplete
-          ? 'skipped'
-          : requested;
-      void updateNativeOnboardingStatus(status, latestMirrorRef.current.userPrefs).then(
+      const cur = latestMirrorRef.current;
+      const hasReadyChannel =
+        resolveActiveEndpoint(cur.settings, cur.userPrefs.installClientId)
+          .isComplete || hasReadyModelChannel(cur.userPrefs.clientProfile);
+      const status = resolveOnboardingExitStatus({
+        requested,
+        hasReadyChannel,
+      });
+      void updateNativeOnboardingStatus(status, cur.userPrefs).then(
         (nextOnb) => {
           setUserPrefs((prev) => ({ ...prev, onboarding: nextOnb }));
         }
@@ -970,7 +1042,7 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
       setCopied(false);
     }
 
-    if (!showSettings) {
+    if (!showSettings && !showHelpManual) {
       const rafId = window.requestAnimationFrame(() => {
         if (!isComposingRef.current) {
           textareaRef.current?.focus();
@@ -978,7 +1050,7 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
       });
       return () => window.cancelAnimationFrame(rafId);
     }
-  }, [focusSignal, showSettings]);
+  }, [focusSignal, showSettings, showHelpManual]);
 
   useEffect(() => {
     const onKeyDown = (ev: KeyboardEvent) => {
@@ -990,6 +1062,16 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
         return;
       }
       if (ev.key === 'Escape') {
+        if (showModelQuickPopover) {
+          ev.preventDefault();
+          setShowModelQuickPopover(false);
+          return;
+        }
+        if (showHelpManual) {
+          ev.preventDefault();
+          setShowHelpManual(false);
+          return;
+        }
         if (showOnboarding && !showSettings) {
           ev.preventDefault();
           if (onboardingEntry === 'key') {
@@ -1024,6 +1106,8 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
   }, [
     onClose,
     pinned,
+    showModelQuickPopover,
+    showHelpManual,
     showRoleMorePopover,
     showRoleEditor,
     showSettings,
@@ -1049,9 +1133,437 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
       syncAllToDisk({ settings: next });
       return next;
     });
+    setModelDraft((prev) =>
+      updateModelDraftFields(prev, {
+        ...(patch.relayBaseUrl !== undefined
+          ? { relayBaseUrl: patch.relayBaseUrl.trim() }
+          : {}),
+        ...(patch.deepseekApiKey !== undefined
+          ? { deepseekApiKey: patch.deepseekApiKey }
+          : {}),
+        ...(patch.customBaseUrl !== undefined
+          ? { customBaseUrl: patch.customBaseUrl }
+          : {}),
+        ...(patch.customModelName !== undefined
+          ? { customModelName: patch.customModelName }
+          : {}),
+        ...(patch.customApiKey !== undefined
+          ? { customApiKey: patch.customApiKey }
+          : {}),
+      })
+    );
+    if (patch.providerMode) {
+      setInspectingProviderMode(patch.providerMode);
+    }
     setConnTestResult(null);
     setErrorMsg(null);
   };
+
+  const magicShortcutDisplay = useMemo(
+    () =>
+      formatShortcutForDisplay(
+        userPrefs.magicOptimize.shortcut || magicShortcutInput,
+        isMac
+      ),
+    [userPrefs.magicOptimize.shortcut, magicShortcutInput, isMac]
+  );
+
+  const channelView = useMemo(
+    () =>
+      deriveModelChannelViewState({
+        committedSettings: settings,
+        draft: modelDraft,
+        inspectingMode: inspectingProviderMode,
+        relayQuota,
+        clientId: userPrefs.installClientId,
+        verifyingMode: verifyingProviderMode,
+        lastErrorByMode,
+        locale,
+      }),
+    [
+      settings,
+      modelDraft,
+      inspectingProviderMode,
+      relayQuota,
+      userPrefs.installClientId,
+      verifyingProviderMode,
+      lastErrorByMode,
+      locale,
+    ]
+  );
+
+  // 打开模型接口设置并展开目标通道卡片（纯检视态，绝不修改已生效的 settings.providerMode）
+  const openModelSettingsCard = useCallback((targetMode: ModelProviderMode) => {
+    setShowModelQuickPopover(false);
+    setShowHelpManual(false);
+    setShowOnboarding(false);
+    setInspectingProviderMode((cur) => inspectChannelCard(cur, targetMode));
+    setSettingsTab('model');
+    setShowSettings(true);
+  }, []);
+
+  const handlePatchModelDraft = useCallback(
+    (mode: ModelProviderMode, patch: Partial<ModelDraftFields>) => {
+      setModelDraft((prev) => updateModelDraftFields(prev, patch));
+      setCardTestResultByMode((prev) => ({ ...prev, [mode]: null }));
+      setCardRollbackLockByMode((prev) => ({ ...prev, [mode]: false }));
+      setLastErrorByMode((prev) => ({ ...prev, [mode]: null }));
+    },
+    []
+  );
+
+  const handleRevertCardDraft = useCallback(
+    (mode: ModelProviderMode) => {
+      setModelDraft((prev) => revertChannelDraft(prev, settings, mode));
+      setCardTestResultByMode((prev) => ({ ...prev, [mode]: null }));
+      setCardRollbackLockByMode((prev) => ({ ...prev, [mode]: false }));
+      setLastErrorByMode((prev) => ({ ...prev, [mode]: null }));
+    },
+    [settings]
+  );
+
+  const handleQuickSwitchFromPopover = useCallback(
+    (targetMode: ModelProviderMode) => {
+      const decision = attemptQuickSwitchChannel({
+        targetMode,
+        committedSettings: settings,
+        relayQuota,
+        clientId: userPrefs.installClientId,
+        isGenerating: isGenerating || generatingRef.current,
+        locale,
+        magicShortcutLabel: magicShortcutDisplay,
+      });
+      if (decision.kind === 'blocked_generating') {
+        setShowModelQuickPopover(false);
+        flashModelSwitchToast(decision.message);
+        return;
+      }
+      if (decision.kind === 'noop_already_active') {
+        setShowModelQuickPopover(false);
+        return;
+      }
+      if (decision.kind === 'redirect_to_settings') {
+        openModelSettingsCard(decision.inspectMode);
+        return;
+      }
+      setSettings(decision.committedSettings);
+      saveModelSettings(decision.committedSettings);
+      syncAllToDisk({ settings: decision.committedSettings });
+      setInspectingProviderMode(decision.committedSettings.providerMode);
+      setErrorMsg(null);
+      setShowModelQuickPopover(false);
+      flashModelSwitchToast(decision.toastMessage);
+    },
+    [
+      settings,
+      relayQuota,
+      userPrefs.installClientId,
+      isGenerating,
+      locale,
+      magicShortcutDisplay,
+      flashModelSwitchToast,
+      openModelSettingsCard,
+      syncAllToDisk,
+    ]
+  );
+
+  const handleActivateCommittedCard = useCallback(
+    (targetMode: ModelProviderMode) => {
+      const decision = attemptQuickSwitchChannel({
+        targetMode,
+        committedSettings: settings,
+        relayQuota,
+        clientId: userPrefs.installClientId,
+        isGenerating: isGenerating || generatingRef.current,
+        locale,
+        magicShortcutLabel: magicShortcutDisplay,
+      });
+      if (decision.kind === 'blocked_generating') {
+        flashModelSwitchToast(decision.message);
+        return;
+      }
+      if (decision.kind === 'switched') {
+        setSettings(decision.committedSettings);
+        saveModelSettings(decision.committedSettings);
+        syncAllToDisk({ settings: decision.committedSettings });
+        setInspectingProviderMode(decision.committedSettings.providerMode);
+        setErrorMsg(null);
+        flashModelSwitchToast(decision.toastMessage);
+      }
+    },
+    [
+      settings,
+      relayQuota,
+      userPrefs.installClientId,
+      isGenerating,
+      locale,
+      magicShortcutDisplay,
+      flashModelSwitchToast,
+      syncAllToDisk,
+    ]
+  );
+
+  const handleTestDraftOnly = useCallback(
+    async (targetMode: ModelProviderMode) => {
+      const candidate = applyDraftToChannelSettings(
+        settings,
+        modelDraft,
+        targetMode
+      );
+      const ep = resolveActiveEndpoint(candidate, userPrefs.installClientId);
+      if (!ep.isComplete) {
+        const msg =
+          targetMode === 'official_relay'
+            ? locale === 'en'
+              ? 'Please enter a valid HTTPS relay gateway URL.'
+              : '请填写有效的 HTTPS 中转网关地址。'
+            : targetMode === 'custom'
+              ? t.missingCustomFieldsHint
+              : t.missingDeepseekKeyHint;
+        setCardTestResultByMode((prev) => ({
+          ...prev,
+          [targetMode]: { ok: false, latencyMs: 0, message: msg },
+        }));
+        return;
+      }
+
+      setVerifyingProviderMode(targetMode);
+      setCardTestResultByMode((prev) => ({ ...prev, [targetMode]: null }));
+      try {
+        const res = await testModelConnection(
+          candidate,
+          locale,
+          userPrefs.installClientId
+        );
+        if (res.relayQuota) {
+          setRelayQuota(res.relayQuota);
+          petBridge.emit({
+            type: 'RELAY_QUOTA_UPDATED',
+            relayQuota: res.relayQuota,
+          });
+        }
+        setCardTestResultByMode((prev) => ({ ...prev, [targetMode]: res }));
+        setLastErrorByMode((prev) => ({
+          ...prev,
+          [targetMode]: res.ok ? null : res.message,
+        }));
+        if (
+          res.ok &&
+          !latestMirrorRef.current.userPrefs.onboarding?.keyVerifiedAtMs
+        ) {
+          recordOnboardingMilestone('key_verified');
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        setCardTestResultByMode((prev) => ({
+          ...prev,
+          [targetMode]: { ok: false, latencyMs: 0, message: msg },
+        }));
+        setLastErrorByMode((prev) => ({ ...prev, [targetMode]: msg }));
+      } finally {
+        setVerifyingProviderMode(null);
+      }
+    },
+    [
+      settings,
+      modelDraft,
+      userPrefs.installClientId,
+      locale,
+      t.missingCustomFieldsHint,
+      t.missingDeepseekKeyHint,
+      recordOnboardingMilestone,
+    ]
+  );
+
+  const handleVerifyAndActivateCard = useCallback(
+    async (targetMode: ModelProviderMode) => {
+      if (isGenerating || generatingRef.current) {
+        const blocked = resolveVerifyAndCommitChannel({
+          targetMode,
+          committedSettings: settings,
+          draft: modelDraft,
+          testResult: null,
+          clientId: userPrefs.installClientId,
+          isGenerating: true,
+          locale,
+          magicShortcutLabel: magicShortcutDisplay,
+        });
+        if (!blocked.committed) {
+          flashModelSwitchToast(blocked.message);
+        }
+        return;
+      }
+
+      const candidate = applyDraftToChannelSettings(
+        settings,
+        modelDraft,
+        targetMode
+      );
+      const ep = resolveActiveEndpoint(candidate, userPrefs.installClientId);
+      if (!ep.isComplete) {
+        const incomplete = resolveVerifyAndCommitChannel({
+          targetMode,
+          committedSettings: settings,
+          draft: modelDraft,
+          testResult: null,
+          clientId: userPrefs.installClientId,
+          isGenerating: false,
+          locale,
+          magicShortcutLabel: magicShortcutDisplay,
+        });
+        if (!incomplete.committed) {
+          setCardTestResultByMode((prev) => ({
+            ...prev,
+            [targetMode]: {
+              ok: false,
+              latencyMs: 0,
+              message: incomplete.message,
+            },
+          }));
+        }
+        return;
+      }
+
+      setVerifyingProviderMode(targetMode);
+      setCardTestResultByMode((prev) => ({ ...prev, [targetMode]: null }));
+      setCardRollbackLockByMode((prev) => ({ ...prev, [targetMode]: false }));
+
+      let testRes: ConnectionTestResult;
+      try {
+        testRes = await testModelConnection(
+          candidate,
+          locale,
+          userPrefs.installClientId
+        );
+        if (testRes.relayQuota) {
+          setRelayQuota(testRes.relayQuota);
+          petBridge.emit({
+            type: 'RELAY_QUOTA_UPDATED',
+            relayQuota: testRes.relayQuota,
+          });
+        }
+      } catch (err) {
+        testRes = {
+          ok: false,
+          latencyMs: 0,
+          message: err instanceof Error ? err.message : String(err),
+        };
+      } finally {
+        setVerifyingProviderMode(null);
+      }
+
+      const outcome = resolveVerifyAndCommitChannel({
+        targetMode,
+        committedSettings: settings,
+        draft: modelDraft,
+        testResult: testRes,
+        forceSkipVerify: false,
+        clientId: userPrefs.installClientId,
+        isGenerating: generatingRef.current,
+        locale,
+        magicShortcutLabel: magicShortcutDisplay,
+      });
+
+      if (outcome.committed) {
+        setSettings(outcome.nextCommittedSettings);
+        saveModelSettings(outcome.nextCommittedSettings);
+        syncAllToDisk({ settings: outcome.nextCommittedSettings });
+        setModelDraft(
+          createModelDraftFromSettings(outcome.nextCommittedSettings)
+        );
+        setInspectingProviderMode(targetMode);
+        setCardTestResultByMode((prev) => ({
+          ...prev,
+          [targetMode]: testRes,
+        }));
+        setLastErrorByMode((prev) => ({ ...prev, [targetMode]: null }));
+        setCardRollbackLockByMode((prev) => ({
+          ...prev,
+          [targetMode]: false,
+        }));
+        setErrorMsg(null);
+        if (!latestMirrorRef.current.userPrefs.onboarding?.keyVerifiedAtMs) {
+          recordOnboardingMilestone('key_verified');
+        }
+        flashModelSwitchToast(outcome.toastMessage);
+      } else {
+        setCardTestResultByMode((prev) => ({
+          ...prev,
+          [targetMode]: {
+            ok: false,
+            latencyMs: testRes.latencyMs,
+            message: outcome.message,
+          },
+        }));
+        setLastErrorByMode((prev) => ({
+          ...prev,
+          [targetMode]: testRes.message || outcome.message,
+        }));
+        if (outcome.reason === 'verify_failed_rollback') {
+          setCardRollbackLockByMode((prev) => ({
+            ...prev,
+            [targetMode]: true,
+          }));
+        }
+      }
+    },
+    [
+      isGenerating,
+      settings,
+      modelDraft,
+      userPrefs.installClientId,
+      locale,
+      magicShortcutDisplay,
+      flashModelSwitchToast,
+      syncAllToDisk,
+      recordOnboardingMilestone,
+    ]
+  );
+
+  const handleForceActivateCard = useCallback(
+    (targetMode: ModelProviderMode) => {
+      const outcome = resolveVerifyAndCommitChannel({
+        targetMode,
+        committedSettings: settings,
+        draft: modelDraft,
+        testResult: null,
+        forceSkipVerify: true,
+        clientId: userPrefs.installClientId,
+        isGenerating: isGenerating || generatingRef.current,
+        locale,
+        magicShortcutLabel: magicShortcutDisplay,
+      });
+      if (outcome.committed) {
+        setSettings(outcome.nextCommittedSettings);
+        saveModelSettings(outcome.nextCommittedSettings);
+        syncAllToDisk({ settings: outcome.nextCommittedSettings });
+        setModelDraft(
+          createModelDraftFromSettings(outcome.nextCommittedSettings)
+        );
+        setInspectingProviderMode(targetMode);
+        setCardRollbackLockByMode((prev) => ({
+          ...prev,
+          [targetMode]: false,
+        }));
+        setCardTestResultByMode((prev) => ({ ...prev, [targetMode]: null }));
+        setLastErrorByMode((prev) => ({ ...prev, [targetMode]: null }));
+        setErrorMsg(null);
+        flashModelSwitchToast(outcome.toastMessage);
+      } else {
+        flashModelSwitchToast(outcome.message);
+      }
+    },
+    [
+      settings,
+      modelDraft,
+      userPrefs.installClientId,
+      isGenerating,
+      locale,
+      magicShortcutDisplay,
+      syncAllToDisk,
+      flashModelSwitchToast,
+    ]
+  );
 
   const handleToggleAutoClear = (checked: boolean) => {
     syncAllToDisk({ autoClearOnOpen: checked });
@@ -1136,15 +1648,13 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
   };
 
   const openSoundRepertoireQuickPicker = () => {
+    setShowModelQuickPopover(false);
+    setShowHelpManual(false);
     setSettingsTab('sound');
     setShowSettings(true);
     window.requestAnimationFrame(() => {
       songSearchInputRef.current?.focus();
     });
-  };
-
-  const handleSwitchProviderMode = (mode: ModelProviderMode) => {
-    updateAndPersistSettings({ providerMode: mode });
   };
 
   const handleTestConnection = async () => {
@@ -1280,6 +1790,7 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
       setErrorMsg(null);
       setConnTestResult(null);
       setOnboardingEntry('key');
+      setShowHelpManual(false);
       setShowSettings(false);
       setShowOnboarding(true);
       return;
@@ -1287,6 +1798,7 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
 
     generatingRef.current = true;
     setIsGenerating(true);
+    setShowModelQuickPopover(false);
     setRestorableDraft(null);
     setErrorMsg(null);
     setCopied(false);
@@ -1568,11 +2080,13 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
   const needsInlineDeepseekKey =
     settings.providerMode === 'deepseek' &&
     !settings.deepseekApiKey.trim() &&
-    !showSettings;
+    !showSettings &&
+    !showHelpManual;
   const needsInlineCustomPrompt =
     settings.providerMode === 'custom' &&
     !activeEndpoint.isComplete &&
-    !showSettings;
+    !showSettings &&
+    !showHelpManual;
 
   const roleBadgeText = useMemo(() => {
     if (selectedRole === 'auto') {
@@ -1594,13 +2108,6 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
     t.autoMatchingBadge,
     t.autoMatchedPrefix,
   ]);
-
-  const activeModelDisplay =
-    settings.providerMode === 'official_relay'
-      ? `${t.modeOfficialRelayLabel} · ${relayQuota.monthlyRemaining}/${relayQuota.monthlyLimit}`
-      : settings.providerMode === 'custom'
-        ? settings.customModelName.trim() || t.modeCustomLabel
-        : DEFAULT_DEEPSEEK_MODEL;
 
   const masterVolumePct = Math.round(userPrefs.audio.interactionVolume * 100);
   const currentToneMode: TypingToneMode =
@@ -1646,10 +2153,14 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
   const showSection = (id: Exclude<SettingsTabId, 'all'>) =>
     settingsTab === 'all' || settingsTab === id;
 
+  const relayExhaustedNow = isRelayQuotaExhausted(relayQuota);
+
   return (
     <div
       ref={panelRef}
-      className={`sena-glass-panel ${showSettings ? 'is-settings-mode' : ''}`}
+      className={`sena-glass-panel ${
+        showSettings || showHelpManual ? 'is-settings-mode' : ''
+      }`}
       style={{
         ['--role-accent' as string]: activeAccent,
         ['--role-border' as string]: activeBorder,
@@ -1670,7 +2181,19 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
         onMouseDown={handleHeaderMouseDown}
       >
         <div className="sena-title-row">
-          {showSettings ? (
+          {showHelpManual ? (
+            <>
+              <button
+                type="button"
+                className="sena-back-pill"
+                onClick={() => setShowHelpManual(false)}
+              >
+                <ArrowLeft size={12} />
+                <span>{t.settingsBackBtn}</span>
+              </button>
+              <span className="sena-title">{t.helpManualTitle}</span>
+            </>
+          ) : showSettings ? (
             <>
               <button
                 type="button"
@@ -1701,6 +2224,27 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
         <div className="sena-header-actions">
           <button
             type="button"
+            className={`sena-icon-btn ${showHelpManual ? 'is-active' : ''}`}
+            data-testid="topbar-help-manual-btn"
+            onClick={() => {
+              setShowModelQuickPopover(false);
+              setShowRoleMorePopover(false);
+              setShowHelpManual((open) => {
+                const next = !open;
+                if (next) {
+                  setShowSettings(false);
+                }
+                return next;
+              });
+            }}
+            title={t.helpManualTip}
+            aria-label={t.helpManualTip}
+            aria-pressed={showHelpManual}
+          >
+            <HelpCircle size={14} />
+          </button>
+          <button
+            type="button"
             className="sena-lang-btn"
             onClick={handleToggleLocale}
             title="切换语言 / Switch Language"
@@ -1712,7 +2256,10 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
             type="button"
             className={`sena-icon-btn ${showSettings ? 'is-active' : ''}`}
             onClick={() => {
+              setShowModelQuickPopover(false);
+              setShowHelpManual(false);
               if (!showSettings) {
+                setInspectingProviderMode(settings.providerMode);
                 setSettingsTab('all');
               }
               setShowSettings((s) => !s);
@@ -1745,8 +2292,23 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
         </div>
       </header>
 
-      {/* 2. 独立全屏感「偏好设置中心」或「三步首次引导」视图 */}
-      {showOnboarding && !showSettings ? (
+      {/* 2. 浅层帮助手册 / 三步极简首启引导 / 偏好设置中心 */}
+      {showHelpManual ? (
+        <HelpCheatSheetDrawer
+          t={t}
+          locale={locale}
+          isMac={isMac}
+          panelShortcut={shortcutInput}
+          magicShortcut={userPrefs.magicOptimize.shortcut || magicShortcutInput}
+          appVersion={appVersion}
+          onReplayOnboarding={() => {
+            setShowHelpManual(false);
+            setShowSettings(false);
+            setOnboardingEntry('full');
+            setShowOnboarding(true);
+          }}
+        />
+      ) : showOnboarding && !showSettings ? (
         <OnboardingWizard
           key={onboardingEntry}
           t={t}
@@ -1773,8 +2335,7 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
           onOpenExternal={(url) => void openUpdateFallbackUrl(url)}
           onOpenSettings={() => {
             handleFinishOnboarding('skipped');
-            setSettingsTab('model');
-            setShowSettings(true);
+            openModelSettingsCard('deepseek');
           }}
           onSkip={() => handleFinishOnboarding('skipped')}
           onComplete={() => handleFinishOnboarding('completed')}
@@ -2202,186 +2763,354 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
               </section>
             )}
 
-            {/* 分区 B：🤖 模型接口设置 */}
+            {/* 分区 B：🤖 模型接口设置（纵向三通道解耦状态卡 + 失败回滚锁） */}
             {showSection('model') && (
-              <section className="sena-settings-card">
+              <section
+                className="sena-settings-card"
+                data-testid="settings-model-cards-section"
+              >
                 <div className="sena-settings-card-head">
                   <div className="sena-settings-card-title">
                     <Cpu size={13} color={activeAccent} />
                     <span>{t.apiSettingsTitle}</span>
                   </div>
-                  <button
-                    type="button"
-                    disabled={isTestingConn}
-                    className="sena-text-link"
-                    onClick={() => void handleTestConnection()}
-                  >
-                    <Activity size={11} />
-                    <span>
-                      {isTestingConn ? t.testingConnBtn : t.testConnBtn}
-                    </span>
-                  </button>
+                  <span className="sena-model-inspect-hint">
+                    {t.modelCardInspectHint}
+                  </span>
                 </div>
 
-                <div className="sena-segmented-tabs">
-                  <button
-                    type="button"
-                    className={`sena-seg-tab ${
-                      settings.providerMode === 'official_relay' ? 'is-active' : ''
-                    }`}
-                    onClick={() => handleSwitchProviderMode('official_relay')}
-                  >
-                    {t.modeOfficialRelayLabel}
-                  </button>
-                  <button
-                    type="button"
-                    className={`sena-seg-tab ${
-                      settings.providerMode === 'deepseek' ? 'is-active' : ''
-                    }`}
-                    onClick={() => handleSwitchProviderMode('deepseek')}
-                  >
-                    {t.modeDeepseekLabel}
-                  </button>
-                  <button
-                    type="button"
-                    className={`sena-seg-tab ${
-                      settings.providerMode === 'custom' ? 'is-active' : ''
-                    }`}
-                    onClick={() => handleSwitchProviderMode('custom')}
-                  >
-                    {t.modeCustomLabel}
-                  </button>
+                <div className="sena-model-scope-strip">
+                  {t.modelQuickScopeHint(magicShortcutDisplay)}
                 </div>
 
-                {settings.providerMode === 'official_relay' ? (
-                  <div className="sena-relay-ready-box">
-                    <div className="sena-relay-ready-head">
-                      <span className="sena-relay-ready-title">
-                        <span>{t.officialRelayCardTitle}</span>
-                      </span>
-                      <span className="sena-relay-quota-pill">
-                        {t.officialRelayQuotaBadge
-                          .replace('{remaining}', String(relayQuota.monthlyRemaining))
-                          .replace('{limit}', String(relayQuota.monthlyLimit))}
-                      </span>
-                    </div>
-                    <div className="sena-relay-quota-bar" aria-hidden="true">
-                      <span
-                        style={{
-                          width: `${Math.max(
-                            0,
-                            Math.min(
-                              100,
-                              Math.round(
-                                (relayQuota.monthlyRemaining /
-                                  Math.max(1, relayQuota.monthlyLimit)) *
-                                  100
-                              )
+                <div className="sena-channel-cards-stack">
+                  {channelView.orderedChannels.map((ch) => {
+                    const cardTestRes = cardTestResultByMode[ch.mode] ?? null;
+                    const hasRollbackLock = Boolean(
+                      cardRollbackLockByMode[ch.mode]
+                    );
+                    const isVerifyingCard = verifyingProviderMode === ch.mode;
+
+                    return (
+                      <div
+                        key={ch.mode}
+                        className={`sena-channel-card ${
+                          ch.isActive ? 'is-active-channel' : ''
+                        } ${ch.isInspecting ? 'is-expanded' : ''} is-dot-${
+                          ch.cardDotTone
+                        }`}
+                        data-testid={`channel-card-${ch.mode}`}
+                      >
+                        <div
+                          className="sena-channel-card-header"
+                          role="button"
+                          tabIndex={0}
+                          aria-expanded={ch.isInspecting}
+                          onClick={() =>
+                            setInspectingProviderMode((cur) =>
+                              inspectChannelCard(cur, ch.mode)
                             )
-                          )}%`,
-                        }}
-                      />
-                    </div>
-                    <p className="sena-helper-note">{t.officialRelayCardSub}</p>
-                    <div className="sena-field-group">
-                      <label>{t.officialRelayEndpointLabel}</label>
-                      <input
-                        type="text"
-                        value={settings.relayBaseUrl ?? ''}
-                        onChange={(e) =>
-                          updateAndPersistSettings({
-                            relayBaseUrl: e.target.value,
-                          })
-                        }
-                        placeholder={t.officialRelayEndpointPlaceholder}
-                        className="sena-text-input"
-                      />
-                    </div>
-                    <button
-                      type="button"
-                      className="sena-mini-btn"
-                      onClick={() => handleSwitchProviderMode('deepseek')}
-                    >
-                      {t.officialRelaySwitchByokBtn}
-                    </button>
-                  </div>
-                ) : settings.providerMode === 'deepseek' ? (
-                  <div className="sena-field-group">
-                    <label>API Key ({DEFAULT_DEEPSEEK_MODEL})</label>
-                    <input
-                      type="password"
-                      value={settings.deepseekApiKey}
-                      onChange={(e) =>
-                        updateAndPersistSettings({
-                          deepseekApiKey: e.target.value,
-                        })
-                      }
-                      placeholder={t.apiKeyPlaceholder}
-                      className="sena-text-input"
-                    />
-                  </div>
-                ) : (
-                  <>
-                    <div className="sena-grid-2">
-                      <div className="sena-field-group">
-                        <label>{t.modelNameLabel}</label>
-                        <input
-                          type="text"
-                          value={settings.customModelName}
-                          onChange={(e) =>
-                            updateAndPersistSettings({
-                              customModelName: e.target.value,
-                            })
                           }
-                          placeholder={t.customModelPlaceholder}
-                          className="sena-text-input"
-                        />
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              setInspectingProviderMode((cur) =>
+                                inspectChannelCard(cur, ch.mode)
+                              );
+                            }
+                          }}
+                        >
+                          <div className="sena-channel-head-left">
+                            <span
+                              className={`sena-health-dot is-${ch.cardDotTone}`}
+                              aria-hidden="true"
+                            />
+                            <div className="sena-channel-head-copy">
+                              <div className="sena-channel-title-row">
+                                <span className="sena-channel-title">
+                                  {ch.title}
+                                </span>
+                                {ch.isDirty && (
+                                  <span className="sena-channel-dirty-tag">
+                                    {t.modelCardDraftUnsavedTag}
+                                  </span>
+                                )}
+                              </div>
+                              <span className="sena-channel-summary">
+                                {ch.summaryText}
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="sena-channel-head-right">
+                            <span
+                              className={`sena-channel-status-badge is-${ch.cardDotTone}`}
+                            >
+                              {ch.badgeText}
+                            </span>
+                            {!ch.isInspecting &&
+                              ch.canQuickSwitch &&
+                              !ch.isDirty && (
+                                <button
+                                  type="button"
+                                  className="sena-quick-switch-btn"
+                                  disabled={isGenerating}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleActivateCommittedCard(ch.mode);
+                                  }}
+                                >
+                                  {t.modelCardSetActiveBtn}
+                                </button>
+                              )}
+                            <ChevronDown
+                              size={12}
+                              className={`sena-more-chevron ${
+                                ch.isInspecting ? 'is-open' : ''
+                              }`}
+                            />
+                          </div>
+                        </div>
+
+                        {ch.isInspecting && (
+                          <div className="sena-channel-card-body">
+                            {ch.mode === 'official_relay' ? (
+                              <>
+                                <div className="sena-relay-ready-head">
+                                  <span className="sena-helper-note">
+                                    {t.officialRelayCardSub}
+                                  </span>
+                                  <span className="sena-relay-quota-pill">
+                                    {t.officialRelayQuotaBadge
+                                      .replace(
+                                        '{remaining}',
+                                        String(relayQuota.monthlyRemaining)
+                                      )
+                                      .replace(
+                                        '{limit}',
+                                        String(relayQuota.monthlyLimit)
+                                      )}
+                                  </span>
+                                </div>
+                                <div
+                                  className="sena-relay-quota-bar"
+                                  aria-hidden="true"
+                                >
+                                  <span
+                                    style={{
+                                      width: `${Math.max(
+                                        0,
+                                        Math.min(
+                                          100,
+                                          Math.round(
+                                            (relayQuota.monthlyRemaining /
+                                              Math.max(
+                                                1,
+                                                relayQuota.monthlyLimit
+                                              )) *
+                                              100
+                                          )
+                                        )
+                                      )}%`,
+                                    }}
+                                  />
+                                </div>
+                                <div className="sena-field-group">
+                                  <label>{t.officialRelayEndpointLabel}</label>
+                                  <input
+                                    type="text"
+                                    value={modelDraft.relayBaseUrl}
+                                    onChange={(e) =>
+                                      handlePatchModelDraft('official_relay', {
+                                        relayBaseUrl: e.target.value,
+                                      })
+                                    }
+                                    placeholder={
+                                      t.officialRelayEndpointPlaceholder
+                                    }
+                                    className="sena-text-input"
+                                  />
+                                </div>
+                              </>
+                            ) : ch.mode === 'deepseek' ? (
+                              <div className="sena-field-group">
+                                <label>
+                                  API Key ({DEFAULT_DEEPSEEK_MODEL})
+                                </label>
+                                <input
+                                  type="password"
+                                  value={modelDraft.deepseekApiKey}
+                                  onChange={(e) =>
+                                    handlePatchModelDraft('deepseek', {
+                                      deepseekApiKey: e.target.value,
+                                    })
+                                  }
+                                  placeholder={t.apiKeyPlaceholder}
+                                  className="sena-text-input"
+                                />
+                              </div>
+                            ) : (
+                              <>
+                                <div className="sena-grid-2">
+                                  <div className="sena-field-group">
+                                    <label>{t.modelNameLabel}</label>
+                                    <input
+                                      type="text"
+                                      value={modelDraft.customModelName}
+                                      onChange={(e) =>
+                                        handlePatchModelDraft('custom', {
+                                          customModelName: e.target.value,
+                                        })
+                                      }
+                                      placeholder={t.customModelPlaceholder}
+                                      className="sena-text-input"
+                                    />
+                                  </div>
+                                  <div className="sena-field-group">
+                                    <label>{t.apiBaseUrlLabel}</label>
+                                    <input
+                                      type="text"
+                                      value={modelDraft.customBaseUrl}
+                                      onChange={(e) =>
+                                        handlePatchModelDraft('custom', {
+                                          customBaseUrl: e.target.value,
+                                        })
+                                      }
+                                      placeholder={t.customBaseUrlPlaceholder}
+                                      className="sena-text-input"
+                                    />
+                                  </div>
+                                </div>
+                                <div className="sena-field-group">
+                                  <label>API Key</label>
+                                  <input
+                                    type="password"
+                                    value={modelDraft.customApiKey}
+                                    onChange={(e) =>
+                                      handlePatchModelDraft('custom', {
+                                        customApiKey: e.target.value,
+                                      })
+                                    }
+                                    placeholder={t.apiKeyPlaceholder}
+                                    className="sena-text-input"
+                                  />
+                                </div>
+                              </>
+                            )}
+
+                            <div className="sena-channel-card-actions">
+                              <button
+                                type="button"
+                                className="sena-mini-btn"
+                                disabled={isVerifyingCard}
+                                onClick={() =>
+                                  void handleTestDraftOnly(ch.mode)
+                                }
+                              >
+                                <Activity size={11} />
+                                <span>
+                                  {isVerifyingCard
+                                    ? t.testingConnBtn
+                                    : t.modelCardTestOnlyBtn}
+                                </span>
+                              </button>
+
+                              {!ch.isActive ? (
+                                ch.isDirty || !ch.isComplete ? (
+                                  <button
+                                    type="button"
+                                    className="sena-mini-btn is-primary"
+                                    disabled={isVerifyingCard || isGenerating}
+                                    onClick={() =>
+                                      void handleVerifyAndActivateCard(ch.mode)
+                                    }
+                                  >
+                                    <span>
+                                      {isVerifyingCard
+                                        ? t.testingConnBtn
+                                        : t.modelCardVerifyAndActivateBtn}
+                                    </span>
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    className="sena-mini-btn is-primary"
+                                    disabled={
+                                      isVerifyingCard ||
+                                      isGenerating ||
+                                      (ch.mode === 'official_relay' &&
+                                        relayExhaustedNow)
+                                    }
+                                    onClick={() =>
+                                      handleActivateCommittedCard(ch.mode)
+                                    }
+                                  >
+                                    <span>{t.modelCardActivateNowBtn}</span>
+                                  </button>
+                                )
+                              ) : (
+                                ch.isDirty && (
+                                  <button
+                                    type="button"
+                                    className="sena-mini-btn is-primary"
+                                    disabled={isVerifyingCard || isGenerating}
+                                    onClick={() =>
+                                      void handleVerifyAndActivateCard(ch.mode)
+                                    }
+                                  >
+                                    <span>
+                                      {isVerifyingCard
+                                        ? t.testingConnBtn
+                                        : t.modelCardSaveAndReverifyBtn}
+                                    </span>
+                                  </button>
+                                )
+                              )}
+
+                              {ch.isDirty && (
+                                <button
+                                  type="button"
+                                  className="sena-text-link"
+                                  disabled={isVerifyingCard}
+                                  onClick={() => handleRevertCardDraft(ch.mode)}
+                                >
+                                  {t.modelCardRevertDraftBtn}
+                                </button>
+                              )}
+
+                              {hasRollbackLock && ch.isDraftComplete && (
+                                <button
+                                  type="button"
+                                  className="sena-text-link"
+                                  disabled={isGenerating}
+                                  onClick={() =>
+                                    handleForceActivateCard(ch.mode)
+                                  }
+                                >
+                                  {t.modelCardForceActivateBtn}
+                                </button>
+                              )}
+                            </div>
+
+                            {cardTestRes && (
+                              <div
+                                className={`sena-conn-status ${
+                                  cardTestRes.ok ? 'is-ok' : 'is-err'
+                                }`}
+                              >
+                                {cardTestRes.message}
+                              </div>
+                            )}
+                          </div>
+                        )}
                       </div>
-                      <div className="sena-field-group">
-                        <label>{t.apiBaseUrlLabel}</label>
-                        <input
-                          type="text"
-                          value={settings.customBaseUrl}
-                          onChange={(e) =>
-                            updateAndPersistSettings({
-                              customBaseUrl: e.target.value,
-                            })
-                          }
-                          placeholder={t.customBaseUrlPlaceholder}
-                          className="sena-text-input"
-                        />
-                      </div>
-                    </div>
-                    <div className="sena-field-group">
-                      <label>API Key</label>
-                      <input
-                        type="password"
-                        value={settings.customApiKey}
-                        onChange={(e) =>
-                          updateAndPersistSettings({
-                            customApiKey: e.target.value,
-                          })
-                        }
-                        placeholder={t.apiKeyPlaceholder}
-                        className="sena-text-input"
-                      />
-                    </div>
-                  </>
-                )}
+                    );
+                  })}
+                </div>
 
                 <p className="sena-privacy-highlight">
                   🛡️ {t.officialRelayPrivacyStatement}
                 </p>
-
-                {connTestResult && (
-                  <div
-                    className={`sena-conn-status ${
-                      connTestResult.ok ? 'is-ok' : 'is-err'
-                    }`}
-                  >
-                    {connTestResult.message}
-                  </div>
-                )}
               </section>
             )}
 
@@ -2739,13 +3468,7 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
                               : item.id === 'permission'
                                 ? t.onboardingChecklistPermission
                                 : t.onboardingChecklistFirstMagic
-                            ).replace(
-                              '{shortcut}',
-                              formatShortcutForDisplay(
-                                userPrefs.magicOptimize.shortcut || magicShortcutInput,
-                                isMac
-                              )
-                            )}
+                            ).replace('{shortcut}', magicShortcutDisplay)}
                           </span>
                         </li>
                       ))}
@@ -2958,7 +3681,10 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
                 }`}
                 aria-expanded={showRoleMorePopover}
                 aria-haspopup="dialog"
-                onClick={() => setShowRoleMorePopover((prev) => !prev)}
+                onClick={() => {
+                  setShowModelQuickPopover(false);
+                  setShowRoleMorePopover((prev) => !prev);
+                }}
               >
                 {resolvedRoleShelf.dotPreviewHexes.length > 0 && (
                   <span className="sena-more-dots" aria-hidden="true">
@@ -3186,10 +3912,7 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
           {needsInlineCustomPrompt && (
             <div
               className="sena-inline-key-bar is-clickable"
-              onClick={() => {
-                setSettingsTab('model');
-                setShowSettings(true);
-              }}
+              onClick={() => openModelSettingsCard('custom')}
             >
               <div className="sena-inline-key-label">
                 <KeyRound size={12} color={activeAccent} />
@@ -3329,7 +4052,35 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
                 >
                   <span>{triageChipLabel}</span>
                 </button>
-                <span className="sena-model-tag">{activeModelDisplay}</span>
+                <button
+                  ref={modelQuickTriggerRef}
+                  type="button"
+                  className={`sena-model-switcher-pill is-tone-${
+                    channelView.toolbarDotTone
+                  } ${showModelQuickPopover ? 'is-open' : ''}`}
+                  data-testid="model-switcher-pill"
+                  title={channelView.toolbarStatusHint}
+                  aria-haspopup="dialog"
+                  aria-expanded={showModelQuickPopover}
+                  onClick={() => {
+                    setShowRoleMorePopover(false);
+                    setShowModelQuickPopover((open) => !open);
+                  }}
+                >
+                  <span
+                    className={`sena-health-dot is-${channelView.toolbarDotTone}`}
+                    aria-hidden="true"
+                  />
+                  <span className="sena-model-switcher-label">
+                    {channelView.toolbarLabel}
+                  </span>
+                  <ChevronDown
+                    size={10}
+                    className={`sena-more-chevron ${
+                      showModelQuickPopover ? 'is-open' : ''
+                    }`}
+                  />
+                </button>
                 <div
                   className="sena-depth-switch"
                   role="group"
@@ -3360,6 +4111,105 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
             </div>
           </div>
 
+          {showModelQuickPopover && (
+            <div
+              ref={modelQuickPopoverRef}
+              className="sena-model-quick-popover"
+              data-testid="model-quick-popover"
+              role="dialog"
+              aria-label={t.modelQuickPopoverTitle}
+            >
+              <div className="sena-model-quick-head">
+                <span className="sena-model-quick-title">
+                  {t.modelQuickPopoverTitle}
+                </span>
+                <button
+                  type="button"
+                  className="sena-role-popover-link"
+                  onClick={() => openModelSettingsCard(settings.providerMode)}
+                >
+                  <Settings size={10} />
+                  <span>{t.modelQuickManageBtn}</span>
+                </button>
+              </div>
+
+              <div className="sena-model-quick-list">
+                {channelView.orderedChannels.map((ch) => {
+                  const activeNeedsSetup =
+                    ch.isActive &&
+                    (!ch.isComplete ||
+                      (ch.mode === 'official_relay' && relayExhaustedNow));
+                  return (
+                    <div
+                      key={ch.mode}
+                      className={`sena-model-quick-row ${
+                        ch.isActive ? 'is-active' : ''
+                      }`}
+                    >
+                      <div className="sena-model-quick-main">
+                        <span
+                          className={`sena-health-dot is-${ch.cardDotTone}`}
+                          aria-hidden="true"
+                        />
+                        <div className="sena-model-quick-copy">
+                          <span className="sena-model-quick-name">
+                            {ch.title}
+                          </span>
+                          <span className="sena-model-quick-summary">
+                            {ch.summaryText}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="sena-model-quick-action">
+                        {ch.isActive ? (
+                          activeNeedsSetup ? (
+                            <button
+                              type="button"
+                              className="sena-quick-setup-btn"
+                              onClick={() => openModelSettingsCard(ch.mode)}
+                            >
+                              {t.modelQuickSetupAction}
+                            </button>
+                          ) : (
+                            <span
+                              className={`sena-channel-status-badge is-${ch.cardDotTone}`}
+                            >
+                              {ch.badgeText}
+                            </span>
+                          )
+                        ) : ch.canQuickSwitch ? (
+                          <button
+                            type="button"
+                            className="sena-quick-switch-btn"
+                            disabled={isGenerating}
+                            onClick={() =>
+                              handleQuickSwitchFromPopover(ch.mode)
+                            }
+                          >
+                            {t.modelQuickSwitchAction}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className="sena-quick-setup-btn"
+                            onClick={() => openModelSettingsCard(ch.mode)}
+                          >
+                            {t.modelQuickSetupAction}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="sena-model-quick-footer">
+                {t.modelQuickScopeHint(magicShortcutDisplay)}
+              </div>
+            </div>
+          )}
+
           {errorMsg && (
             <div className="sena-error-bar">
               <div>{errorMsg}</div>
@@ -3368,10 +4218,12 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
                   type="button"
                   className="sena-mini-btn sena-error-switch-key-btn"
                   onClick={() => {
-                    handleSwitchProviderMode('deepseek');
                     setErrorMsg(null);
-                    setOnboardingEntry('key');
-                    setShowOnboarding(true);
+                    if (settings.deepseekApiKey.trim()) {
+                      handleQuickSwitchFromPopover('deepseek');
+                    } else {
+                      openModelSettingsCard('deepseek');
+                    }
                   }}
                 >
                   {t.officialRelaySwitchByokBtn}
@@ -3477,6 +4329,17 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
             </section>
           )}
         </>
+      )}
+
+      {modelSwitchToast && (
+        <div
+          className="sena-switch-confirm-toast"
+          data-testid="model-switch-toast"
+          role="status"
+          aria-live="polite"
+        >
+          {modelSwitchToast}
+        </div>
       )}
 
       {/* 右下角可视化缩放手柄 */}

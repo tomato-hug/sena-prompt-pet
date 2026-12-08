@@ -3743,3 +3743,557 @@ body,
   margin-top: 6px;
   align-self: flex-start;
 }
+
+/* ── 模块一 P0：一等模型通道健康灯、底栏速切胶囊与浮层、纵向解耦卡片 ── */
+.sena-health-dot {
+  display: inline-block;
+  width: 6.5px;
+  height: 6.5px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: #94a3b8;
+}
+
+.sena-health-dot.is-green {
+  background: #10b981;
+  box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.18);
+}
+
+.sena-health-dot.is-amber {
+  background: #f59e0b;
+  box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.2);
+}
+
+.sena-health-dot.is-red {
+  background: #ef4444;
+  box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.2);
+}
+
+.sena-health-dot.is-gray {
+  background: #cbd5e1;
+}
+
+.sena-model-switcher-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  max-width: 118px;
+  padding: 0 7px 0 6.5px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-sunken);
+  color: var(--ink-secondary);
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition:
+    transform 120ms var(--ease-out-snappy),
+    border-color 140ms var(--ease-out-snappy),
+    background-color 140ms var(--ease-out-snappy),
+    color 140ms var(--ease-out-snappy);
+}
+
+.sena-model-switcher-pill:hover,
+.sena-model-switcher-pill.is-open {
+  background: var(--surface-raised);
+  border-color: var(--role-hairline);
+  color: var(--ink-primary);
+}
+
+.sena-model-switcher-pill.is-tone-amber {
+  border-color: rgba(245, 158, 11, 0.36);
+  background: rgba(254, 243, 199, 0.45);
+  color: #92400e;
+}
+
+.sena-model-switcher-pill.is-tone-red {
+  border-color: rgba(239, 68, 68, 0.4);
+  background: rgba(254, 226, 226, 0.55);
+  color: #b91c1c;
+}
+
+.sena-model-switcher-pill:active {
+  transform: scale(0.97);
+}
+
+.sena-model-switcher-label {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sena-model-quick-popover {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 50px;
+  max-height: calc(100% - 88px);
+  z-index: 38;
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius-card);
+  background: rgba(252, 251, 249, 0.98);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  border: 1px solid var(--panel-outer-border);
+  box-shadow:
+    0 12px 28px -6px rgba(15, 23, 42, 0.2),
+    0 4px 10px -2px rgba(15, 23, 42, 0.1),
+    inset 0 1px 0 rgba(255, 255, 255, 0.96);
+  overflow: hidden;
+  animation: senaPopoverEnter 150ms var(--ease-out-snappy);
+}
+
+.sena-model-quick-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6.5px 9px 5.5px;
+  border-bottom: 1px solid var(--border-faint);
+  background: rgba(244, 242, 238, 0.6);
+  flex-shrink: 0;
+}
+
+.sena-model-quick-title {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--ink-secondary);
+}
+
+.sena-model-quick-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 7px;
+  overflow-y: auto;
+}
+
+.sena-model-quick-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--border-faint);
+  background: var(--surface-raised);
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.sena-model-quick-row.is-active {
+  border-color: rgba(16, 185, 129, 0.36);
+  background: rgba(236, 253, 245, 0.65);
+}
+
+.sena-model-quick-main {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.sena-model-quick-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.sena-model-quick-name {
+  font-size: 11.5px;
+  font-weight: 650;
+  color: var(--ink-primary);
+  line-height: 1.25;
+}
+
+.sena-model-quick-summary {
+  font-size: 10px;
+  color: var(--ink-tertiary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sena-model-quick-action {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+}
+
+.sena-model-quick-footer {
+  padding: 5px 9px 6px;
+  border-top: 1px solid var(--border-faint);
+  background: rgba(248, 250, 252, 0.85);
+  font-size: 10px;
+  color: var(--ink-tertiary);
+  flex-shrink: 0;
+}
+
+.sena-channel-status-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 650;
+  line-height: 1.25;
+  white-space: nowrap;
+  background: rgba(148, 163, 184, 0.14);
+  color: #475569;
+}
+
+.sena-channel-status-badge.is-green {
+  background: rgba(16, 185, 129, 0.14);
+  color: #047857;
+}
+
+.sena-channel-status-badge.is-amber {
+  background: rgba(245, 158, 11, 0.16);
+  color: #b45309;
+}
+
+.sena-channel-status-badge.is-red {
+  background: rgba(239, 68, 68, 0.15);
+  color: #b91c1c;
+}
+
+.sena-quick-switch-btn,
+.sena-quick-setup-btn {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: var(--radius-pill);
+  font-size: 10.5px;
+  font-weight: 650;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    transform 120ms var(--ease-out-snappy),
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
+}
+
+.sena-quick-switch-btn {
+  border: 1px solid var(--role-accent-solid);
+  background: var(--role-soft-bg);
+  color: var(--role-accent-deep);
+}
+
+.sena-quick-switch-btn:hover:not(:disabled) {
+  background: var(--role-accent-solid);
+  color: #ffffff;
+}
+
+.sena-quick-switch-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.sena-quick-setup-btn {
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-sunken);
+  color: var(--ink-secondary);
+}
+
+.sena-quick-setup-btn:hover {
+  border-color: var(--role-hairline);
+  background: var(--surface-raised);
+  color: var(--role-accent-solid);
+}
+
+.sena-switch-confirm-toast {
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  bottom: 46px;
+  z-index: 42;
+  padding: 6.5px 10px;
+  border-radius: var(--radius-pill);
+  background: rgba(15, 23, 42, 0.9);
+  color: #f8fafc;
+  font-size: 11px;
+  font-weight: 600;
+  text-align: center;
+  box-shadow: 0 8px 18px -4px rgba(15, 23, 42, 0.28);
+  pointer-events: none;
+  animation: senaPopoverEnter 150ms var(--ease-out-snappy);
+}
+
+/* 设置页：纵向三通道解耦状态卡片 */
+.sena-model-inspect-hint {
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--ink-tertiary);
+}
+
+.sena-model-scope-strip {
+  padding: 5px 8px;
+  border-radius: 7px;
+  background: rgba(241, 245, 249, 0.75);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  font-size: 10.5px;
+  color: #475569;
+}
+
+.sena-channel-cards-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.sena-channel-card {
+  display: flex;
+  flex-direction: column;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-raised);
+  overflow: hidden;
+  transition:
+    border-color 150ms ease,
+    box-shadow 150ms ease,
+    background-color 150ms ease;
+}
+
+.sena-channel-card.is-active-channel {
+  border-color: rgba(16, 185, 129, 0.42);
+  box-shadow: 0 0 0 1px rgba(16, 185, 129, 0.14);
+}
+
+.sena-channel-card.is-active-channel.is-dot-amber {
+  border-color: rgba(245, 158, 11, 0.45);
+  box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.16);
+}
+
+.sena-channel-card.is-active-channel.is-dot-red {
+  border-color: rgba(239, 68, 68, 0.45);
+  box-shadow: 0 0 0 1px rgba(239, 68, 68, 0.16);
+}
+
+.sena-channel-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 9.5px;
+  cursor: pointer;
+  user-select: none;
+  background: rgba(248, 250, 252, 0.55);
+}
+
+.sena-channel-card.is-active-channel .sena-channel-card-header {
+  background: rgba(236, 253, 245, 0.55);
+}
+
+.sena-channel-card-header:hover {
+  background: rgba(241, 245, 249, 0.8);
+}
+
+.sena-channel-head-left {
+  display: flex;
+  align-items: center;
+  gap: 7.5px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.sena-channel-head-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1.5px;
+  min-width: 0;
+}
+
+.sena-channel-title-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.sena-channel-title {
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--ink-primary);
+}
+
+.sena-channel-dirty-tag {
+  padding: 1px 5px;
+  border-radius: 999px;
+  font-size: 9.5px;
+  font-weight: 650;
+  background: rgba(245, 158, 11, 0.16);
+  color: #b45309;
+}
+
+.sena-channel-summary {
+  font-size: 10.5px;
+  color: var(--ink-tertiary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sena-channel-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.sena-channel-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 8px 10px 9.5px;
+  border-top: 1px solid var(--border-faint);
+  background: #ffffff;
+}
+
+.sena-channel-card-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 2px;
+}
+
+/* ── 模块二 P0：首启引导内联 BYOK 折叠抽屉 & 顶栏 ? 快捷键手册 ── */
+.sena-onboarding-byok-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--surface-raised);
+  border: 1px solid var(--border-subtle);
+}
+
+.sena-help-manual {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  gap: 7px;
+}
+
+.sena-help-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  padding: 3px;
+  border-radius: var(--radius-control);
+  background: var(--surface-sunken);
+  border: 1px solid var(--border-faint);
+  flex-shrink: 0;
+}
+
+.sena-help-tab-pill {
+  height: 24px;
+  padding: 0 4px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-secondary);
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.sena-help-tab-pill:hover {
+  color: var(--ink-primary);
+}
+
+.sena-help-tab-pill.is-active {
+  background: var(--surface-raised);
+  border-color: var(--border-subtle);
+  color: var(--role-accent-solid);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
+}
+
+.sena-help-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.sena-help-item-card {
+  display: flex;
+  flex-direction: column;
+  gap: 3.5px;
+  padding: 8px 10px;
+  border-radius: var(--radius-card);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-raised);
+}
+
+.sena-help-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sena-help-item-title {
+  font-size: 11.5px;
+  font-weight: 650;
+  color: var(--ink-primary);
+}
+
+.sena-help-kbd {
+  display: inline-flex;
+  align-items: center;
+  padding: 1.5px 6px;
+  border-radius: 5px;
+  border: 1px solid rgba(24, 27, 37, 0.12);
+  border-bottom-width: 1.5px;
+  background: var(--surface-sunken);
+  color: var(--role-accent-deep);
+  font-family: inherit;
+  font-size: 10px;
+  font-weight: 650;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.sena-help-item-desc {
+  margin: 0;
+  font-size: 10.5px;
+  line-height: 1.46;
+  color: var(--ink-secondary);
+}
+
+.sena-help-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-faint);
+  flex-shrink: 0;
+}
+
+.sena-help-footer-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10.5px;
+  color: var(--ink-tertiary);
+  min-width: 0;
+}
