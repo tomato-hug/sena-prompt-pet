@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
+  AlertTriangle,
   ArrowRight,
   Check,
   ChevronDown,
@@ -24,8 +25,13 @@ import {
   DEFAULT_DEEPSEEK_MODEL,
   loadRelayQuotaSnapshot,
   looksReadyForAutoTest,
+  type RelayExhaustionKind,
   resolveActiveEndpoint,
 } from '../shared/promptService';
+import {
+  buildRelayExhaustionCallout,
+  type ByokFallbackMode,
+} from '../shared/relayExhaustionUx';
 import type {
   AppLocale,
   AudioSettings,
@@ -35,9 +41,9 @@ import type {
   PerchSettingsStatus,
   RelayQuotaSnapshot,
   TypingToneMode,
-} from '../shared/types';
+} from './../shared/types';
 
-/** full = 首登 3 步极简引导；key = 用户没密钥却主动用了功能时，只弹“填密钥”这一步。 */
+/** full = 首登 3 步极简引导；key = 用户没密钥或免费额度耗尽时主动用了功能，直达“配置自有密钥”单步面板。 */
 export type OnboardingEntry = 'full' | 'key';
 
 export const DEEPSEEK_API_KEYS_URL = 'https://platform.deepseek.com/api_keys';
@@ -52,12 +58,15 @@ export interface OnboardingWizardProps {
   magicShortcut: string;
   settings: ModelSettings;
   relayQuota?: RelayQuotaSnapshot;
+  exhaustionKind?: RelayExhaustionKind;
+  clientId?: string;
   hasModelConfig: boolean;
   audio: AudioSettings;
   perchStatus: PerchSettingsStatus;
   isTestingConn: boolean;
   connTestResult: ConnectionTestResult | null;
   onUpdateModelSettings: (patch: Partial<ModelSettings>) => void;
+  onQuickSwitchReadyByok?: (targetMode: ByokFallbackMode) => void;
   onTestConnection: () => Promise<void>;
   onRunPractice: (text: string, onUpdate: (partial: string) => void) => Promise<string>;
   onUpdateAudio: (patch: Partial<AudioSettings>) => void;
@@ -73,17 +82,21 @@ export interface OnboardingWizardProps {
 
 export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
   t,
+  locale,
   entry,
   isMac,
   magicShortcut,
   settings,
   relayQuota,
+  exhaustionKind = null,
+  clientId,
   hasModelConfig,
   audio,
   perchStatus,
   isTestingConn,
   connTestResult,
   onUpdateModelSettings,
+  onQuickSwitchReadyByok,
   onTestConnection,
   onRunPractice,
   onUpdateAudio,
@@ -97,19 +110,49 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
   onCloseKeyOnly,
 }) => {
   const steps = useMemo(() => visibleWizardSteps(isMac), [isMac]);
+  const quotaSnap = relayQuota ?? loadRelayQuotaSnapshot();
+
+  const exhaustionCallout = useMemo(
+    () =>
+      buildRelayExhaustionCallout({
+        settings,
+        quota: quotaSnap,
+        explicitErrorOrKind: exhaustionKind,
+        clientId,
+        locale,
+      }),
+    [settings, quotaSnap, exhaustionKind, clientId, locale]
+  );
+
   const officialRelayReady = useMemo(
     () =>
-      resolveActiveEndpoint({
-        ...settings,
-        providerMode: 'official_relay',
-      }).isComplete,
-    [settings]
+      resolveActiveEndpoint(
+        {
+          ...settings,
+          providerMode: 'official_relay',
+        },
+        clientId
+      ).isComplete,
+    [settings, clientId]
   );
 
   const [step, setStep] = useState<CompactWizardStep>('welcome');
   const [showInlineByok, setShowInlineByok] = useState<boolean>(
     () => entry === 'key' || (!officialRelayReady && !hasModelConfig)
   );
+  // 当因免费额度耗尽唤起单步填 Key 面板时，自动将检视标签聚焦到推荐的自有 Key 通道（如自带 DeepSeek），
+  // 避免把用户停留在已耗尽的官方中转地址覆盖框上，且在用户未输入前不污染原有 providerMode。
+  const [keyTabOverride, setKeyTabOverride] = useState<ModelProviderMode | null>(
+    () =>
+      entry === 'key' &&
+      settings.providerMode === 'official_relay' &&
+      exhaustionCallout
+        ? exhaustionCallout.ctaTargetMode
+        : null
+  );
+  const effectiveKeyMode: ModelProviderMode =
+    keyTabOverride ?? settings.providerMode;
+
   const [showGetKey, setShowGetKey] = useState(false);
   const [practiceInput, setPracticeInput] = useState(t.onboardingPracticeSample);
   const [practiceOutput, setPracticeOutput] = useState('');
@@ -139,6 +182,10 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
   );
 
   const runTest = () => {
+    if (keyTabOverride && keyTabOverride !== latestSettingsRef.current.providerMode) {
+      onUpdateModelSettings({ providerMode: keyTabOverride });
+      setKeyTabOverride(null);
+    }
     testRequestedHereRef.current = true;
     void latestTestRef.current();
   };
@@ -202,7 +249,6 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
 
   const stepIndex = steps.indexOf(step);
   const isLastStep = stepIndex === steps.length - 1;
-  const quotaSnap = relayQuota ?? loadRelayQuotaSnapshot();
 
   const renderKeyConfigBox = (isStandaloneKeyModal: boolean) => (
     <div className={isStandaloneKeyModal ? '' : 'sena-onboarding-byok-drawer'}>
@@ -264,16 +310,19 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                 key={modeKey}
                 type="button"
                 className={`sena-seg-tab ${
-                  settings.providerMode === modeKey ? 'is-active' : ''
+                  effectiveKeyMode === modeKey ? 'is-active' : ''
                 }`}
-                onClick={() => onUpdateModelSettings({ providerMode: modeKey })}
+                onClick={() => {
+                  setKeyTabOverride(null);
+                  onUpdateModelSettings({ providerMode: modeKey });
+                }}
               >
                 {label}
               </button>
             ))}
           </div>
 
-          {settings.providerMode === 'official_relay' ? (
+          {effectiveKeyMode === 'official_relay' ? (
             <div className="sena-relay-ready-box">
               <div className="sena-relay-ready-head">
                 <span className="sena-relay-ready-title">
@@ -291,16 +340,20 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                 <input
                   type="text"
                   value={settings.relayBaseUrl ?? ''}
-                  onChange={(e) =>
-                    onUpdateModelSettings({ relayBaseUrl: e.target.value })
-                  }
+                  onChange={(e) => {
+                    setKeyTabOverride(null);
+                    onUpdateModelSettings({
+                      providerMode: 'official_relay',
+                      relayBaseUrl: e.target.value,
+                    });
+                  }}
                   onPaste={scheduleAutoTest}
                   placeholder={t.officialRelayEndpointPlaceholder}
                   className="sena-text-input"
                 />
               </div>
             </div>
-          ) : settings.providerMode === 'deepseek' ? (
+          ) : effectiveKeyMode === 'deepseek' ? (
             <>
               <div className="sena-field-group">
                 <label>API Key ({DEFAULT_DEEPSEEK_MODEL})</label>
@@ -308,9 +361,13 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                   type="password"
                   autoFocus={isStandaloneKeyModal}
                   value={settings.deepseekApiKey}
-                  onChange={(e) =>
-                    onUpdateModelSettings({ deepseekApiKey: e.target.value })
-                  }
+                  onChange={(e) => {
+                    setKeyTabOverride(null);
+                    onUpdateModelSettings({
+                      providerMode: 'deepseek',
+                      deepseekApiKey: e.target.value,
+                    });
+                  }}
                   onPaste={scheduleAutoTest}
                   placeholder={t.apiKeyPlaceholder}
                   className="sena-text-input"
@@ -335,9 +392,13 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                   <input
                     type="text"
                     value={settings.customModelName}
-                    onChange={(e) =>
-                      onUpdateModelSettings({ customModelName: e.target.value })
-                    }
+                    onChange={(e) => {
+                      setKeyTabOverride(null);
+                      onUpdateModelSettings({
+                        providerMode: 'custom',
+                        customModelName: e.target.value,
+                      });
+                    }}
                     placeholder={t.customModelPlaceholder}
                     className="sena-text-input"
                   />
@@ -347,9 +408,13 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                   <input
                     type="text"
                     value={settings.customBaseUrl}
-                    onChange={(e) =>
-                      onUpdateModelSettings({ customBaseUrl: e.target.value })
-                    }
+                    onChange={(e) => {
+                      setKeyTabOverride(null);
+                      onUpdateModelSettings({
+                        providerMode: 'custom',
+                        customBaseUrl: e.target.value,
+                      });
+                    }}
                     placeholder={t.customBaseUrlPlaceholder}
                     className="sena-text-input"
                   />
@@ -359,10 +424,15 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                 <label>API Key</label>
                 <input
                   type="password"
+                  autoFocus={isStandaloneKeyModal}
                   value={settings.customApiKey}
-                  onChange={(e) =>
-                    onUpdateModelSettings({ customApiKey: e.target.value })
-                  }
+                  onChange={(e) => {
+                    setKeyTabOverride(null);
+                    onUpdateModelSettings({
+                      providerMode: 'custom',
+                      customApiKey: e.target.value,
+                    });
+                  }}
                   onPaste={scheduleAutoTest}
                   placeholder={t.apiKeyPlaceholder}
                   className="sena-text-input"
@@ -390,6 +460,36 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
   if (entry === 'key') {
     return (
       <div className="sena-onboarding-shell" data-testid="onboarding-wizard">
+        {exhaustionCallout && (
+          <div
+            className="sena-exhaustion-callout"
+            data-testid="onboarding-exhaustion-callout"
+            role="status"
+          >
+            <div className="sena-exhaustion-callout-head">
+              <AlertTriangle size={13} className="sena-exhaustion-callout-icon" />
+              <span className="sena-exhaustion-callout-title">
+                {exhaustionCallout.headline}
+              </span>
+            </div>
+            <p className="sena-exhaustion-callout-desc">
+              {exhaustionCallout.resetScheduleText}
+            </p>
+            {exhaustionCallout.ctaAction === 'quick_switch' &&
+              onQuickSwitchReadyByok && (
+                <button
+                  type="button"
+                  className="sena-mini-btn is-primary"
+                  onClick={() =>
+                    onQuickSwitchReadyByok(exhaustionCallout.ctaTargetMode)
+                  }
+                >
+                  <KeyRound size={11} />
+                  <span>{exhaustionCallout.ctaLabel}</span>
+                </button>
+              )}
+          </div>
+        )}
         <section className="sena-settings-card sena-onboarding-card">
           {renderKeyConfigBox(true)}
           <ul className="sena-onboarding-trust-list">

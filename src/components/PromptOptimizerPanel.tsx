@@ -108,6 +108,13 @@ import {
   syncClockFromNativeAnchorStatus,
 } from '../shared/relayClockAndIdempotency';
 import {
+  buildOfficialRelayGovernanceDisclosure,
+  buildRelayExhaustionCallout,
+  type ByokFallbackMode,
+  resolvePreferredByokTarget,
+  resolveRelayExhaustionKind,
+} from '../shared/relayExhaustionUx';
+import {
   filterRepertoirePieces,
   findRepertoirePiece,
   formatActivePieceLabel,
@@ -296,6 +303,10 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
   const deepModeTipTimerRef = useRef<number | null>(null);
   const [showOnboarding, setShowOnboarding] = useState(false);
   const [onboardingEntry, setOnboardingEntry] = useState<OnboardingEntry>('full');
+  const [onboardingExhaustionKind, setOnboardingExhaustionKind] =
+    useState<RelayExhaustionKind>(null);
+  const [deviceAnchorStatus, setDeviceAnchorStatus] =
+    useState<DeviceAnchorStatus | null>(null);
   const isMac = useMemo(() => detectIsMac(), []);
   const [settingsTab, setSettingsTab] = useState<SettingsTabId>('all');
   const [appVersion, setAppVersion] = useState<string>(() =>
@@ -341,6 +352,8 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const apiKeyInputRef = useRef<HTMLInputElement | null>(null);
+  const deepseekCardInputRef = useRef<HTMLInputElement | null>(null);
+  const customCardInputRef = useRef<HTMLInputElement | null>(null);
   const songSearchInputRef = useRef<HTMLInputElement | null>(null);
   const copyCollapseTimerRef = useRef<number | null>(null);
   const isComposingRef = useRef<boolean>(false);
@@ -559,6 +572,7 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
         .then(({ invoke }) => invoke<DeviceAnchorStatus>('get_device_anchor_status'))
         .then((anchorStatus) => {
           if (!alive || !anchorStatus) return;
+          setDeviceAnchorStatus(anchorStatus);
           syncClockFromNativeAnchorStatus(anchorStatus);
           if (anchorStatus.anchorId) {
             setUserPrefs((prev) =>
@@ -585,6 +599,7 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
                   setRelayQuota(syncedQ);
                   petBridge.emit({ type: 'RELAY_QUOTA_UPDATED', relayQuota: syncedQ });
                 }
+                setOnboardingExhaustionKind(ev.payload?.exhaustion ?? null);
                 setOnboardingEntry(ev.payload?.step === 'key' ? 'key' : 'full');
                 setShowHelpManual(false);
                 setShowSettings(false);
@@ -1433,6 +1448,49 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
       flashModelSwitchToast,
       openModelSettingsCard,
       syncAllToDisk,
+    ]
+  );
+
+  const handleTriggerByokFallback = useCallback(
+    (preferredMode?: ByokFallbackMode) => {
+      const resolved = resolvePreferredByokTarget(
+        settings,
+        locale,
+        userPrefs.installClientId
+      );
+      const targetMode = preferredMode ?? resolved.targetMode;
+      const targetReady = preferredMode
+        ? resolveActiveEndpoint(
+            { ...settings, providerMode: preferredMode },
+            userPrefs.installClientId
+          ).isComplete
+        : resolved.action === 'quick_switch';
+
+      setErrorMsg(null);
+      setOnboardingExhaustionKind(null);
+      setShowOnboarding(false);
+      setShowModelQuickPopover(false);
+
+      if (targetReady) {
+        handleQuickSwitchFromPopover(targetMode);
+        return;
+      }
+
+      openModelSettingsCard(targetMode);
+      window.requestAnimationFrame(() => {
+        const inputEl =
+          targetMode === 'custom'
+            ? customCardInputRef.current
+            : deepseekCardInputRef.current;
+        inputEl?.focus();
+      });
+    },
+    [
+      settings,
+      locale,
+      userPrefs.installClientId,
+      handleQuickSwitchFromPopover,
+      openModelSettingsCard,
     ]
   );
 
@@ -2328,6 +2386,50 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
 
   const relayExhaustedNow = isRelayQuotaExhausted(relayQuota);
 
+  const errorExhaustionKind = useMemo(
+    () =>
+      settings.providerMode === 'official_relay' && errorMsg
+        ? resolveRelayExhaustionKind(null, errorMsg)
+        : null,
+    [settings.providerMode, errorMsg]
+  );
+
+  const activePanelExhaustionCallout = useMemo(() => {
+    if (settings.providerMode !== 'official_relay') return null;
+    if (!resolveActiveEndpoint(settings, userPrefs.installClientId).isComplete) {
+      return null;
+    }
+    return buildRelayExhaustionCallout({
+      settings,
+      quota: relayQuota,
+      explicitErrorOrKind: errorMsg,
+      clientId: userPrefs.installClientId,
+      locale,
+    });
+  }, [settings, relayQuota, errorMsg, userPrefs.installClientId, locale]);
+
+  const officialRelayCardExhaustion = useMemo(
+    () =>
+      buildRelayExhaustionCallout({
+        settings,
+        quota: relayQuota,
+        clientId: userPrefs.installClientId,
+        locale,
+      }),
+    [settings, relayQuota, userPrefs.installClientId, locale]
+  );
+
+  const relayGovernanceDisclosure = useMemo(
+    () =>
+      buildOfficialRelayGovernanceDisclosure({
+        quota: relayQuota,
+        anchorStatus: deviceAnchorStatus,
+        fallbackClientId: userPrefs.installClientId,
+        locale,
+      }),
+    [relayQuota, deviceAnchorStatus, userPrefs.installClientId, locale]
+  );
+
   const lowQuotaNudgeEval = useMemo(
     () =>
       evaluateLowRelayQuotaNudge({
@@ -2535,13 +2637,14 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
           onReplayOnboarding={() => {
             setShowHelpManual(false);
             setShowSettings(false);
+            setOnboardingExhaustionKind(null);
             setOnboardingEntry('full');
             setShowOnboarding(true);
           }}
         />
       ) : showOnboarding && !showSettings ? (
         <OnboardingWizard
-          key={onboardingEntry}
+          key={`${onboardingEntry}:${onboardingExhaustionKind ?? 'none'}`}
           t={t}
           locale={locale}
           entry={onboardingEntry}
@@ -2549,6 +2652,8 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
           magicShortcut={userPrefs.magicOptimize.shortcut || magicShortcutInput}
           settings={settings}
           relayQuota={relayQuota}
+          exhaustionKind={onboardingExhaustionKind}
+          clientId={userPrefs.installClientId}
           hasModelConfig={
             resolveActiveEndpoint(settings, userPrefs.installClientId).isComplete
           }
@@ -2564,13 +2669,33 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
           onToggleAutoPerch={handleToggleAutoPerch}
           onGrantAccessibility={handleGrantAccessibility}
           onOpenExternal={(url) => void openUpdateFallbackUrl(url)}
-          onOpenSettings={() => {
-            handleFinishOnboarding('skipped');
-            openModelSettingsCard('deepseek');
+          onQuickSwitchReadyByok={(mode) => {
+            setOnboardingExhaustionKind(null);
+            setShowOnboarding(false);
+            handleQuickSwitchFromPopover(mode);
           }}
-          onSkip={() => handleFinishOnboarding('skipped')}
-          onComplete={() => handleFinishOnboarding('completed')}
-          onCloseKeyOnly={() => setShowOnboarding(false)}
+          onOpenSettings={() => {
+            const target = resolvePreferredByokTarget(
+              settings,
+              locale,
+              userPrefs.installClientId
+            );
+            setOnboardingExhaustionKind(null);
+            handleFinishOnboarding('skipped');
+            openModelSettingsCard(target.targetMode);
+          }}
+          onSkip={() => {
+            setOnboardingExhaustionKind(null);
+            handleFinishOnboarding('skipped');
+          }}
+          onComplete={() => {
+            setOnboardingExhaustionKind(null);
+            handleFinishOnboarding('completed');
+          }}
+          onCloseKeyOnly={() => {
+            setOnboardingExhaustionKind(null);
+            setShowOnboarding(false);
+          }}
         />
       ) : showSettings ? (
         <div className="sena-settings-hub">
@@ -3111,17 +3236,22 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
                                   <span className="sena-helper-note">
                                     {t.officialRelayCardSub}
                                   </span>
-                                  <span className="sena-relay-quota-pill">
-                                    {t.officialRelayQuotaBadge
-                                      .replace(
-                                        '{remaining}',
-                                        String(relayQuota.monthlyRemaining)
-                                      )
-                                      .replace(
-                                        '{limit}',
-                                        String(relayQuota.monthlyLimit)
-                                      )}
-                                  </span>
+                                  <div className="sena-relay-quota-pills">
+                                    <span className="sena-relay-quota-pill">
+                                      {t.officialRelayQuotaBadge
+                                        .replace(
+                                          '{remaining}',
+                                          String(relayQuota.monthlyRemaining)
+                                        )
+                                        .replace(
+                                          '{limit}',
+                                          String(relayQuota.monthlyLimit)
+                                        )}
+                                    </span>
+                                    <span className="sena-relay-daily-pill">
+                                      {relayGovernanceDisclosure.dailyQuotaBadge}
+                                    </span>
+                                  </div>
                                 </div>
                                 <div
                                   className="sena-relay-quota-bar"
@@ -3146,6 +3276,34 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
                                     }}
                                   />
                                 </div>
+                                {officialRelayCardExhaustion && (
+                                  <div
+                                    className="sena-exhaustion-callout sena-exhaustion-callout-compact"
+                                    data-testid="settings-relay-exhaustion-callout"
+                                  >
+                                    <div className="sena-exhaustion-callout-head">
+                                      <span className="sena-exhaustion-callout-title">
+                                        {officialRelayCardExhaustion.headline}
+                                      </span>
+                                    </div>
+                                    <div className="sena-exhaustion-callout-body">
+                                      {officialRelayCardExhaustion.resetScheduleText}
+                                    </div>
+                                    <div className="sena-exhaustion-callout-actions">
+                                      <button
+                                        type="button"
+                                        className="sena-primary-btn sena-exhaustion-byok-btn"
+                                        onClick={() =>
+                                          handleTriggerByokFallback(
+                                            officialRelayCardExhaustion.ctaTargetMode
+                                          )
+                                        }
+                                      >
+                                        {officialRelayCardExhaustion.ctaLabel}
+                                      </button>
+                                    </div>
+                                  </div>
+                                )}
                                 <div className="sena-field-group">
                                   <label>{t.officialRelayEndpointLabel}</label>
                                   <input
@@ -3162,6 +3320,19 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
                                     className="sena-text-input"
                                   />
                                 </div>
+                                <div
+                                  className="sena-relay-governance-box"
+                                  data-testid="official-relay-governance-box"
+                                >
+                                  <div className="sena-relay-governance-title">
+                                    {t.officialRelayGovernanceTitle}
+                                  </div>
+                                  <ul className="sena-relay-governance-list">
+                                    <li>{relayGovernanceDisclosure.anchorSummaryLine}</li>
+                                    <li>{relayGovernanceDisclosure.resetRuleLine}</li>
+                                    <li>{relayGovernanceDisclosure.zeroLogAndByokLine}</li>
+                                  </ul>
+                                </div>
                               </>
                             ) : ch.mode === 'deepseek' ? (
                               <div className="sena-field-group">
@@ -3169,6 +3340,7 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
                                   API Key ({DEFAULT_DEEPSEEK_MODEL})
                                 </label>
                                 <input
+                                  ref={deepseekCardInputRef}
                                   type="password"
                                   value={modelDraft.deepseekApiKey}
                                   onChange={(e) =>
@@ -3215,6 +3387,7 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
                                 <div className="sena-field-group">
                                   <label>API Key</label>
                                   <input
+                                    ref={customCardInputRef}
                                     type="password"
                                     value={modelDraft.customApiKey}
                                     onChange={(e) =>
@@ -4529,9 +4702,15 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
                             <button
                               type="button"
                               className="sena-quick-setup-btn"
-                              onClick={() => openModelSettingsCard(ch.mode)}
+                              onClick={() =>
+                                ch.mode === 'official_relay' && relayExhaustedNow
+                                  ? handleTriggerByokFallback()
+                                  : openModelSettingsCard(ch.mode)
+                              }
                             >
-                              {t.modelQuickSetupAction}
+                              {ch.mode === 'official_relay' && relayExhaustedNow
+                                ? t.officialRelaySwitchByokBtn
+                                : t.modelQuickSetupAction}
                             </button>
                           ) : (
                             <span
@@ -4555,9 +4734,15 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
                           <button
                             type="button"
                             className="sena-quick-setup-btn"
-                            onClick={() => openModelSettingsCard(ch.mode)}
+                            onClick={() =>
+                              ch.mode === 'official_relay' && relayExhaustedNow
+                                ? handleTriggerByokFallback()
+                                : openModelSettingsCard(ch.mode)
+                            }
                           >
-                            {t.modelQuickSetupAction}
+                            {ch.mode === 'official_relay' && relayExhaustedNow
+                              ? t.officialRelaySwitchByokBtn
+                              : t.modelQuickSetupAction}
                           </button>
                         )}
                       </div>
@@ -4572,21 +4757,45 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
             </div>
           )}
 
-          {errorMsg && (
+          {activePanelExhaustionCallout && (
+            <div
+              className="sena-exhaustion-callout"
+              data-testid="relay-exhaustion-callout"
+              role="status"
+            >
+              <div className="sena-exhaustion-callout-head">
+                <span className="sena-exhaustion-callout-title">
+                  {activePanelExhaustionCallout.headline}
+                </span>
+              </div>
+              <div className="sena-exhaustion-callout-body">
+                {activePanelExhaustionCallout.resetScheduleText}
+              </div>
+              <div className="sena-exhaustion-callout-actions">
+                <button
+                  type="button"
+                  className="sena-primary-btn sena-exhaustion-byok-btn"
+                  data-testid="relay-exhaustion-byok-cta"
+                  onClick={() =>
+                    handleTriggerByokFallback(
+                      activePanelExhaustionCallout.ctaTargetMode
+                    )
+                  }
+                >
+                  {activePanelExhaustionCallout.ctaLabel}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {errorMsg && !(activePanelExhaustionCallout && errorExhaustionKind) && (
             <div className="sena-error-bar">
               <div>{errorMsg}</div>
               {settings.providerMode === 'official_relay' && (
                 <button
                   type="button"
                   className="sena-mini-btn sena-error-switch-key-btn"
-                  onClick={() => {
-                    setErrorMsg(null);
-                    if (settings.deepseekApiKey.trim()) {
-                      handleQuickSwitchFromPopover('deepseek');
-                    } else {
-                      openModelSettingsCard('deepseek');
-                    }
-                  }}
+                  onClick={() => handleTriggerByokFallback()}
                 >
                   {t.officialRelaySwitchByokBtn}
                 </button>

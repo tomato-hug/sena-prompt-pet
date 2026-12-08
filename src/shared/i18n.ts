@@ -63,6 +63,7 @@ export interface UiDictionary {
   officialRelayEndpointLabel: string;
   officialRelayEndpointPlaceholder: string;
   officialRelaySwitchByokBtn: string;
+  officialRelayGovernanceTitle: string;
   modelQuickPopoverTitle: string;
   modelQuickScopeHint: (shortcut: string) => string;
   modelQuickManageBtn: string;
@@ -377,6 +378,7 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
     officialRelayEndpointLabel: '中转网关地址（可选，自建网关覆盖）',
     officialRelayEndpointPlaceholder: '留空使用默认官方免费通道',
     officialRelaySwitchByokBtn: '切换自带 Key（免费不限次）',
+    officialRelayGovernanceTitle: '额度规则与脱敏设备标识说明',
     modelQuickPopoverTitle: '当前模型通道',
     modelQuickScopeHint: (shortcut) => `同步作用于面板与 ${shortcut} 跨应用施法`,
     modelQuickManageBtn: '接口设置',
@@ -727,6 +729,7 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
     officialRelayEndpointLabel: 'Relay Gateway URL (optional override)',
     officialRelayEndpointPlaceholder: 'Leave empty for default official channel',
     officialRelaySwitchByokBtn: 'Switch to Own Key (Free & Unlimited)',
+    officialRelayGovernanceTitle: 'Quota Rules & Anonymized Device ID',
     modelQuickPopoverTitle: 'Active Model Channel',
     modelQuickScopeHint: (shortcut) => `Synced across panel & ${shortcut} cross-app magic`,
     modelQuickManageBtn: 'API Settings',
