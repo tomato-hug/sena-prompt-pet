@@ -1344,6 +1344,7 @@ class SenaPinyinImeEngine(
 
         for (i in 0 until m) {
             if (dp[i] <= Int.MIN_VALUE / 8) continue
+            val prevTailSyl = if (i > 0) backSegs[i]?.lastOrNull()?.text else null
 
             // 1. Dictionary phrase transition across [i .. i+len) (up to 16 letters)
             val maxPhraseLen = minOf(16, m - i)
@@ -1358,7 +1359,18 @@ class SenaPinyinImeEngine(
                     // Prevent low-weight zero-initial splits ("喜恶" xi'e, "固安" gu'an) from hijacking single syllables inside sentences
                     if (len <= 5 && lex.syllableChars.containsKey(sub) && wt < 2500) continue
                     val syls = lex.phrasePinyins[topId].split("'")
-                    val score = dp[i] + 5000 + wt * 2
+                    val firstSyl = syls.firstOrNull().orEmpty()
+                    val zeroInitMergePenalty = if (
+                        prevTailSyl != null &&
+                        firstSyl.isNotEmpty() &&
+                        (firstSyl[0] == 'a' || firstSyl[0] == 'o' || firstSyl[0] == 'e') &&
+                        lex.syllableChars.containsKey(prevTailSyl + firstSyl)
+                    ) {
+                        -8000
+                    } else {
+                        0
+                    }
+                    val score = dp[i] + 2600 + len * 400 + wt * 2 + zeroInitMergePenalty
                     if (score > dp[i + len]) {
                         dp[i + len] = score
                         backPos[i + len] = i
@@ -1377,9 +1389,20 @@ class SenaPinyinImeEngine(
             val maxSylLen = minOf(6, m - i)
             for (len in maxSylLen downTo 1) {
                 val sub = chunk.substring(i, i + len)
+                // Rare 1-letter colloquial nasal interjections ("m"="呒", "n"="嗯") never stand alone inside un-apostrophed multi-letter chunks
+                if (len == 1 && m > 1 && (sub == "m" || sub == "n")) continue
                 if (lex.syllableChars.containsKey(sub)) {
                     val freqBonus = ((lex.syllableScores[sub] ?: 100) / 4000).coerceIn(1, 140)
-                    val score = dp[i] + 700 + len * 110 + freqBonus
+                    val zeroInitMergePenalty = if (
+                        prevTailSyl != null &&
+                        (sub[0] == 'a' || sub[0] == 'o' || sub[0] == 'e') &&
+                        lex.syllableChars.containsKey(prevTailSyl + sub)
+                    ) {
+                        -8000
+                    } else {
+                        0
+                    }
+                    val score = dp[i] + len * 400 - 180 + freqBonus + zeroInitMergePenalty
                     if (score > dp[i + len]) {
                         dp[i + len] = score
                         backPos[i + len] = i
@@ -1396,7 +1419,16 @@ class SenaPinyinImeEngine(
                     if (i + len == m) {
                         val sub = chunk.substring(i, i + len)
                         if (lex.validPrefixes.contains(sub)) {
-                            val score = dp[i] + 220 + len * 30
+                            val zeroInitMergePenalty = if (
+                                prevTailSyl != null &&
+                                (sub[0] == 'a' || sub[0] == 'o' || sub[0] == 'e') &&
+                                lex.validPrefixes.contains(prevTailSyl + sub)
+                            ) {
+                                -8000
+                            } else {
+                                0
+                            }
+                            val score = dp[i] + len * 260 - 120 + zeroInitMergePenalty
                             if (score > dp[i + len]) {
                                 dp[i + len] = score
                                 backPos[i + len] = i
@@ -1410,12 +1442,19 @@ class SenaPinyinImeEngine(
 
                 // 4. Fallback single unsegmentable character (heavily penalized -> INVALID_ASCII)
                 val single = chunk.substring(i, i + 1)
-                val kind = if (i + 1 == m && lex.validPrefixes.contains(single)) {
+                val mergesIntoPrev = prevTailSyl != null &&
+                    (single[0] == 'a' || single[0] == 'o' || single[0] == 'e') &&
+                    lex.validPrefixes.contains(prevTailSyl + single)
+                val kind = if (!mergesIntoPrev && i + 1 == m && lex.validPrefixes.contains(single)) {
                     SegKind.VALID_PREFIX
                 } else {
                     SegKind.INVALID_ASCII
                 }
-                val penalty = if (kind == SegKind.VALID_PREFIX) 120 else -1200
+                val penalty = when {
+                    mergesIntoPrev -> -8000
+                    kind == SegKind.VALID_PREFIX -> 100
+                    else -> -1400
+                }
                 val score = dp[i] + penalty
                 if (score > dp[i + 1]) {
                     dp[i + 1] = score

@@ -213,7 +213,7 @@ class KeyboardTouchPlaneController(
         // 2. Seam / gutter / outer-rim partitioning with optional linguistic next-letter bias
         var bestKey: TouchKeySpec? = null
         var bestScore = Float.POSITIVE_INFINITY
-        val biasReachPx = boundaryBiasPx * 1.45f
+        val biasReachPx = boundaryBiasPx * 2.0f
 
         for (i in keys.indices) {
             val k = keys[i]
@@ -237,7 +237,9 @@ class KeyboardTouchPlaneController(
                 if (lower in 'a'..'z') {
                     val bit = 1 shl (lower - 'a')
                     if ((validNextLetterMask and bit) != 0) {
-                        effectiveScore -= boundaryBiasPx
+                        // Across a Voronoi seam midline, signed-distance delta grows as 2 * displacement,
+                        // so 2 * boundaryBiasPx shifts the effective seam midline by up to boundaryBiasPx.
+                        effectiveScore -= boundaryBiasPx * 2.0f
                     }
                 }
             }
@@ -408,6 +410,7 @@ class KeyboardTouchPlaneController(
     fun onPointerUp(pointerId: Int, x: Float, y: Float) {
         onPointerMove(pointerId, x, y)
         val slot = activePointers.remove(pointerId) ?: return
+        val lastHoveredSpec = slot.currentSpec
         scheduler.cancel(slot.timerToken)
         setPointerHoveredSpec(slot, null)
 
@@ -448,7 +451,7 @@ class KeyboardTouchPlaneController(
                 when {
                     resolved == null -> null
                     resolved.kind == TouchKeyKind.QWERTY_LETTER -> resolved
-                    else -> slot.currentSpec
+                    else -> lastHoveredSpec
                 }
             }
             TouchKeyKind.T9_CELL, TouchKeyKind.ACTION_TAP -> {
