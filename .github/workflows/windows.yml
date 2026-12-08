@@ -4,7 +4,9 @@ on:
   push:
     branches:
       - main
+      - 'release/**'
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -43,4 +45,20 @@ jobs:
         run: cargo test --manifest-path src-tauri/Cargo.toml
 
       - name: Build Windows NSIS installer bundle
-        run: npm run tauri -- build --bundles nsis --target x86_64-pc-windows-msvc
+        shell: bash
+        env:
+          OFFICIAL_RELAY_URL: ${{ vars.SENA_OFFICIAL_RELAY_URL }}
+        run: |
+          if [ -n "${OFFICIAL_RELAY_URL:-}" ]; then
+            export VITE_SENA_RELAY_URL="${OFFICIAL_RELAY_URL}"
+            export SENA_BUILD_OFFICIAL_RELAY_URL="${OFFICIAL_RELAY_URL}"
+          fi
+          npm run tauri -- build --bundles nsis --target x86_64-pc-windows-msvc
+
+      - name: Upload Windows NSIS installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64-nsis-installer
+          path: src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe
+          if-no-files-found: error
+          retention-days: 7
