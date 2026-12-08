@@ -90,8 +90,18 @@ data class SyncedConfig(
     val lastChineseLayout: String = ImeKeyboardLayout.QWERTY_PINYIN.wireValue,
     val numberRowEnabled: Boolean = false,
     val idleSuggestEnabled: Boolean = true,
+    val keyboardHeightTier: String = "standard",
+    val candidateFontLarge: Boolean = false,
+    val oneHandMode: String = "off",
+    val doubleSpacePeriodEnabled: Boolean = true,
 ) {
     val isEn: Boolean get() = locale == "en"
+
+    fun heightScaleFactor(): Float = when (keyboardHeightTier) {
+        "compact" -> 0.92f
+        "tall" -> 1.10f
+        else -> 1.0f
+    }
 
     fun effectiveRelayUrl(): String =
         officialRelayUrl.trim()
@@ -259,6 +269,18 @@ object SenaNativePrefs {
         return if (SKINS_CATALOG.any { it.id == clean }) clean else "classic"
     }
 
+    fun normalizeHeightTier(raw: String?): String = when (raw?.trim()?.lowercase()) {
+        "compact" -> "compact"
+        "tall" -> "tall"
+        else -> "standard"
+    }
+
+    fun normalizeOneHandMode(raw: String?): String = when (raw?.trim()?.lowercase()) {
+        "left" -> "left"
+        "right" -> "right"
+        else -> "off"
+    }
+
     fun isUserUnlocked(context: Context): Boolean {
         return try {
             val um = context.getSystemService(Context.USER_SERVICE) as? UserManager
@@ -362,6 +384,10 @@ object SenaNativePrefs {
             .put("lastChineseLayout", ImeKeyboardLayout.fromWire(cfg.lastChineseLayout).wireValue)
             .put("numberRowEnabled", cfg.numberRowEnabled)
             .put("idleSuggestEnabled", cfg.idleSuggestEnabled)
+            .put("keyboardHeightTier", normalizeHeightTier(cfg.keyboardHeightTier))
+            .put("candidateFontLarge", cfg.candidateFontLarge)
+            .put("oneHandMode", normalizeOneHandMode(cfg.oneHandMode))
+            .put("doubleSpacePeriodEnabled", cfg.doubleSpacePeriodEnabled)
             .toString()
     }
 
@@ -419,6 +445,10 @@ object SenaNativePrefs {
                 lastChineseLayout = ImeKeyboardLayout.fromWire(obj.optString("lastChineseLayout", "qwerty_pinyin")).wireValue,
                 numberRowEnabled = obj.optBoolean("numberRowEnabled", false),
                 idleSuggestEnabled = obj.optBoolean("idleSuggestEnabled", true),
+                keyboardHeightTier = normalizeHeightTier(obj.optString("keyboardHeightTier", "standard")),
+                candidateFontLarge = obj.optBoolean("candidateFontLarge", false),
+                oneHandMode = normalizeOneHandMode(obj.optString("oneHandMode", "off")),
+                doubleSpacePeriodEnabled = obj.optBoolean("doubleSpacePeriodEnabled", true),
             )
         } catch (_: Exception) {
             SyncedConfig()

@@ -14,6 +14,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
@@ -36,22 +37,23 @@ import com.sena.promptpet.core.PromptCompilerEngine
 import com.sena.promptpet.core.PromptHistoryStore
 import com.sena.promptpet.core.SenaHapticEngine
 import com.sena.promptpet.core.SenaNativePrefs
+import com.sena.promptpet.core.SenaSkinTheme
+import com.sena.promptpet.core.SkinKeyboardPalette
 import com.sena.promptpet.core.SyncedConfig
 import com.sena.promptpet.ui.PeekingSenaView
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.roundToInt
 
 /**
- * Sogou-Inspired Minimalist Sena Input Method (`SenaCompanionImeService`).
+ * Sogou-Inspired Minimalist Sena Input Method (`SenaCompanionImeService` v2).
  *
- * Visual & Structural Discipline:
- * - Zero stacked multi-row toolbars: ONLY ONE clean `44dp` Sogou Top Bar above the 4 keycap rows.
- * - Composing Pinyin syllable strip (`18dp`) is completely hidden (`GONE`) when idle.
- * - Borderless `#FFFFFF` / `#DCE0E8` keycaps on `#ECEEF2` silver-gray chassis with a crisp `1dp`
- *   bottom shadow rim (`LayerDrawable`) and zero outline noise.
- * - Left Sena wall-cling companion (`36dp`) serves as the Sogou-style Toolbox button (`2x4` grid),
- *   paired with a quiet single Role selector (`智能匹配 ▾`), primary `#1677FF` `AI帮写` pill,
- *   8-second lossless `撤回`, and right-edge `⌄` collapse/expand chevron.
+ * Includes:
+ * - 8,105-char + 146k-phrase offline lexicon pre-warm, multi-path Viterbi T9 decoding ("鹈鹕" #1 on 8448),
+ *   multi-step T9 left syllable filter + auto punctuation fill, and Bigram next-word association.
+ * - Persistent left perched Sena wall-cling companion across idle, composing, and association states.
+ * - 5-skin dynamic semantic color palette (`SenaSkinTheme`), 5-key spacious bottom bar (>= 48dp),
+ *   double-space period, 3-level height scaling, and Left/Right 82% one-handed mode.
  */
 class SenaCompanionImeService : InputMethodService() {
 
@@ -88,28 +90,43 @@ class SenaCompanionImeService : InputMethodService() {
     private val clingController = SenaWallClingController()
 
     private var activeLayout: ImeKeyboardLayout = ImeKeyboardLayout.QWERTY_PINYIN
+    private var activeTheme: SkinKeyboardPalette = SenaSkinTheme.forSkin("classic")
+    private var heightScale: Float = 1.0f
+    private var largeCandidateFont: Boolean = false
     private var subPanelMode: SubPanelMode = SubPanelMode.MAIN_KEYBOARD
     private var shiftState: ShiftState = ShiftState.OFF
     private var symbolTabIndex: Int = 0
     private var selectedRoleId: String = "auto"
     private var lockedT9SylUi: String? = null
+    private var activeAssociations: List<String> = emptyList()
+    private var lastDirectSpaceMs: Long = 0L
     private var isOptimizingNow: Boolean = false
     private var currentImeActionLabel: String = "回车"
 
     private var rootContainer: LinearLayout? = null
+    private var topDividerView: View? = null
     private var composingSyllableTv: TextView? = null
-    private var idleTopWrap: LinearLayout? = null
-    private var composingTopWrap: LinearLayout? = null
     private var peekingAvatar: PeekingSenaView? = null
+    private var idleRightWrap: LinearLayout? = null
+    private var composingRightWrap: LinearLayout? = null
     private var roleTriggerTv: TextView? = null
     private var inlineHintTv: TextView? = null
     private var undoBtn: TextView? = null
     private var optimizeBtn: TextView? = null
     private var collapseChevronTv: TextView? = null
+    private var candidateScrollView: HorizontalScrollView? = null
     private var candidateRow: LinearLayout? = null
     private var expandCandChevronTv: TextView? = null
     private var deckHostFrame: FrameLayout? = null
     private val qwertyLetterViews = mutableListOf<Pair<Char, TextView>>()
+
+    override fun onCreate() {
+        super.onCreate()
+        val appCtx = applicationContext
+        worker.execute {
+            SenaPinyinImeEngine.ensureLexiconLoaded(appCtx)
+        }
+    }
 
     private val clearTransientHintRunnable = Runnable {
         if (!isOptimizingNow && !icController.canUndoNow()) {
@@ -150,6 +167,8 @@ class SenaCompanionImeService : InputMethodService() {
             if (next != prev) {
                 peekingAvatar?.applyWallClingState(next)
                 if (next == WallClingState.CLING_SUGGEST_READY && !isOptimizingNow) {
+                    activeAssociations = emptyList()
+                    syncTopBarModeVisibility()
                     showInlineHint(
                         if (cfg.isEn) "Tap AI Rewrite to polish" else "点右侧「AI帮写」原地优化",
                         autoClearMs = 4500L
@@ -175,15 +194,20 @@ class SenaCompanionImeService : InputMethodService() {
             resources.displayMetrics
         ).toInt()
 
+    private fun scaledDp(v: Int): Int =
+        (dp(v) * heightScale).roundToInt().coerceAtLeast(dp(28))
+
     override fun onCreateInputView(): View {
+        SenaPinyinImeEngine.ensureLexiconLoaded(applicationContext)
         val cfg = SenaNativePrefs.loadConfig(this)
+        syncVisualTokensFromConfig(cfg)
         activeLayout = ImeKeyboardLayout.fromWire(cfg.imeLayout)
         selectedRoleId = SenaNativePrefs.getSelectedQuickRole(this)
         subPanelMode = SubPanelMode.MAIN_KEYBOARD
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#ECEEF2"))
+            setBackgroundColor(Color.parseColor(activeTheme.chassisHex))
             setPadding(0, 0, 0, dp(4))
         }
         rootContainer = root
@@ -194,14 +218,14 @@ class SenaCompanionImeService : InputMethodService() {
             insets
         }
 
-        // Composing Pinyin Syllable Strip (strictly GONE when idle for zero visual noise)
+        // Composing Pinyin Syllable Strip (18dp, strictly GONE when idle)
         val sylStrip = TextView(this).apply {
             visibility = View.GONE
-            setTextColor(Color.parseColor("#4B5563"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            setTextColor(Color.parseColor(activeTheme.textSecondaryHex))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.START
-            setPadding(dp(12), dp(2), dp(12), 0)
+            setPadding(dp(48), dp(2), dp(12), 0)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
@@ -210,22 +234,14 @@ class SenaCompanionImeService : InputMethodService() {
         composingSyllableTv = sylStrip
         root.addView(sylStrip)
 
-        // Single Clean 44dp Sogou Top Bar
-        val topBarFrame = FrameLayout(this).apply {
+        // Single Clean 44dp Top Bar with Persistent Left Perched Sena Companion
+        val topBarRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), 0, dp(4), 0)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 dp(44)
-            )
-        }
-
-        // Mode A: Idle Top Bar [Sena Toolbox | Role ▾ | (Quiet Space) | 撤回 | AI帮写 | ⌄]
-        val idleRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(8), 0, dp(6), 0)
-            layoutParams = FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
             )
         }
 
@@ -242,9 +258,11 @@ class SenaCompanionImeService : InputMethodService() {
             }
             setOnClickListener {
                 SenaHapticEngine.onLightTap(this@SenaCompanionImeService, this)
-                if (clingController.state == WallClingState.CLING_SUGGEST_READY) {
+                if (clingController.state == WallClingState.CLING_SUGGEST_READY && !pinyinEngine.isComposing) {
                     triggerInPlaceOptimize()
                 } else {
+                    commitRawOrFirstBeforeSwitch()
+                    clearAssociations()
                     val next = clingController.onAvatarTapped(System.currentTimeMillis())
                     applyWallClingState(next)
                     subPanelMode = if (subPanelMode == SubPanelMode.TOOLBOX_PANEL) {
@@ -258,11 +276,24 @@ class SenaCompanionImeService : InputMethodService() {
             }
         }
         peekingAvatar = avatar
-        idleRow.addView(avatar)
+        topBarRow.addView(avatar)
+
+        val rightModeFrame = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
+        }
+
+        // Right Area Mode A: Idle [Role ▾ | Quiet Space | 撤回 | AI帮写 | ⌄]
+        val idleRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        }
 
         val roleBtn = TextView(this).apply {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-            setTextColor(Color.parseColor("#374151"))
             setPadding(dp(8), dp(6), dp(8), dp(6))
             maxLines = 1
             setOnClickListener {
@@ -281,7 +312,6 @@ class SenaCompanionImeService : InputMethodService() {
 
         val hintTv = TextView(this).apply {
             text = ""
-            setTextColor(Color.parseColor("#6B7280"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
@@ -314,7 +344,6 @@ class SenaCompanionImeService : InputMethodService() {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             setTypeface(typeface, Typeface.BOLD)
             setTextColor(Color.WHITE)
-            background = flatPillBg("#1677FF", cornerDp = 999)
             setPadding(dp(12), dp(5), dp(12), dp(5))
             setOnClickListener {
                 SenaHapticEngine.onActionClick(this@SenaCompanionImeService, this)
@@ -327,11 +356,8 @@ class SenaCompanionImeService : InputMethodService() {
         val chevronBtn = TextView(this).apply {
             text = "⌄"
             gravity = Gravity.CENTER
-            setTextColor(Color.parseColor("#4B5563"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-            layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply {
-                marginStart = dp(2)
-            }
+            layoutParams = LinearLayout.LayoutParams(dp(40), dp(44))
             setOnClickListener {
                 SenaHapticEngine.onLightTap(this@SenaCompanionImeService, this)
                 if (subPanelMode != SubPanelMode.MAIN_KEYBOARD) {
@@ -345,15 +371,14 @@ class SenaCompanionImeService : InputMethodService() {
         }
         collapseChevronTv = chevronBtn
         idleRow.addView(chevronBtn)
-        idleTopWrap = idleRow
-        topBarFrame.addView(idleRow)
+        idleRightWrap = idleRow
+        rightModeFrame.addView(idleRow)
 
-        // Mode B: Composing Candidate Bar (Flat borderless Sogou candidate typography + right ⌄)
+        // Right Area Mode B: Composing / Bigram Association Candidate Bar + 44x44dp Expand Target
         val compRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             visibility = View.GONE
-            setPadding(dp(6), 0, dp(4), 0)
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
@@ -363,6 +388,7 @@ class SenaCompanionImeService : InputMethodService() {
             isHorizontalScrollBarEnabled = false
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
         }
+        candidateScrollView = candScroll
         val candInner = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -374,11 +400,14 @@ class SenaCompanionImeService : InputMethodService() {
         val expandBtn = TextView(this).apply {
             text = "⌄"
             gravity = Gravity.CENTER
-            setTextColor(Color.parseColor("#4B5563"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-            layoutParams = LinearLayout.LayoutParams(dp(38), ViewGroup.LayoutParams.MATCH_PARENT)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f)
+            layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
             setOnClickListener {
                 SenaHapticEngine.onLightTap(this@SenaCompanionImeService, this)
+                if (!pinyinEngine.isComposing && activeAssociations.isNotEmpty()) {
+                    clearAssociations()
+                    return@setOnClickListener
+                }
                 subPanelMode = if (subPanelMode == SubPanelMode.CANDIDATE_GRID) {
                     SubPanelMode.MAIN_KEYBOARD
                 } else {
@@ -390,18 +419,19 @@ class SenaCompanionImeService : InputMethodService() {
         }
         expandCandChevronTv = expandBtn
         compRow.addView(expandBtn)
-        composingTopWrap = compRow
-        topBarFrame.addView(compRow)
+        composingRightWrap = compRow
+        rightModeFrame.addView(compRow)
 
-        root.addView(topBarFrame)
+        topBarRow.addView(rightModeFrame)
+        root.addView(topBarRow)
 
-        // Hairline divider between Sogou top bar and keycap deck
-        root.addView(View(this).apply {
-            setBackgroundColor(Color.parseColor("#DFE2E8"))
+        val divider = View(this).apply {
+            setBackgroundColor(Color.parseColor(activeTheme.dividerHex))
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1)
-        })
+        }
+        topDividerView = divider
+        root.addView(divider)
 
-        // Keyboard Deck Host
         val hostFrame = FrameLayout(this).apply {
             setPadding(dp(4), dp(5), dp(4), 0)
             layoutParams = LinearLayout.LayoutParams(
@@ -417,16 +447,29 @@ class SenaCompanionImeService : InputMethodService() {
         return root
     }
 
+    private fun syncVisualTokensFromConfig(cfg: SyncedConfig) {
+        activeTheme = SenaSkinTheme.forSkin(cfg.skin)
+        heightScale = cfg.heightScaleFactor()
+        largeCandidateFont = cfg.candidateFontLarge
+        rootContainer?.setBackgroundColor(Color.parseColor(activeTheme.chassisHex))
+        topDividerView?.setBackgroundColor(Color.parseColor(activeTheme.dividerHex))
+        composingSyllableTv?.setTextColor(Color.parseColor(activeTheme.textSecondaryHex))
+        inlineHintTv?.setTextColor(Color.parseColor(activeTheme.textSecondaryHex))
+        collapseChevronTv?.setTextColor(Color.parseColor(activeTheme.textSecondaryHex))
+        expandCandChevronTv?.setTextColor(Color.parseColor(activeTheme.textSecondaryHex))
+    }
+
     // =========================================================================
-    // Sogou Minimalist Keyboard Decks
+    // Sogou Minimalist Keyboard Decks (with One-Handed 82% Dock Wrapper)
     // =========================================================================
 
     private fun rebuildKeyboardDeck(cfg: SyncedConfig) {
+        syncVisualTokensFromConfig(cfg)
         val host = deckHostFrame ?: return
         host.removeAllViews()
         qwertyLetterViews.clear()
 
-        val view: View = when (subPanelMode) {
+        val innerView: View = when (subPanelMode) {
             SubPanelMode.NUMERIC_123 -> buildNumeric123Deck(cfg)
             SubPanelMode.SYMBOLS_PANEL -> buildSymbolsPanelDeck(cfg)
             SubPanelMode.CANDIDATE_GRID -> buildExpandedCandidateGridDeck(cfg)
@@ -442,9 +485,89 @@ class SenaCompanionImeService : InputMethodService() {
                 }
             }
         }
-        host.addView(view)
+
+        val oneHand = SenaNativePrefs.normalizeOneHandMode(cfg.oneHandMode)
+        if (oneHand == "left" || oneHand == "right") {
+            host.addView(wrapInOneHandedDock(innerView, oneHand == "left", cfg))
+        } else {
+            host.addView(innerView)
+        }
     }
 
+    /**
+     * One-Handed Mode Container: shrinks active key area to 82% screen width and places
+     * "Switch Hand (⇄)" + "Full Width (⤢)" quick controls in the remaining 18% gutter.
+     */
+    private fun wrapInOneHandedDock(deckView: View, dockLeft: Boolean, cfg: SyncedConfig): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+        val sideRail = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(4), dp(8), dp(4), dp(8))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.18f)
+        }
+
+        val switchHandBtn = TextView(this).apply {
+            text = if (dockLeft) "›" else "‹"
+            gravity = Gravity.CENTER
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor(activeTheme.textPrimaryHex))
+            background = flatPillBg(activeTheme.keyFuncHex, cornerDp = 10)
+            layoutParams = LinearLayout.LayoutParams(dp(44), dp(44)).apply {
+                bottomMargin = dp(12)
+            }
+            setOnClickListener {
+                SenaHapticEngine.onLightTap(this@SenaCompanionImeService, this)
+                val updated = cfg.copy(oneHandMode = if (dockLeft) "right" else "left")
+                SenaNativePrefs.saveConfig(this@SenaCompanionImeService, updated)
+                rebuildKeyboardDeck(updated)
+            }
+        }
+
+        val restoreFullBtn = TextView(this).apply {
+            text = "⤢"
+            gravity = Gravity.CENTER
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            setTextColor(Color.parseColor(activeTheme.accentHex))
+            background = flatPillBg(activeTheme.keyPrimaryHex, cornerDp = 10)
+            layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
+            setOnClickListener {
+                SenaHapticEngine.onLightTap(this@SenaCompanionImeService, this)
+                val updated = cfg.copy(oneHandMode = "off")
+                SenaNativePrefs.saveConfig(this@SenaCompanionImeService, updated)
+                rebuildKeyboardDeck(updated)
+            }
+        }
+
+        sideRail.addView(switchHandBtn)
+        sideRail.addView(restoreFullBtn)
+
+        val deckHolder = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.82f)
+            addView(deckView)
+        }
+
+        if (dockLeft) {
+            row.addView(deckHolder)
+            row.addView(sideRail)
+        } else {
+            row.addView(sideRail)
+            row.addView(deckHolder)
+        }
+        return row
+    }
+
+    /**
+     * Sogou 26-Key Minimalist Deck with 5-Key Spacious Bottom Bar (>= 48dp per function key)
+     */
     private fun buildQwertyDeck(cfg: SyncedConfig): View {
         val wrap = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -491,9 +614,9 @@ class SenaCompanionImeService : InputMethodService() {
                 makeCustomKey(
                     label = shiftLabel,
                     weight = 1.45f,
-                    fillHex = if (shiftActive) "#FFFFFF" else "#DCE0E8",
-                    rimHex = "#C3C8D2",
-                    textHex = if (shiftActive) "#1677FF" else "#111827",
+                    fillHex = if (shiftActive) activeTheme.keyPrimaryHex else activeTheme.keyFuncHex,
+                    rimHex = activeTheme.keyFuncRimHex,
+                    textHex = if (shiftActive) activeTheme.accentHex else activeTheme.textPrimaryHex,
                     textSp = 16f,
                     bold = true
                 ) {
@@ -524,13 +647,14 @@ class SenaCompanionImeService : InputMethodService() {
         row3.addView(makeRepeatableBackspaceButton(weight = 1.45f))
         wrap.addView(row3)
 
+        // 5-Key Golden Ratio Bottom Bar: [符 14%] [123 14%] [空格 42%] [中/英 14%] [回车 16%]
         val row4 = makeKeyRow(heightDp = 43, bottomMarginDp = 2)
-        row4.addView(makeFuncKey("符", weight = 1.15f, textSp = 13.5f) {
+        row4.addView(makeFuncKey("符", weight = 1.4f, textSp = 13.5f) {
             subPanelMode = SubPanelMode.SYMBOLS_PANEL
             rebuildKeyboardDeck(SenaNativePrefs.loadConfig(this))
             refreshTopBarState()
         })
-        row4.addView(makeFuncKey("123", weight = 1.15f, textSp = 13f) {
+        row4.addView(makeFuncKey("123", weight = 1.4f, textSp = 13f) {
             commitRawOrFirstBeforeSwitch()
             subPanelMode = SubPanelMode.NUMERIC_123
             rebuildKeyboardDeck(SenaNativePrefs.loadConfig(this))
@@ -546,34 +670,34 @@ class SenaCompanionImeService : InputMethodService() {
         row4.addView(
             makeCustomKey(
                 label = spaceLabel,
-                weight = 3.9f,
-                fillHex = "#FFFFFF",
-                rimHex = "#CFD4DC",
-                textHex = "#6B7280",
+                weight = 4.2f,
+                fillHex = activeTheme.keyPrimaryHex,
+                rimHex = activeTheme.keyPrimaryRimHex,
+                textHex = activeTheme.textSecondaryHex,
                 textSp = 12.5f,
                 bold = false
             ) {
-                onSpacePressed()
+                onSpacePressed(cfg)
             }
         )
 
-        val periodChar = if (isEnglish) "." else "。"
-        row4.addView(makeFuncKey(periodChar, weight = 0.95f, textSp = 15f) {
-            onDigitOrPunctuationPressed(periodChar)
-        })
-
         val langLabel = if (isEnglish) "英/中" else "中/英"
-        row4.addView(makeFuncKey(langLabel, weight = 1.2f, textSp = 12.5f) {
+        row4.addView(makeFuncKey(langLabel, weight = 1.4f, textSp = 12.5f) {
             toggleChineseAndEnglish()
         })
 
-        row4.addView(makeEnterActionKey(weight = 1.65f))
+        row4.addView(makeEnterActionKey(weight = 1.6f))
         wrap.addView(row4)
 
         refreshQwertyLetterCase()
         return wrap
     }
 
+    /**
+     * Sogou 9-Key T9 Minimalist Deck:
+     * - Left rail shows multi-syllable filters AND auto-fills lower rail with punctuation when < 4 syllables
+     * - Bottom row uses spacious 5-key golden ratio (`[符 14%] [123 14%] [空格 42%] [中/英 14%] [回车 16%]`)
+     */
     private fun buildT9PinyinDeck(cfg: SyncedConfig): View {
         val outer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -587,14 +711,15 @@ class SenaCompanionImeService : InputMethodService() {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                dp(166)
+                scaledDp(168)
             ).apply { bottomMargin = dp(5) }
         }
 
+        // Left Rail: Syllable Filter + Auto-Fill Punctuation (eliminates 80% dead empty space!)
         val leftScroll = ScrollView(this).apply {
             isVerticalScrollBarEnabled = false
-            background = flatPillBg("#E2E5EC", cornerDp = 6)
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.95f).apply {
+            background = flatPillBg(activeTheme.railWellHex, cornerDp = 6)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.96f).apply {
                 marginStart = dp(2)
                 marginEnd = dp(3)
             }
@@ -604,46 +729,63 @@ class SenaCompanionImeService : InputMethodService() {
             setPadding(dp(3), dp(3), dp(3), dp(3))
         }
         val snap = pinyinEngine.decodeCurrent(ImeKeyboardLayout.T9_PINYIN)
-        val hasSyls = snap.t9SidebarSyllables.isNotEmpty()
-        val sideItems = if (hasSyls) {
-            snap.t9SidebarSyllables
-        } else {
-            listOf("，", "。", "？", "！", "、", "：", "@")
-        }
-        for (item in sideItems) {
-            val isLocked = hasSyls && item == lockedT9SylUi
-            leftCol.addView(TextView(this).apply {
-                text = item
-                gravity = Gravity.CENTER
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
-                setTypeface(null, if (isLocked) Typeface.BOLD else Typeface.NORMAL)
-                setTextColor(Color.parseColor(if (isLocked) "#1677FF" else "#374151"))
-                background = flatPillBg(if (isLocked) "#FFFFFF" else "#00000000", cornerDp = 5)
-                setPadding(dp(2), dp(8), dp(2), dp(8))
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = dp(2) }
-                setOnClickListener {
-                    SenaHapticEngine.onLightTap(this@SenaCompanionImeService, this)
-                    if (hasSyls) {
-                        lockedT9SylUi = item
-                        applyDecodeSnapshot(pinyinEngine.lockT9SyllableFilter(item, ImeKeyboardLayout.T9_PINYIN))
+        val sylItems = snap.t9SidebarSyllables
+        val defaultPuncts = listOf("。", "，", "？", "！", "、", "：")
+
+        if (sylItems.isNotEmpty()) {
+            for (syl in sylItems) {
+                val isLocked = syl == lockedT9SylUi
+                leftCol.addView(TextView(this).apply {
+                    text = syl
+                    gravity = Gravity.CENTER
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                    setTypeface(null, if (isLocked) Typeface.BOLD else Typeface.NORMAL)
+                    setTextColor(Color.parseColor(if (isLocked) activeTheme.accentHex else activeTheme.textPrimaryHex))
+                    background = flatPillBg(if (isLocked) activeTheme.keyPrimaryHex else "#00000000", cornerDp = 5)
+                    setPadding(dp(2), dp(8), dp(2), dp(8))
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { bottomMargin = dp(2) }
+                    setOnClickListener {
+                        SenaHapticEngine.onLightTap(this@SenaCompanionImeService, this)
+                        lockedT9SylUi = if (lockedT9SylUi == syl) null else syl
+                        val nextSnap = if (lockedT9SylUi != null) {
+                            pinyinEngine.lockT9SyllableFilter(syl, ImeKeyboardLayout.T9_PINYIN)
+                        } else {
+                            pinyinEngine.lockT9SyllableFilter("", ImeKeyboardLayout.T9_PINYIN)
+                        }
+                        applyDecodeSnapshot(nextSnap)
                         rebuildKeyboardDeck(cfg)
-                    } else {
-                        onDigitOrPunctuationPressed(item)
                     }
+                })
+            }
+            if (sylItems.size < 4) {
+                leftCol.addView(View(this).apply {
+                    setBackgroundColor(Color.parseColor(activeTheme.dividerHex))
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1).apply {
+                        topMargin = dp(3)
+                        bottomMargin = dp(3)
+                    }
+                })
+                for (p in defaultPuncts.take(4 - sylItems.size + 1)) {
+                    leftCol.addView(makeLeftRailPunctCell(p))
                 }
-            })
+            }
+        } else {
+            for (p in defaultPuncts) {
+                leftCol.addView(makeLeftRailPunctCell(p))
+            }
         }
         leftScroll.addView(leftCol)
         gridArea.addView(leftScroll)
 
+        // Center 3x3 T9 Grid
         val centerCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 3.25f)
         }
-        val key1Top = if (pinyinEngine.isComposing) "分词" else "@ / ."
+        val key1Top = if (pinyinEngine.isComposing) "分词" else "，/ ."
         val t9Rows = listOf(
             listOfTriple("1", key1Top, '1', "2", "ABC", '2', "3", "DEF", '3'),
             listOfTriple("4", "GHI", '4', "5", "JKL", '5', "6", "MNO", '6'),
@@ -662,7 +804,7 @@ class SenaCompanionImeService : InputMethodService() {
                         if (pinyinEngine.isComposing) {
                             applyDecodeSnapshot(pinyinEngine.appendKey('\'', ImeKeyboardLayout.T9_PINYIN))
                         } else {
-                            commitDirectText("，")
+                            onDigitOrPunctuationPressed("，")
                         }
                     } else {
                         onPinyinCharPressed(keyCh)
@@ -673,6 +815,7 @@ class SenaCompanionImeService : InputMethodService() {
         }
         gridArea.addView(centerCol)
 
+        // Right Function Column: [⌫] [重输] [26键]
         val rightCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.98f).apply {
@@ -697,13 +840,14 @@ class SenaCompanionImeService : InputMethodService() {
         gridArea.addView(rightCol)
         outer.addView(gridArea)
 
+        // 5-Key Golden Ratio Bottom Row: [符 14%] [123 14%] [空格 42%] [中/英 14%] [回车 16%]
         val bottomRow = makeKeyRow(heightDp = 43, bottomMarginDp = 2)
-        bottomRow.addView(makeFuncKey("符", weight = 0.95f, textSp = 13.5f) {
+        bottomRow.addView(makeFuncKey("符", weight = 1.4f, textSp = 13.5f) {
             subPanelMode = SubPanelMode.SYMBOLS_PANEL
             rebuildKeyboardDeck(SenaNativePrefs.loadConfig(this))
             refreshTopBarState()
         })
-        bottomRow.addView(makeFuncKey("123", weight = 0.98f, textSp = 13f) {
+        bottomRow.addView(makeFuncKey("123", weight = 1.4f, textSp = 13f) {
             commitRawOrFirstBeforeSwitch()
             subPanelMode = SubPanelMode.NUMERIC_123
             rebuildKeyboardDeck(SenaNativePrefs.loadConfig(this))
@@ -712,27 +856,41 @@ class SenaCompanionImeService : InputMethodService() {
         bottomRow.addView(
             makeCustomKey(
                 label = "空格",
-                weight = 2.35f,
-                fillHex = "#FFFFFF",
-                rimHex = "#CFD4DC",
-                textHex = "#6B7280",
+                weight = 4.2f,
+                fillHex = activeTheme.keyPrimaryHex,
+                rimHex = activeTheme.keyPrimaryRimHex,
+                textHex = activeTheme.textSecondaryHex,
                 textSp = 13f,
                 bold = false
             ) {
-                onSpacePressed()
+                onSpacePressed(cfg)
             }
         )
-        bottomRow.addView(makeFuncKey("。", weight = 0.85f, textSp = 15f) {
-            onDigitOrPunctuationPressed("。")
-        })
-        bottomRow.addView(makeFuncKey("中/英", weight = 1.05f, textSp = 12.5f) {
+        bottomRow.addView(makeFuncKey("中/英", weight = 1.4f, textSp = 12.5f) {
             toggleChineseAndEnglish()
         })
-        bottomRow.addView(makeEnterActionKey(weight = 1.35f))
+        bottomRow.addView(makeEnterActionKey(weight = 1.6f))
         outer.addView(bottomRow)
 
         return outer
     }
+
+    private fun makeLeftRailPunctCell(punct: String): TextView =
+        TextView(this).apply {
+            text = punct
+            gravity = Gravity.CENTER
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTextColor(Color.parseColor(activeTheme.textSecondaryHex))
+            setPadding(dp(2), dp(7), dp(2), dp(7))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(2) }
+            setOnClickListener {
+                SenaHapticEngine.onLightTap(this@SenaCompanionImeService, this)
+                onDigitOrPunctuationPressed(punct)
+            }
+        }
 
     private fun buildNumeric123Deck(cfg: SyncedConfig): View {
         val outer = LinearLayout(this).apply {
@@ -813,13 +971,13 @@ class SenaCompanionImeService : InputMethodService() {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                dp(166)
+                scaledDp(168)
             ).apply { bottomMargin = dp(5) }
         }
 
         val leftCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = flatPillBg("#E2E5EC", cornerDp = 6)
+            background = flatPillBg(activeTheme.railWellHex, cornerDp = 6)
             setPadding(dp(3), dp(3), dp(3), dp(3))
             layoutParams = LinearLayout.LayoutParams(dp(64), ViewGroup.LayoutParams.MATCH_PARENT).apply {
                 marginStart = dp(2)
@@ -833,8 +991,8 @@ class SenaCompanionImeService : InputMethodService() {
                 gravity = Gravity.CENTER
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
                 setTypeface(null, if (active) Typeface.BOLD else Typeface.NORMAL)
-                setTextColor(Color.parseColor(if (active) "#1677FF" else "#4B5563"))
-                background = flatPillBg(if (active) "#FFFFFF" else "#00000000", cornerDp = 5)
+                setTextColor(Color.parseColor(if (active) activeTheme.accentHex else activeTheme.textSecondaryHex))
+                background = flatPillBg(if (active) activeTheme.keyPrimaryHex else "#00000000", cornerDp = 5)
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f).apply {
                     bottomMargin = if (idx < categories.lastIndex) dp(3) else 0
                 }
@@ -858,7 +1016,7 @@ class SenaCompanionImeService : InputMethodService() {
         val cols = 4
         var i = 0
         while (i < tokens.size) {
-            val row = makeKeyRow(heightDp = 39, bottomMarginDp = 4)
+            val row = makeKeyRow(heightDp = 39, bottomMarginDp = 4, scaleRow = false)
             for (c in 0 until cols) {
                 val tok = tokens.getOrNull(i + c)
                 if (tok != null) {
@@ -893,7 +1051,15 @@ class SenaCompanionImeService : InputMethodService() {
             refreshTopBarState()
         })
         bottom.addView(
-            makeCustomKey("空格", weight = 3.6f, fillHex = "#FFFFFF", rimHex = "#CFD4DC", textHex = "#6B7280", textSp = 13f, bold = false) {
+            makeCustomKey(
+                "空格",
+                weight = 3.6f,
+                fillHex = activeTheme.keyPrimaryHex,
+                rimHex = activeTheme.keyPrimaryRimHex,
+                textHex = activeTheme.textSecondaryHex,
+                textSp = 13f,
+                bold = false
+            ) {
                 commitDirectText(" ")
             }
         )
@@ -902,60 +1068,83 @@ class SenaCompanionImeService : InputMethodService() {
         return outer
     }
 
+    /**
+     * Adaptive Multi-Column Candidate Grid (up to 160 candidates: 1-2 char words take 1 slot,
+     * 3-4 char words take 2 slots, 5+ char phrases take full row).
+     */
     private fun buildExpandedCandidateGridDeck(cfg: SyncedConfig): View {
         val snap = pinyinEngine.decodeCurrent(activeLayout)
         val body = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                dp(214)
+                scaledDp(216)
             )
         }
 
         val scroll = ScrollView(this).apply {
-            isVerticalScrollBarEnabled = false
+            isVerticalScrollBarEnabled = true
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 4f)
         }
         val grid = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
         val cands = snap.candidates
-        val cols = 4
-        var idx = 0
-        while (idx < cands.size) {
-            val row = makeKeyRow(heightDp = 42, bottomMarginDp = 4)
-            for (c in 0 until cols) {
-                val candIdx = idx + c
-                val item = cands.getOrNull(candIdx)
-                if (item != null) {
-                    row.addView(
-                        makeCustomKey(
-                            label = item.text,
-                            weight = 1f,
-                            fillHex = "#FFFFFF",
-                            rimHex = "#CFD4DC",
-                            textHex = if (candIdx == 0) "#1677FF" else "#111827",
-                            textSp = 15f,
-                            bold = candIdx == 0
-                        ) {
-                            subPanelMode = SubPanelMode.MAIN_KEYBOARD
-                            expandCandChevronTv?.text = "⌄"
-                            selectCandidateAtIndex(candIdx)
-                            rebuildKeyboardDeck(cfg)
-                        }
-                    )
-                } else {
-                    row.addView(View(this).apply {
+        val candFontSp = if (largeCandidateFont) 17.5f else 15.5f
+
+        var curRow = makeKeyRow(heightDp = 42, bottomMarginDp = 4, scaleRow = false)
+        var usedSlots = 0
+        cands.forEachIndexed { candIdx, item ->
+            val span = when {
+                item.text.length >= 5 -> 4
+                item.text.length >= 3 -> 2
+                else -> 1
+            }
+            if (usedSlots + span > 4 && usedSlots > 0) {
+                while (usedSlots < 4) {
+                    curRow.addView(View(this).apply {
                         layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply {
                             marginStart = dp(2)
                             marginEnd = dp(2)
                         }
                     })
+                    usedSlots++
                 }
+                grid.addView(curRow)
+                curRow = makeKeyRow(heightDp = 42, bottomMarginDp = 4, scaleRow = false)
+                usedSlots = 0
             }
-            grid.addView(row)
-            idx += cols
+            curRow.addView(
+                makeCustomKey(
+                    label = item.text,
+                    weight = span.toFloat(),
+                    fillHex = activeTheme.keyPrimaryHex,
+                    rimHex = activeTheme.keyPrimaryRimHex,
+                    textHex = if (candIdx == 0) activeTheme.accentHex else activeTheme.textPrimaryHex,
+                    textSp = candFontSp,
+                    bold = candIdx == 0
+                ) {
+                    subPanelMode = SubPanelMode.MAIN_KEYBOARD
+                    expandCandChevronTv?.text = "⌄"
+                    selectCandidateAtIndex(candIdx)
+                    rebuildKeyboardDeck(cfg)
+                }
+            )
+            usedSlots += span
         }
+        if (usedSlots > 0) {
+            while (usedSlots < 4) {
+                curRow.addView(View(this).apply {
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply {
+                        marginStart = dp(2)
+                        marginEnd = dp(2)
+                    }
+                })
+                usedSlots++
+            }
+            grid.addView(curRow)
+        }
+
         scroll.addView(grid)
         body.addView(scroll)
 
@@ -990,7 +1179,7 @@ class SenaCompanionImeService : InputMethodService() {
             setPadding(dp(4), dp(2), dp(4), dp(4))
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                dp(214)
+                scaledDp(216)
             )
         }
 
@@ -1006,7 +1195,16 @@ class SenaCompanionImeService : InputMethodService() {
         } else {
             "自带Key"
         }
-
+        val oneHandSub = when (cfg.oneHandMode) {
+            "left" -> if (isEn) "Left" else "左手"
+            "right" -> if (isEn) "Right" else "右手"
+            else -> if (isEn) "Full" else "全宽"
+        }
+        val heightSub = when (cfg.keyboardHeightTier) {
+            "compact" -> if (isEn) "Compact" else "紧凑"
+            "tall" -> if (isEn) "Tall" else "舒适"
+            else -> if (isEn) "Standard" else "标准"
+        }
 
         val cells = listOf(
             ToolCell(
@@ -1045,28 +1243,35 @@ class SenaCompanionImeService : InputMethodService() {
                 rebuildKeyboardDeck(SenaNativePrefs.loadConfig(this))
             },
             ToolCell(
-                title = if (isEn) "Haptics" else "按键震动",
-                sub = if (cfg.hapticEnabled) (if (isEn) "ON" else "已开启") else (if (isEn) "OFF" else "已关闭"),
-                active = cfg.hapticEnabled
+                title = if (isEn) "One-Hand" else "单手模式",
+                sub = oneHandSub,
+                active = cfg.oneHandMode != "off"
             ) {
-                val updated = cfg.copy(hapticEnabled = !cfg.hapticEnabled)
-                SenaNativePrefs.saveConfig(this, updated)
-                if (updated.hapticEnabled) {
-                    SenaHapticEngine.performHaptic(this, rootContainer, SenaHapticEngine.HapticKind.ACTION_CLICK, force = true)
+                val nextMode = when (cfg.oneHandMode) {
+                    "off" -> "right"
+                    "right" -> "left"
+                    else -> "off"
                 }
-                rebuildKeyboardDeck(updated)
-            },
-            ToolCell(
-                title = if (isEn) "123 Row" else "数字行",
-                sub = if (cfg.numberRowEnabled) (if (isEn) "ON" else "已开启") else (if (isEn) "OFF" else "已关闭"),
-                active = cfg.numberRowEnabled
-            ) {
-                val updated = cfg.copy(numberRowEnabled = !cfg.numberRowEnabled)
+                val updated = cfg.copy(oneHandMode = nextMode)
                 SenaNativePrefs.saveConfig(this, updated)
                 rebuildKeyboardDeck(updated)
             },
             ToolCell(
-                title = if (isEn) "Sena Skin" else "伴写皮肤",
+                title = if (isEn) "Height" else "键盘高度",
+                sub = heightSub,
+                active = cfg.keyboardHeightTier != "standard"
+            ) {
+                val nextTier = when (cfg.keyboardHeightTier) {
+                    "standard" -> "tall"
+                    "tall" -> "compact"
+                    else -> "standard"
+                }
+                val updated = cfg.copy(keyboardHeightTier = nextTier)
+                SenaNativePrefs.saveConfig(this, updated)
+                rebuildKeyboardDeck(updated)
+            },
+            ToolCell(
+                title = if (isEn) "Skin Theme" else "主题皮肤",
                 sub = skinName,
                 active = false
             ) {
@@ -1099,7 +1304,10 @@ class SenaCompanionImeService : InputMethodService() {
                 row.addView(LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL
                     gravity = Gravity.CENTER
-                    background = flatPillBg(if (cell.active) "#EBF3FF" else "#FFFFFF", cornerDp = 10)
+                    background = flatPillBg(
+                        if (cell.active) activeTheme.accentSoftHex else activeTheme.keyPrimaryHex,
+                        cornerDp = 10
+                    )
                     layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply {
                         marginStart = dp(3)
                         marginEnd = dp(3)
@@ -1107,15 +1315,15 @@ class SenaCompanionImeService : InputMethodService() {
                     addView(TextView(this@SenaCompanionImeService).apply {
                         text = cell.title
                         gravity = Gravity.CENTER
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
                         setTypeface(null, Typeface.BOLD)
-                        setTextColor(Color.parseColor(if (cell.active) "#1677FF" else "#111827"))
+                        setTextColor(Color.parseColor(if (cell.active) activeTheme.accentHex else activeTheme.textPrimaryHex))
                     })
                     addView(TextView(this@SenaCompanionImeService).apply {
                         text = cell.sub
                         gravity = Gravity.CENTER
                         setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
-                        setTextColor(Color.parseColor(if (cell.active) "#1677FF" else "#6B7280"))
+                        setTextColor(Color.parseColor(if (cell.active) activeTheme.accentHex else activeTheme.textSecondaryHex))
                         layoutParams = LinearLayout.LayoutParams(
                             ViewGroup.LayoutParams.WRAP_CONTENT,
                             ViewGroup.LayoutParams.WRAP_CONTENT
@@ -1139,8 +1347,8 @@ class SenaCompanionImeService : InputMethodService() {
             text = if (isEn) "Switch System Keyboard" else "切换系统输入法"
             gravity = Gravity.CENTER
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            setTextColor(Color.parseColor("#4B5563"))
-            background = flatPillBg("#DCE0E8", cornerDp = 8)
+            setTextColor(Color.parseColor(activeTheme.textSecondaryHex))
+            background = flatPillBg(activeTheme.keyFuncHex, cornerDp = 8)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply {
                 marginStart = dp(3)
                 marginEnd = dp(6)
@@ -1155,8 +1363,8 @@ class SenaCompanionImeService : InputMethodService() {
             gravity = Gravity.CENTER
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#111827"))
-            background = flatPillBg("#FFFFFF", cornerDp = 8)
+            setTextColor(Color.parseColor(activeTheme.textPrimaryHex))
+            background = flatPillBg(activeTheme.keyPrimaryHex, cornerDp = 8)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply {
                 marginEnd = dp(3)
             }
@@ -1178,7 +1386,7 @@ class SenaCompanionImeService : InputMethodService() {
             setPadding(dp(4), dp(2), dp(4), dp(4))
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                dp(214)
+                scaledDp(216)
             )
         }
 
@@ -1191,7 +1399,7 @@ class SenaCompanionImeService : InputMethodService() {
         }
         head.addView(TextView(this).apply {
             text = if (isEn) "Expert Role" else "AI 帮写角色"
-            setTextColor(Color.parseColor("#4B5563"))
+            setTextColor(Color.parseColor(activeTheme.textSecondaryHex))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             setTypeface(null, Typeface.BOLD)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
@@ -1206,8 +1414,8 @@ class SenaCompanionImeService : InputMethodService() {
                 text = modeLbl
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
                 setTypeface(null, if (active) Typeface.BOLD else Typeface.NORMAL)
-                setTextColor(Color.parseColor(if (active) "#1677FF" else "#4B5563"))
-                background = flatPillBg(if (active) "#EBF3FF" else "#DCE0E8", cornerDp = 999)
+                setTextColor(Color.parseColor(if (active) activeTheme.accentHex else activeTheme.textSecondaryHex))
+                background = flatPillBg(if (active) activeTheme.accentSoftHex else activeTheme.keyFuncHex, cornerDp = 999)
                 setPadding(dp(11), dp(4), dp(11), dp(4))
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -1225,7 +1433,7 @@ class SenaCompanionImeService : InputMethodService() {
         head.addView(TextView(this).apply {
             text = if (isEn) "Done" else "完成"
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            setTextColor(Color.parseColor("#111827"))
+            setTextColor(Color.parseColor(activeTheme.textPrimaryHex))
             setPadding(dp(8), dp(4), dp(6), dp(4))
             setOnClickListener {
                 subPanelMode = SubPanelMode.MAIN_KEYBOARD
@@ -1244,7 +1452,7 @@ class SenaCompanionImeService : InputMethodService() {
         val cols = 3
         var idx = 0
         while (idx < roles.size) {
-            val row = makeKeyRow(heightDp = 40, bottomMarginDp = 5)
+            val row = makeKeyRow(heightDp = 40, bottomMarginDp = 5, scaleRow = false)
             for (c in 0 until cols) {
                 val role = roles.getOrNull(idx + c)
                 if (role != null) {
@@ -1259,8 +1467,8 @@ class SenaCompanionImeService : InputMethodService() {
                         gravity = Gravity.CENTER
                         setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
                         setTypeface(null, if (active) Typeface.BOLD else Typeface.NORMAL)
-                        setTextColor(Color.parseColor(if (active) "#1677FF" else "#111827"))
-                        background = flatPillBg(if (active) "#EBF3FF" else "#FFFFFF", cornerDp = 8)
+                        setTextColor(Color.parseColor(if (active) activeTheme.accentHex else activeTheme.textPrimaryHex))
+                        background = flatPillBg(if (active) activeTheme.accentSoftHex else activeTheme.keyPrimaryHex, cornerDp = 8)
                         layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply {
                             marginStart = dp(3)
                             marginEnd = dp(3)
@@ -1296,7 +1504,7 @@ class SenaCompanionImeService : InputMethodService() {
         val outer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(6), dp(4), dp(6), dp(6))
-            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(214))
+            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, scaledDp(216))
         }
         val head = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1306,15 +1514,15 @@ class SenaCompanionImeService : InputMethodService() {
             }
         }
         head.addView(TextView(this).apply {
-            text = if (isEn) "Wall-Cling Companion Skin" else "选择星奈趴墙皮肤"
-            setTextColor(Color.parseColor("#374151"))
+            text = if (isEn) "Companion & Keyboard Theme" else "伴写形象与键盘主题配色"
+            setTextColor(Color.parseColor(activeTheme.textPrimaryHex))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
             setTypeface(null, Typeface.BOLD)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
         head.addView(TextView(this).apply {
             text = if (isEn) "Back" else "返回"
-            setTextColor(Color.parseColor("#1677FF"))
+            setTextColor(Color.parseColor(activeTheme.accentHex))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
             setPadding(dp(8), dp(4), dp(4), dp(4))
             setOnClickListener {
@@ -1327,22 +1535,37 @@ class SenaCompanionImeService : InputMethodService() {
 
         val skins = SenaNativePrefs.SKINS_CATALOG
         for (r in 0..1) {
-            val row = makeKeyRow(heightDp = 52, bottomMarginDp = 8)
+            val row = makeKeyRow(heightDp = 54, bottomMarginDp = 8, scaleRow = false)
             for (c in 0..2) {
                 val skin = skins.getOrNull(r * 3 + c)
                 if (skin != null) {
+                    val pal = SenaSkinTheme.forSkin(skin.id)
                     val active = cfg.skin == skin.id
-                    row.addView(TextView(this).apply {
-                        text = if (isEn) skin.nameEn else skin.nameZh
+                    row.addView(LinearLayout(this).apply {
+                        orientation = LinearLayout.VERTICAL
                         gravity = Gravity.CENTER
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-                        setTypeface(null, if (active) Typeface.BOLD else Typeface.NORMAL)
-                        setTextColor(Color.parseColor(if (active) "#1677FF" else "#111827"))
-                        background = flatPillBg(if (active) "#EBF3FF" else "#FFFFFF", cornerDp = 10)
+                        background = GradientDrawable().apply {
+                            setColor(Color.parseColor(pal.chassisHex))
+                            cornerRadius = dp(10).toFloat()
+                            setStroke(dp(if (active) 2 else 1), Color.parseColor(if (active) pal.accentHex else pal.dividerHex))
+                        }
                         layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply {
                             marginStart = dp(3)
                             marginEnd = dp(3)
                         }
+                        addView(View(this@SenaCompanionImeService).apply {
+                            background = flatPillBg(pal.accentHex, cornerDp = 999)
+                            layoutParams = LinearLayout.LayoutParams(dp(18), dp(5)).apply {
+                                bottomMargin = dp(5)
+                            }
+                        })
+                        addView(TextView(this@SenaCompanionImeService).apply {
+                            text = if (isEn) skin.nameEn else skin.nameZh
+                            gravity = Gravity.CENTER
+                            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                            setTypeface(null, if (active) Typeface.BOLD else Typeface.NORMAL)
+                            setTextColor(Color.parseColor(if (active) pal.accentHex else pal.textPrimaryHex))
+                        })
                         setOnClickListener {
                             SenaHapticEngine.onLightTap(this@SenaCompanionImeService, this)
                             val updated = cfg.copy(skin = skin.id)
@@ -1375,7 +1598,7 @@ class SenaCompanionImeService : InputMethodService() {
         val outer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(8), dp(4), dp(8), dp(6))
-            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(214))
+            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, scaledDp(216))
         }
 
         val tabRow = LinearLayout(this).apply {
@@ -1389,8 +1612,8 @@ class SenaCompanionImeService : InputMethodService() {
             gravity = Gravity.CENTER
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
             setTypeface(null, if (isRelay) Typeface.BOLD else Typeface.NORMAL)
-            setTextColor(Color.parseColor(if (isRelay) "#1677FF" else "#4B5563"))
-            background = flatPillBg(if (isRelay) "#EBF3FF" else "#FFFFFF", cornerDp = 8)
+            setTextColor(Color.parseColor(if (isRelay) activeTheme.accentHex else activeTheme.textSecondaryHex))
+            background = flatPillBg(if (isRelay) activeTheme.accentSoftHex else activeTheme.keyPrimaryHex, cornerDp = 8)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply {
                 marginEnd = dp(6)
             }
@@ -1406,8 +1629,8 @@ class SenaCompanionImeService : InputMethodService() {
             gravity = Gravity.CENTER
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
             setTypeface(null, if (!isRelay) Typeface.BOLD else Typeface.NORMAL)
-            setTextColor(Color.parseColor(if (!isRelay) "#1677FF" else "#4B5563"))
-            background = flatPillBg(if (!isRelay) "#EBF3FF" else "#FFFFFF", cornerDp = 8)
+            setTextColor(Color.parseColor(if (!isRelay) activeTheme.accentHex else activeTheme.textSecondaryHex))
+            background = flatPillBg(if (!isRelay) activeTheme.accentSoftHex else activeTheme.keyPrimaryHex, cornerDp = 8)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
             setOnClickListener {
                 SenaHapticEngine.onLightTap(this@SenaCompanionImeService, this)
@@ -1423,10 +1646,10 @@ class SenaCompanionImeService : InputMethodService() {
         outer.addView(tabRow)
 
         val summaryCard = TextView(this).apply {
-            setTextColor(Color.parseColor("#374151"))
+            setTextColor(Color.parseColor(activeTheme.textPrimaryHex))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             setLineSpacing(0f, 1.3f)
-            background = flatPillBg("#FFFFFF", cornerDp = 10)
+            background = flatPillBg(activeTheme.keyPrimaryHex, cornerDp = 10)
             setPadding(dp(12), dp(10), dp(12), dp(10))
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f).apply {
                 bottomMargin = dp(8)
@@ -1460,7 +1683,7 @@ class SenaCompanionImeService : InputMethodService() {
             stateListAnimator = null
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             setTextColor(Color.WHITE)
-            background = flatPillBg("#1677FF", cornerDp = 8)
+            background = flatPillBg(activeTheme.accentHex, cornerDp = 8)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.4f).apply {
                 marginEnd = dp(6)
             }
@@ -1493,8 +1716,8 @@ class SenaCompanionImeService : InputMethodService() {
             isAllCaps = false
             stateListAnimator = null
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            setTextColor(Color.parseColor("#111827"))
-            background = flatPillBg("#FFFFFF", cornerDp = 8)
+            setTextColor(Color.parseColor(activeTheme.textPrimaryHex))
+            background = flatPillBg(activeTheme.keyPrimaryHex, cornerDp = 8)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.9f)
             setOnClickListener {
                 subPanelMode = SubPanelMode.MAIN_KEYBOARD
@@ -1507,11 +1730,12 @@ class SenaCompanionImeService : InputMethodService() {
     }
 
     // =========================================================================
-    // Keystroke & Pinyin Composing Dispatch
+    // Keystroke, Composing & Bigram Association Dispatch
     // =========================================================================
 
     private fun switchKeyboardLayout(next: ImeKeyboardLayout) {
         commitRawOrFirstBeforeSwitch()
+        clearAssociations()
         activeLayout = next
         val updated = SenaNativePrefs.updateImeLayout(this, next)
         subPanelMode = SubPanelMode.MAIN_KEYBOARD
@@ -1521,6 +1745,7 @@ class SenaCompanionImeService : InputMethodService() {
 
     private fun toggleChineseAndEnglish() {
         commitRawOrFirstBeforeSwitch()
+        clearAssociations()
         val curCfg = SenaNativePrefs.loadConfig(this)
         val lastZh = ImeKeyboardLayout.fromWire(curCfg.lastChineseLayout)
         val next = ImeKeyboardLayout.nextChineseOrEnglishToggle(activeLayout, lastZh)
@@ -1533,6 +1758,8 @@ class SenaCompanionImeService : InputMethodService() {
 
     private fun onLetterKeyPressed(baseLowerChar: Char) {
         notifyCompanionKeystroke()
+        lastDirectSpaceMs = 0L
+        activeAssociations = emptyList()
 
         if (activeLayout == ImeKeyboardLayout.ENGLISH_QWERTY) {
             val outChar = if (shiftState != ShiftState.OFF) baseLowerChar.uppercaseChar() else baseLowerChar
@@ -1549,6 +1776,8 @@ class SenaCompanionImeService : InputMethodService() {
 
     private fun onPinyinCharPressed(ch: Char) {
         notifyCompanionKeystroke()
+        lastDirectSpaceMs = 0L
+        activeAssociations = emptyList()
         lockedT9SylUi = null
         val wasComposing = pinyinEngine.isComposing
         val snap = pinyinEngine.appendKey(ch, activeLayout)
@@ -1562,6 +1791,8 @@ class SenaCompanionImeService : InputMethodService() {
 
     private fun onDigitOrPunctuationPressed(token: String) {
         notifyCompanionKeystroke()
+        lastDirectSpaceMs = 0L
+        clearAssociations()
         if (pinyinEngine.isComposing) {
             val (committed, _) = pinyinEngine.chooseCandidate(0, activeLayout)
             pinyinEngine.clear()
@@ -1577,17 +1808,36 @@ class SenaCompanionImeService : InputMethodService() {
         }
     }
 
-    private fun onSpacePressed() {
+    private fun onSpacePressed(cfg: SyncedConfig) {
         notifyCompanionKeystroke()
         if (pinyinEngine.isComposing) {
+            lastDirectSpaceMs = 0L
             selectCandidateAtIndex(0)
-        } else {
-            commitDirectText(" ")
+            return
         }
+        clearAssociations()
+        val now = SystemClock.uptimeMillis()
+        val ic = currentInputConnection
+        if (cfg.doubleSpacePeriodEnabled && ic != null && now - lastDirectSpaceMs in 40L..340L) {
+            val before = ic.getTextBeforeCursor(2, 0)?.toString().orEmpty()
+            if (before.length == 2 && before[1] == ' ' && !before[0].isWhitespace()) {
+                val period = if (activeLayout == ImeKeyboardLayout.ENGLISH_QWERTY) ". " else "。"
+                ic.beginBatchEdit()
+                ic.deleteSurroundingText(1, 0)
+                ic.commitText(period, 1)
+                ic.endBatchEdit()
+                lastDirectSpaceMs = 0L
+                return
+            }
+        }
+        lastDirectSpaceMs = now
+        commitDirectText(" ")
     }
 
     private fun onEnterPressed() {
         SenaHapticEngine.onActionClick(this, rootContainer)
+        lastDirectSpaceMs = 0L
+        clearAssociations()
         val ic = currentInputConnection ?: return
         if (pinyinEngine.isComposing) {
             val raw = pinyinEngine.currentRawBuffer()
@@ -1606,6 +1856,7 @@ class SenaCompanionImeService : InputMethodService() {
     private fun handleBackspaceTap() {
         SenaHapticEngine.onKeystroke(this, rootContainer)
         notifyCompanionKeystroke()
+        lastDirectSpaceMs = 0L
         if (pinyinEngine.isComposing) {
             lockedT9SylUi = null
             pinyinEngine.backspace(activeLayout)
@@ -1618,6 +1869,7 @@ class SenaCompanionImeService : InputMethodService() {
             rebuildKeyboardDeck(SenaNativePrefs.loadConfig(this))
             return
         }
+        clearAssociations()
         val ic = currentInputConnection ?: return
         val selected = ic.getSelectedText(0)
         if (!selected.isNullOrEmpty()) {
@@ -1633,9 +1885,16 @@ class SenaCompanionImeService : InputMethodService() {
         lockedT9SylUi = null
         val (committed, remainingSnap) = pinyinEngine.chooseCandidate(index, activeLayout)
         if (remainingSnap.rawBuffer.isEmpty()) {
-            val suffix = if (activeLayout == ImeKeyboardLayout.ENGLISH_QWERTY) " " else ""
+            val isEnMode = activeLayout == ImeKeyboardLayout.ENGLISH_QWERTY
+            val suffix = if (isEnMode) " " else ""
             ic.commitText(committed + suffix, 1)
+            activeAssociations = if (!isEnMode) {
+                pinyinEngine.predictNextWords(committed, limit = 12)
+            } else {
+                emptyList()
+            }
         } else {
+            activeAssociations = emptyList()
             ic.beginBatchEdit()
             ic.commitText(committed, 1)
             ic.setComposingText(remainingSnap.displayComposing, 1)
@@ -1647,19 +1906,65 @@ class SenaCompanionImeService : InputMethodService() {
         }
     }
 
+    private fun clearAssociations() {
+        if (activeAssociations.isEmpty()) return
+        activeAssociations = emptyList()
+        if (!pinyinEngine.isComposing) {
+            syncTopBarModeVisibility()
+        }
+    }
+
+    private fun syncTopBarModeVisibility() {
+        val candFontSp = if (largeCandidateFont) 19f else 17f
+        if (!pinyinEngine.isComposing && activeAssociations.isEmpty()) {
+            composingSyllableTv?.visibility = View.GONE
+            composingRightWrap?.visibility = View.GONE
+            idleRightWrap?.visibility = View.VISIBLE
+            candidateRow?.removeAllViews()
+            expandCandChevronTv?.text = "⌄"
+            return
+        }
+
+        if (!pinyinEngine.isComposing && activeAssociations.isNotEmpty()) {
+            composingSyllableTv?.visibility = View.GONE
+            idleRightWrap?.visibility = View.GONE
+            composingRightWrap?.visibility = View.VISIBLE
+            expandCandChevronTv?.text = "✕"
+
+            val row = candidateRow ?: return
+            row.removeAllViews()
+            candidateScrollView?.scrollTo(0, 0)
+            activeAssociations.forEachIndexed { idx, assoc ->
+                row.addView(TextView(this).apply {
+                    text = assoc
+                    gravity = Gravity.CENTER
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, candFontSp)
+                    setTypeface(null, if (idx == 0) Typeface.BOLD else Typeface.NORMAL)
+                    setTextColor(Color.parseColor(if (idx == 0) activeTheme.accentHex else activeTheme.textPrimaryHex))
+                    setPadding(dp(14), dp(6), dp(14), dp(6))
+                    setOnClickListener {
+                        SenaHapticEngine.onKeystroke(this@SenaCompanionImeService, this)
+                        currentInputConnection?.commitText(assoc, 1)
+                        pinyinEngine.recordUserSelection(assoc)
+                        activeAssociations = pinyinEngine.predictNextWords(assoc, limit = 12)
+                        syncTopBarModeVisibility()
+                    }
+                })
+            }
+        }
+    }
+
     private fun applyDecodeSnapshot(snap: DecodeSnapshot, skipIcComposingUpdate: Boolean = false) {
         val ic = currentInputConnection
         if (snap.rawBuffer.isEmpty()) {
             if (!skipIcComposingUpdate) {
                 ic?.finishComposingText()
             }
-            composingSyllableTv?.visibility = View.GONE
-            composingTopWrap?.visibility = View.GONE
-            idleTopWrap?.visibility = View.VISIBLE
-            candidateRow?.removeAllViews()
+            syncTopBarModeVisibility()
             return
         }
 
+        activeAssociations = emptyList()
         if (!skipIcComposingUpdate) {
             ic?.setComposingText(snap.displayComposing, 1)
         }
@@ -1667,20 +1972,24 @@ class SenaCompanionImeService : InputMethodService() {
             text = snap.displayComposing
             visibility = View.VISIBLE
         }
-        idleTopWrap?.visibility = View.GONE
-        composingTopWrap?.visibility = View.VISIBLE
+        idleRightWrap?.visibility = View.GONE
+        composingRightWrap?.visibility = View.VISIBLE
+        expandCandChevronTv?.text = if (subPanelMode == SubPanelMode.CANDIDATE_GRID) "⌃" else "⌄"
 
         val row = candidateRow ?: return
         row.removeAllViews()
-        snap.candidates.forEachIndexed { idx, cand ->
+        candidateScrollView?.scrollTo(0, 0)
+        val candFontSp = if (largeCandidateFont) 19f else 17f
+
+        snap.candidates.take(30).forEachIndexed { idx, cand ->
             val isPrimary = idx == 0
             row.addView(TextView(this).apply {
                 text = cand.text
                 gravity = Gravity.CENTER
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, candFontSp)
                 setTypeface(null, if (isPrimary) Typeface.BOLD else Typeface.NORMAL)
-                setTextColor(Color.parseColor(if (isPrimary) "#1677FF" else "#111827"))
-                setPadding(dp(12), dp(6), dp(12), dp(6))
+                setTextColor(Color.parseColor(if (isPrimary) activeTheme.accentHex else activeTheme.textPrimaryHex))
+                setPadding(dp(14), dp(6), dp(14), dp(6))
                 setOnClickListener {
                     SenaHapticEngine.onKeystroke(this@SenaCompanionImeService, this)
                     selectCandidateAtIndex(idx)
@@ -1692,6 +2001,7 @@ class SenaCompanionImeService : InputMethodService() {
     private fun clearComposingBuffer() {
         pinyinEngine.clear()
         lockedT9SylUi = null
+        activeAssociations = emptyList()
         currentInputConnection?.commitText("", 1)
         applyDecodeSnapshot(pinyinEngine.decodeCurrent(activeLayout))
         rebuildKeyboardDeck(SenaNativePrefs.loadConfig(this))
@@ -1703,6 +2013,7 @@ class SenaCompanionImeService : InputMethodService() {
         val (firstText, _) = pinyinEngine.chooseCandidate(0, activeLayout)
         pinyinEngine.clear()
         lockedT9SylUi = null
+        activeAssociations = emptyList()
         ic?.commitText(firstText, 1)
         applyDecodeSnapshot(pinyinEngine.decodeCurrent(activeLayout), skipIcComposingUpdate = true)
     }
@@ -1727,10 +2038,13 @@ class SenaCompanionImeService : InputMethodService() {
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         val cfg = SenaNativePrefs.loadConfig(this)
+        syncVisualTokensFromConfig(cfg)
         activeLayout = ImeKeyboardLayout.fromWire(cfg.imeLayout)
         selectedRoleId = SenaNativePrefs.getSelectedQuickRole(this)
         pinyinEngine.clear()
         lockedT9SylUi = null
+        activeAssociations = emptyList()
+        lastDirectSpaceMs = 0L
 
         icController.onStartEditorSession(info)
         currentImeActionLabel = resolveImeActionLabel(info, cfg.isEn)
@@ -1757,6 +2071,7 @@ class SenaCompanionImeService : InputMethodService() {
         mainHandler.removeCallbacks(backspaceRepeatRunnable)
         pinyinEngine.clear()
         lockedT9SylUi = null
+        activeAssociations = emptyList()
         icController.onFinishEditorSession()
         val hidden = clingController.onWindowHidden(System.currentTimeMillis())
         peekingAvatar?.applyWallClingState(hidden)
@@ -1800,6 +2115,7 @@ class SenaCompanionImeService : InputMethodService() {
     private fun triggerInPlaceOptimize() {
         val cfg = SenaNativePrefs.loadConfig(this)
         val isEn = cfg.isEn
+        clearAssociations()
 
         if (isOptimizingNow) {
             activeCancel?.set(true)
@@ -1873,7 +2189,7 @@ class SenaCompanionImeService : InputMethodService() {
                     val now = System.currentTimeMillis()
                     if (now - lastPreviewMs >= 140L) {
                         lastPreviewMs = now
-                        val preview = partial.replace('\n', ' ').take(26)
+                        val preview = partial.replace('\n', ' ').take(24)
                         mainHandler.post {
                             if (!cancel.get()) {
                                 showInlineHint("$preview…")
@@ -1961,6 +2277,7 @@ class SenaCompanionImeService : InputMethodService() {
 
     private fun pasteClipboardIntoInput() {
         commitRawOrFirstBeforeSwitch()
+        clearAssociations()
         val ic = currentInputConnection ?: return
         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
         val clip = cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty()
@@ -1976,6 +2293,7 @@ class SenaCompanionImeService : InputMethodService() {
 
     private fun switchToOtherInputMethod() {
         commitRawOrFirstBeforeSwitch()
+        clearAssociations()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             if (switchToPreviousInputMethod()) return
         }
@@ -1984,11 +2302,12 @@ class SenaCompanionImeService : InputMethodService() {
     }
 
     // =========================================================================
-    // Sogou Minimalist Styling & Keycap Factories
+    // Skin-Aware Styling & Keycap Factories
     // =========================================================================
 
     private fun refreshTopBarState() {
         val cfg = SenaNativePrefs.loadConfig(this)
+        syncVisualTokensFromConfig(cfg)
         val isEn = cfg.isEn
 
         val allRoles = SenaNativePrefs.allRoleOptions(cfg)
@@ -2000,7 +2319,7 @@ class SenaCompanionImeService : InputMethodService() {
         roleTriggerTv?.apply {
             text = roleShort
             val roleOpen = subPanelMode == SubPanelMode.ROLE_PANEL
-            setTextColor(Color.parseColor(if (roleOpen) "#1677FF" else "#374151"))
+            setTextColor(Color.parseColor(if (roleOpen) activeTheme.accentHex else activeTheme.textPrimaryHex))
             setTypeface(null, if (roleOpen) Typeface.BOLD else Typeface.NORMAL)
         }
 
@@ -2019,7 +2338,7 @@ class SenaCompanionImeService : InputMethodService() {
             } else {
                 if (isEn) "AI Rewrite" else "AI帮写"
             }
-            background = flatPillBg(if (isOptimizingNow) "#EF4444" else "#1677FF", cornerDp = 999)
+            background = flatPillBg(if (isOptimizingNow) "#DC2626" else activeTheme.accentHex, cornerDp = 999)
         }
 
         collapseChevronTv?.text = if (subPanelMode != SubPanelMode.MAIN_KEYBOARD) "✕" else "⌄"
@@ -2053,13 +2372,13 @@ class SenaCompanionImeService : InputMethodService() {
             cornerRadius = dp(cornerDp).toFloat()
         }
 
-    private fun makeKeyRow(heightDp: Int, bottomMarginDp: Int = 5): LinearLayout =
+    private fun makeKeyRow(heightDp: Int, bottomMarginDp: Int = 5, scaleRow: Boolean = true): LinearLayout =
         LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                dp(heightDp)
+                if (scaleRow) scaledDp(heightDp) else dp(heightDp)
             ).apply { bottomMargin = dp(bottomMarginDp) }
         }
 
@@ -2069,8 +2388,8 @@ class SenaCompanionImeService : InputMethodService() {
             gravity = Gravity.CENTER
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
             setTypeface(null, Typeface.NORMAL)
-            setTextColor(Color.parseColor("#111827"))
-            background = sogouKeyBg("#FFFFFF", "#CFD4DC", cornerDp = 6)
+            setTextColor(Color.parseColor(activeTheme.textPrimaryHex))
+            background = sogouKeyBg(activeTheme.keyPrimaryHex, activeTheme.keyPrimaryRimHex, cornerDp = 6)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply {
                 marginStart = dp(2)
                 marginEnd = dp(2)
@@ -2093,18 +2412,36 @@ class SenaCompanionImeService : InputMethodService() {
         }
 
     private fun makeWhiteKey(label: String, weight: Float, textSp: Float = 15f, onTap: () -> Unit): TextView =
-        makeCustomKey(label, weight, "#FFFFFF", "#CFD4DC", "#111827", textSp, bold = false, onTap = onTap)
+        makeCustomKey(
+            label,
+            weight,
+            activeTheme.keyPrimaryHex,
+            activeTheme.keyPrimaryRimHex,
+            activeTheme.textPrimaryHex,
+            textSp,
+            bold = false,
+            onTap = onTap
+        )
 
     private fun makeFuncKey(label: String, weight: Float, textSp: Float = 13.5f, onTap: () -> Unit): TextView =
-        makeCustomKey(label, weight, "#DCE0E8", "#C3C8D2", "#111827", textSp, bold = false, onTap = onTap)
+        makeCustomKey(
+            label,
+            weight,
+            activeTheme.keyFuncHex,
+            activeTheme.keyFuncRimHex,
+            activeTheme.textPrimaryHex,
+            textSp,
+            bold = false,
+            onTap = onTap
+        )
 
     private fun makeEnterActionKey(weight: Float): TextView {
         val label = if (pinyinEngine.isComposing) "确认" else currentImeActionLabel
         return makeCustomKey(
             label = label,
             weight = weight,
-            fillHex = "#1677FF",
-            rimHex = "#0F5ED6",
+            fillHex = activeTheme.accentHex,
+            rimHex = activeTheme.accentRimHex,
             textHex = "#FFFFFF",
             textSp = 13.5f,
             bold = true
@@ -2156,8 +2493,8 @@ class SenaCompanionImeService : InputMethodService() {
             text = "⌫"
             gravity = Gravity.CENTER
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
-            setTextColor(Color.parseColor("#111827"))
-            background = sogouKeyBg("#DCE0E8", "#C3C8D2", cornerDp = 6)
+            setTextColor(Color.parseColor(activeTheme.textPrimaryHex))
+            background = sogouKeyBg(activeTheme.keyFuncHex, activeTheme.keyFuncRimHex, cornerDp = 6)
             layoutParams = if (verticalStack) {
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, weight).apply {
                     bottomMargin = dp(5)
@@ -2191,7 +2528,7 @@ class SenaCompanionImeService : InputMethodService() {
         LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            background = sogouKeyBg("#FFFFFF", "#CFD4DC", cornerDp = 6)
+            background = sogouKeyBg(activeTheme.keyPrimaryHex, activeTheme.keyPrimaryRimHex, cornerDp = 6)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply {
                 marginStart = dp(2)
                 marginEnd = dp(2)
@@ -2201,13 +2538,13 @@ class SenaCompanionImeService : InputMethodService() {
                 gravity = Gravity.CENTER
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
                 setTypeface(null, Typeface.BOLD)
-                setTextColor(Color.parseColor("#111827"))
+                setTextColor(Color.parseColor(activeTheme.textPrimaryHex))
             })
             addView(TextView(this@SenaCompanionImeService).apply {
                 text = digit
                 gravity = Gravity.CENTER
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
-                setTextColor(Color.parseColor("#9CA3AF"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+                setTextColor(Color.parseColor(activeTheme.textSecondaryHex))
             })
             setOnTouchListener { v, ev ->
                 when (ev.actionMasked) {
@@ -2231,8 +2568,8 @@ class SenaCompanionImeService : InputMethodService() {
             text = label
             gravity = Gravity.CENTER
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            setTextColor(Color.parseColor("#111827"))
-            background = sogouKeyBg("#DCE0E8", "#C3C8D2", cornerDp = 6)
+            setTextColor(Color.parseColor(activeTheme.textPrimaryHex))
+            background = sogouKeyBg(activeTheme.keyFuncHex, activeTheme.keyFuncRimHex, cornerDp = 6)
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f).apply {
                 if (bottomGapDp > 0) bottomMargin = dp(bottomGapDp)
             }

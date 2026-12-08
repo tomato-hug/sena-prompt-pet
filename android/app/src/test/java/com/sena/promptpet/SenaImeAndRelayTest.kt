@@ -4,6 +4,7 @@ import com.sena.promptpet.core.ImeKeyboardLayout
 import com.sena.promptpet.core.PromptCompilerEngine
 import com.sena.promptpet.core.RelayExhaustionKind
 import com.sena.promptpet.core.SenaNativePrefs
+import com.sena.promptpet.core.SenaSkinTheme
 import com.sena.promptpet.core.SyncedConfig
 import com.sena.promptpet.ime.SenaPinyinImeEngine
 import com.sena.promptpet.ime.SenaWallClingController
@@ -18,6 +19,10 @@ class SenaImeAndRelayTest {
     @Test
     fun fullPinyinJianpinT9AndXiaoheShuangpinDecodeAccurateChineseCandidates() {
         val engine = SenaPinyinImeEngine()
+        assertTrue(
+            "Expected full offline lexicon loaded (>= 100k phrases), got ${SenaPinyinImeEngine.loadedPhraseCount}",
+            SenaPinyinImeEngine.loadedPhraseCount >= 100_000
+        )
 
         // 1. Continuous multi-syllable Full Pinyin sentence assembly
         for (ch in "bangwoxiegedenglugongneng") {
@@ -55,6 +60,67 @@ class SenaImeAndRelayTest {
     }
 
     @Test
+    fun pelicanAcceptanceCaseResolvesT9LatticeFullPinyinJianpinAndBigramAssociation() {
+        val engine = SenaPinyinImeEngine()
+
+        // 1. 9-Key T9 "8448" -> must resolve ambiguity 48=(gu|hu) via lattice to "ti'hu" -> #1 "鹈鹕"
+        for (ch in "8448") {
+            engine.appendKey(ch, ImeKeyboardLayout.T9_PINYIN)
+        }
+        val t9Pelican = engine.decodeCurrent(ImeKeyboardLayout.T9_PINYIN)
+        assertEquals("ti'hu", t9Pelican.displayComposing)
+        assertEquals("鹈鹕", t9Pelican.candidates.first().text)
+        assertTrue(t9Pelican.t9SidebarSyllables.contains("ti"))
+        assertTrue(t9Pelican.t9SidebarSyllables.contains("hu"))
+        engine.clear()
+
+        // 2. 26-Key Full Pinyin "tihu" -> #1 "鹈鹕"
+        for (ch in "tihu") {
+            engine.appendKey(ch, ImeKeyboardLayout.QWERTY_PINYIN)
+        }
+        val fullPelican = engine.decodeCurrent(ImeKeyboardLayout.QWERTY_PINYIN)
+        assertEquals("ti'hu", fullPelican.displayComposing)
+        assertEquals("鹈鹕", fullPelican.candidates.first().text)
+        engine.clear()
+
+        // 3. Jianpin "th" -> includes "鹈鹕"
+        for (ch in "th") {
+            engine.appendKey(ch, ImeKeyboardLayout.QWERTY_PINYIN)
+        }
+        val jianPelican = engine.decodeCurrent(ImeKeyboardLayout.QWERTY_PINYIN)
+        assertTrue(jianPelican.candidates.any { it.text == "鹈鹕" })
+        engine.clear()
+
+        // 4. Single characters "鹈" in "ti", "鹕" in "hu", and Bigram association "鹈" -> "鹕"
+        for (ch in "ti") engine.appendKey(ch, ImeKeyboardLayout.QWERTY_PINYIN)
+        assertTrue(engine.decodeCurrent(ImeKeyboardLayout.QWERTY_PINYIN).candidates.any { it.text == "鹈" })
+        engine.clear()
+
+        for (ch in "hu") engine.appendKey(ch, ImeKeyboardLayout.QWERTY_PINYIN)
+        assertTrue(engine.decodeCurrent(ImeKeyboardLayout.QWERTY_PINYIN).candidates.any { it.text == "鹕" })
+        engine.clear()
+
+        val nextAssoc = engine.predictNextWords("鹈")
+        assertTrue(nextAssoc.isNotEmpty())
+        assertEquals("鹕", nextAssoc.first())
+    }
+
+    @Test
+    fun allFiveSkinKeyboardPalettesMeetWcagContrastThresholds() {
+        for (skin in SenaNativePrefs.SKINS_CATALOG) {
+            val pal = SenaSkinTheme.forSkin(skin.id)
+            val primaryContrast = SenaSkinTheme.contrastRatio(pal.textPrimaryHex, pal.keyPrimaryHex)
+            val funcContrast = SenaSkinTheme.contrastRatio(pal.textPrimaryHex, pal.keyFuncHex)
+            val accentBtnContrast = SenaSkinTheme.contrastRatio("#FFFFFF", pal.accentHex)
+            val accentCandContrast = SenaSkinTheme.contrastRatio(pal.accentHex, pal.chassisHex)
+            assertTrue("${skin.id} primary key contrast=$primaryContrast < 7.0", primaryContrast >= 7.0)
+            assertTrue("${skin.id} func key contrast=$funcContrast < 7.0", funcContrast >= 7.0)
+            assertTrue("${skin.id} accent white text contrast=$accentBtnContrast < 4.5", accentBtnContrast >= 4.5)
+            assertTrue("${skin.id} accent candidate contrast=$accentCandContrast < 3.5", accentCandContrast >= 3.5)
+        }
+    }
+
+    @Test
     fun wallClingStateMachineRestrictsToClingClipsAndEnforcesTenSecondSuggestWithAutoMute() {
         val ctrl = SenaWallClingController()
         var now = 1_000L
@@ -63,7 +129,6 @@ class SenaImeAndRelayTest {
         now += 350L
         assertEquals(WallClingState.CLING_LISTENING, ctrl.onEnterClipFinished(now))
 
-        // Verify 2s listen -> 6s rest -> 20s 0fps dormant freeze when draft is empty
         now += 100L
         assertEquals(WallClingState.CLING_TYPING, ctrl.onKeystroke(now))
         assertEquals(
@@ -78,23 +143,19 @@ class SenaImeAndRelayTest {
         assertEquals(WallClingState.CLING_DORMANT_STILL, dormant)
         assertEquals(0, dormant.fps)
 
-        // Verify 3 ignored 10-second suggestions auto-mute the host app for 30 minutes
         for (round in 1..3) {
             now += 30_000L
             ctrl.onKeystroke(now)
             val draft = "帮我设计第${round}版高并发微服务订单幂等防重架构方案"
-            // Composing Pinyin blocks premature suggestion
             assertEquals(
                 WallClingState.CLING_TYPING,
                 ctrl.onIdleTick(now + 11_000L, draft, isComposingPinyin = true, false, true, false)
             )
-            // Once committed and idle >= 10s -> CLING_SUGGEST_READY
             now += 11_000L
             assertEquals(
                 WallClingState.CLING_SUGGEST_READY,
                 ctrl.onIdleTick(now + 10_500L, draft, isComposingPinyin = false, false, true, false)
             )
-            // Continuing to type dismisses in 0ms and counts an ignore
             now += 10_600L
             assertEquals(WallClingState.CLING_TYPING, ctrl.onKeystroke(now))
         }
@@ -147,18 +208,25 @@ class SenaImeAndRelayTest {
             PromptCompilerEngine.classifyRelayExhaustion("""{"error":{"code":"relay_budget_circuit_open"}}""")
         )
 
-        // Verify all 5 v2.2.0 skins (including patissier) round-trip cleanly
         assertEquals(5, SenaNativePrefs.SKINS_CATALOG.size)
         val cfg = SyncedConfig(
-            skin = "patissier",
+            skin = "jinli",
             providerMode = "official_relay",
             officialRelayUrl = prodRelay,
             imeLayout = ImeKeyboardLayout.T9_PINYIN.wireValue,
+            keyboardHeightTier = "tall",
+            candidateFontLarge = true,
+            oneHandMode = "right",
+            doubleSpacePeriodEnabled = true,
         )
         val decoded = SenaNativePrefs.decodeConfigJson(SenaNativePrefs.encodeConfigJson(cfg))
-        assertEquals("patissier", decoded.skin)
+        assertEquals("jinli", decoded.skin)
         assertEquals("official_relay", decoded.providerMode)
         assertEquals(prodRelay, decoded.officialRelayUrl)
         assertEquals("t9_pinyin", decoded.imeLayout)
+        assertEquals("tall", decoded.keyboardHeightTier)
+        assertTrue(decoded.candidateFontLarge)
+        assertEquals("right", decoded.oneHandMode)
+        assertTrue(decoded.doubleSpacePeriodEnabled)
     }
 }

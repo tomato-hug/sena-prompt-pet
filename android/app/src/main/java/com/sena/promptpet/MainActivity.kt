@@ -23,7 +23,6 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
-import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Switch
@@ -32,6 +31,8 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import com.sena.promptpet.core.ImeKeyboardLayout
 import com.sena.promptpet.core.MobileReleaseParser
 import com.sena.promptpet.core.MobileReleaseSummary
@@ -43,6 +44,7 @@ import com.sena.promptpet.core.RoleShelfEngine
 import com.sena.promptpet.core.RoleShelfState
 import com.sena.promptpet.core.SenaHapticEngine
 import com.sena.promptpet.core.SenaNativePrefs
+import com.sena.promptpet.core.SenaSkinTheme
 import com.sena.promptpet.core.SyncedConfig
 import com.sena.promptpet.ui.PeekingSenaView
 import java.net.HttpURLConnection
@@ -55,14 +57,15 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Sogou-Inspired Minimalist Sena Input Method App (`MainActivity`).
+ * Sogou-Inspired Minimalist Sena Input Method App (`MainActivity` v2).
  *
- * Clean 3-Tab Architecture (`键盘` · `帮写` · `设置`):
- * 1. `键盘` (Home): Progressive 1-step activation banner, visual 9-Key vs 26-Key layout cards,
- *    Shuangpin selector, and minimalist 5-skin companion preview.
- * 2. `帮写` (AI Studio): Clean role & Direct/Deep selector, spacious draft card, 1-tap AI prompt
- *    optimization, and recent local history list.
- * 3. `设置` (Settings): Standard grouped white cells with clean switches and modal AI channel dialog.
+ * Fixes & Upgrades:
+ * - Android 15 (`targetSdk = 35`) Edge-to-Edge WindowInsets safe-area padding on top bar & bottom tabs
+ *   (`statusBars() | displayCutout()` and `navigationBars()`), eliminating status bar overlap.
+ * - Non-clipping 2-row equal-width skin grid (all 5 skins visible at once with live keyboard theme preview)
+ *   and 3-column Shuangpin/English row (zero horizontal truncation even at 130% system font scale).
+ * - Dynamic `WRAP_CONTENT` (`minHeight = 52dp`) setting rows across 4 complete setting groups:
+ *   `输入与词库`, `键盘外观` (height / candidate font / one-handed mode), `AI 与角色`, `通用与关于`.
  */
 class MainActivity : AppCompatActivity() {
 
@@ -80,6 +83,10 @@ class MainActivity : AppCompatActivity() {
     private var imeLayout: String = ImeKeyboardLayout.QWERTY_PINYIN.wireValue
     private var numberRowEnabled: Boolean = false
     private var idleSuggestEnabled: Boolean = true
+    private var keyboardHeightTier: String = "standard"
+    private var candidateFontLarge: Boolean = false
+    private var oneHandMode: String = "off"
+    private var doubleSpacePeriodEnabled: Boolean = true
 
     private var customRoles: MutableList<RoleOption> = mutableListOf()
     private var roleShelfState: RoleShelfState = RoleShelfState()
@@ -92,6 +99,8 @@ class MainActivity : AppCompatActivity() {
     private var pendingMissingTokens: MutableList<String> = mutableListOf()
 
     // Top bar & tab navigation views
+    private lateinit var topBarContainer: LinearLayout
+    private lateinit var bottomNavContainer: LinearLayout
     private lateinit var topTitleTv: TextView
     private lateinit var topImeStatusBadge: TextView
     private val tabPages = mutableListOf<View>()
@@ -105,9 +114,14 @@ class MainActivity : AppCompatActivity() {
     private lateinit var t9TitleTv: TextView
     private lateinit var qwertyTitleTv: TextView
     private val extraSchemePills = mutableMapOf<String, TextView>()
+    private lateinit var avatarBoxFrame: FrameLayout
     private lateinit var avatarView: PeekingSenaView
     private lateinit var activeSkinNameTv: TextView
-    private val skinChipViews = mutableMapOf<String, TextView>()
+    private val skinCardViews = mutableMapOf<String, LinearLayout>()
+    private val skinTitleViews = mutableMapOf<String, TextView>()
+    private lateinit var quickChannelSubTv: TextView
+    private lateinit var quickHeightSubTv: TextView
+    private lateinit var quickOneHandSubTv: TextView
 
     // Tab 1 (`帮写`) views
     private lateinit var studioRoleTriggerTv: TextView
@@ -125,11 +139,16 @@ class MainActivity : AppCompatActivity() {
     // Tab 2 (`设置`) views
     private lateinit var hapticSwitch: Switch
     private lateinit var numberRowSwitch: Switch
+    private lateinit var doubleSpaceSwitch: Switch
     private lateinit var idleSuggestSwitch: Switch
+    private lateinit var heightValueTv: TextView
+    private lateinit var candFontValueTv: TextView
+    private lateinit var oneHandValueTv: TextView
     private lateinit var triageValueTv: TextView
     private lateinit var aiChannelValueTv: TextView
     private lateinit var roleCountValueTv: TextView
     private lateinit var languageValueTv: TextView
+    private lateinit var lexiconInfoValueTv: TextView
     private lateinit var versionValueTv: TextView
 
     private val isEn: Boolean get() = currentLocale == "en"
@@ -188,6 +207,10 @@ class MainActivity : AppCompatActivity() {
         imeLayout = cfg.imeLayout
         numberRowEnabled = cfg.numberRowEnabled
         idleSuggestEnabled = cfg.idleSuggestEnabled
+        keyboardHeightTier = cfg.keyboardHeightTier
+        candidateFontLarge = cfg.candidateFontLarge
+        oneHandMode = cfg.oneHandMode
+        doubleSpacePeriodEnabled = cfg.doubleSpacePeriodEnabled
         customRoles = cfg.customRoles.toMutableList()
         roleShelfState = SenaNativePrefs.loadRoleShelfState(this)
     }
@@ -207,7 +230,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     // =========================================================================
-    // Root Minimalist 3-Tab Shell
+    // Root Minimalist 3-Tab Shell with Android 15 Edge-to-Edge Safe Area
     // =========================================================================
 
     private fun buildMinimalistRootUi() {
@@ -220,33 +243,40 @@ class MainActivity : AppCompatActivity() {
             )
         }
 
-        // 1. Minimalist Pure White Top Bar (50dp)
-        val topBar = LinearLayout(this).apply {
+        // 1. Minimalist Pure White Top Bar (Safe-Area Insets dynamically applied below)
+        topBarContainer = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setBackgroundColor(Color.WHITE)
             setPadding(dp(18), 0, dp(16), 0)
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(50))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(52)
+            )
         }
         topTitleTv = TextView(this).apply {
             setTextColor(Color.parseColor("#111827"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 17.5f)
             setTypeface(null, Typeface.BOLD)
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(10)
+            }
         }
-        topBar.addView(topTitleTv)
+        topBarContainer.addView(topTitleTv)
 
         topImeStatusBadge = TextView(this).apply {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             setTypeface(null, Typeface.BOLD)
-            setPadding(dp(10), dp(4), dp(10), dp(4))
+            setPadding(dp(11), dp(5), dp(11), dp(5))
             setOnClickListener {
                 SenaHapticEngine.onLightTap(this@MainActivity, this)
                 handleQuickImeStatusTap()
             }
         }
-        topBar.addView(topImeStatusBadge)
-        root.addView(topBar)
+        topBarContainer.addView(topImeStatusBadge)
+        root.addView(topBarContainer)
 
         root.addView(makeHairline("#EBECEF"))
 
@@ -264,8 +294,8 @@ class MainActivity : AppCompatActivity() {
 
         root.addView(makeHairline("#E5E7EB"))
 
-        // 3. Sogou Minimalist Bottom 3-Tab Bar (54dp)
-        val bottomNav = LinearLayout(this).apply {
+        // 3. Sogou Minimalist Bottom 3-Tab Bar (Safe-Area Navigation Bar Inset applied below)
+        bottomNavContainer = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setBackgroundColor(Color.WHITE)
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(54))
@@ -282,7 +312,7 @@ class MainActivity : AppCompatActivity() {
             val tabCell = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
+                layoutParams = LinearLayout.LayoutParams(0, dp(54), 1f)
                 setOnClickListener {
                     if (activeTabIndex != idx) {
                         SenaHapticEngine.onLightTap(this@MainActivity, this)
@@ -305,11 +335,30 @@ class MainActivity : AppCompatActivity() {
             tabIndicatorViews.add(indicator)
             tabCell.addView(labelTv)
             tabCell.addView(indicator)
-            bottomNav.addView(tabCell)
+            bottomNavContainer.addView(tabCell)
         }
-        root.addView(bottomNav)
+        root.addView(bottomNavContainer)
+
+        // Android 15 (targetSdk 35) Edge-to-Edge Safe-Area Listener
+        ViewCompat.setOnApplyWindowInsetsListener(root) { _, windowInsets ->
+            val sysBars = windowInsets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+            topBarContainer.setPadding(dp(18), sysBars.top, dp(16), 0)
+            topBarContainer.layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(52) + sysBars.top
+            )
+            bottomNavContainer.setPadding(0, 0, 0, sysBars.bottom)
+            bottomNavContainer.layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(54) + sysBars.bottom
+            )
+            windowInsets
+        }
 
         setContentView(root)
+        ViewCompat.requestApplyInsets(root)
         selectTab(activeTabIndex)
         refreshAllUiStates()
     }
@@ -338,7 +387,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     // =========================================================================
-    // Tab 0: `键盘` (Sogou Minimalist Home)
+    // Tab 0: `键盘` (Sogou Minimalist Home — Zero Clipping)
     // =========================================================================
 
     private fun buildKeyboardHomeTab(): View {
@@ -359,13 +408,13 @@ class MainActivity : AppCompatActivity() {
         }
         page.addView(activationHost)
 
-        // 2. Visual Keyboard Layout Section (9-Key T9 vs 26-Key QWERTY + Shuangpin)
+        // 2. Visual Keyboard Layout Section (9-Key T9 vs 26-Key QWERTY + Full-Width 3-Column Extra Schemes)
         page.addView(makeSectionHeader(if (isEn) "Keyboard Layout" else "默认键盘布局"))
 
         val layoutCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = surfaceBg("#FFFFFF", cornerDp = 14)
-            setPadding(dp(14), dp(14), dp(14), dp(12))
+            setPadding(dp(14), dp(14), dp(14), dp(14))
         }
 
         val visualRow = LinearLayout(this).apply {
@@ -414,17 +463,24 @@ class MainActivity : AppCompatActivity() {
 
         layoutCard.addView(makeHairline("#F0F1F5", topMarginDp = 12, bottomMarginDp = 10))
 
-        val schemeRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        schemeRow.addView(TextView(this).apply {
-            text = if (isEn) "More" else "其他方案"
+        layoutCard.addView(TextView(this).apply {
+            text = if (isEn) "Other Input Schemes" else "其他输入方案"
             setTextColor(Color.parseColor("#6B7280"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(8) }
         })
 
+        // 3-Column Equal-Width Grid (Zero horizontal overflow even at 130% large font!)
+        val schemeGridRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
         extraSchemePills.clear()
         val extraLayouts = listOf(
             ImeKeyboardLayout.SHUANGPIN_XIAOHE to (if (isEn) "Xiaohe" else "小鹤双拼"),
@@ -434,13 +490,11 @@ class MainActivity : AppCompatActivity() {
         extraLayouts.forEachIndexed { idx, (lay, lbl) ->
             val pill = TextView(this).apply {
                 text = lbl
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                setPadding(dp(10), dp(5), dp(10), dp(5))
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply {
-                    if (idx < extraLayouts.lastIndex) marginEnd = dp(6)
+                gravity = Gravity.CENTER
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                setPadding(dp(6), dp(8), dp(6), dp(8))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (idx < extraLayouts.lastIndex) marginEnd = dp(8)
                 }
                 setOnClickListener {
                     SenaHapticEngine.onLightTap(this@MainActivity, this)
@@ -450,13 +504,13 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             extraSchemePills[lay.wireValue] = pill
-            schemeRow.addView(pill)
+            schemeGridRow.addView(pill)
         }
-        layoutCard.addView(schemeRow)
+        layoutCard.addView(schemeGridRow)
         page.addView(layoutCard)
 
-        // 3. Minimalist Sena Companion Skin Section
-        page.addView(makeSectionHeader(if (isEn) "Wall-Cling Companion" else "伴写皮肤"))
+        // 3. Companion Skin & Keyboard Theme Card (Non-Clipping 2-Row 3+2 Grid!)
+        page.addView(makeSectionHeader(if (isEn) "Companion & Keyboard Theme" else "伴写形象与键盘主题"))
 
         val skinCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -467,9 +521,9 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val avatarBox = FrameLayout(this).apply {
-            background = surfaceBg("#F5F6F8", cornerDp = 10)
-            layoutParams = LinearLayout.LayoutParams(dp(50), dp(46))
+        avatarBoxFrame = FrameLayout(this).apply {
+            background = surfaceBg("#ECEEF2", cornerDp = 10)
+            layoutParams = LinearLayout.LayoutParams(dp(52), dp(48))
         }
         avatarView = PeekingSenaView(this).apply {
             loadSkinSprite(currentSkin)
@@ -480,8 +534,8 @@ class MainActivity : AppCompatActivity() {
                 postDelayed({ setCastingPulse(false) }, 900L)
             }
         }
-        avatarBox.addView(avatarView)
-        skinTop.addView(avatarBox)
+        avatarBoxFrame.addView(avatarView)
+        skinTop.addView(avatarBoxFrame)
 
         val skinMetaCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -497,9 +551,9 @@ class MainActivity : AppCompatActivity() {
         skinMetaCol.addView(activeSkinNameTv)
         skinMetaCol.addView(TextView(this).apply {
             text = if (isEn) {
-                "Perched quietly on keyboard top bar · Zero floating window"
+                "Syncs wall-cling companion with low-glare keyboard theme colors"
             } else {
-                "仅在键盘顶栏轻量趴墙伴写，无悬浮窗打扰"
+                "切换皮肤同步联动键盘护眼主题色，无悬浮窗打扰"
             }
             setTextColor(Color.parseColor("#6B7280"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
@@ -511,46 +565,153 @@ class MainActivity : AppCompatActivity() {
         skinTop.addView(skinMetaCol)
         skinCard.addView(skinTop)
 
-        val skinScroll = HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
+        // 2-Row Non-Clipping Skin Grid (Row 1: 3 skins, Row 2: 2 skins) — Zero "瓷云鹤" cutoff!
+        skinCardViews.clear()
+        skinTitleViews.clear()
+        val skins = SenaNativePrefs.SKINS_CATALOG
+        val rowsSpec = listOf(skins.subList(0, 3), skins.subList(3, skins.size))
+        rowsSpec.forEachIndexed { rIdx, rowSkins ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    topMargin = if (rIdx == 0) dp(12) else dp(8)
+                }
+            }
+            rowSkins.forEachIndexed { cIdx, skin ->
+                val pal = SenaSkinTheme.forSkin(skin.id)
+                val titleTv = TextView(this).apply {
+                    text = if (isEn) skin.nameEn else skin.nameZh
+                    gravity = Gravity.CENTER
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                }
+                val cell = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER
+                    setPadding(dp(8), dp(9), dp(8), dp(9))
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        if (cIdx < rowSkins.lastIndex) marginEnd = dp(8)
+                    }
+                    addView(View(this@MainActivity).apply {
+                        background = surfaceBg(pal.accentHex, cornerDp = 999)
+                        layoutParams = LinearLayout.LayoutParams(dp(8), dp(8)).apply {
+                            marginEnd = dp(6)
+                        }
+                    })
+                    addView(titleTv)
+                    setOnClickListener {
+                        SenaHapticEngine.onLightTap(this@MainActivity, this)
+                        currentSkin = skin.id
+                        avatarView.loadSkinSprite(skin.id)
+                        persistCurrentConfig()
+                        refreshSkinSection()
+                    }
+                }
+                skinCardViews[skin.id] = cell
+                skinTitleViews[skin.id] = titleTv
+                row.addView(cell)
+            }
+            if (rowSkins.size < 3) {
+                // Keep 3-column grid width symmetry on Row 2
+                row.addView(View(this).apply {
+                    layoutParams = LinearLayout.LayoutParams(0, 1, 1f).apply {
+                        marginStart = dp(8)
+                    }
+                })
+            }
+            skinCard.addView(row)
+        }
+        page.addView(skinCard)
+
+        // 4. Quick Appearance & AI Channel Summary Strip (Prevents key options feeling buried!)
+        page.addView(makeSectionHeader(if (isEn) "Quick Controls" else "快捷状态与外观"))
+        val quickRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(12) }
+            )
         }
-        val skinRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        skinChipViews.clear()
-        for (skin in SenaNativePrefs.SKINS_CATALOG) {
-            val chip = TextView(this).apply {
-                text = if (isEn) skin.nameEn else skin.nameZh
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-                setPadding(dp(12), dp(6), dp(12), dp(6))
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { marginEnd = dp(8) }
-                setOnClickListener {
-                    SenaHapticEngine.onLightTap(this@MainActivity, this)
-                    currentSkin = skin.id
-                    avatarView.loadSkinSprite(skin.id)
-                    persistCurrentConfig()
-                    refreshSkinSection()
-                }
+        quickChannelSubTv = TextView(this)
+        quickHeightSubTv = TextView(this)
+        quickOneHandSubTv = TextView(this)
+
+        quickRow.addView(
+            makeQuickSummaryTile(
+                title = if (isEn) "AI Channel" else "AI 通道",
+                subTv = quickChannelSubTv,
+                marginEndDp = 8
+            ) {
+                showAiChannelModalDialog()
             }
-            skinChipViews[skin.id] = chip
-            skinRow.addView(chip)
-        }
-        skinScroll.addView(skinRow)
-        skinCard.addView(skinScroll)
-        page.addView(skinCard)
+        )
+        quickRow.addView(
+            makeQuickSummaryTile(
+                title = if (isEn) "Height" else "键盘高度",
+                subTv = quickHeightSubTv,
+                marginEndDp = 8
+            ) {
+                cycleKeyboardHeightTier()
+            }
+        )
+        quickRow.addView(
+            makeQuickSummaryTile(
+                title = if (isEn) "One-Hand" else "单手模式",
+                subTv = quickOneHandSubTv,
+                marginEndDp = 0
+            ) {
+                cycleOneHandMode()
+            }
+        )
+        page.addView(quickRow)
 
         scroll.addView(page)
         return scroll
     }
 
-    /**
-     * Draws a crisp Sogou-style mini keycap preview card for 9-Key T9 vs 26-Key QWERTY.
-     */
+    private fun makeQuickSummaryTile(
+        title: String,
+        subTv: TextView,
+        marginEndDp: Int,
+        onTap: () -> Unit,
+    ): LinearLayout =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            background = surfaceBg("#FFFFFF", cornerDp = 12)
+            setPadding(dp(8), dp(12), dp(8), dp(12))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                if (marginEndDp > 0) marginEnd = dp(marginEndDp)
+            }
+            addView(TextView(this@MainActivity).apply {
+                text = title
+                gravity = Gravity.CENTER
+                setTextColor(Color.parseColor("#111827"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                setTypeface(null, Typeface.BOLD)
+            })
+            subTv.apply {
+                gravity = Gravity.CENTER
+                setTextColor(Color.parseColor("#1677FF"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(3) }
+            }
+            addView(subTv)
+            setOnClickListener {
+                SenaHapticEngine.onLightTap(this@MainActivity, this)
+                onTap()
+            }
+        }
+
     private fun buildVisualLayoutOptionCard(
         isT9: Boolean,
         titleTv: TextView,
@@ -564,7 +725,6 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(10), dp(12), dp(10), dp(12))
             setOnClickListener { onTap() }
 
-            // Mini keyboard chassis preview
             val miniChassis = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
@@ -677,7 +837,6 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(14), dp(12), dp(14), dp(14))
         }
 
-        // Top Bar: Role Modal Trigger + 2-Segment Direct/Deep Toggle
         val headRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -727,7 +886,6 @@ class MainActivity : AppCompatActivity() {
         headRow.addView(segWrap)
         studioCard.addView(headRow)
 
-        // Spacious Borderless Input Area
         draftInput = EditText(this).apply {
             hint = if (isEn) {
                 "Enter a rough idea to structure into an expert prompt…"
@@ -749,7 +907,6 @@ class MainActivity : AppCompatActivity() {
         }
         studioCard.addView(draftInput)
 
-        // Minimalist Quiet Action Links (`粘贴` · `语音` · `清空`)
         val actionBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -799,7 +956,6 @@ class MainActivity : AppCompatActivity() {
         studioCard.addView(generateBtn)
         page.addView(studioCard)
 
-        // Output Result Card
         outputCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
@@ -921,7 +1077,6 @@ class MainActivity : AppCompatActivity() {
         outputCard.addView(outputText)
         page.addView(outputCard)
 
-        // Recent History Section
         val histHead = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -964,21 +1119,21 @@ class MainActivity : AppCompatActivity() {
     }
 
     // =========================================================================
-    // Tab 2: `设置` (Sogou Minimalist Grouped White Cells)
+    // Tab 2: `设置` (Complete 4-Group Architecture & Dynamic Multi-Line Height)
     // =========================================================================
 
     private fun buildSettingsTab(): View {
         val scroll = ScrollView(this).apply {
             isFillViewport = true
-            isVerticalScrollBarEnabled = false
+            isVerticalScrollBarEnabled = true
         }
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(10), dp(16), dp(28))
+            setPadding(dp(16), dp(10), dp(16), dp(32))
         }
 
-        // Group 1: 输入设置
-        page.addView(makeSectionHeader(if (isEn) "Typing & Companion" else "输入设置"))
+        // Group 1: 输入与词库
+        page.addView(makeSectionHeader(if (isEn) "Typing & Dictionary" else "输入与词库"))
         val typingGroup = makeGroupedCard()
 
         hapticSwitch = makeStyledSwitch()
@@ -1008,37 +1163,59 @@ class MainActivity : AppCompatActivity() {
         )
         typingGroup.addView(makeIndentedDivider())
 
-        idleSuggestSwitch = makeStyledSwitch()
+        doubleSpaceSwitch = makeStyledSwitch()
         typingGroup.addView(
             makeSwitchSettingRow(
-                title = if (isEn) "10s Idle Rewrite Prompt" else "停笔 10 秒伴写提示",
-                switchView = idleSuggestSwitch
+                title = if (isEn) "Double-Space Period" else "双击空格输入句号",
+                switchView = doubleSpaceSwitch
             ) { checked ->
-                idleSuggestEnabled = checked
+                doubleSpacePeriodEnabled = checked
                 persistCurrentConfig()
-            }
-        )
-        typingGroup.addView(makeIndentedDivider())
-
-        triageValueTv = TextView(this)
-        typingGroup.addView(
-            makeChevronSettingRow(
-                title = if (isEn) "Spoken Noise Filter" else "口语消噪模式",
-                valueTv = triageValueTv
-            ) {
-                triageMode = when (triageMode) {
-                    "auto" -> "on"
-                    "on" -> "off"
-                    else -> "auto"
-                }
-                persistCurrentConfig()
-                refreshSettingsRows()
             }
         )
         page.addView(typingGroup)
 
-        // Group 2: AI 与角色
-        page.addView(makeSectionHeader(if (isEn) "AI & Roles" else "AI 与角色"))
+        // Group 2: 键盘外观
+        page.addView(makeSectionHeader(if (isEn) "Keyboard Appearance" else "键盘外观"))
+        val appearanceGroup = makeGroupedCard()
+
+        heightValueTv = TextView(this)
+        appearanceGroup.addView(
+            makeChevronSettingRow(
+                title = if (isEn) "Keyboard Height" else "键盘高度调节",
+                valueTv = heightValueTv
+            ) {
+                cycleKeyboardHeightTier()
+            }
+        )
+        appearanceGroup.addView(makeIndentedDivider())
+
+        candFontValueTv = TextView(this)
+        appearanceGroup.addView(
+            makeChevronSettingRow(
+                title = if (isEn) "Candidate Font Size" else "候选词字号",
+                valueTv = candFontValueTv
+            ) {
+                candidateFontLarge = !candidateFontLarge
+                persistCurrentConfig()
+                refreshSettingsRows()
+            }
+        )
+        appearanceGroup.addView(makeIndentedDivider())
+
+        oneHandValueTv = TextView(this)
+        appearanceGroup.addView(
+            makeChevronSettingRow(
+                title = if (isEn) "One-Handed Mode" else "单手键盘模式",
+                valueTv = oneHandValueTv
+            ) {
+                cycleOneHandMode()
+            }
+        )
+        page.addView(appearanceGroup)
+
+        // Group 3: AI 与角色
+        page.addView(makeSectionHeader(if (isEn) "AI & Companion" else "AI 与角色"))
         val aiGroup = makeGroupedCard()
 
         aiChannelValueTv = TextView(this)
@@ -1063,6 +1240,35 @@ class MainActivity : AppCompatActivity() {
         )
         aiGroup.addView(makeIndentedDivider())
 
+        idleSuggestSwitch = makeStyledSwitch()
+        aiGroup.addView(
+            makeSwitchSettingRow(
+                title = if (isEn) "10s Idle Rewrite Prompt" else "停笔 10 秒伴写提示",
+                switchView = idleSuggestSwitch
+            ) { checked ->
+                idleSuggestEnabled = checked
+                persistCurrentConfig()
+            }
+        )
+        aiGroup.addView(makeIndentedDivider())
+
+        triageValueTv = TextView(this)
+        aiGroup.addView(
+            makeChevronSettingRow(
+                title = if (isEn) "Spoken Noise Filter" else "口语消噪模式",
+                valueTv = triageValueTv
+            ) {
+                triageMode = when (triageMode) {
+                    "auto" -> "on"
+                    "on" -> "off"
+                    else -> "auto"
+                }
+                persistCurrentConfig()
+                refreshSettingsRows()
+            }
+        )
+        aiGroup.addView(makeIndentedDivider())
+
         aiGroup.addView(
             makeChevronSettingRow(
                 title = if (isEn) "Prompt History" else "本机历史记录",
@@ -1073,8 +1279,8 @@ class MainActivity : AppCompatActivity() {
         )
         page.addView(aiGroup)
 
-        // Group 3: 关于
-        page.addView(makeSectionHeader(if (isEn) "General" else "通用与关于"))
+        // Group 4: 通用与关于
+        page.addView(makeSectionHeader(if (isEn) "General & About" else "通用与关于"))
         val aboutGroup = makeGroupedCard()
 
         languageValueTv = TextView(this)
@@ -1086,6 +1292,22 @@ class MainActivity : AppCompatActivity() {
                 currentLocale = if (isEn) "zh-CN" else "en"
                 persistCurrentConfig()
                 recreate()
+            }
+        )
+        aboutGroup.addView(makeIndentedDivider())
+
+        lexiconInfoValueTv = TextView(this)
+        aboutGroup.addView(
+            makeChevronSettingRow(
+                title = if (isEn) "Offline Lexicon" else "离线内置词库",
+                valueTv = lexiconInfoValueTv
+            ) {
+                Toast.makeText(
+                    this,
+                    if (isEn) "8,105 Standard Characters + 146k+ Mandarin Phrases Ready"
+                    else "已内置《通用规范汉字表》8,105 字与 14 万+ 现代汉语常用词组",
+                    Toast.LENGTH_SHORT
+                ).show()
             }
         )
         aboutGroup.addView(makeIndentedDivider())
@@ -1105,6 +1327,28 @@ class MainActivity : AppCompatActivity() {
         return scroll
     }
 
+    private fun cycleKeyboardHeightTier() {
+        keyboardHeightTier = when (keyboardHeightTier) {
+            "standard" -> "tall"
+            "tall" -> "compact"
+            else -> "standard"
+        }
+        persistCurrentConfig()
+        refreshSettingsRows()
+        refreshQuickSummaryStrip()
+    }
+
+    private fun cycleOneHandMode() {
+        oneHandMode = when (oneHandMode) {
+            "off" -> "right"
+            "right" -> "left"
+            else -> "off"
+        }
+        persistCurrentConfig()
+        refreshSettingsRows()
+        refreshQuickSummaryStrip()
+    }
+
     // =========================================================================
     // UI State Synchronization & Clean Refreshers
     // =========================================================================
@@ -1122,10 +1366,6 @@ class MainActivity : AppCompatActivity() {
     private fun handleQuickImeStatusTap() {
         when {
             !isImeEnabledInSystem() -> startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
-            !isImeSelectedAsDefault() -> {
-                val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-                imm?.showInputMethodPicker()
-            }
             else -> {
                 val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
                 imm?.showInputMethodPicker()
@@ -1137,6 +1377,7 @@ class MainActivity : AppCompatActivity() {
         refreshTopBadgeAndActivationCard()
         refreshLayoutCards()
         refreshSkinSection()
+        refreshQuickSummaryStrip()
         refreshStudioHeader()
         refreshThinkingSegments()
         refreshRecentHistoryList()
@@ -1173,9 +1414,9 @@ class MainActivity : AppCompatActivity() {
             })
             activationHost.addView(TextView(this).apply {
                 text = if (isEn) {
-                    "Offline Pinyin & English dictionary · Zero network access during typing"
+                    "Offline 8,105 chars & 146k+ phrases · Zero network access during typing"
                 } else {
-                    "纯本地拼音与英文词库，日常打字零联网，仅点击 AI 帮写时加密请求"
+                    "内置 8,105 规范字与 14 万+ 常用词库，日常打字零联网，仅点击 AI 帮写时加密请求"
                 }
                 setTextColor(Color.parseColor("#6B7280"))
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
@@ -1228,9 +1469,8 @@ class MainActivity : AppCompatActivity() {
             })
             activationHost.addView(readyHead)
 
-            // Clean single-line test typing field right inside the Home card
             activationHost.addView(EditText(this).apply {
-                hint = if (isEn) "Tap here to test typing…" else "点此唤起键盘试打字…"
+                hint = if (isEn) "Tap here to test typing (e.g. 鹈鹕)…" else "点此唤起键盘试打字（试试九键 8448 打“鹈鹕”）…"
                 setTextColor(Color.parseColor("#111827"))
                 setHintTextColor(Color.parseColor("#9CA3AF"))
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
@@ -1268,20 +1508,62 @@ class MainActivity : AppCompatActivity() {
             val active = wire == imeLayout
             pill.setTextColor(Color.parseColor(if (active) "#1677FF" else "#4B5563"))
             pill.setTypeface(null, if (active) Typeface.BOLD else Typeface.NORMAL)
-            pill.background = surfaceBg(if (active) "#EBF3FF" else "#F3F4F6", cornerDp = 999)
+            pill.background = GradientDrawable().apply {
+                setColor(Color.parseColor(if (active) "#EBF3FF" else "#F5F6F8"))
+                cornerRadius = dp(8).toFloat()
+                if (active) setStroke(dp(1), Color.parseColor("#1677FF"))
+            }
         }
     }
 
     private fun refreshSkinSection() {
         if (!this::avatarView.isInitialized) return
         avatarView.loadSkinSprite(currentSkin)
+        val curPal = SenaSkinTheme.forSkin(currentSkin)
+        if (this::avatarBoxFrame.isInitialized) {
+            avatarBoxFrame.background = GradientDrawable().apply {
+                setColor(Color.parseColor(curPal.chassisHex))
+                cornerRadius = dp(10).toFloat()
+                setStroke(dp(1), Color.parseColor(curPal.dividerHex))
+            }
+        }
         val meta = SenaNativePrefs.SKINS_CATALOG.find { it.id == currentSkin }
         activeSkinNameTv.text = meta?.let { if (isEn) it.nameEn else it.nameZh } ?: currentSkin
-        for ((id, tv) in skinChipViews) {
+        activeSkinNameTv.setTextColor(Color.parseColor(curPal.accentHex))
+
+        for ((id, cell) in skinCardViews) {
+            val pal = SenaSkinTheme.forSkin(id)
             val active = id == currentSkin
-            tv.setTextColor(Color.parseColor(if (active) "#1677FF" else "#4B5563"))
-            tv.setTypeface(null, if (active) Typeface.BOLD else Typeface.NORMAL)
-            tv.background = surfaceBg(if (active) "#EBF3FF" else "#F3F4F6", cornerDp = 999)
+            val titleTv = skinTitleViews[id]
+            titleTv?.setTextColor(Color.parseColor(if (active) pal.accentHex else "#374151"))
+            titleTv?.setTypeface(null, if (active) Typeface.BOLD else Typeface.NORMAL)
+            cell.background = GradientDrawable().apply {
+                setColor(Color.parseColor(if (active) pal.accentSoftHex else "#F5F6F8"))
+                cornerRadius = dp(10).toFloat()
+                if (active) {
+                    setStroke(dp(1), Color.parseColor(pal.accentHex))
+                }
+            }
+        }
+    }
+
+    private fun refreshQuickSummaryStrip() {
+        if (!this::quickChannelSubTv.isInitialized) return
+        val quota = SenaNativePrefs.loadRelayQuota(this)
+        quickChannelSubTv.text = when (providerMode) {
+            "deepseek" -> "DeepSeek Key"
+            "custom" -> if (isEn) "Custom API" else "自定义接口"
+            else -> if (isEn) "${quota.monthlyRemaining}/${quota.monthlyLimit} Free" else "免费余 ${quota.monthlyRemaining} 次"
+        }
+        quickHeightSubTv.text = when (keyboardHeightTier) {
+            "compact" -> if (isEn) "Compact" else "紧凑 (0.92x)"
+            "tall" -> if (isEn) "Comfort" else "舒适 (1.10x)"
+            else -> if (isEn) "Standard" else "标准 (1.0x)"
+        }
+        quickOneHandSubTv.text = when (oneHandMode) {
+            "left" -> if (isEn) "Left Hand" else "左手偏置"
+            "right" -> if (isEn) "Right Hand" else "右手偏置"
+            else -> if (isEn) "Full Width" else "全宽标准"
         }
     }
 
@@ -1375,7 +1657,26 @@ class MainActivity : AppCompatActivity() {
         if (!this::hapticSwitch.isInitialized) return
         hapticSwitch.isChecked = hapticEnabled
         numberRowSwitch.isChecked = numberRowEnabled
+        doubleSpaceSwitch.isChecked = doubleSpacePeriodEnabled
         idleSuggestSwitch.isChecked = idleSuggestEnabled
+
+        heightValueTv.text = when (keyboardHeightTier) {
+            "compact" -> if (isEn) "Compact" else "紧凑"
+            "tall" -> if (isEn) "Comfort" else "舒适"
+            else -> if (isEn) "Standard" else "标准"
+        }
+
+        candFontValueTv.text = if (candidateFontLarge) {
+            if (isEn) "Large" else "大号"
+        } else {
+            if (isEn) "Standard" else "标准"
+        }
+
+        oneHandValueTv.text = when (oneHandMode) {
+            "left" -> if (isEn) "Left Dock" else "左手偏置"
+            "right" -> if (isEn) "Right Dock" else "右手偏置"
+            else -> if (isEn) "Off" else "关闭"
+        }
 
         triageValueTv.text = when (triageMode) {
             "on" -> if (isEn) "Always On" else "始终开启"
@@ -1397,6 +1698,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         languageValueTv.text = if (isEn) "English" else "简体中文"
+        lexiconInfoValueTv.text = if (isEn) "8,105 Chars · 146k Words" else "8,105 字 · 14万词"
         versionValueTv.text = "v${BuildConfig.VERSION_NAME}"
     }
 
@@ -1554,6 +1856,7 @@ class MainActivity : AppCompatActivity() {
                 providerMode = updated.providerMode
                 SenaNativePrefs.saveConfig(this, updated)
                 refreshSettingsRows()
+                refreshQuickSummaryStrip()
                 Toast.makeText(this, if (isEn) "Saved" else "已保存并同步至输入法", Toast.LENGTH_SHORT).show()
             }
             .create()
@@ -1570,6 +1873,7 @@ class MainActivity : AppCompatActivity() {
                         if (res.relayQuota != null) {
                             SenaNativePrefs.saveRelayQuota(this@MainActivity, res.relayQuota)
                             refreshSettingsRows()
+                            refreshQuickSummaryStrip()
                         }
                         statusTv.setTextColor(Color.parseColor(if (res.ok) "#059669" else "#DC2626"))
                         statusTv.text = res.message
@@ -1902,6 +2206,7 @@ class MainActivity : AppCompatActivity() {
                 if (res.relayQuota != null) {
                     SenaNativePrefs.saveRelayQuota(this@MainActivity, res.relayQuota)
                     refreshSettingsRows()
+                    refreshQuickSummaryStrip()
                 }
 
                 if (res.ok) {
@@ -1957,6 +2262,10 @@ class MainActivity : AppCompatActivity() {
             imeLayout = imeLayout,
             numberRowEnabled = numberRowEnabled,
             idleSuggestEnabled = idleSuggestEnabled,
+            keyboardHeightTier = keyboardHeightTier,
+            candidateFontLarge = candidateFontLarge,
+            oneHandMode = oneHandMode,
+            doubleSpacePeriodEnabled = doubleSpacePeriodEnabled,
         )
         SenaNativePrefs.saveConfig(this, next)
         return next
@@ -2073,7 +2382,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     // =========================================================================
-    // Sogou Minimalist Component Builders
+    // Sogou Minimalist Component Builders (Large-Font & Multi-Line Safe)
     // =========================================================================
 
     private fun surfaceBg(fillHex: String, cornerDp: Int): GradientDrawable =
@@ -2151,13 +2460,21 @@ class MainActivity : AppCompatActivity() {
         return LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(16), 0, dp(14), 0)
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52))
+            minimumHeight = dp(52)
+            setPadding(dp(16), dp(13), dp(14), dp(13))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
             addView(TextView(this@MainActivity).apply {
                 text = title
                 setTextColor(Color.parseColor("#111827"))
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                maxLines = 2
+                ellipsize = TextUtils.TruncateAt.END
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = dp(12)
+                }
             })
             switchView.setOnClickListener {
                 onToggle(switchView.isChecked)
@@ -2178,17 +2495,28 @@ class MainActivity : AppCompatActivity() {
         return LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(16), 0, dp(16), 0)
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52))
+            minimumHeight = dp(52)
+            setPadding(dp(16), dp(13), dp(16), dp(13))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
             addView(TextView(this@MainActivity).apply {
                 text = title
                 setTextColor(Color.parseColor("#111827"))
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                maxLines = 2
+                ellipsize = TextUtils.TruncateAt.END
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = dp(10)
+                }
             })
             valueTv.apply {
                 setTextColor(Color.parseColor("#6B7280"))
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                maxLines = 1
+                maxWidth = dp(152)
+                ellipsize = TextUtils.TruncateAt.END
             }
             addView(valueTv)
             addView(TextView(this@MainActivity).apply {
