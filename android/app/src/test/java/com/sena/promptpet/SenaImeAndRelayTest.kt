@@ -6,10 +6,12 @@ import com.sena.promptpet.core.RelayExhaustionKind
 import com.sena.promptpet.core.SenaNativePrefs
 import com.sena.promptpet.core.SenaSkinTheme
 import com.sena.promptpet.core.SyncedConfig
+import com.sena.promptpet.ime.LexiconSource
 import com.sena.promptpet.ime.SenaPinyinImeEngine
 import com.sena.promptpet.ime.SenaWallClingController
 import com.sena.promptpet.ime.WallClingState
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -228,5 +230,113 @@ class SenaImeAndRelayTest {
         assertTrue(decoded.candidateFontLarge)
         assertEquals("right", decoded.oneHandMode)
         assertTrue(decoded.doubleSpacePeriodEnabled)
+    }
+
+    @Test
+    fun singleKeyT9And26KeyStrictlyEmitSingleCharsWithoutPhrases() {
+        val engine = SenaPinyinImeEngine()
+        assertEquals(LexiconSource.FULL_ASSET_GZ, SenaPinyinImeEngine.loadedSource())
+
+        // 1. Nine-key T9 single-tap '2'..'9' must emit ONLY 1-char candidates (zero "帮我写个")
+        for (digit in '2'..'9') {
+            engine.clear()
+            engine.appendKey(digit, ImeKeyboardLayout.T9_PINYIN)
+            val snap = engine.decodeCurrent(ImeKeyboardLayout.T9_PINYIN)
+            assertTrue("T9 key $digit produced empty candidates", snap.candidates.isNotEmpty())
+            assertTrue(
+                "T9 key $digit emitted multi-char candidate: ${snap.candidates.map { it.text }}",
+                snap.candidates.all { it.text.length == 1 }
+            )
+            assertFalse(snap.candidates.any { it.text == "帮我写个" })
+        }
+
+        // 2. 26-Key single-tap consonants/vowels must emit ONLY 1-char high-frequency candidates
+        for (ch in listOf('d', 'b', 's', 'w', 'a')) {
+            engine.clear()
+            engine.appendKey(ch, ImeKeyboardLayout.QWERTY_PINYIN)
+            val snap = engine.decodeCurrent(ImeKeyboardLayout.QWERTY_PINYIN)
+            assertTrue("26-key '$ch' produced empty candidates", snap.candidates.isNotEmpty())
+            assertTrue(
+                "26-key '$ch' emitted multi-char candidate: ${snap.candidates.map { it.text }}",
+                snap.candidates.all { it.text.length == 1 }
+            )
+        }
+        engine.clear()
+        engine.appendKey('d', ImeKeyboardLayout.QWERTY_PINYIN)
+        val dTop = engine.decodeCurrent(ImeKeyboardLayout.QWERTY_PINYIN).candidates.first().text
+        assertTrue("Expected 'd' top candidate to be 的/大, got $dTop", dTop == "的" || dTop == "大")
+    }
+
+    @Test
+    fun fullPinyinDagAndMixedAsciiCircuitBreakerPreventDajiaRegression() {
+        val engine = SenaPinyinImeEngine()
+
+        // 1. "da" -> curated #1 "大"
+        for (ch in "da") engine.appendKey(ch, ImeKeyboardLayout.QWERTY_PINYIN)
+        assertEquals("大", engine.decodeCurrent(ImeKeyboardLayout.QWERTY_PINYIN).candidates.first().text)
+        engine.clear()
+
+        // 2. "daj" (syl + initial) -> #1 "大家"
+        for (ch in "daj") engine.appendKey(ch, ImeKeyboardLayout.QWERTY_PINYIN)
+        val dajSnap = engine.decodeCurrent(ImeKeyboardLayout.QWERTY_PINYIN)
+        assertEquals("大家", dajSnap.candidates.first().text)
+        engine.clear()
+
+        // 3. "dajia" -> global DP segments "da'jia" -> #1 "大家", zero "等ajia"
+        for (ch in "dajia") engine.appendKey(ch, ImeKeyboardLayout.QWERTY_PINYIN)
+        val dajiaSnap = engine.decodeCurrent(ImeKeyboardLayout.QWERTY_PINYIN)
+        assertEquals("da'jia", dajiaSnap.displayComposing)
+        assertEquals("大家", dajiaSnap.candidates.first().text)
+        assertFalse(dajiaSnap.candidates.any { it.text.contains("等a") || (it.text.contains("ajia") && it.text != "dajia") })
+        engine.clear()
+
+        // 4. "fangan" -> global DP prefers dictionary "fang'an" ("方案")
+        for (ch in "fangan") engine.appendKey(ch, ImeKeyboardLayout.QWERTY_PINYIN)
+        val fangSnap = engine.decodeCurrent(ImeKeyboardLayout.QWERTY_PINYIN)
+        assertEquals("fang'an", fangSnap.displayComposing)
+        assertEquals("方案", fangSnap.candidates.first().text)
+        engine.clear()
+
+        // 5. Mixed invalid suffix "dajiaxyz" -> partial "大家" (consumedInputLen=5, isFullMatch=false), NEVER "等ajia" or "大家xyz"
+        for (ch in "dajiaxyz") engine.appendKey(ch, ImeKeyboardLayout.QWERTY_PINYIN)
+        val mixedSnap = engine.decodeCurrent(ImeKeyboardLayout.QWERTY_PINYIN)
+        assertFalse(mixedSnap.candidates.any { it.text.contains("等") || it.text == "大家xyz" })
+        val partialHit = mixedSnap.candidates.firstOrNull { it.text == "大家" }
+        assertNotNull("Expected partial prefix candidate '大家' for 'dajiaxyz'", partialHit)
+        assertEquals(5, partialHit!!.consumedInputLen)
+        assertFalse(partialHit.isFullMatch)
+        engine.clear()
+
+        // 6. Xiaohe Shuangpin "dajx" -> "da'jia" -> #1 "大家"
+        for (ch in "dajx") engine.appendKey(ch, ImeKeyboardLayout.SHUANGPIN_XIAOHE)
+        val xiaoheSnap = engine.decodeCurrent(ImeKeyboardLayout.SHUANGPIN_XIAOHE)
+        assertEquals("da'jia", xiaoheSnap.displayComposing)
+        assertEquals("大家", xiaoheSnap.candidates.first().text)
+    }
+
+    @Test
+    fun frecencyGuardImmediateBackspaceRollbackAndBufferCapHold() {
+        val engine = SenaPinyinImeEngine()
+
+        // Non-CJK input must never pollute Frecency boost map
+        engine.recordUserSelection("abc", nowMs = 1_000L)
+        engine.onImmediateBackspaceAfterCommit(nowMs = 1_500L)
+
+        // Immediate backspace within 2.5s rolls back user boost
+        for (ch in "da") engine.appendKey(ch, ImeKeyboardLayout.QWERTY_PINYIN)
+        val beforeFirst = engine.decodeCurrent(ImeKeyboardLayout.QWERTY_PINYIN).candidates.first().text
+        assertEquals("大", beforeFirst)
+        engine.recordUserSelection("打", nowMs = 10_000L)
+        engine.recordUserSelection("打", nowMs = 10_200L)
+        assertEquals("打", engine.decodeCurrent(ImeKeyboardLayout.QWERTY_PINYIN).candidates.first().text)
+        engine.onImmediateBackspaceAfterCommit(nowMs = 11_000L)
+        engine.onImmediateBackspaceAfterCommit(nowMs = 11_100L)
+        engine.clear()
+
+        // Buffer cap at 32 chars prevents OOM / hang
+        for (i in 1..40) {
+            engine.appendKey('a', ImeKeyboardLayout.QWERTY_PINYIN)
+        }
+        assertEquals(32, engine.currentRawBuffer().length)
     }
 }

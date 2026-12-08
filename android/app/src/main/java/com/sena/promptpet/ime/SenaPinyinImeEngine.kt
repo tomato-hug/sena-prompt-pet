@@ -9,6 +9,9 @@ import java.io.FileInputStream
 import java.io.InputStream
 import java.io.InputStreamReader
 import java.nio.charset.StandardCharsets
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
+import java.util.concurrent.atomic.AtomicReference
 import java.util.zip.GZIPInputStream
 
 data class ImeCandidate(
@@ -24,25 +27,46 @@ data class DecodeSnapshot(
     val t9SidebarSyllables: List<String> = emptyList(),
 )
 
+enum class LexiconSource {
+    UNLOADED,
+    EMERGENCY_SEED,
+    FULL_ASSET_GZ,
+}
+
 /**
- * Offline Chinese & English IME Decoder (`SenaPinyinImeEngine` v2).
+ * Offline Chinese & English IME Decoder (`SenaPinyinImeEngine` v3).
  *
- * Upgrades:
- * - Full 8,105 《通用规范汉字表》 character coverage + 146k+ modern simplified Chinese phrase lexicon
- *   loaded from compact `assets/ime_dict/zh_lexicon.tsv.gz` (Apache-2.0 AOSP/rime-pinyin-simp + MIT
- *   mozillazg pinyin-data/phrase-pinyin-data) into flat O(1) primitive array indexes (~4 MB heap).
- * - Multi-path Viterbi Dynamic Programming T9 lattice segmentation: resolves multi-syllable digit
- *   ambiguities (such as `8448` -> `ti'hu` "鹈鹕" instead of greedy `ti'gu` "提古").
- * - Multi-step T9 left syllable sidebar filter (exposes 2nd-syllable alternatives like `hu`/`gu`
- *   when the 1st syllable `ti` is unambiguous) + Bigram next-word association (`"鹈"` -> `"鹕"`).
+ * Key architecture guarantees across 9-Key T9, 26-Key Full Pinyin, Shuangpin, and English:
+ * - Upgradeable singleton lexicon lifecycle (`UNLOADED -> EMERGENCY_SEED -> FULL_ASSET_GZ`):
+ *   an early null-Context seed load can NEVER poison or block subsequent full `zh_lexicon.tsv.gz` loading.
+ * - Universal physical key-count gate (`word.length <= physicalKeyCount`) + dedicated single-key
+ *   curated single-character channel across BOTH 9-Key T9 and 26-Key Full Pinyin.
+ * - Global Dynamic Programming Syllable DAG segmentation (`segmentFullPinyinDag`) with dictionary
+ *   phrase scoring, `bySylPlusInitial` predictive lookup (`daj` -> `大家`), and strict ASCII
+ *   circuit breaker (never concatenates unresolved letters into Chinese candidates like `等ajia`).
+ * - Pure-CJK Frecency self-learning with 2.5s immediate-backspace rollback and 32-char buffer bound.
  */
 class SenaPinyinImeEngine(
     context: Context? = null,
 ) {
 
+    private enum class SegKind {
+        EXACT_SYLLABLE,
+        VALID_PREFIX,
+        INVALID_ASCII,
+    }
+
+    private data class PinyinSegment(
+        val text: String,
+        val kind: SegKind,
+        val consumedLen: Int,
+    )
+
     private val rawInput = StringBuilder()
     private var lockedT9Syllable: String? = null
     private val userBoostMap = HashMap<String, Int>()
+    private var lastCommittedWord: String? = null
+    private var lastCommitTimestampMs: Long = 0L
 
     init {
         ensureLexiconLoaded(context)
@@ -59,8 +83,10 @@ class SenaPinyinImeEngine(
     }
 
     fun appendKey(ch: Char, layout: ImeKeyboardLayout): DecodeSnapshot {
-        rawInput.append(ch)
-        lockedT9Syllable = null
+        if (rawInput.length < MAX_COMPOSING_LEN) {
+            rawInput.append(ch)
+            lockedT9Syllable = null
+        }
         return decodeCurrent(layout)
     }
 
@@ -75,7 +101,7 @@ class SenaPinyinImeEngine(
     }
 
     fun lockT9SyllableFilter(syllable: String, layout: ImeKeyboardLayout): DecodeSnapshot {
-        lockedT9Syllable = syllable
+        lockedT9Syllable = syllable.ifBlank { null }
         return decodeCurrent(layout)
     }
 
@@ -104,10 +130,30 @@ class SenaPinyinImeEngine(
         return picked.text to decodeCurrent(layout)
     }
 
-    fun recordUserSelection(word: String) {
-        if (word.isNotBlank() && word.length <= 16) {
-            userBoostMap[word] = (userBoostMap[word] ?: 0) + 1
+    fun recordUserSelection(word: String, nowMs: Long = System.currentTimeMillis()) {
+        if (word.isEmpty() || word.length > 8) return
+        if (!word.all { isCjkChar(it) }) return
+        userBoostMap[word] = ((userBoostMap[word] ?: 0) + 1).coerceAtMost(20)
+        lastCommittedWord = word
+        lastCommitTimestampMs = nowMs
+    }
+
+    /**
+     * Negative feedback rollback: if user immediately backspaces within 2.5s after committing a word,
+     * decay/undo its Frecency boost so accidental picks never stick permanently.
+     */
+    fun onImmediateBackspaceAfterCommit(nowMs: Long = System.currentTimeMillis()) {
+        val last = lastCommittedWord ?: return
+        if (nowMs - lastCommitTimestampMs <= 2_500L) {
+            val cur = userBoostMap[last] ?: 0
+            if (cur <= 1) {
+                userBoostMap.remove(last)
+            } else {
+                userBoostMap[last] = cur - 1
+            }
         }
+        lastCommittedWord = null
+        lastCommitTimestampMs = 0L
     }
 
     /**
@@ -171,33 +217,100 @@ class SenaPinyinImeEngine(
     private fun decodeFullPinyin(raw: String): DecodeSnapshot {
         val lex = activeLexicon()
         val cleanLower = raw.lowercase()
-        val segments = segmentPinyinTokens(cleanLower, lex)
-        val display = segments.joinToString("'")
+        val physicalKeyCount = cleanLower.count { it in 'a'..'z' }
+
+        if (physicalKeyCount == 1) {
+            val ch = cleanLower.firstOrNull { it in 'a'..'z' }
+            if (ch != null) {
+                return buildSingleKeyFullPinyinSnapshot(raw, ch, lex)
+            }
+        }
+
+        val segments = segmentFullPinyinDag(cleanLower, lex)
+        val display = segments.joinToString("'") { it.text }
+        val allExact = segments.isNotEmpty() && segments.all { it.kind == SegKind.EXACT_SYLLABLE }
+        val hasInvalidAscii = segments.any { it.kind == SegKind.INVALID_ASCII }
+        val syllables = segments.map { it.text }
+        val accLengths = IntArray(segments.size) { i -> segments[i].consumedLen }
+
         val candidates = buildChineseCandidates(
             lex = lex,
             rawLen = raw.length,
+            physicalKeyCount = physicalKeyCount,
             rawClean = cleanLower.replace("'", ""),
-            syllables = segments,
-            rawPerSyllable = computeConsumedLengths(cleanLower, segments),
+            syllables = syllables,
+            rawPerSyllable = accLengths,
+            allExactSyllables = allExact,
+            hasInvalidAscii = hasInvalidAscii,
         )
         return DecodeSnapshot(raw, display, candidates)
+    }
+
+    private fun buildSingleKeyFullPinyinSnapshot(
+        raw: String,
+        ch: Char,
+        lex: LexiconData,
+    ): DecodeSnapshot {
+        val candidates = ArrayList<ImeCandidate>(40)
+        val seen = HashSet<String>(48)
+
+        fun addChar(c: Char) {
+            val s = c.toString()
+            if (seen.add(s)) {
+                candidates.add(ImeCandidate(s, raw.length, true))
+            }
+        }
+
+        val curated = INITIAL_TOP_CHARS[ch].orEmpty()
+        for (c in curated) {
+            addChar(c)
+        }
+
+        val exactSelf = lex.syllableChars[ch.toString()].orEmpty()
+        for (c in exactSelf) {
+            addChar(c)
+        }
+
+        val matchingSyls = lex.syllableChars.keys
+            .filter { it.startsWith(ch) && it.length > 1 }
+            .sortedByDescending { lex.syllableChars[it]?.length ?: 0 }
+        for (syl in matchingSyls) {
+            val chars = lex.syllableChars[syl].orEmpty()
+            for (i in 0 until minOf(4, chars.length)) {
+                addChar(chars[i])
+            }
+            if (candidates.size >= 36) break
+        }
+
+        if (seen.add(raw)) {
+            candidates.add(ImeCandidate(raw, raw.length, true))
+        }
+        return DecodeSnapshot(
+            rawBuffer = raw,
+            displayComposing = ch.toString(),
+            candidates = candidates,
+        )
     }
 
     private fun decodeShuangpin(raw: String, isXiaohe: Boolean): DecodeSnapshot {
         val lex = activeLexicon()
         val clean = raw.lowercase().replace("'", "")
+        val physicalKeyCount = clean.count { it in 'a'..'z' }
         val syllables = ArrayList<String>()
         val rawLengths = ArrayList<Int>()
         var idx = 0
+        var allExact = true
         while (idx < clean.length) {
             if (idx + 1 < clean.length) {
                 val pair = clean.substring(idx, idx + 2)
                 val expanded = expandShuangpinPair(pair[0], pair[1], isXiaohe, lex)
+                if (!lex.syllableChars.containsKey(expanded)) allExact = false
                 syllables.add(expanded)
                 rawLengths.add(2)
                 idx += 2
             } else {
                 val single = expandShuangpinInitial(clean[idx])
+                if (!lex.syllableChars.containsKey(single)) allExact = false
                 syllables.add(single)
                 rawLengths.add(1)
                 idx += 1
@@ -212,9 +325,12 @@ class SenaPinyinImeEngine(
         val candidates = buildChineseCandidates(
             lex = lex,
             rawLen = raw.length,
+            physicalKeyCount = physicalKeyCount,
             rawClean = syllables.joinToString(""),
             syllables = syllables,
             rawPerSyllable = accLengths,
+            allExactSyllables = allExact,
+            hasInvalidAscii = false,
         )
         return DecodeSnapshot(raw, syllables.joinToString("'"), candidates)
     }
@@ -226,13 +342,18 @@ class SenaPinyinImeEngine(
             return DecodeSnapshot(rawDigits, rawDigits, listOf(ImeCandidate(rawDigits, rawDigits.length)))
         }
         val cleanDigits = digits.replace("'", "")
+        val physicalKeyCount = cleanDigits.length
+
+        // Dedicated single-key T9 channel: strictly single-char candidates + key letters (0% multi-char phrases!)
+        if (physicalKeyCount == 1) {
+            return buildSingleKeyT9Snapshot(rawDigits, cleanDigits[0], lex)
+        }
 
         // 1. Viterbi Dynamic Programming multi-path segmentation across the T9 lattice
         val locked = lockedT9Syllable
         val (bestSyllables, accLengths, lockedSecondPos) = segmentT9DigitsViterbi(cleanDigits, locked, lex)
 
-        // 2. Build multi-step left sidebar syllables:
-        //    First-syllable options + (if 1st syllable is unique or locked and digits remain) 2nd-syllable options!
+        // 2. Build multi-step left sidebar syllables
         val sidebar = ArrayList<String>(12)
         val firstOpts = ArrayList<String>()
         for (len in minOf(6, cleanDigits.length) downTo 1) {
@@ -266,18 +387,19 @@ class SenaPinyinImeEngine(
             if (prefHits != null) sidebar.addAll(prefHits.take(6))
         }
 
-        // 3. Direct T9 whole-word & T9 Jianpin lookup across all 146k phrases
+        // 3. Direct T9 whole-word & T9 Jianpin lookup across all 146k phrases with physicalKeyCount gate
         val scoredIds = ArrayList<Pair<Int, Int>>(32)
         fun collectT9Ids(ids: IntArray?, bonus: Int) {
             if (ids == null) return
             for (id in ids) {
+                val word = lex.phraseWords[id]
+                if (!passesKeyLengthGate(word, physicalKeyCount)) continue
                 val sp = lex.phrasePinyins[id]
                 if (locked != null) {
                     val matchesFirst = sp == locked || sp.startsWith("$locked'")
                     val matchesSecond = lockedSecondPos && sp.split("'").getOrNull(1) == locked
                     if (!matchesFirst && !matchesSecond) continue
                 }
-                val word = lex.phraseWords[id]
                 val boost = (userBoostMap[word] ?: 0) * 600
                 scoredIds.add(id to (lex.phraseWeights[id] + bonus + boost))
             }
@@ -311,12 +433,16 @@ class SenaPinyinImeEngine(
             }
         }
 
+        val allExact = bestSyllables.isNotEmpty() && bestSyllables.all { lex.syllableChars.containsKey(it) }
         for (c in buildChineseCandidates(
             lex = lex,
             rawLen = rawDigits.length,
+            physicalKeyCount = physicalKeyCount,
             rawClean = bestSyllables.joinToString(""),
             syllables = bestSyllables,
             rawPerSyllable = accLengths,
+            allExactSyllables = allExact,
+            hasInvalidAscii = false,
         )) {
             if (seen.add(c.text)) {
                 candidates.add(c)
@@ -345,6 +471,66 @@ class SenaPinyinImeEngine(
         )
     }
 
+    private fun buildSingleKeyT9Snapshot(
+        rawDigits: String,
+        digit: Char,
+        lex: LexiconData,
+    ): DecodeSnapshot {
+        val candidates = ArrayList<ImeCandidate>(32)
+        val seen = HashSet<String>(40)
+
+        fun addToken(tok: String) {
+            if (tok.isNotEmpty() && seen.add(tok)) {
+                candidates.add(ImeCandidate(tok, rawDigits.length, true))
+            }
+        }
+
+        val curated = T9_DIGIT_TOP_CHARS[digit].orEmpty()
+        for (c in curated) {
+            addToken(c.toString())
+        }
+
+        val exactSyls = lex.t9ExactSyllables[digit.toString()].orEmpty()
+        for (syl in exactSyls) {
+            val chars = lex.syllableChars[syl].orEmpty()
+            for (i in 0 until minOf(8, chars.length)) {
+                addToken(chars[i].toString())
+            }
+        }
+
+        val prefSyls = lex.t9PrefixSyllables[digit.toString()].orEmpty()
+        for (syl in prefSyls) {
+            val chars = lex.syllableChars[syl].orEmpty()
+            for (i in 0 until minOf(3, chars.length)) {
+                addToken(chars[i].toString())
+            }
+        }
+
+        val letters = T9_DIGIT_LETTERS[digit].orEmpty()
+        for (l in letters) {
+            addToken(l.toString())
+        }
+        addToken(digit.toString())
+
+        val sidebar = ArrayList<String>(10)
+        for (s in exactSyls) {
+            if (!sidebar.contains(s)) sidebar.add(s)
+        }
+        for (s in prefSyls) {
+            if (!sidebar.contains(s) && sidebar.size < 8) sidebar.add(s)
+        }
+        val display = exactSyls.firstOrNull()
+            ?: letters.firstOrNull()?.toString()
+            ?: digit.toString()
+
+        return DecodeSnapshot(
+            rawBuffer = rawDigits,
+            displayComposing = display,
+            candidates = candidates.take(MAX_CANDIDATE_POOL),
+            t9SidebarSyllables = sidebar.take(8),
+        )
+    }
+
     /**
      * Viterbi DP segmentation over T9 digit lattice: scores dictionary multi-syllable phrases
      * above disconnected single syllables so `8448` decodes to `ti'hu` ("鹈鹕") rather than `ti'gu`.
@@ -369,7 +555,6 @@ class SenaPinyinImeEngine(
                 prefixAcc.add(lockDigits.length)
                 startPos = lockDigits.length
             } else {
-                // Check if `locked` is a 2nd-syllable filter right after an unambiguous 1st syllable!
                 for (len1 in minOf(6, n) downTo 1) {
                     val s1List = lex.t9ExactSyllables[cleanDigits.substring(0, len1)]
                     if (!s1List.isNullOrEmpty() && cleanDigits.substring(len1).startsWith(lockDigits)) {
@@ -400,13 +585,13 @@ class SenaPinyinImeEngine(
         for (i in 0 until m) {
             if (dp[i] <= Int.MIN_VALUE / 8) continue
 
-            // 1. Multi-syllable phrase transition (up to 16 T9 digits)
             val maxPhraseSpan = minOf(16, m - i)
             for (len in 2..maxPhraseSpan) {
                 val sub = rem.substring(i, i + len)
                 val phraseIds = lex.byT9Digits[sub]
                 if (phraseIds != null && phraseIds.isNotEmpty()) {
                     val topId = phraseIds[0]
+                    if (!passesKeyLengthGate(lex.phraseWords[topId], len)) continue
                     val phraseScore = dp[i] + 5000 + lex.phraseWeights[topId] * 2
                     if (phraseScore > dp[i + len]) {
                         dp[i + len] = phraseScore
@@ -416,7 +601,6 @@ class SenaPinyinImeEngine(
                 }
             }
 
-            // 2. Single-syllable transition (1..6 digits)
             val maxSylSpan = minOf(6, m - i)
             for (len in maxSylSpan downTo 1) {
                 val sub = rem.substring(i, i + len)
@@ -433,7 +617,6 @@ class SenaPinyinImeEngine(
                 }
             }
 
-            // 3. Unfinished trailing prefix or single fallback digit
             if (i + 1 <= m) {
                 for (len in minOf(4, m - i) downTo 1) {
                     val sub = rem.substring(i, i + len)
@@ -486,9 +669,12 @@ class SenaPinyinImeEngine(
     private fun buildChineseCandidates(
         lex: LexiconData,
         rawLen: Int,
+        physicalKeyCount: Int,
         rawClean: String,
         syllables: List<String>,
         rawPerSyllable: IntArray,
+        allExactSyllables: Boolean,
+        hasInvalidAscii: Boolean,
     ): List<ImeCandidate> {
         val result = ArrayList<ImeCandidate>(MAX_CANDIDATE_POOL)
         val seen = HashSet<String>(MAX_CANDIDATE_POOL * 2)
@@ -502,42 +688,50 @@ class SenaPinyinImeEngine(
         val joinedExact = syllables.joinToString("'")
         val initials = syllables.mapNotNull { it.firstOrNull() }.joinToString("")
 
-        // 1. Indexed exact & Jianpin & prefix phrase matches
-        val phraseHits = ArrayList<Pair<Int, Int>>(40)
+        // 1. Indexed exact, Syl+Initial (`da'j` -> `大家`), Jianpin, and prefix phrase matches
+        val phraseHits = ArrayList<Pair<Int, Int>>(48)
         fun collectIds(ids: IntArray?, bonus: Int) {
             if (ids == null) return
             for (id in ids) {
                 val w = lex.phraseWords[id]
+                if (!passesKeyLengthGate(w, physicalKeyCount)) continue
                 val boost = (userBoostMap[w] ?: 0) * 600
                 phraseHits.add(id to (lex.phraseWeights[id] + bonus + boost))
             }
         }
-        collectIds(lex.byExactSpaced[joinedExact], bonus = 4000)
-        if (joinedExact.replace("'", "") != rawClean) {
-            collectIds(lex.byCompact[rawClean], bonus = 3800)
-        }
-        if (rawClean.length in 2..6) {
-            collectIds(lex.byInitials[rawClean], bonus = 1100)
-        }
-        if (syllables.size in 2..6 && initials != rawClean) {
-            collectIds(lex.byInitials[initials], bonus = 1000)
-        }
-        if (rawClean.length in 3..6) {
-            collectIds(lex.byCompactPrefix[rawClean], bonus = 400)
+
+        if (!hasInvalidAscii) {
+            collectIds(lex.byExactSpaced[joinedExact], bonus = 4000)
+            if (joinedExact.replace("'", "") != rawClean) {
+                collectIds(lex.byCompact[rawClean], bonus = 3800)
+            }
+            if (syllables.size == 2 && syllables[1].length == 1) {
+                collectIds(lex.bySylPlusInitial["${syllables[0]}'${syllables[1]}"], bonus = 3200)
+            }
+            if (rawClean.length in 2..6 && physicalKeyCount <= 6) {
+                collectIds(lex.byInitials[rawClean], bonus = 1100)
+            }
+            if (syllables.size in 2..6 && initials != rawClean && physicalKeyCount <= 6) {
+                collectIds(lex.byInitials[initials], bonus = 1000)
+            }
+            if (rawClean.length in 3..6) {
+                collectIds(lex.byCompactPrefix[rawClean], bonus = 400)
+            }
         }
 
         phraseHits.sortByDescending { it.second }
-        val hasExactDictionaryPhrase = lex.byExactSpaced.containsKey(joinedExact) || lex.byCompact.containsKey(rawClean)
+        val hasExactDictionaryPhrase = !hasInvalidAscii &&
+            (lex.byExactSpaced.containsKey(joinedExact) || lex.byCompact.containsKey(rawClean))
 
         for ((id, _) in phraseHits) {
             addUnique(lex.phraseWords[id], rawLen)
             if (result.size >= 18) break
         }
 
-        // 2. Greedy multi-word sentence assembly across all syllables (e.g. "bang'wo'xie'ge'deng'lu'gong'neng")
-        if (syllables.size >= 2) {
+        // 2. Greedy multi-word sentence assembly ONLY when all syllables are valid Chinese pinyin tokens
+        if (!hasInvalidAscii && allExactSyllables && syllables.size >= 2) {
             val assembled = assembleGreedySentence(syllables, lex)
-            if (assembled.length >= 2) {
+            if (assembled.length >= 2 && assembled.all { isCjkChar(it) }) {
                 if (!hasExactDictionaryPhrase) {
                     if (seen.add(assembled)) {
                         result.add(0, ImeCandidate(assembled, rawLen, true))
@@ -548,7 +742,7 @@ class SenaPinyinImeEngine(
             }
         }
 
-        // 3. Partial prefix phrase matches (consuming first K syllables, leaving remainder composing)
+        // 3. Partial prefix phrase matches (consuming valid leading syllables, leaving invalid suffix composing)
         if (syllables.size >= 2) {
             for (span in minOf(4, syllables.size - 1) downTo 2) {
                 val subKey = syllables.subList(0, span).joinToString("'")
@@ -556,7 +750,10 @@ class SenaPinyinImeEngine(
                 val subIds = lex.byExactSpaced[subKey]
                 if (subIds != null) {
                     for (i in 0 until minOf(4, subIds.size)) {
-                        addUnique(lex.phraseWords[subIds[i]], consumed)
+                        val w = lex.phraseWords[subIds[i]]
+                        if (passesKeyLengthGate(w, consumed)) {
+                            addUnique(w, consumed)
+                        }
                     }
                 }
             }
@@ -582,13 +779,15 @@ class SenaPinyinImeEngine(
         }
 
         if (syllables.size == 1 && firstSyl.isNotEmpty() && result.size < 48) {
-            for ((syl, chars) in lex.syllableChars) {
-                if (syl.startsWith(firstSyl) && syl != firstSyl) {
-                    for (i in 0 until minOf(4, chars.length)) {
-                        addUnique(chars[i].toString(), rawLen)
-                    }
-                    if (result.size >= 64) break
+            val matching = lex.syllableChars.keys
+                .filter { it.startsWith(firstSyl) && it != firstSyl }
+                .sortedByDescending { lex.syllableChars[it]?.length ?: 0 }
+            for (syl in matching) {
+                val chars = lex.syllableChars[syl].orEmpty()
+                for (i in 0 until minOf(4, chars.length)) {
+                    addUnique(chars[i].toString(), rawLen)
                 }
+                if (result.size >= 64) break
             }
         }
 
@@ -596,6 +795,9 @@ class SenaPinyinImeEngine(
         return result
     }
 
+    /**
+     * Strict sentence assembly: refuses to stitch non-Chinese ASCII letters into Chinese output.
+     */
     private fun assembleGreedySentence(syllables: List<String>, lex: LexiconData): String {
         val sb = StringBuilder()
         var i = 0
@@ -616,86 +818,154 @@ class SenaPinyinImeEngine(
                 i += matchedSpan
             } else {
                 val syl = syllables[i]
-                val topChar = exactOrPrefixTopChar(syl, lex)
-                if (topChar != null) sb.append(topChar) else sb.append(syl)
+                val topChar = lex.syllableChars[syl]?.firstOrNull() ?: return ""
+                sb.append(topChar)
                 i += 1
             }
         }
         return sb.toString()
     }
 
-    private fun exactOrPrefixTopChar(syl: String, lex: LexiconData): Char? {
-        lex.syllableChars[syl]?.firstOrNull()?.let { return it }
-        for ((k, v) in lex.syllableChars) {
-            if (k.startsWith(syl) && v.isNotEmpty()) return v[0]
+    /**
+     * Global Dynamic Programming Syllable DAG segmentation for 26-Key Full Pinyin.
+     * Ensures `dajia` -> `da'jia` ("大家") and `fangan` -> `fang'an` ("方案"), while marking
+     * unsegmentable suffixes as `INVALID_ASCII` so they never corrupt Chinese sentence assembly.
+     */
+    private fun segmentFullPinyinDag(lowerRaw: String, lex: LexiconData): List<PinyinSegment> {
+        val out = ArrayList<PinyinSegment>()
+        var cursor = 0
+        val n = lowerRaw.length
+        while (cursor < n) {
+            if (lowerRaw[cursor] == '\'') {
+                cursor++
+                continue
+            }
+            val start = cursor
+            while (cursor < n && lowerRaw[cursor] != '\'') cursor++
+            val chunk = lowerRaw.substring(start, cursor)
+            if (chunk.isEmpty()) continue
+            val chunkSegments = segmentChunkDag(chunk, start, lex)
+            out.addAll(chunkSegments)
         }
-        return null
+        return out
     }
 
-    private fun segmentPinyinTokens(lowerRaw: String, lex: LexiconData): List<String> {
-        val parts = lowerRaw.split("'").filter { it.isNotEmpty() }
-        if (parts.isEmpty()) return listOf(lowerRaw)
-        val out = ArrayList<String>()
-        for (chunk in parts) {
-            var pos = 0
-            while (pos < chunk.length) {
-                var chosenLen = 0
-                for (len in minOf(6, chunk.length - pos) downTo 1) {
-                    val sub = chunk.substring(pos, pos + len)
-                    if (lex.syllableChars.containsKey(sub)) {
-                        if (len > 1 && pos + len < chunk.length) {
-                            val nextRem = chunk.substring(pos + len)
-                            val nextHasValid = (1..minOf(6, nextRem.length)).any { nl ->
-                                val cand = nextRem.substring(0, nl)
-                                lex.syllableChars.containsKey(cand) || lex.validPrefixes.contains(cand)
-                            }
-                            if (!nextHasValid && lex.syllableChars.containsKey(chunk.substring(pos, pos + len - 1))) {
-                                val altRem = chunk.substring(pos + len - 1)
-                                val altValid = (1..minOf(6, altRem.length)).any { nl ->
-                                    lex.syllableChars.containsKey(altRem.substring(0, nl))
-                                }
-                                if (altValid) {
-                                    chosenLen = len - 1
-                                    break
-                                }
-                            }
+    private fun segmentChunkDag(
+        chunk: String,
+        baseOffset: Int,
+        lex: LexiconData,
+    ): List<PinyinSegment> {
+        val m = chunk.length
+        if (m == 0) return emptyList()
+
+        val dp = IntArray(m + 1) { Int.MIN_VALUE / 4 }
+        val backPos = IntArray(m + 1) { 0 }
+        val backSegs = arrayOfNulls<List<PinyinSegment>>(m + 1)
+        dp[0] = 0
+        backSegs[0] = emptyList()
+
+        for (i in 0 until m) {
+            if (dp[i] <= Int.MIN_VALUE / 8) continue
+
+            // 1. Dictionary phrase transition across [i .. i+len) (up to 16 letters)
+            val maxPhraseLen = minOf(16, m - i)
+            for (len in 2..maxPhraseLen) {
+                val sub = chunk.substring(i, i + len)
+                val ids = lex.byCompact[sub]
+                if (ids != null && ids.isNotEmpty()) {
+                    val topId = ids[0]
+                    val w = lex.phraseWords[topId]
+                    if (!passesKeyLengthGate(w, len)) continue
+                    val syls = lex.phrasePinyins[topId].split("'")
+                    val score = dp[i] + 5000 + lex.phraseWeights[topId] * 2
+                    if (score > dp[i + len]) {
+                        dp[i + len] = score
+                        backPos[i + len] = i
+                        val segs = ArrayList<PinyinSegment>(syls.size)
+                        var localOff = i
+                        for (s in syls) {
+                            localOff += s.length
+                            segs.add(PinyinSegment(s, SegKind.EXACT_SYLLABLE, baseOffset + localOff))
                         }
-                        chosenLen = len
-                        break
+                        backSegs[i + len] = segs
                     }
                 }
-                if (chosenLen == 0) {
-                    for (len in minOf(5, chunk.length - pos) downTo 1) {
-                        val sub = chunk.substring(pos, pos + len)
+            }
+
+            // 2. Single exact syllable transition (1..6 letters)
+            val maxSylLen = minOf(6, m - i)
+            for (len in maxSylLen downTo 1) {
+                val sub = chunk.substring(i, i + len)
+                val chars = lex.syllableChars[sub]
+                if (chars != null) {
+                    val charBonus = chars.length.coerceAtMost(80)
+                    val score = dp[i] + 650 + len * 90 + charBonus
+                    if (score > dp[i + len]) {
+                        dp[i + len] = score
+                        backPos[i + len] = i
+                        backSegs[i + len] = listOf(
+                            PinyinSegment(sub, SegKind.EXACT_SYLLABLE, baseOffset + i + len)
+                        )
+                    }
+                }
+            }
+
+            // 3. Trailing valid prefix (only at end of chunk or before apostrophe, e.g. `daj` -> `da'j`)
+            if (i + 1 <= m) {
+                for (len in minOf(5, m - i) downTo 1) {
+                    if (i + len == m) {
+                        val sub = chunk.substring(i, i + len)
                         if (lex.validPrefixes.contains(sub)) {
-                            chosenLen = len
-                            break
+                            val score = dp[i] + 220 + len * 30
+                            if (score > dp[i + len]) {
+                                dp[i + len] = score
+                                backPos[i + len] = i
+                                backSegs[i + len] = listOf(
+                                    PinyinSegment(sub, SegKind.VALID_PREFIX, baseOffset + i + len)
+                                )
+                            }
                         }
                     }
                 }
-                if (chosenLen == 0) chosenLen = 1
-                out.add(chunk.substring(pos, pos + chosenLen))
-                pos += chosenLen
+
+                // 4. Fallback single unsegmentable character (heavily penalized -> INVALID_ASCII)
+                val single = chunk.substring(i, i + 1)
+                val kind = if (i + 1 == m && lex.validPrefixes.contains(single)) {
+                    SegKind.VALID_PREFIX
+                } else {
+                    SegKind.INVALID_ASCII
+                }
+                val penalty = if (kind == SegKind.VALID_PREFIX) 120 else -1200
+                val score = dp[i] + penalty
+                if (score > dp[i + 1]) {
+                    dp[i + 1] = score
+                    backPos[i + 1] = i
+                    backSegs[i + 1] = listOf(
+                        PinyinSegment(single, kind, baseOffset + i + 1)
+                    )
+                }
             }
         }
-        return out
-    }
 
-    private fun computeConsumedLengths(lowerRaw: String, segments: List<String>): IntArray {
-        val out = IntArray(segments.size)
-        var cursor = 0
-        for (i in segments.indices) {
-            while (cursor < lowerRaw.length && lowerRaw[cursor] == '\'') cursor++
-            cursor = (cursor + segments[i].length).coerceAtMost(lowerRaw.length)
-            while (cursor < lowerRaw.length && lowerRaw[cursor] == '\'') cursor++
-            out[i] = cursor
+        val chunks = ArrayList<List<PinyinSegment>>()
+        var cur = m
+        while (cur > 0) {
+            val segs = backSegs[cur] ?: listOf(
+                PinyinSegment(chunk.substring(cur - 1, cur), SegKind.INVALID_ASCII, baseOffset + cur)
+            )
+            chunks.add(segs)
+            cur = backPos[cur]
         }
-        return out
+        chunks.reverse()
+        val flat = ArrayList<PinyinSegment>()
+        for (list in chunks) flat.addAll(list)
+        return flat
     }
 
     companion object {
         private const val ASSET_LEXICON_PATH = "ime_dict/zh_lexicon.tsv.gz"
         private const val MAX_CANDIDATE_POOL = 160
+        private const val MAX_COMPOSING_LEN = 32
         private const val BUCKET_CAP = 24
 
         private class LexiconData(
@@ -706,6 +976,7 @@ class SenaPinyinImeEngine(
             val phraseWeights: IntArray,
             val byExactSpaced: Map<String, IntArray>,
             val byCompact: Map<String, IntArray>,
+            val bySylPlusInitial: Map<String, IntArray>,
             val byInitials: Map<String, IntArray>,
             val byCompactPrefix: Map<String, IntArray>,
             val byT9Digits: Map<String, IntArray>,
@@ -718,7 +989,12 @@ class SenaPinyinImeEngine(
 
         @Volatile
         private var cachedLexicon: LexiconData? = null
+
+        @Volatile
+        private var cachedLexiconSource: LexiconSource = LexiconSource.UNLOADED
+
         private val loadLock = Any()
+        private val inflightLatch = AtomicReference<CountDownLatch?>(null)
 
         val loadedSyllableCount: Int
             get() = activeLexicon().syllableChars.size
@@ -726,24 +1002,67 @@ class SenaPinyinImeEngine(
         val loadedPhraseCount: Int
             get() = activeLexicon().phraseWords.size
 
+        fun loadedSource(): LexiconSource = cachedLexiconSource
+
+        fun preloadAsync(context: Context, executor: Executor) {
+            if (cachedLexiconSource == LexiconSource.FULL_ASSET_GZ) return
+            val appCtx = context.applicationContext
+            executor.execute {
+                ensureLexiconLoaded(appCtx)
+            }
+        }
+
         fun ensureLexiconLoaded(context: Context? = null) {
-            if (cachedLexicon != null) return
+            if (cachedLexiconSource == LexiconSource.FULL_ASSET_GZ) return
             synchronized(loadLock) {
-                if (cachedLexicon != null) return
-                val stream = openLexiconStream(context)
-                cachedLexicon = if (stream != null) {
-                    stream.use { parseGzLexiconStream(it) }
-                } else {
-                    buildSeedFallbackLexicon()
+                if (cachedLexiconSource == LexiconSource.FULL_ASSET_GZ) return
+                val latch = CountDownLatch(1)
+                inflightLatch.set(latch)
+                try {
+                    val stream = openLexiconStream(context)
+                    if (stream != null) {
+                        val parsed = stream.use { parseGzLexiconStream(it) }
+                        if (parsed != null) {
+                            cachedLexicon = parsed
+                            cachedLexiconSource = LexiconSource.FULL_ASSET_GZ
+                            return
+                        }
+                    }
+                    if (cachedLexicon == null || cachedLexiconSource == LexiconSource.UNLOADED) {
+                        cachedLexicon = buildEmergencySeedLexicon()
+                        cachedLexiconSource = LexiconSource.EMERGENCY_SEED
+                    }
+                } finally {
+                    latch.countDown()
+                    inflightLatch.compareAndSet(latch, null)
                 }
             }
         }
 
+        internal fun resetLexiconCacheForTesting() {
+            synchronized(loadLock) {
+                cachedLexicon = null
+                cachedLexiconSource = LexiconSource.UNLOADED
+            }
+        }
+
+        private fun isCjkChar(c: Char): Boolean = c in '\u4E00'..'\u9FFF'
+
+        private fun passesKeyLengthGate(word: String, physicalKeyCount: Int): Boolean {
+            if (physicalKeyCount <= 0) return true
+            return word.length <= physicalKeyCount
+        }
+
         private fun activeLexicon(): LexiconData {
+            if (cachedLexiconSource != LexiconSource.FULL_ASSET_GZ) {
+                inflightLatch.get()?.let { latch ->
+                    runCatching { latch.await() }
+                }
+            }
             val cur = cachedLexicon
             if (cur != null) return cur
             ensureLexiconLoaded(null)
-            return cachedLexicon ?: buildSeedFallbackLexicon()
+            return cachedLexicon ?: buildEmergencySeedLexicon()
         }
 
         private fun openLexiconStream(context: Context?): InputStream? {
@@ -752,7 +1071,6 @@ class SenaPinyinImeEngine(
                     return context.assets.open(ASSET_LEXICON_PATH)
                 }
             }
-            // JVM unit-test fallback paths (Gradle runs unit tests from `android/app` or `android`)
             val candidates = listOf(
                 "src/main/assets/$ASSET_LEXICON_PATH",
                 "app/src/main/assets/$ASSET_LEXICON_PATH",
@@ -768,7 +1086,7 @@ class SenaPinyinImeEngine(
             return null
         }
 
-        private fun parseGzLexiconStream(rawStream: InputStream): LexiconData {
+        private fun parseGzLexiconStream(rawStream: InputStream): LexiconData? {
             val sylMap = HashMap<String, String>(512)
             val wordsList = ArrayList<String>(150_000)
             val pyList = ArrayList<String>(150_000)
@@ -784,7 +1102,7 @@ class SenaPinyinImeEngine(
                                 val syl = line.substring(2, t1)
                                 val chars = line.substring(t1 + 1)
                                 if (syl.isNotEmpty() && chars.isNotEmpty()) {
-                                    sylMap[syl] = chars
+                                    sylMap[syl] = reorderCuratedSyllableChars(syl, chars)
                                 }
                             }
                         } else if (line.startsWith("P\t")) {
@@ -804,39 +1122,82 @@ class SenaPinyinImeEngine(
                 }
             }
 
-            if (sylMap.isEmpty()) {
-                return buildSeedFallbackLexicon()
-            }
+            if (sylMap.isEmpty()) return null
             return indexLexicon(sylMap, wordsList, pyList, wtList)
         }
 
-        private fun buildSeedFallbackLexicon(): LexiconData {
+        private fun reorderCuratedSyllableChars(syl: String, rawChars: String): String {
+            val head = CURATED_SYLLABLE_HEAD[syl] ?: return rawChars
+            val sb = StringBuilder(rawChars.length)
+            for (c in head) {
+                if (rawChars.indexOf(c) >= 0 && sb.indexOf(c.toString()) < 0) {
+                    sb.append(c)
+                }
+            }
+            for (c in rawChars) {
+                if (sb.indexOf(c.toString()) < 0) {
+                    sb.append(c)
+                }
+            }
+            return sb.toString()
+        }
+
+        private fun buildEmergencySeedLexicon(): LexiconData {
             val sylMap = mapOf(
-                "ti" to "提题体替踢梯惕剔啼屉剃涕鹈醍",
-                "hu" to "户护互呼忽湖糊狐壶虎胡核弧鹕醐",
-                "gu" to "古故固股骨谷姑鼓孤估雇辜菇",
+                "a" to "啊阿呵腌",
+                "ai" to "爱艾矮挨碍癌",
+                "an" to "安按案暗岸",
+                "ba" to "把吧八巴爸罢拔",
                 "bang" to "帮绑棒膀傍榜邦磅",
+                "bu" to "不步部布补捕",
+                "cai" to "才采彩菜财猜",
+                "da" to "大打达答搭",
+                "dao" to "到道倒岛导刀",
+                "de" to "的得地德",
+                "deng" to "等登灯瞪凳",
+                "di" to "的地第低底帝",
+                "fa" to "发法罚乏伐",
+                "fang" to "方放防房访仿",
+                "ge" to "个各格歌哥割",
+                "gong" to "工公功共供攻",
+                "gu" to "古故固股骨谷姑鼓孤估雇辜菇",
+                "hao" to "好号豪毫耗浩",
+                "he" to "和合河何核喝",
+                "hu" to "户护互呼忽湖糊狐壶虎胡核弧鹕醐",
+                "jia" to "家加假价架甲佳",
+                "jiu" to "就九久旧酒救究",
+                "ke" to "可科客克课刻",
+                "la" to "啦拉辣蜡落",
+                "le" to "了乐勒",
+                "ma" to "吗妈马码骂麻",
+                "me" to "么",
+                "men" to "们门闷",
+                "nai" to "乃奶耐奈",
+                "neng" to "能",
+                "ni" to "你拟尼泥逆",
+                "shi" to "是时实事十使世式识示",
+                "shuang" to "双爽霜",
+                "ta" to "他她它踏塔",
+                "ti" to "提题体替踢梯惕剔啼屉剃涕鹈醍",
                 "wo" to "我握窝卧沃涡",
                 "xie" to "写些解谢协鞋",
-                "ge" to "个各格歌哥割",
-                "deng" to "等登灯瞪凳",
-                "lu" to "路录陆露炉鹿",
-                "gong" to "工公功共供攻",
-                "neng" to "能",
-                "shi" to "是时实事十使世式识示",
-                "ci" to "词次此刺辞磁",
-                "shuang" to "双爽霜",
-                "pin" to "品拼贫频聘",
                 "xing" to "行性形星兴醒型",
-                "nai" to "乃奶耐奈",
+                "you" to "有又由游右友油",
+                "zai" to "在再载栽灾",
+                "zhe" to "这着者浙",
+                "zhong" to "中重种众终钟",
             )
             val seeds = listOf(
+                Triple("大家", "da'jia", 6000),
+                Triple("我们", "wo'men", 5950),
                 Triple("星奈", "xing'nai", 5900),
                 Triple("提示词", "ti'shi'ci", 5800),
                 Triple("帮我写个", "bang'wo'xie'ge", 5600),
                 Triple("登录功能", "deng'lu'gong'neng", 5200),
                 Triple("双拼", "shuang'pin", 5200),
+                Triple("方案", "fang'an", 4800),
                 Triple("鹈鹕", "ti'hu", 3200),
+                Triple("可以", "ke'yi", 5400),
             )
             return indexLexicon(
                 sylMap = sylMap,
@@ -864,9 +1225,9 @@ class SenaPinyinImeEngine(
                 }
             }
 
-            // Phrases in zh_lexicon.tsv.gz are already sorted descending by weight!
             val exactBuf = HashMap<String, ArrayList<Int>>(count)
             val compactBuf = HashMap<String, ArrayList<Int>>(count)
+            val sylPlusInitBuf = HashMap<String, ArrayList<Int>>(16_384)
             val initBuf = HashMap<String, ArrayList<Int>>(16_384)
             val prefBuf = HashMap<String, ArrayList<Int>>(32_768)
             val t9Buf = HashMap<String, ArrayList<Int>>(count)
@@ -892,9 +1253,12 @@ class SenaPinyinImeEngine(
                 compactBuilder.setLength(0)
                 initBuilder.setLength(0)
                 var segStart = true
+                var firstQuote = -1
+                var secondQuote = -1
                 for (k in sp.indices) {
                     val c = sp[k]
                     if (c == '\'') {
+                        if (firstQuote < 0) firstQuote = k else if (secondQuote < 0) secondQuote = k
                         segStart = true
                     } else {
                         compactBuilder.append(c)
@@ -906,6 +1270,11 @@ class SenaPinyinImeEngine(
                 }
                 val compact = compactBuilder.toString()
                 val inits = initBuilder.toString()
+
+                if (firstQuote > 0 && secondQuote < 0 && firstQuote + 1 < sp.length) {
+                    val spiKey = sp.substring(0, firstQuote + 2)
+                    appendCapped(sylPlusInitBuf, spiKey, id, 16)
+                }
 
                 appendCapped(compactBuf, compact, id, BUCKET_CAP)
                 if (inits.length in 2..6) {
@@ -931,7 +1300,6 @@ class SenaPinyinImeEngine(
                     appendCapped(t9InitBuf, t9Inits, id, 20)
                 }
 
-                // Bigram next-word association table (1-char prefix -> suffix, 2-char prefix -> suffix)
                 if (w.length in 2..4) {
                     val p1 = w.substring(0, 1)
                     val s1 = w.substring(1)
@@ -989,6 +1357,7 @@ class SenaPinyinImeEngine(
                 phraseWeights = weights,
                 byExactSpaced = freezeIntMap(exactBuf),
                 byCompact = freezeIntMap(compactBuf),
+                bySylPlusInitial = freezeIntMap(sylPlusInitBuf),
                 byInitials = freezeIntMap(initBuf),
                 byCompactPrefix = freezeIntMap(prefBuf),
                 byT9Digits = freezeIntMap(t9Buf),
@@ -999,6 +1368,61 @@ class SenaPinyinImeEngine(
                 bigramNext = bigramOut,
             )
         }
+
+        private val CURATED_SYLLABLE_HEAD: Map<String, String> = mapOf(
+            "a" to "啊阿呵",
+            "da" to "大打达答搭",
+            "de" to "的得地德",
+            "di" to "的地第低底",
+            "bu" to "不步部布补",
+            "shi" to "是时事十使",
+            "wo" to "我握窝卧",
+            "ni" to "你拟尼泥",
+            "ta" to "他她它踏",
+            "zai" to "在再载栽",
+            "zhe" to "这着者",
+            "you" to "有又由右友",
+            "he" to "和合河何",
+            "le" to "了乐",
+            "ma" to "吗妈马码",
+        )
+
+        private val INITIAL_TOP_CHARS: Map<Char, String> = mapOf(
+            'a' to "啊阿安爱按案暗",
+            'b' to "不把被本比并吧百白报",
+            'c' to "才从成出此长次重处常",
+            'd' to "的到大对地得等但当点",
+            'e' to "而二儿额恶俄尔",
+            'f' to "发方分法放风反非服",
+            'g' to "个国过工高给公更关各",
+            'h' to "和好会后还很回行话活",
+            'j' to "就进将家见经几己加机",
+            'k' to "可看开空快口克科客",
+            'l' to "了来里老理力立连两路",
+            'm' to "没们吗么面名明民门每",
+            'n' to "你那年能内南女难哪",
+            'o' to "哦欧偶区",
+            'p' to "平品片朋偏旁批排",
+            'q' to "去起其前全清请情期",
+            'r' to "人如日然认入让容热",
+            's' to "是上时说生事十手所三",
+            't' to "他她它天同体通头太特",
+            'w' to "我为无文王问外万完望",
+            'x' to "下小想些学新心行先西",
+            'y' to "一有以也于要又用因为",
+            'z' to "在自这中主之子作只正",
+        )
+
+        private val T9_DIGIT_TOP_CHARS: Map<Char, String> = mapOf(
+            '2' to "不把啊才百本被并吧病白边",
+            '3' to "的到地大对得多得但当等点",
+            '4' to "个和好会过工高很还行国给",
+            '5' to "了来就进将家见经里老理力",
+            '6' to "没们吗么那年能内面明民南",
+            '7' to "是上人去起其时说生如日事",
+            '8' to "他她它天同体通头太特",
+            '9' to "一我在有以也这中为无主之",
+        )
 
         private val T9_DIGIT_LETTERS: Map<Char, String> = mapOf(
             '2' to "abc",

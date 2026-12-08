@@ -85,7 +85,7 @@ class SenaCompanionImeService : InputMethodService() {
     private val worker = Executors.newSingleThreadExecutor()
     private var activeCancel: AtomicBoolean? = null
 
-    private val pinyinEngine = SenaPinyinImeEngine()
+    private val pinyinEngine: SenaPinyinImeEngine by lazy { SenaPinyinImeEngine(applicationContext) }
     private val icController = SafeInputConnectionController()
     private val clingController = SenaWallClingController()
 
@@ -122,10 +122,7 @@ class SenaCompanionImeService : InputMethodService() {
 
     override fun onCreate() {
         super.onCreate()
-        val appCtx = applicationContext
-        worker.execute {
-            SenaPinyinImeEngine.ensureLexiconLoaded(appCtx)
-        }
+        SenaPinyinImeEngine.preloadAsync(applicationContext, worker)
     }
 
     private val clearTransientHintRunnable = Runnable {
@@ -1870,6 +1867,7 @@ class SenaCompanionImeService : InputMethodService() {
             return
         }
         clearAssociations()
+        pinyinEngine.onImmediateBackspaceAfterCommit()
         val ic = currentInputConnection ?: return
         val selected = ic.getSelectedText(0)
         if (!selected.isNullOrEmpty()) {
