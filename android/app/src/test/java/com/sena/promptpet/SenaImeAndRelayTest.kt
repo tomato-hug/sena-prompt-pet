@@ -638,10 +638,10 @@ class SenaImeAndRelayTest {
             AudienceMode.AI,
             tracker.resolveForEditorStart("com.tencent.mm", now + 60_000L, overrides).mode
         )
-        // Past 5-minute TTL -> reverts cleanly to P2 HUMAN in WeChat
+        // Past 5-minute sliding TTL from last active session touch (now + 60s + 300s) -> reverts cleanly to P2 HUMAN in WeChat
         assertEquals(
             AudienceMode.HUMAN,
-            tracker.resolveForEditorStart("com.tencent.mm", now + 6 * 60_000L, overrides).mode
+            tracker.resolveForEditorStart("com.tencent.mm", now + 60_000L + AppAudienceRouter.SESSION_OVERRIDE_TTL_MS, overrides).mode
         )
 
         // 2-Streak auto-learning on ambiguous hybrid app (Chrome -> AI twice -> autoLearnedNow = true -> persisted in P1)

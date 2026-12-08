@@ -195,19 +195,19 @@ class AudienceSessionTracker(
         defaultFallbackMode = fallbackMode
         val cleanPkg = packageName?.trim().orEmpty()
 
-        // P0: Active session override on the same host package within 5-minute TTL
+        // P0: Active session override on the same host package within 5-minute sliding TTL
         val activeOverride = sessionOverrideMode
-        if (cleanPkg.isNotEmpty() &&
-            activeOverride != null &&
-            cleanPkg == sessionOverridePkg &&
-            nowMs - sessionOverrideTimestampMs <= AppAudienceRouter.SESSION_OVERRIDE_TTL_MS
-        ) {
-            sessionOverrideTimestampMs = nowMs
-            return AudienceRouteDecision(
-                mode = activeOverride,
-                category = AppAudienceRouter.classifyPackage(cleanPkg),
-                sourceTier = "P0_SESSION_OVERRIDE",
-            )
+        if (cleanPkg.isNotEmpty() && activeOverride != null && cleanPkg == sessionOverridePkg) {
+            if (nowMs - sessionOverrideTimestampMs < AppAudienceRouter.SESSION_OVERRIDE_TTL_MS) {
+                sessionOverrideTimestampMs = nowMs
+                return AudienceRouteDecision(
+                    mode = activeOverride,
+                    category = AppAudienceRouter.classifyPackage(cleanPkg),
+                    sourceTier = "P0_SESSION_OVERRIDE",
+                )
+            } else {
+                clearSessionOverride()
+            }
         }
 
         val category = AppAudienceRouter.classifyPackage(cleanPkg)
