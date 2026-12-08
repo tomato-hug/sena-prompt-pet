@@ -225,3 +225,75 @@ test('maskAnonymousAnchorId and buildOfficialRelayGovernanceDisclosure mask full
   assert.ok(I18N_DICT['zh-CN'].officialRelayGovernanceTitle.length > 0);
   assert.ok(I18N_DICT.en.officialRelayGovernanceTitle.length > 0);
 });
+
+test('testModelConnection preserves relayQuota snapshot on HTTP 403 relay_quota_exhausted', async () => {
+  const { testModelConnection } = await import('../src/shared/promptService.ts');
+  const store = new Map<string, string>();
+  const origLocalStorage = globalThis.localStorage;
+  const origFetch = globalThis.fetch;
+
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        store.set(k, String(v));
+      },
+      removeItem: (k: string) => {
+        store.delete(k);
+      },
+      clear: () => {
+        store.clear();
+      },
+    },
+  });
+
+  globalThis.fetch = (async () => {
+    return new Response(
+      JSON.stringify({
+        error: {
+          code: 'relay_quota_exhausted',
+          message: '[relay_quota_exhausted] Simulated exhaustion',
+        },
+      }),
+      {
+        status: 403,
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Sena-Server-Time': String(Date.now()),
+          'X-Sena-Quota-Limit': '100',
+          'X-Sena-Quota-Used': '100',
+          'X-Sena-Quota-Remaining': '0',
+          'X-Sena-Quota-Daily-Limit': '25',
+          'X-Sena-Quota-Daily-Remaining': '0',
+          'X-Sena-Quota-Reset-At': '2027-01-01T00:00:00+08:00',
+        },
+      }
+    );
+  }) as typeof fetch;
+
+  try {
+    const res = await testModelConnection(
+      createBaseSettings({ relayBaseUrl: 'http://127.0.0.1:18787/v1' }),
+      'zh-CN',
+      'test_client_id_1234567890'
+    );
+    assert.equal(res.ok, false);
+    assert.ok(res.relayQuota);
+    assert.equal(res.relayQuota.monthlyRemaining, 0);
+    assert.equal(res.relayQuota.monthlyLimit, 100);
+    assert.equal(res.relayQuota.resetAtIso, '2027-01-01T00:00:00+08:00');
+    const persisted = JSON.parse(store.get('sena_relay_quota_v1') || '{}');
+    assert.equal(persisted.monthlyRemaining, 0);
+  } finally {
+    globalThis.fetch = origFetch;
+    if (origLocalStorage === undefined) {
+      delete (globalThis as Record<string, unknown>).localStorage;
+    } else {
+      Object.defineProperty(globalThis, 'localStorage', {
+        configurable: true,
+        value: origLocalStorage,
+      });
+    }
+  }
+});

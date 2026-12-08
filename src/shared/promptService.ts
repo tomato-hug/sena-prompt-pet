@@ -588,7 +588,22 @@ export async function testModelConnection(
     const headerQuota = parseRelayQuotaFromHeaders(resp.headers);
     if (!resp.ok) {
       const txt = await resp.text().catch(() => '');
-      throw new Error(`HTTP ${resp.status}: ${txt.slice(0, 140)}`);
+      const exhaustionKind = classifyRelayExhaustionError(txt);
+      const savedQuota = exhaustionKind
+        ? applyRelayExhaustionToQuotaSnapshot(exhaustionKind, headerQuota)
+        : headerQuota
+          ? saveRelayQuotaSnapshot(headerQuota)
+          : undefined;
+      const errMessage = `HTTP ${resp.status}: ${txt.slice(0, 140)}`;
+      if (ep.isOfficialRelay || savedQuota) {
+        return {
+          ok: false,
+          latencyMs,
+          message: errMessage,
+          relayQuota: savedQuota,
+        };
+      }
+      throw new Error(errMessage);
     }
     const savedQuota = headerQuota ? saveRelayQuotaSnapshot(headerQuota) : undefined;
     return {

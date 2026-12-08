@@ -763,10 +763,31 @@ pub async fn test_model_connection(
         .await
         .map(|b| decode_utf8_response_bytes(&b))
         .unwrap_or_default();
+    build_connection_test_result(status, latency_ms, is_relay, is_en, header_quota, &body, now_ms)
+}
+
+pub fn build_connection_test_result(
+    status: reqwest::StatusCode,
+    latency_ms: u64,
+    is_relay: bool,
+    is_en: bool,
+    header_quota: Option<RelayQuotaSnapshot>,
+    body: &str,
+    now_ms: u64,
+) -> Result<ConnectionTestResult, String> {
+    let relay_quota = parse_relay_quota_from_json_body(body, header_quota, now_ms);
     if !status.is_success() {
-        return Err(format_concise_api_error(status, &body, is_en));
+        let message = format_concise_api_error(status, body, is_en);
+        if is_relay || relay_quota.is_some() {
+            return Ok(ConnectionTestResult {
+                ok: false,
+                latency_ms,
+                message,
+                relay_quota,
+            });
+        }
+        return Err(message);
     }
-    let relay_quota = parse_relay_quota_from_json_body(&body, header_quota, now_ms);
 
     Ok(ConnectionTestResult {
         ok: true,
@@ -1827,5 +1848,39 @@ mod tests {
         assert!(merged.circuit_open);
         assert_eq!(merged.monthly_remaining, 88);
         assert_eq!(merged.daily_remaining, 20);
+    }
+
+    #[test]
+    fn test_model_connection_preserves_relay_quota_on_http_403_exhausted() {
+        let mut headers = reqwest::header::HeaderMap::new();
+        headers.insert("x-sena-quota-limit", "100".parse().unwrap());
+        headers.insert("x-sena-quota-used", "100".parse().unwrap());
+        headers.insert("x-sena-quota-remaining", "0".parse().unwrap());
+        headers.insert("x-sena-quota-daily-limit", "25".parse().unwrap());
+        headers.insert("x-sena-quota-daily-remaining", "0".parse().unwrap());
+        headers.insert(
+            "x-sena-quota-reset-at",
+            "2027-01-01T00:00:00+08:00".parse().unwrap(),
+        );
+        let hq = parse_relay_quota_from_headers(&headers, 1_796_000_000_000);
+        let body = r#"{"error":{"code":"relay_quota_exhausted","message":"Simulated exhaustion"}}"#;
+
+        let res = build_connection_test_result(
+            reqwest::StatusCode::FORBIDDEN,
+            42,
+            true,
+            false,
+            hq,
+            body,
+            1_796_000_000_000,
+        )
+        .expect("relay 403 should return Ok(ConnectionTestResult) with ok=false");
+
+        assert!(!res.ok);
+        assert!(res.message.contains("relay_quota_exhausted"));
+        let q = res.relay_quota.expect("relay_quota must be preserved on 403");
+        assert_eq!(q.monthly_remaining, 0);
+        assert_eq!(q.monthly_limit, 100);
+        assert_eq!(q.reset_at_iso, "2027-01-01T00:00:00+08:00");
     }
 }

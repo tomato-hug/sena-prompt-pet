@@ -1465,6 +1465,14 @@ fn show_transient_failure(app: &AppHandle, message: String) {
     emit_magic_state(app);
 }
 
+fn open_onboarding_window_on_main_thread(app: &AppHandle, payload: serde_json::Value) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let _ = crate::toggle_optimizer_window_internal(&handle, Some(true));
+        let _ = handle.emit("sena://open-onboarding", payload);
+    });
+}
+
 /// 统一处理头顶魔法气泡点击动作（首次隐私确认 / 立即施法 / 撤回原文）
 pub fn handle_magic_bubble_click(app: &AppHandle) {
     let phase_snapshot = {
@@ -1887,9 +1895,9 @@ async fn run_magic_cast_pipeline(app: AppHandle) {
             Ok(v) => v,
             Err(err_msg) => {
                 if err_msg == missing_api_key_message(is_en) {
-                    // 下次打开面板时直接停在“填密钥”这一步，而不是整套引导。
-                    let _ = app.emit(
-                        "sena://open-onboarding",
+                    // 跨应用触发时主动把配置窗口弹到前台并停在“填密钥”这一步。
+                    open_onboarding_window_on_main_thread(
+                        &app,
                         serde_json::json!({ "step": "key" }),
                     );
                 }
@@ -2004,8 +2012,8 @@ async fn run_magic_cast_pipeline(app: AppHandle) {
                 allow
             };
             if should_open_key_panel {
-                let _ = app.emit(
-                    "sena://open-onboarding",
+                open_onboarding_window_on_main_thread(
+                    &app,
                     serde_json::json!({
                         "step": "key",
                         "exhaustion": exhaustion_kind,
