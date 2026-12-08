@@ -33,6 +33,7 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import com.sena.promptpet.core.AudienceMode
 import com.sena.promptpet.core.ImeKeyboardLayout
 import com.sena.promptpet.core.MobileReleaseParser
 import com.sena.promptpet.core.MobileReleaseSummary
@@ -57,15 +58,16 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Sogou-Inspired Minimalist Sena Input Method App (`MainActivity` v2).
+ * Sogou-Inspired Minimalist Sena Input Method App (`MainActivity` v2.2).
  *
  * Fixes & Upgrades:
  * - Android 15 (`targetSdk = 35`) Edge-to-Edge WindowInsets safe-area padding on top bar & bottom tabs
  *   (`statusBars() | displayCutout()` and `navigationBars()`), eliminating status bar overlap.
+ * - Dual-Mode Studio & Settings (`面向人` 8 H2H Communication Polisher Roles vs `面向AI` 10 H2A Expert Roles
+ *   + Smart App Auto-Switch toggle & per-app learned override reset).
  * - Non-clipping 2-row equal-width skin grid (all 5 skins visible at once with live keyboard theme preview)
  *   and 3-column Shuangpin/English row (zero horizontal truncation even at 130% system font scale).
- * - Dynamic `WRAP_CONTENT` (`minHeight = 52dp`) setting rows across 4 complete setting groups:
- *   `输入与词库`, `键盘外观` (height / candidate font / one-handed mode), `AI 与角色`, `通用与关于`.
+ * - Dynamic `WRAP_CONTENT` (`minHeight = 52dp`) setting rows across 4 complete setting groups.
  */
 class MainActivity : AppCompatActivity() {
 
@@ -74,7 +76,9 @@ class MainActivity : AppCompatActivity() {
 
     private var activeTabIndex: Int = 0
     private var currentLocale: String = "zh-CN"
+    private var studioAudienceMode: AudienceMode = AudienceMode.HUMAN
     private var selectedRoleId: String = "auto"
+    private var selectedHumanRoleId: String = "h2h_auto"
     private var thinkingMode: String = "direct"
     private var triageMode: String = "auto"
     private var providerMode: String = "official_relay"
@@ -87,9 +91,12 @@ class MainActivity : AppCompatActivity() {
     private var candidateFontLarge: Boolean = false
     private var oneHandMode: String = "off"
     private var doubleSpacePeriodEnabled: Boolean = true
+    private var autoAudienceSwitchEnabled: Boolean = true
+    private var defaultAudienceMode: String = AudienceMode.HUMAN.wireValue
 
     private var customRoles: MutableList<RoleOption> = mutableListOf()
     private var roleShelfState: RoleShelfState = RoleShelfState()
+    private var humanRoleShelfState: RoleShelfState = RoleShelfState()
 
     private var checkingRelease: Boolean = false
     private var cachedNewerRelease: MobileReleaseSummary? = null
@@ -124,7 +131,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var quickOneHandSubTv: TextView
 
     // Tab 1 (`帮写`) views
+    private lateinit var studioHumanModeTv: TextView
+    private lateinit var studioAiModeTv: TextView
     private lateinit var studioRoleTriggerTv: TextView
+    private lateinit var studioThinkingWrap: LinearLayout
     private lateinit var directSegTv: TextView
     private lateinit var deepSegTv: TextView
     private lateinit var draftInput: EditText
@@ -141,6 +151,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var numberRowSwitch: Switch
     private lateinit var doubleSpaceSwitch: Switch
     private lateinit var idleSuggestSwitch: Switch
+    private lateinit var autoAudienceSwitch: Switch
     private lateinit var heightValueTv: TextView
     private lateinit var candFontValueTv: TextView
     private lateinit var oneHandValueTv: TextView
@@ -199,6 +210,7 @@ class MainActivity : AppCompatActivity() {
         val cfg = SenaNativePrefs.loadConfig(this)
         currentLocale = cfg.locale
         selectedRoleId = SenaNativePrefs.getSelectedQuickRole(this)
+        selectedHumanRoleId = SenaNativePrefs.getSelectedHumanRole(this)
         thinkingMode = cfg.defaultThinkingMode
         triageMode = cfg.triageMode
         providerMode = cfg.providerMode
@@ -211,12 +223,19 @@ class MainActivity : AppCompatActivity() {
         candidateFontLarge = cfg.candidateFontLarge
         oneHandMode = cfg.oneHandMode
         doubleSpacePeriodEnabled = cfg.doubleSpacePeriodEnabled
+        autoAudienceSwitchEnabled = cfg.autoAudienceSwitchEnabled
+        defaultAudienceMode = cfg.defaultAudienceMode
         customRoles = cfg.customRoles.toMutableList()
         roleShelfState = SenaNativePrefs.loadRoleShelfState(this)
+        humanRoleShelfState = SenaNativePrefs.loadHumanRoleShelfState(this)
     }
 
-    private fun allCurrentRoles(): List<RoleOption> =
-        SenaNativePrefs.BUILTIN_ROLES + customRoles
+    private fun rolesForMode(mode: AudienceMode): List<RoleOption> =
+        if (mode == AudienceMode.HUMAN) {
+            SenaNativePrefs.BUILTIN_HUMAN_ROLES + customRoles.filter { it.audienceMode == AudienceMode.HUMAN }
+        } else {
+            SenaNativePrefs.BUILTIN_ROLES + customRoles.filter { it.audienceMode == AudienceMode.AI }
+        }
 
     private fun applyIncomingIntentDraft(intent: Intent?) {
         if (intent == null || !this::draftInput.isInitialized) return
@@ -837,6 +856,50 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(14), dp(12), dp(14), dp(14))
         }
 
+        // Top Dual-Mode Switcher: [👤 面向人润色 | ✦ 面向AI指令]
+        val audienceBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = surfaceBg("#F3F4F6", cornerDp = 10)
+            setPadding(dp(3), dp(3), dp(3), dp(3))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(10) }
+        }
+        studioHumanModeTv = TextView(this).apply {
+            text = if (isEn) "👤 Human Polish" else "👤 面向人润色"
+            gravity = Gravity.CENTER
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setPadding(dp(10), dp(7), dp(10), dp(7))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener {
+                if (studioAudienceMode != AudienceMode.HUMAN) {
+                    SenaHapticEngine.onLightTap(this@MainActivity, this)
+                    studioAudienceMode = AudienceMode.HUMAN
+                    refreshStudioHeader()
+                    refreshThinkingSegments()
+                }
+            }
+        }
+        studioAiModeTv = TextView(this).apply {
+            text = if (isEn) "✦ AI Prompt" else "✦ 面向AI提示词"
+            gravity = Gravity.CENTER
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setPadding(dp(10), dp(7), dp(10), dp(7))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener {
+                if (studioAudienceMode != AudienceMode.AI) {
+                    SenaHapticEngine.onLightTap(this@MainActivity, this)
+                    studioAudienceMode = AudienceMode.AI
+                    refreshStudioHeader()
+                    refreshThinkingSegments()
+                }
+            }
+        }
+        audienceBar.addView(studioHumanModeTv)
+        audienceBar.addView(studioAiModeTv)
+        studioCard.addView(audienceBar)
+
         val headRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -849,12 +912,12 @@ class MainActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             setOnClickListener {
                 SenaHapticEngine.onLightTap(this@MainActivity, this)
-                showAllRolesManagerDialog()
+                showAllRolesManagerDialog(studioAudienceMode)
             }
         }
         headRow.addView(studioRoleTriggerTv)
 
-        val segWrap = LinearLayout(this).apply {
+        studioThinkingWrap = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             background = surfaceBg("#F3F4F6", cornerDp = 8)
             setPadding(dp(2), dp(2), dp(2), dp(2))
@@ -881,16 +944,16 @@ class MainActivity : AppCompatActivity() {
                 refreshThinkingSegments()
             }
         }
-        segWrap.addView(directSegTv)
-        segWrap.addView(deepSegTv)
-        headRow.addView(segWrap)
+        studioThinkingWrap.addView(directSegTv)
+        studioThinkingWrap.addView(deepSegTv)
+        headRow.addView(studioThinkingWrap)
         studioCard.addView(headRow)
 
         draftInput = EditText(this).apply {
             hint = if (isEn) {
-                "Enter a rough idea to structure into an expert prompt…"
+                "Enter rough message draft to polish into natural plain text…"
             } else {
-                "输入零散想法，一键重构为结构化专业提示词…"
+                "输入待发送的聊天原稿，一键润色为自然得体的纯文本…"
             }
             setTextColor(Color.parseColor("#111827"))
             setHintTextColor(Color.parseColor("#9CA3AF"))
@@ -937,7 +1000,7 @@ class MainActivity : AppCompatActivity() {
         studioCard.addView(actionBar)
 
         generateBtn = Button(this).apply {
-            text = if (isEn) "AI Optimize Prompt" else "AI 优化提示词"
+            text = if (isEn) "✨ Polish Message" else "✨ 一键得体润色"
             isAllCaps = false
             stateListAnimator = null
             setTextColor(Color.WHITE)
@@ -971,7 +1034,7 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         outHead.addView(TextView(this).apply {
-            text = if (isEn) "Optimized Result" else "优化结果"
+            text = if (isEn) "Result" else "生成结果"
             setTextColor(Color.parseColor("#111827"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             setTypeface(null, Typeface.BOLD)
@@ -983,7 +1046,7 @@ class MainActivity : AppCompatActivity() {
                     type = "text/plain"
                     putExtra(Intent.EXTRA_TEXT, latestOptimized)
                 }
-                startActivity(Intent.createChooser(send, if (isEn) "Share" else "分享提示词"))
+                startActivity(Intent.createChooser(send, if (isEn) "Share" else "分享内容"))
             }
         })
         outHead.addView(TextView(this).apply {
@@ -1214,9 +1277,21 @@ class MainActivity : AppCompatActivity() {
         )
         page.addView(appearanceGroup)
 
-        // Group 3: AI 与角色
-        page.addView(makeSectionHeader(if (isEn) "AI & Companion" else "AI 与角色"))
+        // Group 3: AI 与双模式场景
+        page.addView(makeSectionHeader(if (isEn) "Dual-Mode & AI Engine" else "人际润色与 AI 引擎"))
         val aiGroup = makeGroupedCard()
+
+        autoAudienceSwitch = makeStyledSwitch()
+        aiGroup.addView(
+            makeSwitchSettingRow(
+                title = if (isEn) "Smart App Auto-Switch (IM / AI)" else "按所在应用自动切换「面向人 / AI」",
+                switchView = autoAudienceSwitch
+            ) { checked ->
+                autoAudienceSwitchEnabled = checked
+                persistCurrentConfig()
+            }
+        )
+        aiGroup.addView(makeIndentedDivider())
 
         aiChannelValueTv = TextView(this)
         aiGroup.addView(
@@ -1232,10 +1307,10 @@ class MainActivity : AppCompatActivity() {
         roleCountValueTv = TextView(this)
         aiGroup.addView(
             makeChevronSettingRow(
-                title = if (isEn) "Expert Roles & Custom" else "专家角色与自定义",
+                title = if (isEn) "Human & AI Roles" else "人际话术与 AI 角色管理",
                 valueTv = roleCountValueTv
             ) {
-                showAllRolesManagerDialog()
+                showAllRolesManagerDialog(studioAudienceMode)
             }
         )
         aiGroup.addView(makeIndentedDivider())
@@ -1243,7 +1318,7 @@ class MainActivity : AppCompatActivity() {
         idleSuggestSwitch = makeStyledSwitch()
         aiGroup.addView(
             makeSwitchSettingRow(
-                title = if (isEn) "10s Idle Rewrite Prompt" else "停笔 10 秒伴写提示",
+                title = if (isEn) "10s Idle Suggest (AI Mode Only)" else "停笔 10 秒伴写提示（仅面向AI模式）",
                 switchView = idleSuggestSwitch
             ) { checked ->
                 idleSuggestEnabled = checked
@@ -1271,7 +1346,22 @@ class MainActivity : AppCompatActivity() {
 
         aiGroup.addView(
             makeChevronSettingRow(
-                title = if (isEn) "Prompt History" else "本机历史记录",
+                title = if (isEn) "Reset Per-App Learned Modes" else "清空应用专属模式记忆",
+                valueTv = TextView(this).apply { text = if (isEn) "Reset" else "重置" }
+            ) {
+                SenaNativePrefs.clearAllPerAppAudienceOverrides(this)
+                Toast.makeText(
+                    this,
+                    if (isEn) "Cleared per-app mode memory" else "已恢复默认智能场景识别",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        )
+        aiGroup.addView(makeIndentedDivider())
+
+        aiGroup.addView(
+            makeChevronSettingRow(
+                title = if (isEn) "Local History" else "本机历史记录",
                 valueTv = TextView(this).apply { text = if (isEn) "View" else "查看" }
             ) {
                 showHistoryVaultDialog()
@@ -1569,17 +1659,62 @@ class MainActivity : AppCompatActivity() {
 
     private fun refreshStudioHeader() {
         if (!this::studioRoleTriggerTv.isInitialized) return
-        val role = allCurrentRoles().find { it.id == selectedRoleId }
-        val roleName = if (selectedRoleId == "auto" || role == null) {
-            if (isEn) "Smart Auto" else "智能匹配"
-        } else {
-            role.displayShort(isEn).removePrefix("✦ ")
+        val isHuman = studioAudienceMode == AudienceMode.HUMAN
+
+        if (this::studioHumanModeTv.isInitialized && this::studioAiModeTv.isInitialized) {
+            studioHumanModeTv.setTextColor(Color.parseColor(if (isHuman) "#0D9488" else "#6B7280"))
+            studioHumanModeTv.setTypeface(null, if (isHuman) Typeface.BOLD else Typeface.NORMAL)
+            studioHumanModeTv.background = surfaceBg(if (isHuman) "#FFFFFF" else "#00000000", cornerDp = 8)
+
+            studioAiModeTv.setTextColor(Color.parseColor(if (!isHuman) "#1677FF" else "#6B7280"))
+            studioAiModeTv.setTypeface(null, if (!isHuman) Typeface.BOLD else Typeface.NORMAL)
+            studioAiModeTv.background = surfaceBg(if (!isHuman) "#FFFFFF" else "#00000000", cornerDp = 8)
         }
-        studioRoleTriggerTv.text = if (isEn) "Role: $roleName ▾" else "角色：$roleName ▾"
+
+        val activeId = if (isHuman) selectedHumanRoleId else selectedRoleId
+        val role = rolesForMode(studioAudienceMode).find { it.id == activeId }
+        val roleName = if (isHuman) {
+            if (activeId == "h2h_auto" || role == null) {
+                if (isEn) "Smart Tone" else "智能得体"
+            } else {
+                role.displayShort(isEn).removePrefix("👤 ").removePrefix("✦ ")
+            }
+        } else {
+            if (activeId == "auto" || role == null) {
+                if (isEn) "Smart Auto" else "智能匹配"
+            } else {
+                role.displayShort(isEn).removePrefix("✦ ")
+            }
+        }
+        studioRoleTriggerTv.text = if (isHuman) {
+            if (isEn) "Tone: $roleName ▾" else "人际话术：$roleName ▾"
+        } else {
+            if (isEn) "Role: $roleName ▾" else "AI 专家：$roleName ▾"
+        }
+
+        if (this::draftInput.isInitialized) {
+            draftInput.hint = if (isHuman) {
+                if (isEn) "Enter rough message draft to polish into natural plain text…"
+                else "输入待发送的聊天原稿，一键润色为自然得体的纯文本…"
+            } else {
+                if (isEn) "Enter a rough idea to structure into an expert prompt…"
+                else "输入零散想法，一键重构为结构化专业提示词…"
+            }
+        }
+        if (this::generateBtn.isInitialized && generateBtn.isEnabled) {
+            generateBtn.text = if (isHuman) {
+                if (isEn) "✨ Polish Message" else "✨ 一键得体润色"
+            } else {
+                if (isEn) "AI Optimize Prompt" else "AI 优化提示词"
+            }
+        }
     }
 
     private fun refreshThinkingSegments() {
         if (!this::directSegTv.isInitialized) return
+        if (this::studioThinkingWrap.isInitialized) {
+            studioThinkingWrap.visibility = if (studioAudienceMode == AudienceMode.HUMAN) View.GONE else View.VISIBLE
+        }
         val isDeep = thinkingMode == "deep"
         directSegTv.setTextColor(Color.parseColor(if (!isDeep) "#1677FF" else "#6B7280"))
         directSegTv.setTypeface(null, if (!isDeep) Typeface.BOLD else Typeface.NORMAL)
@@ -1597,9 +1732,9 @@ class MainActivity : AppCompatActivity() {
         if (entries.isEmpty()) {
             recentHistoryContainer.addView(TextView(this).apply {
                 text = if (isEn) {
-                    "Prompts optimized via keyboard or studio appear here locally."
+                    "Messages polished or prompts optimized appear here locally."
                 } else {
-                    "在键盘或此处优化过的提示词会自动保存在本机"
+                    "在键盘或此处润色/优化过的文本会自动保存在本机"
                 }
                 setTextColor(Color.parseColor("#9CA3AF"))
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
@@ -1659,6 +1794,9 @@ class MainActivity : AppCompatActivity() {
         numberRowSwitch.isChecked = numberRowEnabled
         doubleSpaceSwitch.isChecked = doubleSpacePeriodEnabled
         idleSuggestSwitch.isChecked = idleSuggestEnabled
+        if (this::autoAudienceSwitch.isInitialized) {
+            autoAudienceSwitch.isChecked = autoAudienceSwitchEnabled
+        }
 
         heightValueTv.text = when (keyboardHeightTier) {
             "compact" -> if (isEn) "Compact" else "紧凑"
@@ -1692,9 +1830,9 @@ class MainActivity : AppCompatActivity() {
         }
 
         roleCountValueTv.text = if (customRoles.isEmpty()) {
-            if (isEn) "10 Built-in" else "10 个内置"
+            if (isEn) "8 Human · 10 AI" else "8 人际 + 10 AI"
         } else {
-            if (isEn) "10 + ${customRoles.size} Custom" else "10 内置 + ${customRoles.size} 自定义"
+            if (isEn) "18 + ${customRoles.size} Custom" else "18 内置 + ${customRoles.size} 自定义"
         }
 
         languageValueTv.text = if (isEn) "English" else "简体中文"
@@ -1884,7 +2022,8 @@ class MainActivity : AppCompatActivity() {
         dialog.show()
     }
 
-    private fun showAllRolesManagerDialog() {
+    private fun showAllRolesManagerDialog(initialMode: AudienceMode = studioAudienceMode) {
+        var browsingMode = initialMode
         val scroll = ScrollView(this)
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1895,9 +2034,49 @@ class MainActivity : AppCompatActivity() {
 
         fun populateRows() {
             container.removeAllViews()
-            for (role in allCurrentRoles()) {
-                val isSel = selectedRoleId == role.id
-                val isPin = roleShelfState.pinnedIds.contains(role.id)
+
+            val modeSeg = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                background = surfaceBg("#F3F4F6", cornerDp = 10)
+                setPadding(dp(3), dp(3), dp(3), dp(3))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(10) }
+            }
+            for ((target, label) in listOf(
+                AudienceMode.HUMAN to (if (isEn) "👤 Human Roles (8)" else "👤 面向人话术 (8内置)"),
+                AudienceMode.AI to (if (isEn) "✦ AI Roles (10)" else "✦ 面向AI专家 (10内置)"),
+            )) {
+                val active = browsingMode == target
+                modeSeg.addView(TextView(this).apply {
+                    text = label
+                    gravity = Gravity.CENTER
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                    setTypeface(null, if (active) Typeface.BOLD else Typeface.NORMAL)
+                    setTextColor(Color.parseColor(if (active) "#1677FF" else "#6B7280"))
+                    background = surfaceBg(if (active) "#FFFFFF" else "#00000000", cornerDp = 8)
+                    setPadding(dp(8), dp(7), dp(8), dp(7))
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    setOnClickListener {
+                        if (browsingMode != target) {
+                            SenaHapticEngine.onLightTap(this@MainActivity, this)
+                            browsingMode = target
+                            populateRows()
+                        }
+                    }
+                })
+            }
+            container.addView(modeSeg)
+
+            val roles = rolesForMode(browsingMode)
+            val activeId = if (browsingMode == AudienceMode.HUMAN) selectedHumanRoleId else selectedRoleId
+            val activeShelf = if (browsingMode == AudienceMode.HUMAN) humanRoleShelfState else roleShelfState
+            val autoRoleId = if (browsingMode == AudienceMode.HUMAN) "h2h_auto" else "auto"
+
+            for (role in roles) {
+                val isSel = activeId == role.id
+                val isPin = activeShelf.pinnedIds.contains(role.id)
                 val row = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
@@ -1913,16 +2092,23 @@ class MainActivity : AppCompatActivity() {
                     layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                     setOnClickListener {
                         SenaHapticEngine.onLightTap(this@MainActivity, this)
-                        selectedRoleId = role.id
-                        SenaNativePrefs.setSelectedQuickRole(this@MainActivity, role.id)
+                        studioAudienceMode = browsingMode
+                        if (browsingMode == AudienceMode.HUMAN) {
+                            selectedHumanRoleId = role.id
+                            SenaNativePrefs.setSelectedHumanRole(this@MainActivity, role.id)
+                        } else {
+                            selectedRoleId = role.id
+                            SenaNativePrefs.setSelectedQuickRole(this@MainActivity, role.id)
+                        }
                         refreshStudioHeader()
+                        refreshThinkingSegments()
                         dialogRef?.dismiss()
                     }
                 }
-                val cleanName = if (role.id == "auto") {
-                    if (isEn) "Smart Auto" else "智能匹配"
-                } else {
-                    role.displayShort(isEn).removePrefix("✦ ") + (if (role.isCustom) " · 自定义" else "")
+                val cleanName = when (role.id) {
+                    "auto" -> if (isEn) "Smart Auto" else "智能匹配"
+                    "h2h_auto" -> if (isEn) "Smart Tone" else "智能得体"
+                    else -> role.displayShort(isEn).removePrefix("✦ ").removePrefix("👤 ") + (if (role.isCustom) " · 自定义" else "")
                 }
                 titleCol.addView(TextView(this).apply {
                     text = cleanName
@@ -1952,12 +2138,12 @@ class MainActivity : AppCompatActivity() {
                         ).apply { marginEnd = dp(6) }
                         setOnClickListener {
                             dialogRef?.dismiss()
-                            showCustomRoleEditorDialog(role)
+                            showCustomRoleEditorDialog(role, browsingMode)
                         }
                     })
                 }
 
-                if (role.id != "auto") {
+                if (role.id != autoRoleId) {
                     row.addView(TextView(this).apply {
                         text = if (isPin) (if (isEn) "Pinned" else "已置顶") else (if (isEn) "Pin" else "置顶")
                         setTextColor(Color.parseColor(if (isPin) "#1677FF" else "#6B7280"))
@@ -1966,8 +2152,13 @@ class MainActivity : AppCompatActivity() {
                         setPadding(dp(9), dp(4), dp(9), dp(4))
                         setOnClickListener {
                             SenaHapticEngine.onLightTap(this@MainActivity, this)
-                            roleShelfState = RoleShelfEngine.toggleRolePin(roleShelfState, role.id)
-                            SenaNativePrefs.saveRoleShelfState(this@MainActivity, roleShelfState)
+                            if (browsingMode == AudienceMode.HUMAN) {
+                                humanRoleShelfState = RoleShelfEngine.toggleRolePin(humanRoleShelfState, role.id)
+                                SenaNativePrefs.saveHumanRoleShelfState(this@MainActivity, humanRoleShelfState)
+                            } else {
+                                roleShelfState = RoleShelfEngine.toggleRolePin(roleShelfState, role.id)
+                                SenaNativePrefs.saveRoleShelfState(this@MainActivity, roleShelfState)
+                            }
                             populateRows()
                         }
                     })
@@ -1978,23 +2169,28 @@ class MainActivity : AppCompatActivity() {
         populateRows()
 
         dialogRef = AlertDialog.Builder(this)
-            .setTitle(if (isEn) "Expert Roles" else "专家角色管理")
+            .setTitle(if (isEn) "Roles & Communication Tones" else "双模式角色与话术管理")
             .setView(scroll)
             .setPositiveButton(if (isEn) "+ Custom Role" else "+ 新建角色") { _, _ ->
-                showCustomRoleEditorDialog(null)
+                showCustomRoleEditorDialog(null, browsingMode)
             }
             .setNegativeButton(if (isEn) "Close" else "关闭", null)
             .create()
         dialogRef.show()
     }
 
-    private fun showCustomRoleEditorDialog(editing: RoleOption?) {
+    private fun showCustomRoleEditorDialog(editing: RoleOption?, targetMode: AudienceMode = studioAudienceMode) {
+        val roleAudience = editing?.audienceMode ?: targetMode
         val wrap = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(12), dp(20), dp(6))
         }
         val nameInput = EditText(this).apply {
-            hint = if (isEn) "Role Name" else "角色名称（如：硬件结构评审师）"
+            hint = if (roleAudience == AudienceMode.HUMAN) {
+                if (isEn) "Tone Name (e.g. To Landlord)" else "话术名称（如：对房东 / 导师沟通）"
+            } else {
+                if (isEn) "Role Name" else "专家角色名称（如：硬件结构评审师）"
+            }
             setText(editing?.roleTitleZh.orEmpty())
             setSingleLine(true)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
@@ -2004,7 +2200,11 @@ class MainActivity : AppCompatActivity() {
         wrap.addView(nameInput)
 
         val specInput = EditText(this).apply {
-            hint = if (isEn) "Expert prompt rules…" else "专业准则与输出约束规范…"
+            hint = if (roleAudience == AudienceMode.HUMAN) {
+                if (isEn) "Tone & etiquette guideline…" else "语气分寸、礼貌层级与措辞规范…"
+            } else {
+                if (isEn) "Expert prompt rules…" else "专业准则与输出约束规范…"
+            }
             setText(editing?.systemSpecZh.orEmpty())
             minLines = 3
             maxLines = 6
@@ -2020,8 +2220,15 @@ class MainActivity : AppCompatActivity() {
         wrap.addView(specInput)
 
         val pickedHex = editing?.accentHex ?: SenaNativePrefs.CUSTOM_ROLE_SWATCHES.first()
+        val dialogTitle = if (editing != null) {
+            "编辑角色"
+        } else if (roleAudience == AudienceMode.HUMAN) {
+            "新建「面向人」话术角色"
+        } else {
+            "新建「面向AI」专家角色"
+        }
         val builder = AlertDialog.Builder(this)
-            .setTitle(if (editing != null) "编辑角色" else "新建自定义角色")
+            .setTitle(dialogTitle)
             .setView(wrap)
             .setPositiveButton(if (isEn) "Save" else "保存") { _, _ ->
                 val rawName = nameInput.text?.toString().orEmpty().trim()
@@ -2031,13 +2238,21 @@ class MainActivity : AppCompatActivity() {
                     nameInput = rawName,
                     specInput = specInput.text?.toString().orEmpty(),
                     accentHexInput = pickedHex,
+                    audienceMode = roleAudience,
                 )
                 val idx = customRoles.indexOfFirst { it.id == built.id }
                 if (idx >= 0) customRoles[idx] = built else customRoles.add(built)
-                selectedRoleId = built.id
-                SenaNativePrefs.setSelectedQuickRole(this, built.id)
+                studioAudienceMode = roleAudience
+                if (roleAudience == AudienceMode.HUMAN) {
+                    selectedHumanRoleId = built.id
+                    SenaNativePrefs.setSelectedHumanRole(this, built.id)
+                } else {
+                    selectedRoleId = built.id
+                    SenaNativePrefs.setSelectedQuickRole(this, built.id)
+                }
                 persistCurrentConfig()
                 refreshStudioHeader()
+                refreshThinkingSegments()
                 refreshSettingsRows()
             }
             .setNegativeButton(if (isEn) "Cancel" else "取消", null)
@@ -2045,7 +2260,10 @@ class MainActivity : AppCompatActivity() {
         if (editing != null) {
             builder.setNeutralButton(if (isEn) "Delete" else "删除") { _, _ ->
                 customRoles.removeAll { it.id == editing.id }
-                if (selectedRoleId == editing.id) {
+                if (roleAudience == AudienceMode.HUMAN && selectedHumanRoleId == editing.id) {
+                    selectedHumanRoleId = "h2h_auto"
+                    SenaNativePrefs.setSelectedHumanRole(this, "h2h_auto")
+                } else if (roleAudience == AudienceMode.AI && selectedRoleId == editing.id) {
                     selectedRoleId = "auto"
                     SenaNativePrefs.setSelectedQuickRole(this, "auto")
                 }
@@ -2167,7 +2385,14 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        roleShelfState = SenaNativePrefs.recordRoleUsageIfExplicit(this, selectedRoleId)
+        val modeForRun = studioAudienceMode
+        val roleForRun = if (modeForRun == AudienceMode.HUMAN) selectedHumanRoleId else selectedRoleId
+        if (modeForRun == AudienceMode.HUMAN) {
+            humanRoleShelfState = SenaNativePrefs.recordRoleUsageIfExplicit(this, roleForRun, AudienceMode.HUMAN)
+        } else {
+            roleShelfState = SenaNativePrefs.recordRoleUsageIfExplicit(this, roleForRun, AudienceMode.AI)
+        }
+
         activeCancel?.set(true)
         val cancel = AtomicBoolean(false)
         activeCancel = cancel
@@ -2177,17 +2402,22 @@ class MainActivity : AppCompatActivity() {
         triageBannerTv.visibility = View.GONE
         fidelityBannerWrap.visibility = View.GONE
         outputCard.visibility = View.VISIBLE
-        outputText.text = if (isEn) "Generating…" else "正在优化…"
+        outputText.text = if (modeForRun == AudienceMode.HUMAN) {
+            if (isEn) "Polishing…" else "正在润色…"
+        } else {
+            if (isEn) "Generating…" else "正在优化…"
+        }
         generateBtn.isEnabled = false
         generateBtn.text = if (isEn) "Generating…" else "正在生成…"
 
         worker.execute {
             val res = PromptCompilerEngine.streamOptimize(
                 rawInput = raw,
-                selectedRoleId = selectedRoleId,
+                selectedRoleId = roleForRun,
                 thinkingMode = thinkingMode,
                 cfg = cfg,
                 cancelFlag = cancel,
+                audienceMode = modeForRun,
                 autoAppendMissing = false,
                 onRoleMatched = {},
                 onPartialUpdate = { partial ->
@@ -2201,7 +2431,11 @@ class MainActivity : AppCompatActivity() {
             runOnUiThread {
                 if (cancel.get()) return@runOnUiThread
                 generateBtn.isEnabled = true
-                generateBtn.text = if (isEn) "AI Optimize Prompt" else "AI 优化提示词"
+                generateBtn.text = if (studioAudienceMode == AudienceMode.HUMAN) {
+                    if (isEn) "✨ Polish Message" else "✨ 一键得体润色"
+                } else {
+                    if (isEn) "AI Optimize Prompt" else "AI 优化提示词"
+                }
 
                 if (res.relayQuota != null) {
                     SenaNativePrefs.saveRelayQuota(this@MainActivity, res.relayQuota)
@@ -2215,7 +2449,7 @@ class MainActivity : AppCompatActivity() {
                     outputText.text = res.optimizedPrompt
                     SenaHapticEngine.onOptimizationSuccess(this@MainActivity, outputCard)
 
-                    if (res.triageTriggered && (!res.triageIntent.isNullOrBlank() || !res.triageAmbiguities.isNullOrBlank())) {
+                    if (modeForRun == AudienceMode.AI && res.triageTriggered && (!res.triageIntent.isNullOrBlank() || !res.triageAmbiguities.isNullOrBlank())) {
                         val lines = mutableListOf<String>()
                         if (!res.triageIntent.isNullOrBlank()) lines.add("核心意图：${res.triageIntent}")
                         if (!res.triageAmbiguities.isNullOrBlank()) lines.add("待补充：${res.triageAmbiguities}")
@@ -2223,7 +2457,7 @@ class MainActivity : AppCompatActivity() {
                         triageBannerTv.visibility = View.VISIBLE
                     }
 
-                    if (res.missingHardTokens.isNotEmpty()) {
+                    if (modeForRun == AudienceMode.AI && res.missingHardTokens.isNotEmpty()) {
                         pendingMissingTokens.clear()
                         pendingMissingTokens.addAll(res.missingHardTokens)
                         fidelityBannerTv.text = "检测到未包含参数：" + res.missingHardTokens.joinToString("、")
@@ -2236,7 +2470,7 @@ class MainActivity : AppCompatActivity() {
                         optimizedPrompt = res.optimizedPrompt,
                         roleId = res.matchedRoleId,
                         roleTitle = res.matchedRoleTitle,
-                        sourceChannel = "workbench",
+                        sourceChannel = if (modeForRun == AudienceMode.HUMAN) "workbench_human" else "workbench",
                     )
                     refreshRecentHistoryList()
                 } else {
@@ -2266,6 +2500,8 @@ class MainActivity : AppCompatActivity() {
             candidateFontLarge = candidateFontLarge,
             oneHandMode = oneHandMode,
             doubleSpacePeriodEnabled = doubleSpacePeriodEnabled,
+            autoAudienceSwitchEnabled = autoAudienceSwitchEnabled,
+            defaultAudienceMode = defaultAudienceMode,
         )
         SenaNativePrefs.saveConfig(this, next)
         return next

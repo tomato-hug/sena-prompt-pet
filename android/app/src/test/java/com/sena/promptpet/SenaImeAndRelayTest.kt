@@ -1,5 +1,9 @@
 package com.sena.promptpet
 
+import com.sena.promptpet.core.AppAudienceCategory
+import com.sena.promptpet.core.AppAudienceRouter
+import com.sena.promptpet.core.AudienceMode
+import com.sena.promptpet.core.AudienceSessionTracker
 import com.sena.promptpet.core.ImeKeyboardLayout
 import com.sena.promptpet.core.PromptCompilerEngine
 import com.sena.promptpet.core.RelayExhaustionKind
@@ -14,6 +18,7 @@ import com.sena.promptpet.ime.T9LongPressMenuSpec
 import com.sena.promptpet.ime.WallClingState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -557,5 +562,171 @@ class SenaImeAndRelayTest {
         assertFalse(ctrl.shouldAnimateStage(1f, true, WallClingState.CLING_LISTENING))
         assertFalse(ctrl.shouldAnimateStage(1f, false, WallClingState.CLING_DORMANT_STILL))
         assertTrue(ctrl.shouldAnimateStage(1f, false, WallClingState.CLING_TYPING))
+    }
+
+    @Test
+    fun appAudienceRouterClassifiesAiAgentsImAppsAndAmbiguousPackagesZeroPermission() {
+        val aiApps = listOf(
+            "com.deepseek.chat",
+            "com.larus.nova",              // 豆包
+            "com.moonshot.kimichat",       // Kimi
+            "com.aliyun.tongyi",           // 通义
+            "com.tencent.hunyuan.app.chat",// 腾讯元宝
+            "com.zhipuai.qingyan",         // 智谱清言
+            "com.openai.chatgpt",
+            "com.anthropic.claude",
+            "ai.perplexity.app.android",
+            "com.termux",
+        )
+        for (pkg in aiApps) {
+            assertEquals("Expected $pkg -> AI_AGENT", AppAudienceCategory.AI_AGENT, AppAudienceRouter.classifyPackage(pkg))
+        }
+
+        val humanImApps = listOf(
+            "com.tencent.mm",              // 微信
+            "com.tencent.wework",          // 企业微信
+            "com.ss.android.lark",         // 飞书
+            "com.alibaba.android.rimet",   // 钉钉
+            "com.tencent.mobileqq",        // QQ
+            "com.xingin.xhs",              // 小红书
+            "org.telegram.messenger",
+            "com.whatsapp",
+            "com.google.android.gm",
+        )
+        for (pkg in humanImApps) {
+            assertEquals("Expected $pkg -> HUMAN_IM", AppAudienceCategory.HUMAN_IM, AppAudienceRouter.classifyPackage(pkg))
+        }
+
+        for (ambPkg in listOf("com.android.chrome", "notion.id", "", null)) {
+            assertEquals(AppAudienceCategory.AMBIGUOUS_HYBRID, AppAudienceRouter.classifyPackage(ambPkg))
+        }
+
+        val hashMm = AppAudienceRouter.hashPackageKey("com.tencent.mm")
+        val hashDs = AppAudienceRouter.hashPackageKey("com.deepseek.chat")
+        assertEquals(16, hashMm.length)
+        assertTrue(hashMm.matches(Regex("^[0-9a-f]{16}$")))
+        assertNotEquals(hashMm, hashDs)
+        assertFalse(hashMm.contains("tencent"))
+    }
+
+    @Test
+    fun audienceSessionTrackerEnforcesFourTierPriorityTtlAndTwoStreakAutoLearning() {
+        val tracker = AudienceSessionTracker(defaultFallbackMode = AudienceMode.HUMAN)
+        val overrides = HashMap<String, AudienceMode>()
+        var now = 10_000L
+
+        // P2: WeChat -> HUMAN, Doubao -> AI, DeepSeek -> AI
+        val wechatDec = tracker.resolveForEditorStart("com.tencent.mm", now, overrides)
+        assertEquals(AudienceMode.HUMAN, wechatDec.mode)
+        assertEquals("P2_BUILTIN_HUMAN", wechatDec.sourceTier)
+
+        val doubaoDec = tracker.resolveForEditorStart("com.larus.nova", now, overrides)
+        assertEquals(AudienceMode.AI, doubaoDec.mode)
+        assertEquals("P2_BUILTIN_AI", doubaoDec.sourceTier)
+
+        // P3: Browser defaults to HUMAN on mobile
+        val chromePkg = "com.android.chrome"
+        val chromeDec = tracker.resolveForEditorStart(chromePkg, now, overrides)
+        assertEquals(AudienceMode.HUMAN, chromeDec.mode)
+        assertEquals("P3_FALLBACK", chromeDec.sourceTier)
+
+        // P0: Manual override inside WeChat locks AI mode for active session (5-min TTL) without breaking Doubao/other apps
+        val manualWechat = tracker.onManualModeOverride("com.tencent.mm", AudienceMode.AI, now)
+        assertEquals(AudienceMode.AI, manualWechat.mode)
+        assertFalse(manualWechat.autoLearnedNow)
+        assertEquals(
+            AudienceMode.AI,
+            tracker.resolveForEditorStart("com.tencent.mm", now + 60_000L, overrides).mode
+        )
+        // Past 5-minute TTL -> reverts cleanly to P2 HUMAN in WeChat
+        assertEquals(
+            AudienceMode.HUMAN,
+            tracker.resolveForEditorStart("com.tencent.mm", now + 6 * 60_000L, overrides).mode
+        )
+
+        // 2-Streak auto-learning on ambiguous hybrid app (Chrome -> AI twice -> autoLearnedNow = true -> persisted in P1)
+        now += 600_000L
+        val firstChromeSwitch = tracker.onManualModeOverride(chromePkg, AudienceMode.AI, now)
+        assertFalse(firstChromeSwitch.autoLearnedNow)
+        val secondChromeSwitch = tracker.onManualModeOverride(chromePkg, AudienceMode.AI, now + 30_000L)
+        assertTrue(secondChromeSwitch.autoLearnedNow)
+
+        overrides[AppAudienceRouter.hashPackageKey(chromePkg)] = AudienceMode.AI
+        tracker.clearSessionOverride()
+        val learnedChrome = tracker.resolveForEditorStart(chromePkg, now + 900_000L, overrides)
+        assertEquals(AudienceMode.AI, learnedChrome.mode)
+        assertEquals("P1_PER_APP_PREF", learnedChrome.sourceTier)
+    }
+
+    @Test
+    fun humanModePlainTextSanitizerShortDraftGuardAndEightBuiltinRolesHold() {
+        // 1. All 8 built-in H2H roles + 10 built-in H2A roles verified
+        assertEquals(8, SenaNativePrefs.BUILTIN_HUMAN_ROLES.size)
+        assertEquals("h2h_auto", SenaNativePrefs.BUILTIN_HUMAN_ROLES.first().id)
+        assertTrue(SenaNativePrefs.BUILTIN_HUMAN_ROLES.all { it.audienceMode == AudienceMode.HUMAN })
+        val expectedHumanIds = setOf(
+            "h2h_auto", "h2h_leader", "h2h_colleague", "h2h_partner",
+            "h2h_client", "h2h_decline", "h2h_concise", "h2h_social",
+        )
+        assertEquals(expectedHumanIds, SenaNativePrefs.BUILTIN_HUMAN_ROLES.map { it.id }.toSet())
+
+        assertEquals(10, SenaNativePrefs.BUILTIN_ROLES.size)
+        assertTrue(SenaNativePrefs.BUILTIN_ROLES.all { it.audienceMode == AudienceMode.AI })
+
+        // 2. Ultra-short draft guard (< 4 effective CJK chars / English words)
+        assertTrue(AppAudienceRouter.isDraftTooShortForHumanPolish(""))
+        assertTrue(AppAudienceRouter.isDraftTooShortForHumanPolish("好的"))
+        assertTrue(AppAudienceRouter.isDraftTooShortForHumanPolish("哈哈！"))
+        assertTrue(AppAudienceRouter.isDraftTooShortForHumanPolish("OK thanks"))
+        assertFalse(AppAudienceRouter.isDraftTooShortForHumanPolish("接口怎么还没好"))
+        assertFalse(AppAudienceRouter.isDraftTooShortForHumanPolish("Please share the latest API spec today"))
+
+        // 3. Human plain-text sanitizer strips 100% of Markdown headers, bullets, bold, code fences, and meta prefixes
+        val noisyModelOutput = """
+            ```markdown
+            润色后的消息：
+            ### 进度同步
+            - **李总**，第三方支付接口刚恢复，我们**今天 18:00 前**完成灰度发布。
+            > 如有变动我第一时间向您同步。
+            ```
+        """.trimIndent()
+        val sanitized = PromptCompilerEngine.sanitizeHumanPlainText(noisyModelOutput)
+        assertFalse("Leaked markdown hash: $sanitized", sanitized.contains("#"))
+        assertFalse("Leaked markdown bold: $sanitized", sanitized.contains("**"))
+        assertFalse("Leaked code fence: $sanitized", sanitized.contains("```"))
+        assertFalse("Leaked meta prefix: $sanitized", sanitized.contains("润色后"))
+        assertTrue(sanitized.contains("李总，第三方支付接口刚恢复，我们今天 18:00 前完成灰度发布。"))
+
+        val quotedOutput = "“今晚有点累想早点休息，明天我陪你去吃那家火锅好不好～”"
+        assertEquals(
+            "今晚有点累想早点休息，明天我陪你去吃那家火锅好不好～",
+            PromptCompilerEngine.sanitizeHumanPlainText(quotedOutput)
+        )
+
+        // 4. Custom role & dual-mode config JSON round-trip isolation
+        val customH2H = SenaNativePrefs.buildCustomRoleOption(
+            existingId = null,
+            nameInput = "对导师汇报",
+            specInput = "学术严谨礼貌简洁",
+            accentHexInput = "#0D9488",
+            audienceMode = AudienceMode.HUMAN,
+        )
+        val customH2A = SenaNativePrefs.buildCustomRoleOption(
+            existingId = null,
+            nameInput = "Rust审计师",
+            specInput = "内存安全与并发锁审计",
+            accentHexInput = "#1677FF",
+            audienceMode = AudienceMode.AI,
+        )
+        val cfg = SyncedConfig(
+            autoAudienceSwitchEnabled = false,
+            defaultAudienceMode = AudienceMode.AI.wireValue,
+            customRoles = listOf(customH2H, customH2A),
+        )
+        val roundTripped = SenaNativePrefs.decodeConfigJson(SenaNativePrefs.encodeConfigJson(cfg))
+        assertFalse(roundTripped.autoAudienceSwitchEnabled)
+        assertEquals("ai", roundTripped.defaultAudienceMode)
+        assertEquals(9, SenaNativePrefs.roleOptionsForMode(roundTripped, AudienceMode.HUMAN).size)
+        assertEquals(11, SenaNativePrefs.roleOptionsForMode(roundTripped, AudienceMode.AI).size)
     }
 }

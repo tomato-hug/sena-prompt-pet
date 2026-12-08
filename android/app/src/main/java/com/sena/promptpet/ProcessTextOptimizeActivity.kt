@@ -12,6 +12,7 @@ import android.os.Bundle
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.FrameLayout
@@ -21,6 +22,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import com.sena.promptpet.core.AudienceMode
 import com.sena.promptpet.core.PromptCompilerEngine
 import com.sena.promptpet.core.PromptHistoryStore
 import com.sena.promptpet.core.SenaHapticEngine
@@ -30,7 +32,8 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Minimalist `ACTION_PROCESS_TEXT` & Share Sheet quick optimizer aligned with Sogou clean UI.
+ * Minimalist `ACTION_PROCESS_TEXT` & Share Sheet quick optimizer supporting both
+ * `面向人` (H2H natural plain-text polish) and `面向AI` (H2A structured prompt compilation).
  */
 class ProcessTextOptimizeActivity : AppCompatActivity() {
 
@@ -39,22 +42,31 @@ class ProcessTextOptimizeActivity : AppCompatActivity() {
 
     private var sourceText: String = ""
     private var isReadOnlySelection: Boolean = true
-    private var selectedRoleId: String = "auto"
+    private var activeAudienceMode: AudienceMode = AudienceMode.HUMAN
+    private var selectedAiRoleId: String = "auto"
+    private var selectedHumanRoleId: String = "h2h_auto"
     private var thinkingMode: String = "direct"
     private var latestOptimized: String = ""
 
+    private val currentActiveRoleId: String
+        get() = if (activeAudienceMode == AudienceMode.HUMAN) selectedHumanRoleId else selectedAiRoleId
+
     private lateinit var avatarView: PeekingSenaView
     private lateinit var statusLabel: TextView
+    private lateinit var audienceToggleBtn: TextView
     private lateinit var outputView: TextView
     private lateinit var primaryActionBtn: Button
     private lateinit var modeBtn: TextView
+    private lateinit var roleRowContainer: LinearLayout
     private val rolePillViews = mutableMapOf<String, TextView>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         val cfg = SenaNativePrefs.loadConfig(this)
-        selectedRoleId = SenaNativePrefs.getSelectedQuickRole(this)
+        activeAudienceMode = AudienceMode.fromWire(cfg.defaultAudienceMode)
+        selectedAiRoleId = SenaNativePrefs.getSelectedQuickRole(this)
+        selectedHumanRoleId = SenaNativePrefs.getSelectedHumanRole(this)
         thinkingMode = cfg.defaultThinkingMode
 
         val rawProcessText = intent?.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()
@@ -121,7 +133,11 @@ class ProcessTextOptimizeActivity : AppCompatActivity() {
         header.addView(avatarView)
 
         statusLabel = TextView(this).apply {
-            text = if (isEn) "Optimizing…" else "正在优化提示词…"
+            text = if (activeAudienceMode == AudienceMode.HUMAN) {
+                if (isEn) "Polishing…" else "正在得体润色…"
+            } else {
+                if (isEn) "Optimizing…" else "正在优化提示词…"
+            }
             setTextColor(Color.parseColor("#111827"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
             setTypeface(typeface, Typeface.BOLD)
@@ -132,6 +148,27 @@ class ProcessTextOptimizeActivity : AppCompatActivity() {
             }
         }
         header.addView(statusLabel)
+
+        audienceToggleBtn = TextView(this).apply {
+            setPadding(dp(10), dp(5), dp(10), dp(5))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTypeface(null, Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = dp(6) }
+            setOnClickListener {
+                SenaHapticEngine.onLightTap(this@ProcessTextOptimizeActivity, this)
+                activeAudienceMode = if (activeAudienceMode == AudienceMode.HUMAN) {
+                    AudienceMode.AI
+                } else {
+                    AudienceMode.HUMAN
+                }
+                refreshModeHeaderAndChips(isEn)
+                startStreamingCompile()
+            }
+        }
+        header.addView(audienceToggleBtn)
 
         modeBtn = TextView(this).apply {
             updateModeBtnText(this, isEn)
@@ -168,32 +205,8 @@ class ProcessTextOptimizeActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = dp(10) }
         }
-        val roleRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val cfg = SenaNativePrefs.loadConfig(this)
-        for (role in SenaNativePrefs.orderedQuickRoleOptions(this, cfg)) {
-            val chip = TextView(this).apply {
-                text = role.displayShort(isEn).removePrefix("✦ ")
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                setPadding(dp(11), dp(6), dp(11), dp(6))
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { marginEnd = dp(6) }
-                setOnClickListener {
-                    if (selectedRoleId != role.id) {
-                        SenaHapticEngine.onLightTap(this@ProcessTextOptimizeActivity, this)
-                        selectedRoleId = role.id
-                        SenaNativePrefs.setSelectedQuickRole(this@ProcessTextOptimizeActivity, role.id)
-                        refreshRoleChipStyles()
-                        startStreamingCompile()
-                    }
-                }
-            }
-            rolePillViews[role.id] = chip
-            roleRow.addView(chip)
-        }
-        refreshRoleChipStyles()
-        roleScroll.addView(roleRow)
+        roleRowContainer = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        roleScroll.addView(roleRowContainer)
         card.addView(roleScroll)
 
         val outScroll = ScrollView(this).apply {
@@ -288,8 +301,54 @@ class ProcessTextOptimizeActivity : AppCompatActivity() {
         actionRow.addView(primaryActionBtn)
         card.addView(actionRow)
 
+        refreshModeHeaderAndChips(isEn)
+
         root.addView(card)
         setContentView(root)
+    }
+
+    private fun refreshModeHeaderAndChips(isEn: Boolean) {
+        val isHuman = activeAudienceMode == AudienceMode.HUMAN
+        audienceToggleBtn.text = if (isHuman) {
+            if (isEn) "👤 Human" else "👤 面向人"
+        } else {
+            if (isEn) "✦ AI" else "✦ 面向AI"
+        }
+        audienceToggleBtn.setTextColor(Color.parseColor(if (isHuman) "#0D9488" else "#1677FF"))
+        audienceToggleBtn.background = surfaceBg(if (isHuman) "#CCFBF1" else "#EBF3FF", cornerDp = 999)
+        modeBtn.visibility = if (isHuman) View.GONE else View.VISIBLE
+
+        roleRowContainer.removeAllViews()
+        rolePillViews.clear()
+        val cfg = SenaNativePrefs.loadConfig(this)
+        for (role in SenaNativePrefs.orderedQuickRoleOptions(this, cfg, activeAudienceMode)) {
+            val chip = TextView(this).apply {
+                text = role.displayShort(isEn).removePrefix("✦ ").removePrefix("👤 ")
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setPadding(dp(11), dp(6), dp(11), dp(6))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = dp(6) }
+                setOnClickListener {
+                    if (currentActiveRoleId != role.id) {
+                        SenaHapticEngine.onLightTap(this@ProcessTextOptimizeActivity, this)
+                        if (activeAudienceMode == AudienceMode.HUMAN) {
+                            selectedHumanRoleId = role.id
+                            SenaNativePrefs.setSelectedHumanRole(this@ProcessTextOptimizeActivity, role.id)
+                        } else {
+                            selectedAiRoleId = role.id
+                            SenaNativePrefs.setSelectedQuickRole(this@ProcessTextOptimizeActivity, role.id)
+                        }
+                        refreshRoleChipStyles()
+                        startStreamingCompile()
+                    }
+                }
+            }
+            rolePillViews[role.id] = chip
+            roleRowContainer.addView(chip)
+        }
+        refreshRoleChipStyles()
     }
 
     private fun updateModeBtnText(tv: TextView, isEn: Boolean) {
@@ -304,16 +363,23 @@ class ProcessTextOptimizeActivity : AppCompatActivity() {
         return if (!isReadOnlySelection) {
             if (isEn) "Replace Text" else "替换回输入框"
         } else {
-            if (isEn) "Copy Prompt" else "复制提示词"
+            if (activeAudienceMode == AudienceMode.HUMAN) {
+                if (isEn) "Copy Text" else "复制润色结果"
+            } else {
+                if (isEn) "Copy Prompt" else "复制提示词"
+            }
         }
     }
 
     private fun refreshRoleChipStyles() {
+        val activeId = currentActiveRoleId
+        val activeColor = if (activeAudienceMode == AudienceMode.HUMAN) "#0D9488" else "#1677FF"
+        val activeBg = if (activeAudienceMode == AudienceMode.HUMAN) "#CCFBF1" else "#EBF3FF"
         for ((id, tv) in rolePillViews) {
-            val active = id == selectedRoleId
-            tv.setTextColor(Color.parseColor(if (active) "#1677FF" else "#4B5563"))
+            val active = id == activeId
+            tv.setTextColor(Color.parseColor(if (active) activeColor else "#4B5563"))
             tv.setTypeface(null, if (active) Typeface.BOLD else Typeface.NORMAL)
-            tv.background = surfaceBg(if (active) "#EBF3FF" else "#F3F4F6", cornerDp = 999)
+            tv.background = surfaceBg(if (active) activeBg else "#F3F4F6", cornerDp = 999)
         }
     }
 
@@ -328,22 +394,29 @@ class ProcessTextOptimizeActivity : AppCompatActivity() {
         val roundCancel = AtomicBoolean(false)
         activeRoundCancel = roundCancel
         val cfg = SenaNativePrefs.loadConfig(this)
-        SenaNativePrefs.recordRoleUsageIfExplicit(this, selectedRoleId)
+        val modeForRun = activeAudienceMode
+        val roleForRun = currentActiveRoleId
+        SenaNativePrefs.recordRoleUsageIfExplicit(this, roleForRun, modeForRun)
         latestOptimized = ""
         avatarView.setCastingPulse(true)
         primaryActionBtn.isEnabled = false
         primaryActionBtn.text = if (cfg.isEn) "Generating…" else "生成中…"
-        statusLabel.text = if (cfg.isEn) "Optimizing…" else "正在优化提示词…"
-        outputView.text = if (cfg.isEn) "Streaming…" else "正在重构…"
+        statusLabel.text = if (modeForRun == AudienceMode.HUMAN) {
+            if (cfg.isEn) "Polishing…" else "正在得体润色…"
+        } else {
+            if (cfg.isEn) "Optimizing…" else "正在优化提示词…"
+        }
+        outputView.text = if (cfg.isEn) "Streaming…" else "正在生成…"
 
         worker.execute {
             val outcome = PromptCompilerEngine.streamOptimize(
                 rawInput = sourceText,
-                selectedRoleId = selectedRoleId,
+                selectedRoleId = roleForRun,
                 thinkingMode = thinkingMode,
                 cfg = cfg,
                 cancelFlag = roundCancel,
-                autoAppendMissing = true,
+                audienceMode = modeForRun,
+                autoAppendMissing = modeForRun == AudienceMode.AI,
                 onRoleMatched = { roleTitle ->
                     runOnUiThread {
                         if (!roundCancel.get()) {
@@ -375,10 +448,10 @@ class ProcessTextOptimizeActivity : AppCompatActivity() {
                         optimizedPrompt = outcome.optimizedPrompt,
                         roleId = outcome.matchedRoleId,
                         roleTitle = outcome.matchedRoleTitle,
-                        sourceChannel = "process_text"
+                        sourceChannel = if (modeForRun == AudienceMode.HUMAN) "process_text_human" else "process_text"
                     )
                     statusLabel.text = outcome.matchedRoleTitle.ifBlank {
-                        if (cfg.isEn) "Optimized" else "优化完成"
+                        if (cfg.isEn) "Done" else "已完成"
                     }
                     primaryActionBtn.isEnabled = true
                     primaryActionBtn.text = primaryLabel(cfg.isEn)

@@ -12,8 +12,8 @@ import android.view.View
 import android.view.animation.DecelerateInterpolator
 
 /**
- * Custom vector-drawn top-bar arrow/collapse button (`44×44dp` touch target, `28×28dp` subtle pill,
- * `16×16dp` rounded `2dp`-stroke vector icon).
+ * Custom vector-drawn top-bar arrow/collapse button (`40×42dp` / `44×52dp` touch target,
+ * `16×16dp` rounded `2dp`-stroke vector icon, quiet press-only pill option to eliminate heavy idle visual clutter).
  */
 class SenaTopArrowView(context: Context) : View(context) {
 
@@ -28,6 +28,13 @@ class SenaTopArrowView(context: Context) : View(context) {
 
     var iconMode: IconMode = IconMode.COLLAPSE_KEYBOARD
         private set
+    var quietBackground: Boolean = true
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
     private var isExpanded: Boolean = false
     private var chevronRotationDeg: Float = 0f
     private var rotateAnimator: ValueAnimator? = null
@@ -52,9 +59,15 @@ class SenaTopArrowView(context: Context) : View(context) {
     init {
         isClickable = true
         isFocusable = true
-        minimumWidth = dp(44f).toInt()
-        minimumHeight = dp(44f).toInt()
+        minimumWidth = dp(40f).toInt()
+        minimumHeight = dp(42f).toInt()
         iconPaint.strokeWidth = dp(2f)
+    }
+
+    override fun setPressed(pressed: Boolean) {
+        val changed = isPressed != pressed
+        super.setPressed(pressed)
+        if (changed) invalidate()
     }
 
     fun applyColors(strokeHex: String, pillBgHex: String) {
@@ -103,14 +116,16 @@ class SenaTopArrowView(context: Context) : View(context) {
         val cx = width * 0.5f
         val cy = height * 0.5f
 
-        val pillHalf = dp(14f) // 28x28dp subtle pill
-        pillRect.set(cx - pillHalf, cy - pillHalf, cx + pillHalf, cy + pillHalf)
-        pillPaint.color = pillFillColor
-        canvas.drawRoundRect(pillRect, dp(9f), dp(9f), pillPaint)
+        if (!quietBackground || isPressed) {
+            val pillHalf = dp(14f)
+            pillRect.set(cx - pillHalf, cy - pillHalf, cx + pillHalf, cy + pillHalf)
+            pillPaint.color = pillFillColor
+            canvas.drawRoundRect(pillRect, dp(9f), dp(9f), pillPaint)
+        }
 
         iconPaint.color = strokeColor
-        iconPaint.strokeWidth = dp(2f)
-        val half = dp(5f) // fits cleanly inside 16x16dp icon box
+        iconPaint.strokeWidth = dp(1.9f)
+        val half = dp(4.8f)
 
         when (iconMode) {
             IconMode.COLLAPSE_KEYBOARD -> {
@@ -119,8 +134,7 @@ class SenaTopArrowView(context: Context) : View(context) {
                 iconPath.lineTo(cx, cy + dp(2.0f))
                 iconPath.lineTo(cx + half, cy - dp(2.8f))
                 canvas.drawPath(iconPath, iconPaint)
-                // Distinct bottom bar line signaling "collapse keyboard"
-                canvas.drawLine(cx - dp(4.5f), cy + dp(5.0f), cx + dp(4.5f), cy + dp(5.0f), iconPaint)
+                canvas.drawLine(cx - dp(4.4f), cy + dp(4.8f), cx + dp(4.4f), cy + dp(4.8f), iconPaint)
             }
             IconMode.CANDIDATE_CHEVRON -> {
                 canvas.save()

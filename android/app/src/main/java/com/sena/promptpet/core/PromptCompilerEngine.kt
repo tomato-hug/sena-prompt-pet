@@ -40,13 +40,13 @@ data class EndpointPingResult(
 )
 
 /**
- * Dual-track prompt compiler powering `SenaCompanionImeService`, `MainActivity`,
+ * Dual-track compiler & polisher powering `SenaCompanionImeService`, `MainActivity`,
  * and `ProcessTextOptimizeActivity`.
  *
- * - Track 1 (`official_relay`): Zero-config out-of-the-box access via `relay-gateway`
- *   (`https://relay.douqu.online/v1`, `X-Sena-Device-Id`, `X-Sena-Quota-*` live header sync,
- *   single-channel DeepSeek, 500 RMB/month budget circuit breaker, zero-text logging).
- * - Track 2 (`deepseek` / `custom`): Unlimited Bring-Your-Own-Key (BYOK) OpenAI-compatible SSE.
+ * Supports two distinct audience modes:
+ * - [AudienceMode.HUMAN] (H2H): Polishes rough/emotional interpersonal drafts into natural, ready-to-send
+ *   single-message plain text (zero Markdown headers/bullets, strict length anchor, zero hallucinated facts).
+ * - [AudienceMode.AI] (H2A): Compiles rough ideas into structured expert prompts for LLMs & media models.
  */
 object PromptCompilerEngine {
 
@@ -89,6 +89,41 @@ object PromptCompilerEngine {
             }
         }
         return false
+    }
+
+    /**
+     * Deterministic sanitizer enforcing zero Markdown formatting, zero outer quotes,
+     * and zero meta lead-in chatter on [AudienceMode.HUMAN] outputs.
+     */
+    fun sanitizeHumanPlainText(raw: String): String {
+        var text = stripOuterCodeFence(raw).trim()
+        if (text.isEmpty()) return ""
+
+        // Strip common AI meta prefixes if the model leaked one
+        val metaPrefixRegex = Regex("""^(润色后(的)?(内容|消息|回复|话术|版本)?|建议(发送|回复)|修改后|优化后)\s*[：:]\s*""")
+        text = text.replaceFirst(metaPrefixRegex, "").trim()
+
+        val cleanedLines = text.lines().mapNotNull { rawLine ->
+            var line = rawLine.trim()
+            if (line.isEmpty()) return@mapNotNull null
+            if (line == "---" || line == "***") return@mapNotNull null
+            // Strip markdown heading prefixes (#, ##, ###)
+            line = line.replaceFirst(Regex("""^#{1,6}\s+"""), "")
+            // Strip markdown blockquote prefix (>)
+            line = line.replaceFirst(Regex("""^>\s*"""), "")
+            // Strip markdown unordered bullet prefixes (- , * , • )
+            line = line.replaceFirst(Regex("""^[-*•]\s+"""), "")
+            // Strip inline bold/italic/code markers (**foo** -> foo, `foo` -> foo)
+            line = line.replace("**", "").replace("__", "").replace("`", "")
+            line.trim().takeIf { it.isNotEmpty() }
+        }
+        var joined = cleanedLines.joinToString("\n").trim()
+        if ((joined.startsWith("“") && joined.endsWith("”") && joined.count { it == '“' } == 1) ||
+            (joined.startsWith("\"") && joined.endsWith("\"") && joined.count { it == '"' } == 2)
+        ) {
+            joined = joined.substring(1, joined.length - 1).trim()
+        }
+        return joined
     }
 
     fun auditMissingHardTokens(
@@ -253,7 +288,6 @@ object PromptCompilerEngine {
                     setRequestProperty("Authorization", "Bearer ${cfg.apiKey.ifBlank { "ollama" }}")
                 }
             }
-            // Note: relay-gateway recognizes max_tokens<=4 + single "ping" message and does NOT deduct quota!
             val pingPayload = JSONObject()
                 .put("model", if (isRelay) "sena-free-flash" else cfg.modelName)
                 .put("stream", false)
@@ -318,6 +352,7 @@ object PromptCompilerEngine {
         thinkingMode: String,
         cfg: SyncedConfig,
         cancelFlag: AtomicBoolean,
+        audienceMode: AudienceMode = AudienceMode.AI,
         autoAppendMissing: Boolean = true,
         onRoleMatched: (String) -> Unit,
         onPartialUpdate: (String) -> Unit,
@@ -327,7 +362,7 @@ object PromptCompilerEngine {
             return CompileOutcome(
                 ok = false,
                 optimizedPrompt = "",
-                error = if (cfg.isEn) "Input text is empty." else "请先输入或粘贴需要优化的草稿。",
+                error = if (cfg.isEn) "Input text is empty." else "请先输入草稿文字。",
             )
         }
 
@@ -374,58 +409,82 @@ object PromptCompilerEngine {
             )
         }
 
-        val cleanInput = rustPrep?.optString("losslessText")?.ifBlank { trimmed } ?: trimmed
+        val isHumanMode = audienceMode == AudienceMode.HUMAN
+        val cleanInput = if (isHumanMode) {
+            trimmed
+        } else {
+            rustPrep?.optString("losslessText")?.ifBlank { trimmed } ?: trimmed
+        }
+
         val mustKeepTokens = mutableListOf<String>()
-        val mustKeepArr = rustPrep?.optJSONArray("mustKeepTokens")
-        if (mustKeepArr != null) {
-            for (i in 0 until mustKeepArr.length()) {
-                val tok = mustKeepArr.optString(i).trim()
-                if (tok.isNotEmpty() && !mustKeepTokens.contains(tok)) {
-                    mustKeepTokens.add(tok)
+        if (!isHumanMode) {
+            val mustKeepArr = rustPrep?.optJSONArray("mustKeepTokens")
+            if (mustKeepArr != null) {
+                for (i in 0 until mustKeepArr.length()) {
+                    val tok = mustKeepArr.optString(i).trim()
+                    if (tok.isNotEmpty() && !mustKeepTokens.contains(tok)) {
+                        mustKeepTokens.add(tok)
+                    }
                 }
             }
-        }
-        if (mustKeepTokens.isEmpty()) {
-            mustKeepTokens.addAll(extractFallbackMustKeepTokens(trimmed))
-        }
-
-        val enableInlineTriage = when (cfg.triageMode) {
-            "off" -> false
-            "on" -> trimmed.length >= 16
-            else -> rustPrep?.optBoolean("enableInlineTriage", false)
-                ?: (trimmed.length >= 24 && ORAL_BACKTRACK_HINTS.any { trimmed.lowercase().contains(it) })
+            if (mustKeepTokens.isEmpty()) {
+                mustKeepTokens.addAll(extractFallbackMustKeepTokens(trimmed))
+            }
         }
 
-        val roles = SenaNativePrefs.allRoleOptions(cfg)
-        val isAuto = selectedRoleId.isBlank() || selectedRoleId == "auto"
+        val enableInlineTriage = if (isHumanMode) {
+            false
+        } else {
+            when (cfg.triageMode) {
+                "off" -> false
+                "on" -> trimmed.length >= 16
+                else -> rustPrep?.optBoolean("enableInlineTriage", false)
+                    ?: (trimmed.length >= 24 && ORAL_BACKTRACK_HINTS.any { trimmed.lowercase().contains(it) })
+            }
+        }
+
+        val roles = SenaNativePrefs.roleOptionsForMode(cfg, audienceMode)
+        val isAuto = if (isHumanMode) {
+            selectedRoleId.isBlank() || selectedRoleId == "h2h_auto" || selectedRoleId == "auto"
+        } else {
+            selectedRoleId.isBlank() || selectedRoleId == "auto"
+        }
         val chosenRole = roles.find { it.id == selectedRoleId }
-            ?: SenaNativePrefs.BUILTIN_ROLES.last()
-        val isGenMedia = !isAuto && (chosenRole.id == "image_generator" || chosenRole.id == "video_generator")
-        val isDeep = thinkingMode == "deep"
+            ?: if (isHumanMode) SenaNativePrefs.BUILTIN_HUMAN_ROLES.first() else SenaNativePrefs.BUILTIN_ROLES.last()
+        val isGenMedia = !isHumanMode && !isAuto && (chosenRole.id == "image_generator" || chosenRole.id == "video_generator")
+        val isDeep = !isHumanMode && thinkingMode == "deep"
 
-        val systemPrompt = buildSystemPrompt(
-            isAuto = isAuto,
-            roleId = chosenRole.id,
-            isDeep = isDeep,
-            enableInlineTriage = enableInlineTriage,
-            isEn = cfg.isEn,
-        )
-        val userPayload = buildUserPayload(
-            cleanInput = cleanInput,
-            isAuto = isAuto,
-            isGenMedia = isGenMedia,
-            enableInlineTriage = enableInlineTriage,
-            chosenRole = chosenRole,
-            allRoles = roles.filter { it.id != "auto" },
-            mustKeepTokens = mustKeepTokens,
-            isEn = cfg.isEn,
-        )
+        val systemPrompt = if (isHumanMode) {
+            buildHumanPolishSystemPrompt(chosenRole = chosenRole, isAuto = isAuto, isEn = cfg.isEn)
+        } else {
+            buildSystemPrompt(
+                isAuto = isAuto,
+                roleId = chosenRole.id,
+                isDeep = isDeep,
+                enableInlineTriage = enableInlineTriage,
+                isEn = cfg.isEn,
+            )
+        }
+        val userPayload = if (isHumanMode) {
+            buildHumanPolishUserPayload(cleanInput = cleanInput, chosenRole = chosenRole, isAuto = isAuto, isEn = cfg.isEn)
+        } else {
+            buildUserPayload(
+                cleanInput = cleanInput,
+                isAuto = isAuto,
+                isGenMedia = isGenMedia,
+                enableInlineTriage = enableInlineTriage,
+                chosenRole = chosenRole,
+                allRoles = roles.filter { it.id != "auto" },
+                mustKeepTokens = mustKeepTokens,
+                isEn = cfg.isEn,
+            )
+        }
 
         val reqBodyBytes = JSONObject()
             .put("model", if (isRelay) "sena-free-flash" else cfg.modelName)
             .put("stream", true)
-            .put("temperature", 0.35)
-            .put("max_tokens", 2048)
+            .put("temperature", if (isHumanMode) 0.4 else 0.35)
+            .put("max_tokens", if (isHumanMode) 512 else 2048)
             .put(
                 "messages",
                 JSONArray()
@@ -503,11 +562,11 @@ object PromptCompilerEngine {
                 )
             }
 
-            val expectedHeaderMax = (if (isAuto) 1 else 0) + (if (enableInlineTriage) 1 else 0)
+            val expectedHeaderMax = if (isHumanMode) 0 else ((if (isAuto) 1 else 0) + (if (enableInlineTriage) 1 else 0))
             var headersResolved = expectedHeaderMax == 0
             var parsedHeaderLines = 0
             var matchedRoleId = chosenRole.id
-            var matchedTitle = if (isAuto) "" else chosenRole.displayTitle(cfg.isEn)
+            var matchedTitle = if (!isHumanMode && isAuto) "" else chosenRole.displayTitle(cfg.isEn)
             var triageTriggered = false
             var triageIntent: String? = null
             var triageAmbiguities: String? = null
@@ -617,7 +676,12 @@ object PromptCompilerEngine {
                     }
 
                     if (bodyBuf.isNotEmpty()) {
-                        onPartialUpdate(stripOuterCodeFence(bodyBuf.toString()))
+                        val preview = if (isHumanMode) {
+                            sanitizeHumanPlainText(bodyBuf.toString())
+                        } else {
+                            stripOuterCodeFence(bodyBuf.toString())
+                        }
+                        onPartialUpdate(preview)
                     }
                 }
             }
@@ -629,36 +693,65 @@ object PromptCompilerEngine {
                 }
             }
 
-            val finalIsGenMedia = matchedRoleId == "image_generator" || matchedRoleId == "video_generator"
-            var finalPrompt = stripOuterCodeFence(bodyBuf.toString()).trim()
-
-            if (isDeep && finalPrompt.isNotEmpty() && !finalIsGenMedia) {
-                if (!finalPrompt.contains("# 推进与决策协议") && !finalPrompt.contains("# Execution & Alignment Protocol")) {
-                    finalPrompt += if (cfg.isEn) {
-                        "\n\n# Execution & Alignment Protocol\n1. Verify root cause vs. surface symptom upfront.\n2. Ask at most 3 focused questions only if critical constraints remain ambiguous; otherwise deliver directly.\n3. Stress-test edge cases before finalizing."
-                    } else {
-                        "\n\n# 推进与决策协议\n1. **第一性原理校准**：动笔前先甄别表象症状与本质根因。\n2. **按需拦截分流**：仅在存在架构分叉或关键边界缺失时先提不超过 3 个问题并给 3 版差异化方案；约束闭环则直接交付。\n3. **最强反方自证伪**：检验并发/异常边界反例后再输出最终结果。"
-                    }
-                    onPartialUpdate(finalPrompt)
-                }
+            var finalPrompt = if (isHumanMode) {
+                sanitizeHumanPlainText(bodyBuf.toString())
+            } else {
+                stripOuterCodeFence(bodyBuf.toString()).trim()
             }
 
-            var missingTokens = auditMissingHardTokens(finalPrompt, mustKeepTokens).toMutableList()
-            if (finalPrompt.isNotEmpty() && missingTokens.isNotEmpty()) {
-                if (finalIsGenMedia) {
-                    val mediaFlags = missingTokens.filter {
-                        it.startsWith("--") || it.endsWith("mm") || it.lowercase().startsWith("f/") || it.contains(":")
-                    }
-                    if (mediaFlags.isNotEmpty()) {
-                        finalPrompt = appendMissingHardConstraints(finalPrompt, mediaFlags, true, cfg.isEn)
-                        missingTokens.removeAll(mediaFlags.toSet())
+            if (!isHumanMode) {
+                val finalIsGenMedia = matchedRoleId == "image_generator" || matchedRoleId == "video_generator"
+                if (isDeep && finalPrompt.isNotEmpty() && !finalIsGenMedia) {
+                    if (!finalPrompt.contains("# 推进与决策协议") && !finalPrompt.contains("# Execution & Alignment Protocol")) {
+                        finalPrompt += if (cfg.isEn) {
+                            "\n\n# Execution & Alignment Protocol\n1. Verify root cause vs. surface symptom upfront.\n2. Ask at most 3 focused questions only if critical constraints remain ambiguous; otherwise deliver directly.\n3. Stress-test edge cases before finalizing."
+                        } else {
+                            "\n\n# 推进与决策协议\n1. **第一性原理校准**：动笔前先甄别表象症状与本质根因。\n2. **按需拦截分流**：仅在存在架构分叉或关键边界缺失时先提不超过 3 个问题并给 3 版差异化方案；约束闭环则直接交付。\n3. **最强反方自证伪**：检验并发/异常边界反例后再输出最终结果。"
+                        }
                         onPartialUpdate(finalPrompt)
                     }
                 }
-                if (autoAppendMissing && missingTokens.isNotEmpty()) {
-                    finalPrompt = appendMissingHardConstraints(finalPrompt, missingTokens, finalIsGenMedia, cfg.isEn)
-                    missingTokens.clear()
-                    onPartialUpdate(finalPrompt)
+
+                val missingTokens = auditMissingHardTokens(finalPrompt, mustKeepTokens).toMutableList()
+                if (finalPrompt.isNotEmpty() && missingTokens.isNotEmpty()) {
+                    if (finalIsGenMedia) {
+                        val mediaFlags = missingTokens.filter {
+                            it.startsWith("--") || it.endsWith("mm") || it.lowercase().startsWith("f/") || it.contains(":")
+                        }
+                        if (mediaFlags.isNotEmpty()) {
+                            finalPrompt = appendMissingHardConstraints(finalPrompt, mediaFlags, true, cfg.isEn)
+                            missingTokens.removeAll(mediaFlags.toSet())
+                            onPartialUpdate(finalPrompt)
+                        }
+                    }
+                    if (autoAppendMissing && missingTokens.isNotEmpty()) {
+                        finalPrompt = appendMissingHardConstraints(finalPrompt, missingTokens, finalIsGenMedia, cfg.isEn)
+                        missingTokens.clear()
+                        onPartialUpdate(finalPrompt)
+                    }
+                }
+
+                return if (finalPrompt.isEmpty()) {
+                    CompileOutcome(
+                        ok = false,
+                        optimizedPrompt = "",
+                        matchedRoleId = matchedRoleId,
+                        matchedRoleTitle = matchedTitle,
+                        relayQuota = headerQuota,
+                        error = if (cfg.isEn) "Model returned empty content." else "模型返回内容为空，已保留原文。",
+                    )
+                } else {
+                    CompileOutcome(
+                        ok = true,
+                        optimizedPrompt = finalPrompt,
+                        matchedRoleId = matchedRoleId,
+                        matchedRoleTitle = matchedTitle,
+                        triageTriggered = triageTriggered,
+                        triageIntent = triageIntent,
+                        triageAmbiguities = triageAmbiguities,
+                        missingHardTokens = missingTokens,
+                        relayQuota = headerQuota,
+                    )
                 }
             }
 
@@ -677,10 +770,6 @@ object PromptCompilerEngine {
                     optimizedPrompt = finalPrompt,
                     matchedRoleId = matchedRoleId,
                     matchedRoleTitle = matchedTitle,
-                    triageTriggered = triageTriggered,
-                    triageIntent = triageIntent,
-                    triageAmbiguities = triageAmbiguities,
-                    missingHardTokens = missingTokens,
                     relayQuota = headerQuota,
                 )
             }
@@ -727,6 +816,47 @@ object PromptCompilerEngine {
             429 -> if (isEn) "Rate limit reached (429), retry shortly." else "请求频率超限 (429)，请稍后重试。"
             502, 503 -> if (isEn) "Service busy ($code): $parsedMsg" else "服务繁忙 ($code)：$parsedMsg"
             else -> if (isEn) "API error ($code): $parsedMsg" else "接口返回错误 ($code)：$parsedMsg"
+        }
+    }
+
+    private fun buildHumanPolishSystemPrompt(
+        chosenRole: RoleOption,
+        isAuto: Boolean,
+        isEn: Boolean,
+    ): String {
+        if (isEn) {
+            return """You are Sena Human Communication Polisher. Rewrite the user's rough message draft into ONE natural, ready-to-send message for a real person in IM/chat.
+Hard Rules:
+1. Output ONLY the final message plain text. NO Markdown (#, **, -, ```), NO outer quotes, NO options list, and NO meta-commentary ("Here is the polished message:").
+2. Match the original language and keep length tightly anchored around 0.8x–1.3x of the original draft (never turn a short sentence into an essay).
+3. Preserve all concrete facts, times, numbers, and names verbatim — NEVER invent facts, excuses, or placeholders like [Name].
+4. Tone & relationship guideline (${chosenRole.displayTitle(true)}): ${chosenRole.systemSpecZh}"""
+        }
+        val modeGuide = if (isAuto) {
+            "自动根据草稿语境判断沟通对象与意图（汇报、催办、请假、拒绝或日常沟通），做最自然得体的去生硬润色。"
+        } else {
+            "沟通场景与对象：【${chosenRole.roleTitleZh}】—— ${chosenRole.systemSpecZh}"
+        }
+        return """你是「星奈人际沟通高情商润色助手」。请将用户在聊天输入框里打出的原始草稿，润色为**唯一一条可直接点击发送给真人**的自然得体消息。
+硬性约束：
+1. **纯文本直发**：只输出润色后的那段话本身！严禁任何 Markdown 符号（`#`、`**`、`- `、代码块）、严禁外层引号包裹、严禁给出多个备选版本、严禁「润色后：」「建议回复：」等任何前缀说明。
+2. **拒绝 AI 腔与拒绝扩写小作文**：严禁「您好，关于您提到的事项…」等僵硬客服套话；字数严格锚定在原稿的 0.8～1.3 倍以内（短句只做精炼顺畅化，绝不长篇大论）。
+3. **事实零篡改**：原稿中的时间、数字、人名、技术名词必须原样保留，严禁凭空编造未提及的理由或使用 `[领导姓氏]` 等方括号占位符。
+4. **当前语气准则**：$modeGuide"""
+    }
+
+    private fun buildHumanPolishUserPayload(
+        cleanInput: String,
+        chosenRole: RoleOption,
+        isAuto: Boolean,
+        isEn: Boolean,
+    ): String {
+        return if (isEn) {
+            val tag = if (isAuto) "Auto Natural Tone" else chosenRole.displayTitle(true)
+            "[Target Tone: $tag]\n[Raw Chat Draft — output ONLY the polished ready-to-send plain text]:\n$cleanInput"
+        } else {
+            val tag = if (isAuto) "智能语境得体润色" else chosenRole.roleTitleZh
+            "【目标沟通语境】：$tag\n【待发送的聊天输入框原稿（仅输出润色后可直接发送的纯文本，严禁解释或加标题）】：\n$cleanInput"
         }
     }
 

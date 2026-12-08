@@ -18,6 +18,7 @@ data class RoleOption(
     val accentColor: Int,
     val accentHex: String = "#1677FF",
     val isCustom: Boolean = false,
+    val audienceMode: AudienceMode = AudienceMode.AI,
 ) {
     fun displayShort(isEn: Boolean): String = if (isEn) shortNameEn else shortNameZh
     fun displayTitle(isEn: Boolean): String = if (isEn) roleTitleEn else roleTitleZh
@@ -94,6 +95,8 @@ data class SyncedConfig(
     val candidateFontLarge: Boolean = false,
     val oneHandMode: String = "off",
     val doubleSpacePeriodEnabled: Boolean = true,
+    val autoAudienceSwitchEnabled: Boolean = true,
+    val defaultAudienceMode: String = AudienceMode.HUMAN.wireValue,
 ) {
     val isEn: Boolean get() = locale == "en"
 
@@ -124,7 +127,10 @@ object SenaNativePrefs {
     private const val PREF_FILE = "sena_mobile_native_prefs_v1"
     private const val KEY_SYNCED_JSON = "synced_config_json"
     private const val KEY_SELECTED_QUICK_ROLE = "selected_quick_role"
+    private const val KEY_SELECTED_HUMAN_ROLE = "selected_human_quick_role"
     private const val KEY_ROLE_SHELF_JSON = "role_shelf_v1_json"
+    private const val KEY_HUMAN_ROLE_SHELF_JSON = "human_role_shelf_v1_json"
+    private const val KEY_PER_APP_AUDIENCE_JSON = "per_app_audience_v1_json"
     private const val KEY_RELAY_QUOTA_JSON = "relay_quota_v1_json"
     private const val KEY_DE_MIGRATED = "de_migrated_v2"
 
@@ -147,6 +153,101 @@ object SenaNativePrefs {
         "#4F46E5",
     )
 
+    /**
+     * Built-in Human-to-Human (H2H) Communication Polisher Roles (8 core scenarios).
+     * Strictly emit natural, single-message plain text ready to send in WeChat/Feishu/DingTalk.
+     */
+    val BUILTIN_HUMAN_ROLES: List<RoleOption> = listOf(
+        RoleOption(
+            id = "h2h_auto",
+            shortNameZh = "智能得体",
+            shortNameEn = "Smart Tone",
+            roleTitleZh = "智能语境得体润色",
+            roleTitleEn = "Context-Aware Natural Polish",
+            systemSpecZh = "自动识别请假、催办、致谢、汇报或日常沟通语境，做最小幅度的去生硬与顺畅化润色，保留说话人自然真实的口吻，得体有分寸。",
+            accentColor = 0xFF0D9488.toInt(),
+            accentHex = "#0D9488",
+            audienceMode = AudienceMode.HUMAN,
+        ),
+        RoleOption(
+            id = "h2h_leader",
+            shortNameZh = "向上汇报",
+            shortNameEn = "To Leader",
+            roleTitleZh = "对领导 / 高管汇报话术",
+            roleTitleEn = "Executive & Manager Update",
+            systemSpecZh = "结论先行（BLUF）+ 明确进展/时间节点 + 风险与备选动作。去除过程抱怨与推诿口水话，敬语克制专业不卑微，信息密度高。",
+            accentColor = 0xFF1565D8.toInt(),
+            accentHex = "#1565D8",
+            audienceMode = AudienceMode.HUMAN,
+        ),
+        RoleOption(
+            id = "h2h_colleague",
+            shortNameZh = "平级协作",
+            shortNameEn = "To Peer",
+            roleTitleZh = "对同事 / 跨部门协作催办",
+            roleTitleEn = "Peer Collaboration & Follow-Up",
+            systemSpecZh = "去指责化与去反问质问感，对齐共同交付目标，清晰点出当前卡点与期望同步时间，保持平等尊重、友好松弛的合作感。",
+            accentColor = 0xFF059669.toInt(),
+            accentHex = "#059669",
+            audienceMode = AudienceMode.HUMAN,
+        ),
+        RoleOption(
+            id = "h2h_partner",
+            shortNameZh = "伴侣家人",
+            shortNameEn = "Family/Love",
+            roleTitleZh = "亲密伴侣 / 家人温和沟通",
+            roleTitleEn = "Warm Partner & Family Tone",
+            systemSpecZh = "卸下职场公事公办的冷硬防备，用温暖、在乎对方感受、共情柔和的家常语气表达诉求或化解小摩擦，杜绝说教与阴阳怪气。",
+            accentColor = 0xFFE11D48.toInt(),
+            accentHex = "#E11D48",
+            audienceMode = AudienceMode.HUMAN,
+        ),
+        RoleOption(
+            id = "h2h_client",
+            shortNameZh = "客户商务",
+            shortNameEn = "To Client",
+            roleTitleZh = "对外客户 / 甲方商务沟通",
+            roleTitleEn = "Client & Business Etiquette",
+            systemSpecZh = "高礼貌层级与专业稳重边界：先共情确认对方诉求，再客观说明范围或排期约束，最后给出明确可执行的推进时间或替代方案。",
+            accentColor = 0xFF7C3AED.toInt(),
+            accentHex = "#7C3AED",
+            audienceMode = AudienceMode.HUMAN,
+        ),
+        RoleOption(
+            id = "h2h_decline",
+            shortNameZh = "高情商婉拒",
+            shortNameEn = "Polite No",
+            roleTitleZh = "高情商温和坚定婉拒",
+            roleTitleEn = "Graceful & Firm Decline",
+            systemSpecZh = "态度温和体面但边界清晰封死：不编造易穿帮的虚假借口，用客观排期或职责边界明确谢绝甩锅、加塞或不便答应的请求，不留拉扯空间。",
+            accentColor = 0xFFD97706.toInt(),
+            accentHex = "#D97706",
+            audienceMode = AudienceMode.HUMAN,
+        ),
+        RoleOption(
+            id = "h2h_concise",
+            shortNameZh = "去情绪极简",
+            shortNameEn = "De-escalate",
+            roleTitleZh = "剥离情绪吐槽转客观极简",
+            roleTitleEn = "De-emotionalized Concise Facts",
+            systemSpecZh = "100% 剥离情绪宣泄、抱怨与攻击性修饰词，仅提炼核心客观事实、当前阻塞点与明确诉求，字数精炼克制。",
+            accentColor = 0xFF4F46E5.toInt(),
+            accentHex = "#4F46E5",
+            audienceMode = AudienceMode.HUMAN,
+        ),
+        RoleOption(
+            id = "h2h_social",
+            shortNameZh = "社群朋友圈",
+            shortNameEn = "Social Post",
+            roleTitleZh = "朋友圈 / 社群自然发言润色",
+            roleTitleEn = "Moments & Group Chat Polish",
+            systemSpecZh = "有活人感与生活呼吸感，自然真诚不端着，严禁微商感口号、油腻排比或空洞 AI 鸡汤。",
+            accentColor = 0xFFEA580C.toInt(),
+            accentHex = "#EA580C",
+            audienceMode = AudienceMode.HUMAN,
+        ),
+    )
+
     val BUILTIN_ROLES: List<RoleOption> = listOf(
         RoleOption(
             id = "auto",
@@ -157,6 +258,7 @@ object SenaNativePrefs {
             systemSpecZh = "",
             accentColor = 0xFF1677FF.toInt(),
             accentHex = "#1677FF",
+            audienceMode = AudienceMode.AI,
         ),
         RoleOption(
             id = "software_architect",
@@ -167,6 +269,7 @@ object SenaNativePrefs {
             systemSpecZh = "赋予目标 AI 15 年以上大型分布式系统与生产级工程经验。明确模块化边界、类型安全、并发与边界异常处理、性能复杂度及可直接运行的工业级实现，严禁玩具伪代码。",
             accentColor = 0xFF0284C7.toInt(),
             accentHex = "#0284C7",
+            audienceMode = AudienceMode.AI,
         ),
         RoleOption(
             id = "image_generator",
@@ -177,6 +280,7 @@ object SenaNativePrefs {
             systemSpecZh = "零二次编辑直投生图模式（严禁回答提问、严禁输出标题或 Prompt (EN): / Negative Prompt:）：仅按用户原始语种输出唯一一段高密度画面提示词，仅原样保留用户已写的 --ar / --v / --s 参数。",
             accentColor = 0xFFD97706.toInt(),
             accentHex = "#D97706",
+            audienceMode = AudienceMode.AI,
         ),
         RoleOption(
             id = "video_generator",
@@ -187,6 +291,7 @@ object SenaNativePrefs {
             systemSpecZh = "零二次编辑直投生视频模式（严禁回答提问、严禁输出标题或 Prompt (EN): / Negative Prompt:）：仅按用户原始语种输出唯一一段连贯时空运镜提示词，仅原样保留用户已写的画幅帧率时长参数。",
             accentColor = 0xFF0D9488.toInt(),
             accentHex = "#0D9488",
+            audienceMode = AudienceMode.AI,
         ),
         RoleOption(
             id = "product_manager",
@@ -197,6 +302,7 @@ object SenaNativePrefs {
             systemSpecZh = "厘清目标用户痛点、核心业务价值、主操作流、异常分支态以及可量化的验收标准（Acceptance Criteria）。",
             accentColor = 0xFF7C3AED.toInt(),
             accentHex = "#7C3AED",
+            audienceMode = AudienceMode.AI,
         ),
         RoleOption(
             id = "copywriting_strategist",
@@ -207,6 +313,7 @@ object SenaNativePrefs {
             systemSpecZh = "明确目标受众画像、情绪钩子、语感基调与核心卖点递进结构，严禁空洞机械的 AI 腔套话。",
             accentColor = 0xFFE11D48.toInt(),
             accentHex = "#E11D48",
+            audienceMode = AudienceMode.AI,
         ),
         RoleOption(
             id = "official_document",
@@ -217,6 +324,7 @@ object SenaNativePrefs {
             systemSpecZh = "严格对齐 GB/T 9704 与政企公文体式，明确文种与行文方向，序数层级严谨、用语庄重凝练，未提供数据以方括号占位。",
             accentColor = 0xFFB91C1C.toInt(),
             accentHex = "#B91C1C",
+            audienceMode = AudienceMode.AI,
         ),
         RoleOption(
             id = "research_analyst",
@@ -227,6 +335,7 @@ object SenaNativePrefs {
             systemSpecZh = "区分事实与假设、建立结构化对比框架、指出潜在风险与反例，并给出有理有据的结论建议。",
             accentColor = 0xFF059669.toInt(),
             accentHex = "#059669",
+            audienceMode = AudienceMode.AI,
         ),
         RoleOption(
             id = "visual_director",
@@ -237,6 +346,7 @@ object SenaNativePrefs {
             systemSpecZh = "明确品牌调性、视觉层级、版式网格、字体排印、色彩搭配规范与 UI/平面设计交付标准。",
             accentColor = 0xFFEA580C.toInt(),
             accentHex = "#EA580C",
+            audienceMode = AudienceMode.AI,
         ),
         RoleOption(
             id = "general_structurer",
@@ -247,6 +357,7 @@ object SenaNativePrefs {
             systemSpecZh = "根据任务真实所属领域设定最契合的资深专家身份，将零散口语诉求梳理为目标明确、步骤清晰、边界完备的高执行力提示词。",
             accentColor = 0xFF4F46E5.toInt(),
             accentHex = "#4F46E5",
+            audienceMode = AudienceMode.AI,
         ),
     )
 
@@ -329,12 +440,17 @@ object SenaNativePrefs {
         nameInput: String,
         specInput: String,
         accentHexInput: String,
+        audienceMode: AudienceMode = AudienceMode.AI,
     ): RoleOption {
         val cleanName = nameInput.trim().take(24)
         val id = existingId?.takeIf { it.startsWith("custom_") }
             ?: "custom_${UUID.randomUUID().toString().take(8)}"
         val cleanSpec = specInput.trim().ifEmpty {
-            "以「$cleanName」领域的资深专家标准审视用户原始输入，将其重构为目标明确、边界严密、可直接执行的高质量专业提示词。"
+            if (audienceMode == AudienceMode.HUMAN) {
+                "按「$cleanName」人际沟通语境润色草稿，输出自然得体、可直接发出的单段纯文本消息，严禁 Markdown 标题或空洞套话。"
+            } else {
+                "以「$cleanName」领域的资深专家标准审视用户原始输入，将其重构为目标明确、边界严密、可直接执行的高质量专业提示词。"
+            }
         }
         val (hex, colorInt) = parseHexColorSafe(accentHexInput)
         return RoleOption(
@@ -347,6 +463,7 @@ object SenaNativePrefs {
             accentColor = colorInt,
             accentHex = hex,
             isCustom = true,
+            audienceMode = audienceMode,
         )
     }
 
@@ -360,6 +477,7 @@ object SenaNativePrefs {
                     .put("roleTitle", c.roleTitleZh)
                     .put("systemSpec", c.systemSpecZh)
                     .put("accentHex", c.accentHex)
+                    .put("audienceMode", c.audienceMode.wireValue)
             )
         }
         val storedKey = if (sealKeyWithKeystore) {
@@ -388,6 +506,8 @@ object SenaNativePrefs {
             .put("candidateFontLarge", cfg.candidateFontLarge)
             .put("oneHandMode", normalizeOneHandMode(cfg.oneHandMode))
             .put("doubleSpacePeriodEnabled", cfg.doubleSpacePeriodEnabled)
+            .put("autoAudienceSwitchEnabled", cfg.autoAudienceSwitchEnabled)
+            .put("defaultAudienceMode", AudienceMode.fromWire(cfg.defaultAudienceMode).wireValue)
             .toString()
     }
 
@@ -407,6 +527,7 @@ object SenaNativePrefs {
                     val title = item.optString("roleTitle", name).trim()
                     val spec = item.optString("systemSpec").trim()
                     val hexRaw = item.optString("accentHex", "#1677FF")
+                    val audMode = AudienceMode.fromWire(item.optString("audienceMode", "ai"))
                     if (id.isNotEmpty() && name.isNotEmpty()) {
                         val (hex, colorInt) = parseHexColorSafe(hexRaw)
                         customList.add(
@@ -420,6 +541,7 @@ object SenaNativePrefs {
                                 accentColor = colorInt,
                                 accentHex = hex,
                                 isCustom = true,
+                                audienceMode = audMode,
                             )
                         )
                     }
@@ -449,6 +571,8 @@ object SenaNativePrefs {
                 candidateFontLarge = obj.optBoolean("candidateFontLarge", false),
                 oneHandMode = normalizeOneHandMode(obj.optString("oneHandMode", "off")),
                 doubleSpacePeriodEnabled = obj.optBoolean("doubleSpacePeriodEnabled", true),
+                autoAudienceSwitchEnabled = obj.optBoolean("autoAudienceSwitchEnabled", true),
+                defaultAudienceMode = AudienceMode.fromWire(obj.optString("defaultAudienceMode", "human")).wireValue,
             )
         } catch (_: Exception) {
             SyncedConfig()
@@ -538,10 +662,28 @@ object SenaNativePrefs {
             .apply()
     }
 
-    fun allRoleOptions(cfg: SyncedConfig): List<RoleOption> = BUILTIN_ROLES + cfg.customRoles
+    fun allRoleOptions(cfg: SyncedConfig): List<RoleOption> =
+        BUILTIN_ROLES + cfg.customRoles.filter { it.audienceMode == AudienceMode.AI }
 
-    fun orderedQuickRoleOptions(context: Context, cfg: SyncedConfig): List<RoleOption> =
-        RoleShelfEngine.orderRolesForQuickStrip(allRoleOptions(cfg), loadRoleShelfState(context))
+    fun allHumanRoleOptions(cfg: SyncedConfig): List<RoleOption> =
+        BUILTIN_HUMAN_ROLES + cfg.customRoles.filter { it.audienceMode == AudienceMode.HUMAN }
+
+    fun roleOptionsForMode(cfg: SyncedConfig, mode: AudienceMode): List<RoleOption> =
+        if (mode == AudienceMode.HUMAN) allHumanRoleOptions(cfg) else allRoleOptions(cfg)
+
+    fun orderedQuickRoleOptions(
+        context: Context,
+        cfg: SyncedConfig,
+        mode: AudienceMode = AudienceMode.AI,
+    ): List<RoleOption> {
+        val roles = roleOptionsForMode(cfg, mode)
+        val shelf = if (mode == AudienceMode.HUMAN) loadHumanRoleShelfState(context) else loadRoleShelfState(context)
+        val autoId = if (mode == AudienceMode.HUMAN) "h2h_auto" else "auto"
+        val autoRole = roles.find { it.id == autoId }
+        val restOrdered = RoleShelfEngine.orderRolesForQuickStrip(roles.filter { it.id != autoId }, shelf)
+            .filter { it.id != autoId }
+        return if (autoRole != null) listOf(autoRole) + restOrdered else restOrdered
+    }
 
     fun loadRoleShelfState(context: Context): RoleShelfState {
         val raw = safeStorageContext(context)
@@ -558,7 +700,37 @@ object SenaNativePrefs {
             .apply()
     }
 
-    fun recordRoleUsageIfExplicit(context: Context, selectedRoleId: String): RoleShelfState {
+    fun loadHumanRoleShelfState(context: Context): RoleShelfState {
+        val raw = safeStorageContext(context)
+            .getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE)
+            .getString(KEY_HUMAN_ROLE_SHELF_JSON, null)
+        return RoleShelfEngine.fromJsonString(raw)
+    }
+
+    fun saveHumanRoleShelfState(context: Context, state: RoleShelfState) {
+        safeStorageContext(context)
+            .getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_HUMAN_ROLE_SHELF_JSON, RoleShelfEngine.toJsonString(state))
+            .apply()
+    }
+
+    fun recordRoleUsageIfExplicit(
+        context: Context,
+        selectedRoleId: String,
+        mode: AudienceMode = AudienceMode.AI,
+    ): RoleShelfState {
+        if (mode == AudienceMode.HUMAN) {
+            if (selectedRoleId == "h2h_auto" || selectedRoleId.isBlank()) {
+                return loadHumanRoleShelfState(context)
+            }
+            val cur = loadHumanRoleShelfState(context)
+            val next = RoleShelfEngine.recordExplicitRoleUsage(cur, selectedRoleId)
+            if (next != cur) {
+                saveHumanRoleShelfState(context, next)
+            }
+            return next
+        }
         val cur = loadRoleShelfState(context)
         val next = RoleShelfEngine.recordExplicitRoleUsage(cur, selectedRoleId)
         if (next != cur) {
@@ -577,6 +749,65 @@ object SenaNativePrefs {
             .getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_SELECTED_QUICK_ROLE, roleId)
+            .apply()
+    }
+
+    fun getSelectedHumanRole(context: Context): String =
+        safeStorageContext(context)
+            .getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE)
+            .getString(KEY_SELECTED_HUMAN_ROLE, "h2h_auto") ?: "h2h_auto"
+
+    fun setSelectedHumanRole(context: Context, roleId: String) {
+        safeStorageContext(context)
+            .getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_SELECTED_HUMAN_ROLE, roleId)
+            .apply()
+    }
+
+    fun loadPerAppAudienceOverrides(context: Context): Map<String, AudienceMode> {
+        val raw = safeStorageContext(context)
+            .getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE)
+            .getString(KEY_PER_APP_AUDIENCE_JSON, null)
+        if (raw.isNullOrBlank()) return emptyMap()
+        return try {
+            val obj = JSONObject(raw)
+            val out = HashMap<String, AudienceMode>()
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val v = obj.optString(k, "")
+                if (k.isNotEmpty() && v.isNotEmpty()) {
+                    out[k] = AudienceMode.fromWire(v)
+                }
+            }
+            out
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+
+    fun savePerAppAudienceOverride(context: Context, packageName: String, mode: AudienceMode) {
+        val pkgHash = AppAudienceRouter.hashPackageKey(packageName)
+        if (pkgHash.isEmpty()) return
+        val cur = loadPerAppAudienceOverrides(context).toMutableMap()
+        cur[pkgHash] = mode
+        val obj = JSONObject()
+        for ((k, v) in cur) {
+            obj.put(k, v.wireValue)
+        }
+        safeStorageContext(context)
+            .getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_PER_APP_AUDIENCE_JSON, obj.toString())
+            .apply()
+    }
+
+    fun clearAllPerAppAudienceOverrides(context: Context) {
+        safeStorageContext(context)
+            .getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE)
+            .edit()
+            .remove(KEY_PER_APP_AUDIENCE_JSON)
             .apply()
     }
 }
