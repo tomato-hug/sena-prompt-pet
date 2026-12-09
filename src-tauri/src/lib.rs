@@ -6,11 +6,13 @@ mod companion_config;
 pub mod credential_store;
 pub mod device_anchor;
 pub mod input_sensor;
+pub mod install_hygiene;
 pub mod magic_optimizer;
 pub mod minisign_verify;
 pub mod prompt_engine;
 pub mod prompt_preprocess;
 pub mod score_sequencer;
+pub mod perch_acquisition;
 pub mod user_settings;
 pub mod window_manager;
 pub mod window_perch;
@@ -2685,6 +2687,18 @@ fn notify_user_dragged_pet(app: AppHandle, state: State<'_, SharedAppState>) {
     }
 }
 
+/// 伴读趴墙故障路径诊断：按 权限 / 识别 / 定位 / 时序 / 让位 分层统计最近的探测结论（仅本地，不含 PID 与输入内容）。
+#[tauri::command]
+fn get_perch_diagnostics() -> perch_acquisition::PerchDiagnosticsSnapshot {
+    perch_acquisition::diagnostics_snapshot()
+}
+
+/// 安装卫生报告：本次启动清理了哪些同 bundle id 的旧副本、是否修复了指向旧路径的开机自启（macOS）。
+#[tauri::command]
+fn get_install_hygiene_report() -> Option<install_hygiene::InstallHygieneReport> {
+    install_hygiene::last_report()
+}
+
 #[tauri::command]
 fn get_perch_settings(state: State<'_, SharedAppState>) -> PerchSettingsStatus {
     let trusted = window_perch::accessibility_trusted();
@@ -3702,6 +3716,7 @@ pub fn run() {
                 }
             }
 
+            install_hygiene::spawn(handle.clone());
             agent_bridge::spawn_loopback_listener(handle.clone());
             let upd_handle = handle.clone();
             tauri::async_runtime::spawn(async move {
@@ -3742,6 +3757,8 @@ pub fn run() {
             begin_pet_drag,
             notify_user_dragged_pet,
             get_perch_settings,
+            get_perch_diagnostics,
+            get_install_hygiene_report,
             set_auto_perch_enabled,
             request_accessibility_permission,
             diagnose_and_heal_perch,

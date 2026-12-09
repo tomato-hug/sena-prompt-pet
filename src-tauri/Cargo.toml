@@ -26,6 +26,12 @@ tokio = { version = "1", features = ["time", "sync", "macros"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls", "rustls-tls-native-roots", "system-proxy", "socks", "http2"] }
 futures-util = "0.3"
 
+# 安装卫生（install_hygiene.rs）：读取同 bundle id 副本的 Info.plist / LaunchAgent，并把旧副本移到废纸篓。
+# 两者已由 tauri/tao 间接引入，锁文件中版本不变。
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSError", "NSFileManager", "NSString", "NSURL"] }
+plist = "1"
+
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 rodio = { version = "0.19", default-features = false, features = ["wav"] }
 keyring = { version = "3", features = ["windows-native"] }

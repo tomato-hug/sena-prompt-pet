@@ -1,3 +1,4 @@
+use crate::perch_acquisition::{record_probe_verdict, PerchProbeVerdict};
 use serde::Serialize;
 use std::collections::HashMap;
 #[cfg(target_os = "macos")]
@@ -556,6 +557,9 @@ pub(crate) struct PerchProbeOutcome {
     /// 当前焦点是否位于同一宿主窗口的模型选择菜单/下拉框/Popover 浮层中
     pub focused_in_overlay: bool,
     pub window_id: Option<u32>,
+    /// 定位层失败：输入框已被识别（有合格候选），但无法在可见区域内求解贴靠点。
+    /// 与「未识别到输入框」严格区分，避免定位失败伪装成识别失败。
+    pub placement_rejected: bool,
 }
 
 const SOFT_TARGET_MEMORY_TTL: Duration = Duration::from_millis(4500);
@@ -4382,6 +4386,7 @@ mod macos_ax {
             AXUIElementSetMessagingTimeout(cached_elem.0, 0.025);
             if is_inside_transient_overlay(cached_elem.0) {
                 return Some(PerchProbeOutcome {
+                    placement_rejected: false,
                     target: None,
                     focused_in_overlay: true,
                     window_id: Some(window_id),
@@ -4410,6 +4415,7 @@ mod macos_ax {
                 prev_composer,
             );
             Some(PerchProbeOutcome {
+                placement_rejected: target.is_none(),
                 target,
                 focused_in_overlay: false,
                 window_id: Some(window_id),
@@ -4448,6 +4454,7 @@ mod macos_ax {
         if super::is_terminal_host_app_name(owner_name) {
             return (
                 PerchProbeOutcome {
+                    placement_rejected: false,
                     target: None,
                     focused_in_overlay: false,
                     window_id: Some(window_id),
@@ -4458,6 +4465,7 @@ mod macos_ax {
         if idle_watch && (!is_ai_or_chat_companion_app(owner_name) || !is_accessibility_trusted()) {
             return (
                 PerchProbeOutcome {
+                    placement_rejected: false,
                     target: None,
                     focused_in_overlay: false,
                     window_id: Some(window_id),
@@ -4478,6 +4486,7 @@ mod macos_ax {
         if vetoed_secure {
             return (
                 PerchProbeOutcome {
+                    placement_rejected: false,
                     target: None,
                     focused_in_overlay: false,
                     window_id: Some(window_id),
@@ -4497,6 +4506,7 @@ mod macos_ax {
             );
             return (
                 PerchProbeOutcome {
+                    placement_rejected: target.is_none(),
                     target,
                     focused_in_overlay,
                     window_id: Some(window_id),
@@ -4507,6 +4517,7 @@ mod macos_ax {
 
         (
             PerchProbeOutcome {
+                placement_rejected: false,
                 target: None,
                 focused_in_overlay,
                 window_id: Some(window_id),
@@ -5803,9 +5814,25 @@ impl PerchController {
         if key_pressed {
             self.last_key_pressed_at = Some(now);
         }
+        // 只记录有意义的探测：未贴墙时的按键/点击获取全量记录；贴墙跟随期只记录失败/丢失，
+        // 避免每 224ms 一条的跟随成功挤掉环形缓冲里的获取失败；冷观察轮询不记录。
+        let perched_at_entry = self.is_perched();
+        let acquisition = !perched_at_entry && (key_pressed || click.is_some());
+        let diag_relevant = acquisition || perched_at_entry;
+        let record = |verdict: PerchProbeVerdict, target: Option<&DetectedRimTarget>| {
+            if acquisition || (perched_at_entry && verdict != PerchProbeVerdict::Acquired) {
+                record_probe_verdict(
+                    verdict,
+                    target.map(|t| t.app_name.as_str()),
+                    confidence_score,
+                    acquisition,
+                );
+            }
+        };
 
         // 1) 硬性一票否决（密码框 / 终端 / 只读框 score == 0）：立即清空软目标记忆并在同窗口立即撤离
-        if confidence_score == Some(0) && !outcome.focused_in_overlay {
+        let vetoed = confidence_score == Some(0) && !outcome.focused_in_overlay;
+        if vetoed {
             self.soft_memory_target = None;
             outcome.target = None;
             if self.is_perched() && !self.is_interaction_locked(now) {
@@ -5816,6 +5843,7 @@ impl PerchController {
                     .zip(outcome.window_id)
                     .is_none_or(|(c, wid)| c.window_id == wid);
                 if same_win {
+                    record(PerchProbeVerdict::Vetoed, None);
                     self.release_to_home();
                     return;
                 }
@@ -5824,11 +5852,13 @@ impl PerchController {
 
         // 2) Computer Use / 合成事件流活跃期礼让门控：冻结现有贴墙不跨窗乱跳，未贴墙时拒绝被动唤醒
         if self.is_agent_yielding(now) {
+            record(PerchProbeVerdict::AgentYielding, None);
             if self.is_perched() {
                 self.target_lost_since = None;
             }
             return;
         }
+        let had_target_before_gating = outcome.target.is_some();
 
         // 3) 置信度分层门控：High (>=70) 全通；GrayZone (45..=69) 仅在真实交互或已贴墙同窗时放行，冷观察静默丢弃
         if let Some(score) = confidence_score {
@@ -5877,6 +5907,26 @@ impl PerchController {
                 }
             }
         }
+
+        // 5) 故障路径归类：识别层（无窗口/无候选/低置信/否决/浮层）与定位层（PlacementRejected）严格分开。
+        let verdict = if outcome.target.is_some() {
+            PerchProbeVerdict::Acquired
+        } else if vetoed {
+            PerchProbeVerdict::Vetoed
+        } else if outcome.focused_in_overlay {
+            PerchProbeVerdict::InOverlay
+        } else if outcome.placement_rejected {
+            PerchProbeVerdict::PlacementRejected
+        } else if had_target_before_gating {
+            PerchProbeVerdict::LowConfidence
+        } else if outcome.window_id.is_none() {
+            PerchProbeVerdict::NoForegroundWindow
+        } else if diag_relevant && !accessibility_trusted() {
+            PerchProbeVerdict::NotTrusted
+        } else {
+            PerchProbeVerdict::NoInputRecognized
+        };
+        record(verdict, outcome.target.as_ref());
 
         self.observe_probe_outcome(outcome, now, key_pressed, click);
     }
@@ -6137,6 +6187,8 @@ impl PerchController {
         if self.is_agent_yielding(now) {
             if self.is_perched() {
                 self.target_lost_since = None;
+            } else if key_pressed {
+                record_probe_verdict(PerchProbeVerdict::AgentYielding, None, None, true);
             }
             return;
         }
@@ -6219,8 +6271,11 @@ impl PerchController {
                 return;
             }
             self.last_probe_at = Some(now);
+            // 按键获取同样需要重新置位 AXManualAccessibility：Chromium 在长时间无辅助技术查询后
+            // 可能自动关闭无障碍树（需按目标 Chromium 版本核对），仅点击路径置位会让纯键盘用户永远拿到空树。
+            // 1.4s/PID 限频保持不变，重探阶梯的后续档位不会重复置位。
             let force_ax_wake = cur_pid.is_some_and(|pid| {
-                (target_changed || click_acquisition)
+                (target_changed || click_acquisition || key_acquisition)
                     && self.last_ax_wake_at.is_none_or(|(prev_pid, at)| {
                         prev_pid != pid || now.saturating_duration_since(at) >= Duration::from_millis(1400)
                     })
@@ -6711,6 +6766,7 @@ fn detect_windows_uia_perch_target(
     if !may_probe() {
         return (
             PerchProbeOutcome {
+                placement_rejected: false,
                 target: None,
                 focused_in_overlay: false,
                 window_id: Some(win.window_id),
@@ -6721,6 +6777,7 @@ fn detect_windows_uia_perch_target(
     if is_terminal_host_app_name(&win.app_name) {
         return (
             PerchProbeOutcome {
+                placement_rejected: false,
                 target: None,
                 focused_in_overlay: false,
                 window_id: Some(win.window_id),
@@ -6738,6 +6795,7 @@ fn detect_windows_uia_perch_target(
     if uia.focused_in_overlay {
         return (
             PerchProbeOutcome {
+                placement_rejected: false,
                 target: None,
                 focused_in_overlay: true,
                 window_id: Some(win.window_id),
@@ -6748,6 +6806,7 @@ fn detect_windows_uia_perch_target(
     if uia.is_password {
         return (
             PerchProbeOutcome {
+                placement_rejected: false,
                 target: None,
                 focused_in_overlay: false,
                 window_id: Some(win.window_id),
@@ -6758,6 +6817,7 @@ fn detect_windows_uia_perch_target(
     if !uia.is_editable {
         return (
             PerchProbeOutcome {
+                placement_rejected: false,
                 target: None,
                 focused_in_overlay: false,
                 window_id: Some(win.window_id),
@@ -6768,6 +6828,7 @@ fn detect_windows_uia_perch_target(
     let Some((left, top, right, bottom)) = uia.bounds_logical else {
         return (
             PerchProbeOutcome {
+                placement_rejected: false,
                 target: None,
                 focused_in_overlay: false,
                 window_id: Some(win.window_id),
@@ -6797,6 +6858,7 @@ fn detect_windows_uia_perch_target(
     ) else {
         return (
             PerchProbeOutcome {
+                placement_rejected: true,
                 target: None,
                 focused_in_overlay: false,
                 window_id: Some(win.window_id),
@@ -6807,6 +6869,7 @@ fn detect_windows_uia_perch_target(
 
     (
         PerchProbeOutcome {
+            placement_rejected: false,
             target: Some(DetectedRimTarget {
                 win_logical_x: win_x,
                 win_logical_y: win_y,
@@ -6874,6 +6937,51 @@ mod follow_tests {
         assert_eq!(perch.step_flight(0.30), Some((440.0, 482.0)));
         perch.observe_target(Some(question), idle + Duration::from_secs(13), false, None);
         assert!(!perch.is_perched());
+    }
+
+    #[test]
+    fn retry_rungs_acquire_after_cold_misses_and_placement_rejection_is_reported_apart() {
+        let mut perch = PerchController::new();
+        perch.set_home_logical_pos(1100.0, 720.0);
+        let t0 = Instant::now();
+        let outcome = |target: Option<DetectedRimTarget>, placement_rejected: bool| PerchProbeOutcome {
+            placement_rejected,
+            target,
+            focused_in_overlay: false,
+            window_id: Some(71),
+        };
+
+        // Rung 0 (first key): cold Chromium tree, the window exists but no candidate yet.
+        perch.observe_probe_outcome_scored(outcome(None, false), None, t0, true, None);
+        assert!(!perch.is_perched());
+        // Rung 1: composer recognized, but no visible rim can be solved (placement layer).
+        perch.observe_probe_outcome_scored(
+            outcome(None, true),
+            Some(80),
+            t0 + Duration::from_millis(70),
+            true,
+            None,
+        );
+        assert!(!perch.is_perched());
+        // Rung 2 carries the ladder's keyboard intent without a fresh key in that tick.
+        perch.observe_probe_outcome_scored(
+            outcome(Some(composer(71, 840.0, 986.0)), false),
+            Some(72),
+            t0 + Duration::from_millis(190),
+            true,
+            None,
+        );
+        assert!(perch.is_perched());
+
+        let snap = crate::perch_acquisition::diagnostics_snapshot();
+        let count = |v: PerchProbeVerdict| {
+            snap.counts
+                .iter()
+                .find(|c| c.verdict == v)
+                .map_or(0, |c| c.count)
+        };
+        assert!(count(PerchProbeVerdict::PlacementRejected) >= 1);
+        assert!(count(PerchProbeVerdict::Acquired) >= 1);
     }
 
     #[test]
@@ -6988,6 +7096,7 @@ mod follow_tests {
         // 1. 用户在 Codex 输入框打字贴墙
         perch.observe_probe_outcome(
             PerchProbeOutcome {
+                placement_rejected: false,
                 target: Some(codex_input.clone()),
                 focused_in_overlay: false,
                 window_id: Some(77),
@@ -7004,6 +7113,7 @@ mod follow_tests {
         for step_ms in [120_u64, 480, 950, 1600] {
             perch.observe_probe_outcome(
                 PerchProbeOutcome {
+                    placement_rejected: false,
                     target: None,
                     focused_in_overlay: true,
                     window_id: Some(77),
@@ -7027,6 +7137,7 @@ mod follow_tests {
         };
         perch.observe_probe_outcome(
             PerchProbeOutcome {
+                placement_rejected: false,
                 target: Some(fake_window_rim),
                 focused_in_overlay: true,
                 window_id: Some(77),
@@ -7043,6 +7154,7 @@ mod follow_tests {
         slight_reflow.win_logical_y = 660.8;
         perch.observe_probe_outcome(
             PerchProbeOutcome {
+                placement_rejected: false,
                 target: Some(slight_reflow),
                 focused_in_overlay: false,
                 window_id: Some(77),
@@ -7064,6 +7176,7 @@ mod follow_tests {
 
         perch.observe_probe_outcome(
             PerchProbeOutcome {
+                placement_rejected: false,
                 target: Some(gemini_input),
                 focused_in_overlay: false,
                 window_id: Some(88),
@@ -7085,6 +7198,7 @@ mod follow_tests {
             let probe_time = click_at + Duration::from_millis(elapsed_ms);
             perch.observe_probe_outcome(
                 PerchProbeOutcome {
+                    placement_rejected: false,
                     target: None,
                     focused_in_overlay: false,
                     window_id: Some(88),
@@ -7114,6 +7228,7 @@ mod follow_tests {
         perch.set_optimizer_open(false, close_at);
         perch.observe_probe_outcome(
             PerchProbeOutcome {
+                placement_rejected: false,
                 target: None,
                 focused_in_overlay: false,
                 window_id: Some(88),
@@ -7278,6 +7393,7 @@ mod follow_tests {
         for probe_ms in [45_u64, 175] {
             perch.observe_probe_outcome(
                 PerchProbeOutcome {
+                    placement_rejected: false,
                     target: None,
                     focused_in_overlay: false,
                     window_id: Some(302),
@@ -7293,6 +7409,7 @@ mod follow_tests {
         // 第 3 次重探（+390ms）：Electron AX 树就绪并返回输入框，无需敲击任何键盘立即唤醒贴框并清空锁存！
         perch.observe_probe_outcome(
             PerchProbeOutcome {
+                placement_rejected: false,
                 target: Some(antigravity_input.clone()),
                 focused_in_overlay: false,
                 window_id: Some(302),
@@ -7310,6 +7427,7 @@ mod follow_tests {
         perch_non_input.note_external_click((480.0, 320.0), t0);
         perch_non_input.observe_probe_outcome(
             PerchProbeOutcome {
+                placement_rejected: false,
                 target: Some(antigravity_input.clone()),
                 focused_in_overlay: false,
                 window_id: Some(302),
@@ -7328,6 +7446,7 @@ mod follow_tests {
         assert!(perch_after_drag.can_follow(false, after_drop));
         perch_after_drag.observe_probe_outcome(
             PerchProbeOutcome {
+                placement_rejected: false,
                 target: Some(antigravity_input),
                 focused_in_overlay: false,
                 window_id: Some(302),
@@ -7655,6 +7774,7 @@ mod follow_tests {
         // While yielding, unperched probe outcomes from synthetic focus changes are ignored
         perch.observe_probe_outcome_scored(
             PerchProbeOutcome {
+                placement_rejected: false,
                 target: Some(composer(77, 520.0, 590.0)),
                 focused_in_overlay: false,
                 window_id: Some(77),
@@ -7673,6 +7793,7 @@ mod follow_tests {
 
         perch.observe_probe_outcome_scored(
             PerchProbeOutcome {
+                placement_rejected: false,
                 target: Some(composer(77, 520.0, 590.0)),
                 focused_in_overlay: false,
                 window_id: Some(77),
@@ -7694,6 +7815,7 @@ mod follow_tests {
         // 1) High-confidence input_box locks perch and populates soft_memory_target
         perch.observe_probe_outcome_scored(
             PerchProbeOutcome {
+                placement_rejected: false,
                 target: Some(composer(88, 600.0, 668.0)),
                 focused_in_overlay: false,
                 window_id: Some(88),
@@ -7711,6 +7833,7 @@ mod follow_tests {
         let t_drop1 = t0 + Duration::from_millis(220);
         perch.observe_probe_outcome_scored(
             PerchProbeOutcome {
+                placement_rejected: false,
                 target: None,
                 focused_in_overlay: false,
                 window_id: Some(88),
@@ -7723,6 +7846,7 @@ mod follow_tests {
         let t_drop2 = t0 + Duration::from_millis(620);
         perch.observe_probe_outcome_scored(
             PerchProbeOutcome {
+                placement_rejected: false,
                 target: None,
                 focused_in_overlay: false,
                 window_id: Some(88),
@@ -7741,6 +7865,7 @@ mod follow_tests {
         let t_pwd = t0 + Duration::from_millis(700);
         perch.observe_probe_outcome_scored(
             PerchProbeOutcome {
+                placement_rejected: false,
                 target: None,
                 focused_in_overlay: false,
                 window_id: Some(88),
@@ -7829,6 +7954,7 @@ mod follow_tests {
                 target: Some(target),
                 focused_in_overlay: false,
                 window_id: Some(512),
+                placement_rejected: false,
             },
             Some(88),
             t0 + Duration::from_millis(320),
