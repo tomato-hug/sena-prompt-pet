@@ -183,6 +183,54 @@ test('SQLite WAL ledger persists quota, budget, hardware links & idempotency acr
   }
 });
 
+test('SQLite ledger startup cleanup follows the injected clock, not the wall clock (idempotency TTL regression)', async () => {
+  // Regression: startup cleanup used Date.now() while requests used the injected clock, so
+  // once the real wall clock passed (pinned epoch + 24h idempotency TTL) a restart purged the
+  // settled idempotency record and the replay was no longer recognised. Pin the clock far in
+  // the past so the wall clock is always well beyond the TTL, whatever day this test runs on.
+  const tmp = makeTempDbPath('sena-clock-restart-');
+  const pinnedEpochMs = Date.UTC(2020, 0, 15, 4, 0, 0);
+  const keys = { monthKey: '2020-01', dayKey: '2020-01-15' };
+  const reserveArgs = {
+    ledgerId: 'ledger_clock_regression',
+    ...keys,
+    idemKey: 'idem_clock_regression_0001',
+    reqHash: 'req_hash_clock_regression',
+    monthlyLimit: 5,
+    dailyLimit: 5,
+    budgetLimitRmb: 500,
+    estCostRmb: 0.25,
+  };
+
+  try {
+    // Like the gateway, pass nowMs explicitly on every call; only startup cleanup relies on nowFn.
+    const store1 = createSqliteQuotaStore({ dbPath: tmp.dbPath, nowFn: () => pinnedEpochMs });
+    const first = await store1.reserveQuota({ ...reserveArgs, nowMs: pinnedEpochMs });
+    assert.equal(first.status, 'reserved');
+    await store1.settleReservation(first.reservationId, pinnedEpochMs);
+    store1.close();
+
+    // Restart 5 s later on the injected timeline: the settled record must survive startup cleanup
+    // and the replay must be recognised without a second deduction.
+    const store2 = createSqliteQuotaStore({ dbPath: tmp.dbPath, nowFn: () => pinnedEpochMs + 5_000 });
+    const replay = await store2.reserveQuota({ ...reserveArgs, nowMs: pinnedEpochMs + 5_000 });
+    assert.equal(replay.status, 'idempotent_replay_allowed');
+    assert.equal(replay.usage.monthlyUsed, 1);
+    store2.close();
+
+    // Restart past the 24h TTL on the injected timeline: startup cleanup purges the record, so the
+    // same key is treated as a new request (proves cleanup reads the injected clock in both directions).
+    const afterTtlMs = pinnedEpochMs + 24 * 60 * 60 * 1000 + 1;
+    const store3 = createSqliteQuotaStore({ dbPath: tmp.dbPath, nowFn: () => afterTtlMs });
+    const afterTtl = await store3.reserveQuota({ ...reserveArgs, nowMs: afterTtlMs });
+    assert.equal(afterTtl.status, 'reserved');
+    assert.equal(afterTtl.usage.monthlyUsed, 2);
+    store3.close();
+  } finally {
+    tmp.cleanup();
+  }
+});
+
 test('Two-phase atomic Reserve/Settle/Refund blocks concurrent last-credit race, enforces per-device concurrency & refunds 5xx/zero-byte streams', async () => {
   const store = createSqliteQuotaStore({
     dbPath: ':memory:',
