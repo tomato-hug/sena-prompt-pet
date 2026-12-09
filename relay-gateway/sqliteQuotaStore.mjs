@@ -18,9 +18,12 @@ export const MAX_SETTLED_REPLAY_COUNT = 1; // 每个已结算幂等键最多允�
  * @param {number} [options.staleReservationTtlMs] 崩溃/断流悬挂预占超时自动释放阈值
  * @param {number} [options.idempotencyTtlMs] 幂等键记录过期清理时间
  * @param {number} [options.settledReplayWindowMs] 已结算请求允许同报文重放的时间窗
+ * @param {() => number} [options.nowFn] 账本时钟（默认 Date.now）；启动清理与未显式传 nowMs 的调用都用它，
+ *   必须与网关 handler 的 nowFn 一致，否则启动清理会按另一条时间线提前清掉幂等记录
  */
 export function createSqliteQuotaStore(options = {}) {
   const dbPath = String(options.dbPath || ':memory:').trim() || ':memory:';
+  const nowFn = typeof options.nowFn === 'function' ? options.nowFn : () => Date.now();
   const staleReservationTtlMs = Math.max(
     5_000,
     Number(options.staleReservationTtlMs ?? DEFAULT_STALE_RESERVATION_TTL_MS)
@@ -308,14 +311,14 @@ export function createSqliteQuotaStore(options = {}) {
 
   // 启动时立即清理上次进程可能遗留的悬挂预占
   runInImmediateTx(() => {
-    cleanupStaleUnlocked(Date.now());
+    cleanupStaleUnlocked(nowFn());
   });
 
   return {
     isPersistentSqlite: true,
     dbPath,
 
-    async resolveLedgerIdentity({ anchorHash, hwHash, tokenLedgerId = null, monthKey = '', dayKey = '', nowMs = Date.now() }) {
+    async resolveLedgerIdentity({ anchorHash, hwHash, tokenLedgerId = null, monthKey = '', dayKey = '', nowMs = nowFn() }) {
       return runInImmediateTx(() => {
         const baseCandidate = tokenLedgerId || anchorHash;
         if (!hwHash) {
@@ -363,7 +366,7 @@ export function createSqliteQuotaStore(options = {}) {
       });
     },
 
-    async getUsage(ledgerId, monthKey, dayKey, nowMs = Date.now()) {
+    async getUsage(ledgerId, monthKey, dayKey, nowMs = nowFn()) {
       return runInImmediateTx(() => {
         cleanupStaleUnlocked(nowMs);
         return readUsageUnlocked(ledgerId, monthKey, dayKey);
@@ -381,7 +384,7 @@ export function createSqliteQuotaStore(options = {}) {
       budgetLimitRmb,
       estCostRmb,
       maxConcurrentPerDevice = 3,
-      nowMs = Date.now(),
+      nowMs = nowFn(),
     }) {
       return runInImmediateTx(() => {
         cleanupStaleUnlocked(nowMs);
@@ -484,7 +487,7 @@ export function createSqliteQuotaStore(options = {}) {
       });
     },
 
-    async settleReservation(reservationId, nowMs = Date.now()) {
+    async settleReservation(reservationId, nowMs = nowFn()) {
       if (!reservationId) return null;
       return runInImmediateTx(() => {
         const row = stmtGetReservation.get(reservationId);
@@ -518,7 +521,7 @@ export function createSqliteQuotaStore(options = {}) {
       });
     },
 
-    async refundReservation(reservationId, nowMs = Date.now()) {
+    async refundReservation(reservationId, nowMs = nowFn()) {
       if (!reservationId) return null;
       return runInImmediateTx(() => {
         const row = stmtGetReservation.get(reservationId);
@@ -534,7 +537,7 @@ export function createSqliteQuotaStore(options = {}) {
     },
 
     // 保留旧接口向后兼容
-    async commitSuccess(ledgerId, monthKey, dayKey, costRmb, nowMs = Date.now()) {
+    async commitSuccess(ledgerId, monthKey, dayKey, costRmb, nowMs = nowFn()) {
       return runInImmediateTx(() => {
         stmtUpsertSettledDevice.run(monthKey, ledgerId, dayKey, nowMs);
         stmtUpsertSettledBudget.run(monthKey, Math.max(0, Number(costRmb) || 0), nowMs);
@@ -542,7 +545,7 @@ export function createSqliteQuotaStore(options = {}) {
       });
     },
 
-    async setMonthlySpendForTest(monthKey, spendRmb, nowMs = Date.now()) {
+    async setMonthlySpendForTest(monthKey, spendRmb, nowMs = nowFn()) {
       return runInImmediateTx(() => {
         stmtSetMonthlySpendForTest.run(monthKey, Math.max(0, Number(spendRmb) || 0), nowMs);
       });
