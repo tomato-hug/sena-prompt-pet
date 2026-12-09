@@ -2,6 +2,7 @@ use crate::input_sensor::{
     ActivitySnapshot, BaseActivityState, CounterReadings, KeyStrikeEvent, KeystrokeSensor,
 };
 use crate::magic_optimizer::{IdleTickOutcome, MagicStatePayload};
+use crate::perch_acquisition::{record_probe_verdict, KeyAcquisitionLadder, PerchProbeVerdict};
 use crate::window_manager::{
     classify_pet_touch_zone_logical, pet_dormant_star_hit_logical,
     pet_magic_bubble_pill_hit_logical, pet_star_bubble_hit_logical,
@@ -1354,6 +1355,8 @@ pub(crate) async fn run_loop(app: AppHandle, events: Arc<PetOutbox>) {
     let mut ext_click_retry_idx: usize = 0;
     let mut ext_click_typed_since = false;
     let mut click_miss_watchdog = crate::window_perch::ClickMissWatchdog::default();
+    // 按键获取重探阶梯：替代「空闲 ≥1.2s 后首键单发探测」，首键立即探测并在 AX 树冷启动窗口内有界重探。
+    let mut key_ladder = KeyAcquisitionLadder::default();
 
     loop {
         interval.tick().await;
@@ -1487,6 +1490,8 @@ pub(crate) async fn run_loop(app: AppHandle, events: Arc<PetOutbox>) {
                     ext_click_origin_at = Some(now);
                     ext_click_retry_idx = 0;
                     ext_click_typed_since = false;
+                    // 真实点击代表新的输入意图：解除按键获取的退避冷却。
+                    key_ladder.reset_backoff();
                 }
             }
 
@@ -1724,7 +1729,7 @@ pub(crate) async fn run_loop(app: AppHandle, events: Arc<PetOutbox>) {
             last_input = observed_at;
         }
 
-        let (count, woke_from_idle) = {
+        let (count, woke_from_idle, auto_perch_on) = {
             let mut activity = state.activity.lock().unwrap();
             if long_gap(now, wall) && activity.sensing {
                 activity.interrupt("focus");
@@ -1782,9 +1787,9 @@ pub(crate) async fn run_loop(app: AppHandle, events: Arc<PetOutbox>) {
                     activity.sensor.apply_pointer(&raw, observed_at);
                 }
                 let woke = count > 0 && !activity.perch.is_perched() && idle_before_ms > 1_200;
-                (count, woke)
+                (count, woke, activity.perch.auto_perch_enabled)
             } else {
-                (0, false)
+                (0, false, false)
             }
         };
 
@@ -1825,24 +1830,40 @@ pub(crate) async fn run_loop(app: AppHandle, events: Arc<PetOutbox>) {
             last_typing_activity_at = Some(observed_at);
             ext_click_typed_since = true;
         }
+
+        // 旧逻辑只在「空闲 ≥1.2s 后的首键」(woke_from_idle) 探测一次：点击输入框后 1.2s 内开始打字
+        // （鼠标移动也会刷新空闲计时）或首探撞上 AX 冷启动/超预算，就要等用户停手再打才有下一次机会。
+        // 阶梯在首键立即探测，并在 70/190/420/880ms 有界重探，耗尽后指数退避。
+        let key_rung = if auto_perch_on {
+            key_ladder.poll(observed_at, count, perched_snapshot)
+        } else {
+            key_ladder = KeyAcquisitionLadder::default();
+            None
+        };
+        let key_acquire_due = key_rung.is_some();
+        // 本拍是阶梯最后一档：若探测后仍未贴上，与点击阶梯耗尽同样喂给被动自愈看门狗，
+        // 让「只打字不点击」（Cmd-Tab 切回、焦点已在输入框）的场景也能触发 4 段自愈。
+        let key_ladder_exhausted = key_rung.is_some_and(KeyAcquisitionLadder::is_last_rung);
+        let acquire_due = woke_from_idle || key_acquire_due;
+
         let ax_observer_dirty = crate::window_perch::take_ax_observer_dirty(&mut last_ax_observer_seq);
         let in_active_typing_rim_window = last_typing_activity_at
             .is_some_and(|t| observed_at.saturating_duration_since(t) <= Duration::from_millis(380));
         let fast_rim_due = perched_snapshot
             && !batch_due
-            && !woke_from_idle
+            && !acquire_due
             && (ax_observer_dirty
                 || (in_active_typing_rim_window
                     && observed_at.saturating_duration_since(last_fast_rim_probe_at)
                         >= Duration::from_millis(32)));
 
-        let perch_budget_ms = if batch_due || woke_from_idle || ext_click_probe_due {
+        let perch_budget_ms = if batch_due || acquire_due || ext_click_probe_due {
             220
         } else {
             45
         };
         let perch_deadline = Instant::now() + Duration::from_millis(perch_budget_ms);
-        let need_ax_probe = (batch_due || woke_from_idle || ext_click_probe_due || fast_rim_due)
+        let need_ax_probe = (batch_due || acquire_due || ext_click_probe_due || fast_rim_due)
             && matches!(access, Some(Availability::Available))
             && permit.current();
         if fast_rim_due && need_ax_probe {
@@ -1879,7 +1900,7 @@ pub(crate) async fn run_loop(app: AppHandle, events: Arc<PetOutbox>) {
                         activity.batch.record(count);
                     }
                     let model = (target.is_some()
-                        && (woke_from_idle
+                        && (acquire_due
                             || batch_due
                             || ext_click_probe_due
                             || changed
@@ -1892,12 +1913,17 @@ pub(crate) async fn run_loop(app: AppHandle, events: Arc<PetOutbox>) {
             }
         };
 
+        if changed {
+            // 切换到新窗口/应用：之前的退避针对的是旧目标，立即解除。
+            key_ladder.reset_backoff();
+        }
+
         if let Some(pid) = prewarm_pid {
             let _ = permit.probe(perch_deadline, || crate::window_perch::prewarm_foreground_ax(pid));
         }
 
         if let (Some(perch), Some(target)) = (model.as_mut(), target.as_ref()) {
-            if fast_rim_due && !batch_due && !woke_from_idle && !ext_click_probe_due && !changed {
+            if fast_rim_due && !batch_due && !acquire_due && !ext_click_probe_due && !changed {
                 if permit
                     .probe(perch_deadline, || {
                         perch.observe_fast_rim(target, observed_at, count > 0, ax_observer_dirty);
@@ -1908,10 +1934,12 @@ pub(crate) async fn run_loop(app: AppHandle, events: Arc<PetOutbox>) {
                 }
             } else if permit
                 .probe(perch_deadline, || {
+                    // 阶梯重探档位本拍可能没有新按键，但其起点是一次真实按键（≤880ms 前），
+                    // 按「键盘获取」语义处理，才能绕过 200ms 常规探测节流并满足 engaged 判定。
                     perch.observe_frame(
                         target,
                         observed_at,
-                        count > 0,
+                        count > 0 || key_acquire_due,
                         batch_due,
                         legacy_due,
                         changed,
@@ -1920,6 +1948,10 @@ pub(crate) async fn run_loop(app: AppHandle, events: Arc<PetOutbox>) {
                 .is_none()
             {
                 model = None;
+                if !perched_snapshot && (acquire_due || ext_click_probe_due) {
+                    // 结果因超预算被整体丢弃：单独记为时序层故障，后续阶梯档位会在 AX 树变暖后重探。
+                    record_probe_verdict(PerchProbeVerdict::DeadlineOverrun, None, None, true);
+                }
             }
         }
 
@@ -1927,8 +1959,9 @@ pub(crate) async fn run_loop(app: AppHandle, events: Arc<PetOutbox>) {
             if perch.is_perched() {
                 click_miss_watchdog.on_perched_success(target.pid());
                 ext_click_typed_since = false;
-            } else if ext_click_retry_exhausted {
+            } else if ext_click_retry_exhausted || key_ladder_exhausted {
                 let eligible = ext_click_typed_since
+                    || key_ladder_exhausted
                     || target
                         .app_name()
                         .is_some_and(crate::window_perch::is_companion_candidate_host_app);

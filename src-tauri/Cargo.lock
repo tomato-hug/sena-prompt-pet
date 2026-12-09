@@ -3738,6 +3738,8 @@ version = "2.3.0-beta.3"
 dependencies = [
  "futures-util",
  "keyring",
+ "objc2-foundation",
+ "plist",
  "reqwest 0.12.28",
  "rodio",
  "serde",
