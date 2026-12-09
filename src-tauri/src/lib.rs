@@ -9,6 +9,7 @@ pub mod input_sensor;
 pub mod install_hygiene;
 pub mod magic_optimizer;
 pub mod minisign_verify;
+pub(crate) mod monitor_layout;
 pub mod prompt_engine;
 pub mod prompt_preprocess;
 pub mod score_sequencer;
@@ -1026,10 +1027,17 @@ pub(crate) mod macos_native {
     }
 }
 
+/// 一块显示器在“桌宠逻辑坐标”中的位置。
+/// - macOS：逻辑坐标即 CG 全局点坐标，`lx = phys_x / scale` 本身无缝，保持原样；
+/// - Windows/Linux：逻辑原点来自 `monitor_layout` 的无缝布局，混合 DPI 下各屏逻辑矩形互不重叠，
+///   与 `windows_native` 的光标/UIA 换算使用同一份布局，往返不会换屏。
 #[derive(Clone, Copy)]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 struct MonitorLogicalBox {
     phys_x: i32,
     phys_y: i32,
+    phys_w: i32,
+    phys_h: i32,
     scale: f64,
     lx: f64,
     ly: f64,
@@ -1037,29 +1045,89 @@ struct MonitorLogicalBox {
     lh: f64,
 }
 
+#[cfg(not(target_os = "macos"))]
 impl MonitorLogicalBox {
-    #[cfg(not(target_os = "macos"))]
-    fn contains_logical(&self, x: f64, y: f64) -> bool {
-        x >= self.lx && x < self.lx + self.lw && y >= self.ly && y < self.ly + self.lh
+    fn from_laid_out(m: &monitor_layout::LaidOutMonitor) -> Self {
+        Self {
+            phys_x: m.phys.x,
+            phys_y: m.phys.y,
+            phys_w: m.phys.w,
+            phys_h: m.phys.h,
+            scale: m.phys.scale,
+            lx: m.lx,
+            ly: m.ly,
+            lw: m.lw(),
+            lh: m.lh(),
+        }
     }
+
+    fn as_laid_out(&self) -> monitor_layout::LaidOutMonitor {
+        monitor_layout::LaidOutMonitor {
+            phys: monitor_layout::PhysMonitor::new(
+                self.phys_x,
+                self.phys_y,
+                self.phys_w,
+                self.phys_h,
+                self.scale,
+            ),
+            lx: self.lx,
+            ly: self.ly,
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn monitor_boxes_from_physical(monitors: &[monitor_layout::PhysMonitor]) -> Vec<MonitorLogicalBox> {
+    monitor_layout::layout_monitors(monitors)
+        .iter()
+        .map(MonitorLogicalBox::from_laid_out)
+        .collect()
+}
+
+#[cfg(not(target_os = "macos"))]
+fn laid_out_monitors(monitors: &[MonitorLogicalBox]) -> Vec<monitor_layout::LaidOutMonitor> {
+    monitors.iter().map(MonitorLogicalBox::as_laid_out).collect()
 }
 
 fn collect_monitors(win: &tauri::WebviewWindow) -> Vec<MonitorLogicalBox> {
     let mut out = Vec::new();
     if let Ok(list) = win.available_monitors() {
-        for m in list {
-            let scale = m.scale_factor().max(1.0);
-            let p = m.position();
-            let s = m.size();
-            out.push(MonitorLogicalBox {
-                phys_x: p.x,
-                phys_y: p.y,
-                scale,
-                lx: (p.x as f64) / scale,
-                ly: (p.y as f64) / scale,
-                lw: (s.width as f64) / scale,
-                lh: (s.height as f64) / scale,
-            });
+        #[cfg(target_os = "macos")]
+        {
+            for m in list {
+                let scale = m.scale_factor().max(1.0);
+                let p = m.position();
+                let s = m.size();
+                out.push(MonitorLogicalBox {
+                    phys_x: p.x,
+                    phys_y: p.y,
+                    phys_w: s.width as i32,
+                    phys_h: s.height as i32,
+                    scale,
+                    lx: (p.x as f64) / scale,
+                    ly: (p.y as f64) / scale,
+                    lw: (s.width as f64) / scale,
+                    lh: (s.height as f64) / scale,
+                });
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let phys: Vec<monitor_layout::PhysMonitor> = list
+                .iter()
+                .map(|m| {
+                    let p = m.position();
+                    let s = m.size();
+                    monitor_layout::PhysMonitor::new(
+                        p.x,
+                        p.y,
+                        s.width as i32,
+                        s.height as i32,
+                        m.scale_factor(),
+                    )
+                })
+                .collect();
+            out = monitor_boxes_from_physical(&phys);
         }
     }
     if out.is_empty() {
@@ -1067,6 +1135,8 @@ fn collect_monitors(win: &tauri::WebviewWindow) -> Vec<MonitorLogicalBox> {
         out.push(MonitorLogicalBox {
             phys_x: 0,
             phys_y: 0,
+            phys_w: (1440.0 * scale).round() as i32,
+            phys_h: (900.0 * scale).round() as i32,
             scale,
             lx: 0.0,
             ly: 0.0,
@@ -1114,19 +1184,139 @@ pub(crate) fn update_pet_monitor_horizontal_bounds(app: &AppHandle) {
     }
 }
 
+/// 桌宠逻辑左上角 → 物理 `set_position` 坐标。
+/// 用贴靠点（桌宠趴在输入框上沿的抓握点）所在屏的仿射还原整窗位置：贴靠点来自 UIA 输入框矩形，
+/// 它在哪块屏，桌宠就应该按哪块屏的缩放落位。布局保证包含该点的屏唯一，所以不会被还原到别的屏。
 #[cfg(not(target_os = "macos"))]
 fn pet_physical_position(monitors: &[MonitorLogicalBox], lx: f64, ly: f64) -> (i32, i32) {
+    let layout = laid_out_monitors(monitors);
     let grip_x = lx + window_perch::PET_RIM_ANCHOR_X;
     let grip_y = ly + window_perch::PET_RIM_ANCHOR_Y;
-    let target_m = monitors
+    let target = layout
         .iter()
-        .find(|m| m.contains_logical(grip_x, grip_y))
-        .or_else(|| monitors.iter().find(|m| m.contains_logical(lx, ly)))
-        .unwrap_or(&monitors[0]);
+        .position(|m| m.contains_logical(grip_x, grip_y))
+        .or_else(|| layout.iter().position(|m| m.contains_logical(lx, ly)))
+        .or_else(|| monitor_layout::index_at_logical(&layout, grip_x, grip_y));
+    let Some(i) = target else {
+        return (lx.round() as i32, ly.round() as i32);
+    };
+    let (px, py) = layout[i].logical_to_phys(lx, ly);
+    (px.round() as i32, py.round() as i32)
+}
 
-    let px = target_m.phys_x + ((lx - target_m.lx) * target_m.scale).round() as i32;
-    let py = target_m.phys_y + ((ly - target_m.ly) * target_m.scale).round() as i32;
-    (px, py)
+#[cfg(all(test, not(target_os = "macos")))]
+mod pet_position_mixed_dpi_tests {
+    use super::*;
+    use crate::monitor_layout::{self, PhysMonitor};
+    use crate::window_perch::{PET_RIM_ANCHOR_X, PET_RIM_ANCHOR_Y};
+
+    fn primary() -> PhysMonitor {
+        PhysMonitor::new(0, 0, 2560, 1440, 1.0)
+    }
+
+    fn right_secondary_150() -> PhysMonitor {
+        PhysMonitor::new(2560, 0, 3840, 2160, 1.5)
+    }
+
+    fn left_secondary_150_negative() -> PhysMonitor {
+        PhysMonitor::new(-3840, -720, 3840, 2160, 1.5)
+    }
+
+    /// UIA 输入框物理矩形 → 逻辑贴靠点 → 桌宠逻辑左上角 → `set_position` 物理坐标，
+    /// 再按贴靠屏的缩放把抓握点换回物理坐标：误差 < 1px，且仍在输入框所在的屏。
+    fn assert_perch_roundtrip(boxes: &[MonitorLogicalBox], rect: (i32, i32, i32, i32)) {
+        let layout = laid_out_monitors(boxes);
+        let rect_mon = monitor_layout::index_at_phys(
+            &layout,
+            f64::from(rect.0 + (rect.2 - rect.0) / 2),
+            f64::from(rect.1 + (rect.3 - rect.1) / 2),
+        )
+        .unwrap();
+        let (l, t, r, _) =
+            monitor_layout::phys_rect_to_logical(&layout, rect.0, rect.1, rect.2, rect.3).unwrap();
+        let grip = ((l + r) / 2.0, t);
+        let pet = (grip.0 - PET_RIM_ANCHOR_X, grip.1 - PET_RIM_ANCHOR_Y);
+
+        let (px, py) = pet_physical_position(boxes, pet.0, pet.1);
+
+        let scale = layout[rect_mon].phys.scale;
+        let grip_back = (
+            f64::from(px) + PET_RIM_ANCHOR_X * scale,
+            f64::from(py) + PET_RIM_ANCHOR_Y * scale,
+        );
+        let want = (f64::from(rect.0 + rect.2) / 2.0, f64::from(rect.1));
+        assert!(
+            (grip_back.0 - want.0).abs() < 1.0 && (grip_back.1 - want.1).abs() < 1.0,
+            "rect {rect:?}: grip came back at {grip_back:?}, expected {want:?}"
+        );
+        assert_eq!(
+            monitor_layout::index_at_phys(&layout, grip_back.0, grip_back.1),
+            Some(rect_mon),
+            "rect {rect:?}: pet landed on another monitor"
+        );
+        // 反向：窗口物理原点经 `physical_to_logical_in_boxes` 也回到同一逻辑点（拖拽结束、Moved 事件路径）。
+        let (lx, ly) = physical_to_logical_in_boxes(boxes, px, py);
+        let origin_mon = monitor_layout::index_at_phys(&layout, f64::from(px), f64::from(py)).unwrap();
+        if origin_mon == rect_mon {
+            assert!((lx - pet.0).abs() * scale < 1.0 && (ly - pet.1).abs() * scale < 1.0);
+        }
+    }
+
+    #[test]
+    fn perch_roundtrip_on_right_secondary_at_150pct() {
+        let boxes = monitor_boxes_from_physical(&[primary(), right_secondary_150()]);
+        for rect in [
+            (2600, 1800, 3500, 1900), // 副屏靠左：旧方案下会被还原到主屏
+            (2570, 600, 3000, 660),
+            (5000, 400, 6300, 520),
+            (2000, 700, 2500, 760), // 主屏靠右：桌宠窗口逻辑上伸进副屏，但抓握点仍在主屏
+            (300, 1200, 1500, 1300),
+        ] {
+            assert_perch_roundtrip(&boxes, rect);
+        }
+    }
+
+    #[test]
+    fn perch_roundtrip_on_left_secondary_with_negative_origin() {
+        let boxes = monitor_boxes_from_physical(&[left_secondary_150_negative(), primary()]);
+        for rect in [
+            (-3700, 1200, -2800, 1300),
+            (-900, -600, -100, -500),
+            (-600, 300, -20, 360),
+            (40, 900, 900, 960),
+        ] {
+            assert_perch_roundtrip(&boxes, rect);
+        }
+    }
+
+    /// 飞行插值（`step_flight` 的 ease-out 直线段）跨屏：抓握点物理 x 单调前进，只换一次屏，不会弹回主屏。
+    #[test]
+    fn flight_across_mixed_dpi_boundary_is_monotonic_and_switches_monitor_once() {
+        let boxes = monitor_boxes_from_physical(&[primary(), right_secondary_150()]);
+        let layout = laid_out_monitors(&boxes);
+        let start = (1800.0, 1000.0);
+        let target = (2792.7, 1022.0);
+        let mut last_grip_x = f64::NEG_INFINITY;
+        let mut last_mon = None;
+        let mut switches = 0;
+        for step in 0..=60_i32 {
+            let p = f64::from(step) / 60.0;
+            let ease = 1.0 - (1.0 - p).powi(3);
+            let pet = (start.0 + (target.0 - start.0) * ease, start.1 + (target.1 - start.1) * ease);
+            let grip = (pet.0 + PET_RIM_ANCHOR_X, pet.1 + PET_RIM_ANCHOR_Y);
+            let mon = monitor_layout::index_at_logical(&layout, grip.0, grip.1).unwrap();
+            let (px, _) = pet_physical_position(&boxes, pet.0, pet.1);
+            let grip_x = f64::from(px) + PET_RIM_ANCHOR_X * layout[mon].phys.scale;
+            assert!(grip_x + 1.0 >= last_grip_x, "flight jumped backwards at step {step}");
+            last_grip_x = grip_x;
+            if last_mon.is_some_and(|m| m != mon) {
+                switches += 1;
+            }
+            last_mon = Some(mon);
+        }
+        assert_eq!(switches, 1);
+        assert_eq!(last_mon, Some(1));
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -1158,19 +1348,13 @@ fn physical_to_logical_on_monitors(win: &tauri::WebviewWindow, px: i32, py: i32)
 
 #[cfg(not(target_os = "macos"))]
 fn physical_to_logical_on_monitors(win: &tauri::WebviewWindow, px: i32, py: i32) -> (f64, f64) {
-    let monitors = collect_monitors(win);
-    let target_m = monitors
-        .iter()
-        .find(|m| {
-            let mw = (m.lw * m.scale).round() as i32;
-            let mh = (m.lh * m.scale).round() as i32;
-            px >= m.phys_x && px < m.phys_x + mw && py >= m.phys_y && py < m.phys_y + mh
-        })
-        .unwrap_or(&monitors[0]);
+    physical_to_logical_in_boxes(&collect_monitors(win), px, py)
+}
 
-    let lx = target_m.lx + ((px - target_m.phys_x) as f64) / target_m.scale;
-    let ly = target_m.ly + ((py - target_m.phys_y) as f64) / target_m.scale;
-    (lx, ly)
+#[cfg(not(target_os = "macos"))]
+fn physical_to_logical_in_boxes(monitors: &[MonitorLogicalBox], px: i32, py: i32) -> (f64, f64) {
+    monitor_layout::phys_to_logical(&laid_out_monitors(monitors), px as f64, py as f64)
+        .unwrap_or((px as f64, py as f64))
 }
 
 /// 单事务双窗同步提交：在同一主线程拍点内直接依据内存权威坐标与缓存屏幕工作区同步移动 `pet` 与未解绑的 `optimizer`，
@@ -1183,11 +1367,14 @@ fn apply_pet_logical_position(app: &AppHandle, logical_x: f64, logical_y: f64) {
     state.suppress_pet_move_sync.store(true, Ordering::Release);
     if let Some(pet_win) = app.get_webview_window("pet") {
         #[cfg(target_os = "macos")]
-        let position = mac_pet_position(logical_x, logical_y);
+        let (position, pet_phys_origin) = (mac_pet_position(logical_x, logical_y), None::<(i32, i32)>);
         #[cfg(not(target_os = "macos"))]
-        let position = {
+        let (position, pet_phys_origin) = {
             let (x, y) = pet_physical_position(&collect_monitors(&pet_win), logical_x, logical_y);
-            tauri::Position::Physical(tauri::PhysicalPosition::new(x, y))
+            (
+                tauri::Position::Physical(tauri::PhysicalPosition::new(x, y)),
+                Some((x, y)),
+            )
         };
         let _ = pet_win.set_position(position);
 
@@ -1206,8 +1393,12 @@ fn apply_pet_logical_position(app: &AppHandle, logical_x: f64, logical_y: f64) {
                     .lock()
                     .map(|g| *g)
                     .unwrap_or((0, 25, 1920, 1055, 2.0));
-                let pet_px = (logical_x * scale).round() as i32;
-                let pet_py = (logical_y * scale).round() as i32;
+                // Windows/Linux 的逻辑原点来自无缝布局，副屏上 `logical * scale` 不再等于物理坐标，
+                // 直接用刚刚算出的物理落点。
+                let (pet_px, pet_py) = pet_phys_origin.unwrap_or((
+                    (logical_x * scale).round() as i32,
+                    (logical_y * scale).round() as i32,
+                ));
                 let pet_pw = (180.0 * scale).round() as i32;
                 let pet_ph = (220.0 * scale).round() as i32;
                 let opt_phys = logical_size.to_physical::<u32>(scale);
@@ -1266,9 +1457,16 @@ fn apply_optimizer_frame(
         bounds.expected_position = Some(position);
         bounds.expected_size = Some(intended_size);
     }
-    let logical_pos = position.to_logical::<f64>(target_scale.max(1.0));
+    #[cfg(target_os = "macos")]
+    let logical_pos = {
+        let p = position.to_logical::<f64>(target_scale.max(1.0));
+        (p.x, p.y)
+    };
+    // 与光标逻辑坐标同一空间（无缝布局），否则副屏上的面板遮挡判断会错位。
+    #[cfg(not(target_os = "macos"))]
+    let logical_pos = physical_to_logical_on_monitors(opt_win, placement.x, placement.y);
     if let Ok(mut rect_guard) = state.optimizer_logical_rect.lock() {
-        *rect_guard = (logical_pos.x, logical_pos.y, size.width, size.height);
+        *rect_guard = (logical_pos.0, logical_pos.1, size.width, size.height);
     }
     state.suppress_opt_event_record.store(true, Ordering::Relaxed);
     let apply = || -> tauri::Result<()> {
