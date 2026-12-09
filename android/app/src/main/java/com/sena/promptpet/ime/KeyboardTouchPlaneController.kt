@@ -92,6 +92,9 @@ interface KeyboardTouchCallbacks {
     fun onCommitT9Tap(spec: TouchKeySpec)
     fun onCommitT9PopupToken(token: String)
     fun onTriggerBackspace()
+    fun onTriggerBackspaceRepeat() {
+        onTriggerBackspace()
+    }
 }
 
 /**
@@ -527,7 +530,7 @@ class KeyboardTouchPlaneController(
     private fun scheduleNextBackspaceRepeat(slot: PointerSlot, delayMs: Long) {
         scheduler.postDelayed(slot.timerToken, delayMs) {
             if (activePointers.containsKey(slot.pointerId) && !slot.cancelled) {
-                callbacks.onTriggerBackspace()
+                callbacks.onTriggerBackspaceRepeat()
                 scheduleNextBackspaceRepeat(slot, BACKSPACE_REPEAT_STEP_MS)
             }
         }

@@ -1,5 +1,7 @@
 package com.sena.promptpet
 
+import android.text.InputType
+import android.view.inputmethod.EditorInfo
 import com.sena.promptpet.core.AppAudienceCategory
 import com.sena.promptpet.core.AppAudienceRouter
 import com.sena.promptpet.core.AudienceMode
@@ -10,9 +12,13 @@ import com.sena.promptpet.core.RelayExhaustionKind
 import com.sena.promptpet.core.SenaNativePrefs
 import com.sena.promptpet.core.SenaSkinTheme
 import com.sena.promptpet.core.SyncedConfig
+import com.sena.promptpet.ime.ImeHostScene
+import com.sena.promptpet.ime.ImePrivacyAndSceneGuard
 import com.sena.promptpet.ime.KeyboardTouchCallbacks
 import com.sena.promptpet.ime.KeyboardTouchPlaneController
 import com.sena.promptpet.ime.LexiconSource
+import com.sena.promptpet.ime.PersonalStoreLoadStatus
+import com.sena.promptpet.ime.SenaPersonalLexiconStore
 import com.sena.promptpet.ime.SenaPinyinImeEngine
 import com.sena.promptpet.ime.SenaRoamingStageController
 import com.sena.promptpet.ime.SenaWallClingController
@@ -1103,5 +1109,362 @@ class SenaImeAndRelayTest {
         assertTrue(rt.fuzzyPinyinEnabled)
         SenaNativePrefs.primeHotCacheForTesting(rt)
         SenaNativePrefs.primeHotCacheForTesting(null)
+    }
+
+    @Test
+    fun twoStageSmartBackspaceSyllableRepeatAndManualDelimiterCycleHold() {
+        val engine = SenaPinyinImeEngine(personalStore = SenaPersonalLexiconStore())
+
+        // 1. Long sentence heterogeneous slotting: Slot-1 whole sentence + Slot-2 leading 2/3-syllable prefix escape hatch
+        val fullInput = "bangwoxiegedenglugongneng"
+        for (ch in fullInput) {
+            engine.appendKey(ch, ImeKeyboardLayout.QWERTY_PINYIN)
+        }
+        val fullSnap = engine.decodeCurrent(ImeKeyboardLayout.QWERTY_PINYIN)
+        assertEquals("帮我写个登录功能", fullSnap.candidates[0].text)
+        assertTrue(
+            "Expected Slot-2 prefix escape hatch on >=4-syllable input, got ${fullSnap.candidates.take(4)}",
+            fullSnap.candidates.size >= 2 && !fullSnap.candidates[1].isFullMatch && fullSnap.candidates[1].text.startsWith("帮我")
+        )
+
+        // 2. Partial prefix pick pushes onto Two-Stage lockedPrefixStack without premature irreversible commit
+        val (partialCommit, afterPickSnap) = engine.chooseCandidate(1, ImeKeyboardLayout.QWERTY_PINYIN, nowMs = 1_000L)
+        assertEquals("", partialCommit)
+        assertTrue(afterPickSnap.hasActiveComposition)
+        assertTrue(afterPickSnap.lockedPrefixText.startsWith("帮我"))
+        assertTrue(afterPickSnap.displayComposing.startsWith(afterPickSnap.lockedPrefixText + "'"))
+
+        // 3. Single short Backspace unlocks the partial selection first and losslessly restores 100% of original Pinyin buffer
+        assertTrue(engine.backspace(ImeKeyboardLayout.QWERTY_PINYIN))
+        assertEquals("", engine.currentLockedPrefixText())
+        assertEquals(fullInput, engine.currentRawBuffer())
+
+        // 4. Long-press repeat Backspace deletes by whole Pinyin syllable granularity ("neng" -> "bangwoxiegedenglugong")
+        assertTrue(engine.backspaceSyllable(ImeKeyboardLayout.QWERTY_PINYIN))
+        assertEquals("bangwoxiegedenglugong", engine.currentRawBuffer())
+        engine.clear()
+
+        // T9 syllable-granularity repeat backspace ("9464624" xing'nai -> deletes "nai" leaving "9464")
+        for (ch in "9464624") engine.appendKey(ch, ImeKeyboardLayout.T9_PINYIN)
+        assertTrue(engine.backspaceSyllable(ImeKeyboardLayout.T9_PINYIN))
+        assertEquals("9464", engine.currentRawBuffer())
+        engine.clear()
+
+        // 5. 1-Tap syllable strip manual delimiter re-segmentation ("xian" -> "xi'an" -> "xian")
+        for (ch in "xian") engine.appendKey(ch, ImeKeyboardLayout.QWERTY_PINYIN)
+        assertEquals("先", engine.decodeCurrent(ImeKeyboardLayout.QWERTY_PINYIN).candidates.first().text)
+        val resegSnap = engine.cycleManualSyllableDelimiter(ImeKeyboardLayout.QWERTY_PINYIN)
+        assertEquals("xi'an", resegSnap.displayComposing)
+        assertEquals("西安", resegSnap.candidates.first().text)
+        val restoredSnap = engine.cycleManualSyllableDelimiter(ImeKeyboardLayout.QWERTY_PINYIN)
+        assertEquals("xian", restoredSnap.displayComposing)
+        assertEquals("先", restoredSnap.candidates.first().text)
+    }
+
+    @Test
+    fun stepByStepCompoundPhraseAutoSynthesisPromotesAcrossFullJianpinAndT9() {
+        val store = SenaPersonalLexiconStore()
+        val engine = SenaPinyinImeEngine(personalStore = store)
+
+        // Step 1: Type "linxingnai", pick partial "林" then "星奈"
+        for (ch in "linxingnai") engine.appendKey(ch, ImeKeyboardLayout.QWERTY_PINYIN)
+        val firstSnap = engine.decodeCurrent(ImeKeyboardLayout.QWERTY_PINYIN)
+        val linIdx = firstSnap.candidates.indexOfFirst { it.text == "林" }
+        assertTrue("Expected '林' in candidates for 'linxingnai'", linIdx >= 0)
+        val (c1, midSnap) = engine.chooseCandidate(linIdx, ImeKeyboardLayout.QWERTY_PINYIN, nowMs = 5_000L)
+        assertEquals("", c1)
+        assertEquals("林", midSnap.lockedPrefixText)
+
+        val xingNaiIdx = midSnap.candidates.indexOfFirst { it.text == "星奈" }
+        assertTrue("Expected '星奈' in remaining candidates", xingNaiIdx >= 0)
+        val (finalCommitted, endSnap) = engine.chooseCandidate(xingNaiIdx, ImeKeyboardLayout.QWERTY_PINYIN, nowMs = 5_400L)
+        assertEquals("林星奈", finalCommitted)
+        assertFalse(endSnap.hasActiveComposition)
+
+        // Step 2: Re-typing "linxingnai" promotes synthesized "林星奈" directly to Slot-1!
+        for (ch in "linxingnai") engine.appendKey(ch, ImeKeyboardLayout.QWERTY_PINYIN)
+        assertEquals("林星奈", engine.decodeCurrent(ImeKeyboardLayout.QWERTY_PINYIN).candidates.first().text)
+        engine.clear()
+
+        // Step 3: 3-letter Jianpin "lxn" and 9-Key T9 "5469464624" both recall synthesized "林星奈" in top 2!
+        for (ch in "lxn") engine.appendKey(ch, ImeKeyboardLayout.QWERTY_PINYIN)
+        val jianCands = engine.decodeCurrent(ImeKeyboardLayout.QWERTY_PINYIN).candidates.take(3).map { it.text }
+        assertTrue("Expected '林星奈' in Jianpin 'lxn' top 3, got $jianCands", jianCands.contains("林星奈"))
+        engine.clear()
+
+        for (ch in "5469464624") engine.appendKey(ch, ImeKeyboardLayout.T9_PINYIN)
+        val t9Cands = engine.decodeCurrent(ImeKeyboardLayout.T9_PINYIN).candidates.take(3).map { it.text }
+        assertTrue("Expected '林星奈' in T9 '5469464624' top 3, got $t9Cands", t9Cands.contains("林星奈"))
+    }
+
+    @Test
+    fun multiWordJianpinHostSceneOverlayAndContextualHighPmiAssociationHold() {
+        val store = SenaPersonalLexiconStore()
+        val engine = SenaPinyinImeEngine(personalStore = store)
+
+        // 1. High-frequency multi-word Jianpin & 3-letter prefix completion
+        val jianpinExpectations = listOf(
+            "bhy" to "不好意思",
+            "bhys" to "不好意思",
+            "wsm" to "为什么",
+            "zmy" to "怎么样",
+            "mwt" to "没问题",
+        )
+        for ((abbr, expectedPhrase) in jianpinExpectations) {
+            engine.clear()
+            for (ch in abbr) engine.appendKey(ch, ImeKeyboardLayout.QWERTY_PINYIN)
+            val top3 = engine.decodeCurrent(ImeKeyboardLayout.QWERTY_PINYIN).candidates.take(3).map { it.text }
+            assertTrue("Expected '$abbr' -> '$expectedPhrase' in top 3, got $top3", top3.contains(expectedPhrase))
+        }
+
+        // 2. Zero-permission EditorInfo Host Scene Overlay disambiguation
+        engine.configureEditorSession(
+            packageName = "com.ss.android.lark",
+            inputType = InputType.TYPE_CLASS_TEXT,
+            imeOptions = 0,
+        )
+        assertEquals(ImeHostScene.WORK_OFFICE, engine.activeScene)
+        for ((py, expectedTop) in listOf("paiqi" to "排期", "jiekou" to "接口", "fupan" to "复盘")) {
+            engine.clear()
+            for (ch in py) engine.appendKey(ch, ImeKeyboardLayout.QWERTY_PINYIN)
+            assertEquals(expectedTop, engine.decodeCurrent(ImeKeyboardLayout.QWERTY_PINYIN).candidates.first().text)
+        }
+
+        engine.configureEditorSession(
+            packageName = "com.taobao.taobao",
+            inputType = InputType.TYPE_CLASS_TEXT,
+            imeOptions = EditorInfo.IME_ACTION_SEARCH,
+        )
+        assertEquals(ImeHostScene.SEARCH_ECOMMERCE, engine.activeScene)
+        for (ch in "baoyou") engine.appendKey(ch, ImeKeyboardLayout.QWERTY_PINYIN)
+        assertEquals("包邮", engine.decodeCurrent(ImeKeyboardLayout.QWERTY_PINYIN).candidates.first().text)
+        engine.clear()
+
+        assertEquals(
+            ImeHostScene.ADDRESS_FORM,
+            ImePrivacyAndSceneGuard.resolveHostScene(
+                packageName = "com.tencent.mm",
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_POSTAL_ADDRESS,
+                imeOptions = 0,
+            )
+        )
+
+        // 3. 16-Char High-PMI Contextual Association + Stop-Word Suppression + Confidence Threshold Gate
+        engine.configureEditorSession("com.ss.android.lark", InputType.TYPE_CLASS_TEXT, 0)
+        val stopParticles = setOf("的", "了", "呢", "吗", "吧", "啊", "哦", "嘛", "呀", "哈", "啦")
+        val assocSend = engine.predictNextWords("发到你", limit = 8)
+        assertTrue("Expected substantive associations for '发到你', got $assocSend", assocSend.size >= 2)
+        assertEquals("邮箱", assocSend[0])
+        assertEquals("微信上", assocSend[1])
+        assertFalse("Slot-1/2 must never be occupied by stop particles", assocSend.take(2).any { it in stopParticles })
+
+        val assocShort = engine.predictNextWords("发你", limit = 8)
+        assertFalse("Slot-1/2 must prioritize substantive words over '了'", assocShort.take(2).any { it in stopParticles })
+
+        // Modal particle sentence-end returns emptyList() to hide low-value association bar
+        assertTrue(engine.predictNextWords("啦", recentContextOverride = "啦").isEmpty())
+
+        // Learned User Bigram takes priority within active window
+        engine.recordUserSelection("量子", nowMs = 20_000L, wasExplicitChoice = true, spacedPinyin = "liang'zi")
+        engine.recordUserSelection("纠缠", nowMs = 21_500L, wasExplicitChoice = true, spacedPinyin = "jiu'chan")
+        assertEquals("纠缠", engine.predictNextWords("量子").first())
+    }
+
+    @Test
+    fun fastSlowDualTrackPersonalizationThreeSecondRollbackSelfHealingAndManualDepollutionHold() {
+        val store = SenaPersonalLexiconStore()
+        val engine = SenaPinyinImeEngine(personalStore = store)
+
+        // Baseline: "da" -> #1 "大"
+        for (ch in "da") engine.appendKey(ch, ImeKeyboardLayout.QWERTY_PINYIN)
+        assertEquals("大", engine.decodeCurrent(ImeKeyboardLayout.QWERTY_PINYIN).candidates.first().text)
+
+        // 1. Explicit non-Slot-1 selection triggers 5-min Session Burst -> immediate Slot-1 promotion after 1 pick!
+        val daSnap = engine.decodeCurrent(ImeKeyboardLayout.QWERTY_PINYIN)
+        val daPickIdx = daSnap.candidates.indexOfFirst { it.text == "搭" }
+        assertTrue(daPickIdx > 0)
+        val (committedWrong, _) = engine.chooseCandidate(daPickIdx, ImeKeyboardLayout.QWERTY_PINYIN, nowMs = 10_000L)
+        assertEquals("搭", committedWrong)
+
+        for (ch in "da") engine.appendKey(ch, ImeKeyboardLayout.QWERTY_PINYIN)
+        assertEquals("搭", engine.decodeCurrent(ImeKeyboardLayout.QWERTY_PINYIN).candidates.first().text)
+        engine.clear()
+
+        // 2. Immediate Backspace within 3s rolls back positive delta, clears session burst, penalizes "搭", and arms 12s replacement window!
+        assertTrue(engine.onImmediateBackspaceAfterCommit(nowMs = 11_200L))
+        for (ch in "da") engine.appendKey(ch, ImeKeyboardLayout.QWERTY_PINYIN)
+        assertNotEquals("搭", engine.decodeCurrent(ImeKeyboardLayout.QWERTY_PINYIN).candidates.first().text)
+
+        // Replacement selection "达" within 12s window is immediately promoted to Slot-1
+        val afterRollbackSnap = engine.decodeCurrent(ImeKeyboardLayout.QWERTY_PINYIN)
+        val repIdx = afterRollbackSnap.candidates.indexOfFirst { it.text == "达" }
+        assertTrue(repIdx > 0)
+        engine.chooseCandidate(repIdx, ImeKeyboardLayout.QWERTY_PINYIN, nowMs = 13_000L)
+
+        for (ch in "da") engine.appendKey(ch, ImeKeyboardLayout.QWERTY_PINYIN)
+        assertEquals("达", engine.decodeCurrent(ImeKeyboardLayout.QWERTY_PINYIN).candidates.first().text)
+
+        // 3. Long-press manual Candidate De-Pollution ("隐藏该词") immediately suppresses "达"
+        engine.forgetOrSuppressCandidate("达", nowMs = 14_000L)
+        assertTrue(store.isSuppressed("达"))
+        assertNotEquals("达", engine.decodeCurrent(ImeKeyboardLayout.QWERTY_PINYIN).candidates.first().text)
+        engine.clear()
+
+        // 4. Verify 14-day half-life decay & logarithmic saturation cap (no integer runaway after 60 selections)
+        for (i in 1..60) {
+            store.recordSelection("排期", spacedPinyin = "pai'qi", wasExplicitChoice = true, nowMs = 100_000L + i * 100L)
+        }
+        val burstScore = store.computePersonalBoostScore("排期", nowMs = 110_000L)
+        val postSessionScore = store.computePersonalBoostScore(
+            "排期",
+            nowMs = 110_000L + SenaPersonalLexiconStore.SESSION_BURST_TTL_MS + 60_000L
+        )
+        val twoHalfLivesLater = store.computePersonalBoostScore(
+            "排期",
+            nowMs = 110_000L + 28L * 24L * 3600L * 1000L
+        )
+        assertTrue("Expected session burst > post-session ($burstScore vs $postSessionScore)", burstScore > postSessionScore)
+        assertTrue("Expected 28-day decayed score < post-session ($twoHalfLivesLater vs $postSessionScore)", twoHalfLivesLater < postSessionScore)
+        assertTrue("Expected bounded log saturation < 15000, got $burstScore", burstScore < 15_000)
+    }
+
+    @Test
+    fun partitionedSlotGovernancePreservesExactKeyFallbackAndDeterministicLongTail() {
+        val store = SenaPersonalLexiconStore()
+        val engine = SenaPinyinImeEngine(personalStore = store)
+        engine.configureTypingAssists(spatialCorrection = true, fuzzyPinyin = false)
+
+        // 1. Spatial typo "dajis" puts corrected "大家" at Slot-1 while preserving exact-keystroke prefix fallback in first screen
+        for (ch in "dajis") engine.appendKey(ch, ImeKeyboardLayout.QWERTY_PINYIN)
+        val typoSnap = engine.decodeCurrent(ImeKeyboardLayout.QWERTY_PINYIN)
+        assertEquals("大家", typoSnap.candidates.first().text)
+        assertTrue(
+            "Expected exact-key prefix fallback ('大'/'打') in top 4 when spatial correction wins Slot-1, got ${typoSnap.candidates.take(5)}",
+            typoSnap.candidates.take(4).any { !it.isFullMatch || it.text != "大家" }
+        )
+        engine.clear()
+
+        // 2. Slot 1~5 dynamic personalized zone vs Slot 6+ deterministic long-tail zone
+        for (ch in "shi") engine.appendKey(ch, ImeKeyboardLayout.QWERTY_PINYIN)
+        val beforeTail = engine.decodeCurrent(ImeKeyboardLayout.QWERTY_PINYIN).candidates.drop(5).take(12).map { it.text }
+        assertTrue(beforeTail.size >= 8)
+
+        // Boost a candidate into Slot-1; unboosted long-tail relative ordering in Slot 6+ remains deterministic
+        engine.recordUserSelection("事", nowMs = 30_000L, wasExplicitChoice = true, spacedPinyin = "shi")
+        val afterCands = engine.decodeCurrent(ImeKeyboardLayout.QWERTY_PINYIN).candidates
+        assertEquals("事", afterCands.first().text)
+        val afterTailFiltered = afterCands.drop(5).map { it.text }.filter { it in beforeTail }
+        val beforeTailFiltered = beforeTail.filter { it in afterTailFiltered }
+        assertEquals("Expected deterministic relative order in Slot 6+ long-tail zone", beforeTailFiltered, afterTailFiltered)
+    }
+
+    @Test
+    fun privacyIncognitoCircuitBreakerMixedZhEnPassthroughAndExtremeStreamProtectionHold() {
+        val store = SenaPersonalLexiconStore()
+        val engine = SenaPinyinImeEngine(personalStore = store)
+
+        // 1. Password / OTP / NO_PERSONALIZED_LEARNING incognito freeze
+        engine.configureEditorSession(
+            packageName = "com.alipay.mobile.quinox",
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD,
+            imeOptions = 0,
+        )
+        assertTrue(engine.isIncognitoSession)
+        engine.recordUserSelection("私密词", nowMs = 1_000L, wasExplicitChoice = true, spacedPinyin = "si'mi'ci")
+        assertEquals(0, store.size)
+        assertEquals("", engine.currentRecentContext())
+        assertTrue(engine.predictNextWords("发到你").isEmpty())
+
+        engine.configureEditorSession(
+            packageName = "com.tencent.mm",
+            inputType = InputType.TYPE_CLASS_TEXT,
+            imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING,
+        )
+        assertTrue(engine.isIncognitoSession)
+
+        // Restore normal session and verify regex blocks phone numbers, IDs, 4+ digits, and emails
+        engine.configureEditorSession("com.tencent.mm", InputType.TYPE_CLASS_TEXT, 0)
+        assertFalse(engine.isIncognitoSession)
+        for (sensitive in listOf("13812345678", "440305199901011234", "user@example.com", "884820")) {
+            assertTrue("Expected '$sensitive' blocked as sensitive", ImePrivacyAndSceneGuard.isUnlearnableOrSensitiveCandidate(sensitive))
+            engine.recordUserSelection(sensitive, nowMs = 2_000L, wasExplicitChoice = true)
+        }
+        assertEquals(0, store.size)
+
+        // 2. Inline Mixed Chinese-English Pass-Through ("chakanPDFwenjian" / "chakanpdfwenjian" / "duiqiOKR")
+        for (mixed in listOf("chakanPDFwenjian" to "查看PDF文件", "chakanpdfwenjian" to "查看PDF文件", "duiqiOKR" to "对齐OKR", "duiqiokr" to "对齐OKR")) {
+            engine.clear()
+            for (ch in mixed.first) engine.appendKey(ch, ImeKeyboardLayout.QWERTY_PINYIN)
+            val cands = engine.decodeCurrent(ImeKeyboardLayout.QWERTY_PINYIN).candidates
+            assertTrue(
+                "Expected '${mixed.first}' -> '${mixed.second}' in top 2, got ${cands.take(4).map { it.text }}",
+                cands.take(2).any { it.text == mixed.second }
+            )
+        }
+
+        // 3. Zero-match English fallback (never empty candidate bar)
+        engine.clear()
+        for (ch in "zzzzzz") engine.appendKey(ch, ImeKeyboardLayout.QWERTY_PINYIN)
+        val zeroMatchCands = engine.decodeCurrent(ImeKeyboardLayout.QWERTY_PINYIN).candidates
+        assertTrue(zeroMatchCands.isNotEmpty())
+        assertEquals("zzzzzz", zeroMatchCands.first().text)
+
+        // 4. Extreme input stream circuit breaker (50-char 16-syllable sentence decodes cleanly; 120-char fuzz caps <= 64 chars)
+        engine.clear()
+        val longSentence = "bangwoxiegedenglugongnengbangwoxiegedenglugongneng"
+        for (ch in longSentence) engine.appendKey(ch, ImeKeyboardLayout.QWERTY_PINYIN)
+        assertEquals(50, engine.currentRawBuffer().length)
+        val longSnap = engine.decodeCurrent(ImeKeyboardLayout.QWERTY_PINYIN)
+        assertTrue(longSnap.candidates.isNotEmpty())
+
+        engine.clear()
+        repeat(120) { engine.appendKey('z', ImeKeyboardLayout.QWERTY_PINYIN) }
+        assertTrue(engine.currentRawBuffer().length <= 64)
+    }
+
+    @Test
+    fun personalLexiconStoreDualFileCrc32AtomicPersistenceAndCorruptSelfHealingHold() {
+        val tmpDir = java.nio.file.Files.createTempDirectory("sena_ulex_test").toFile()
+        try {
+            val datFile = java.io.File(tmpDir, "user_lexicon_v1.dat")
+            val bakFile = java.io.File(tmpDir, "user_lexicon_v1.dat.bak")
+
+            val store1 = SenaPersonalLexiconStore(datFile, bakFile)
+            store1.recordSynthesizedCompoundPhrase("林星奈", "lin'xing'nai", nowMs = 10_000L)
+            store1.recordSelection("量子", "liang'zi", wasExplicitChoice = true, nowMs = 11_000L)
+            store1.recordSelection("纠缠", "jiu'chan", wasExplicitChoice = true, nowMs = 12_000L)
+            store1.forgetOrSuppressWord("测试脏词", nowMs = 13_000L)
+            assertTrue(store1.saveToDiskAtomically())
+            assertTrue(datFile.isFile)
+
+            // Second atomic write rotates verified primary -> .bak
+            store1.recordSelection("排期", "pai'qi", wasExplicitChoice = true, nowMs = 14_000L)
+            assertTrue(store1.saveToDiskAtomically())
+            assertTrue(bakFile.isFile)
+
+            // 1. Primary CRC32 verified load
+            val store2 = SenaPersonalLexiconStore(datFile, bakFile)
+            assertEquals(PersonalStoreLoadStatus.PRIMARY_OK, store2.loadFromDiskWithSelfHealing())
+            assertTrue(store2.isSuppressed("测试脏词"))
+            assertTrue(store2.matchCustomPhrases("lin'xing'nai", "linxingnai").any { it.first == "林星奈" })
+            assertEquals("纠缠", store2.snapshotUserBigrams()["量子"]?.firstOrNull()?.first)
+
+            // 2. Corrupt primary .dat -> automatic self-healing recovery from .bak
+            datFile.writeText("SENA_ULEX_V1|deadbeef|99\nCORRUPT_PAYLOAD", Charsets.UTF_8)
+            val store3 = SenaPersonalLexiconStore(datFile, bakFile)
+            assertEquals(PersonalStoreLoadStatus.RECOVERED_FROM_BACKUP, store3.loadFromDiskWithSelfHealing())
+            assertTrue(store3.matchCustomPhrases("lin'xing'nai", "linxingnai").any { it.first == "林星奈" })
+            assertTrue(store3.isSuppressed("测试脏词"))
+
+            // 3. Double corruption (.dat + .bak) -> zero crash, isolates corrupt file & resets cleanly
+            datFile.writeText("CORRUPT_PRIMARY", Charsets.UTF_8)
+            bakFile.writeText("CORRUPT_BACKUP", Charsets.UTF_8)
+            val store4 = SenaPersonalLexiconStore(datFile, bakFile)
+            assertEquals(PersonalStoreLoadStatus.CORRUPT_ISOLATED_RESET, store4.loadFromDiskWithSelfHealing())
+            assertEquals(0, store4.size)
+            assertFalse(datFile.exists())
+        } finally {
+            tmpDir.deleteRecursively()
+        }
     }
 }

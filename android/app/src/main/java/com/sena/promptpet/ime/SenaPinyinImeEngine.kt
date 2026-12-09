@@ -9,6 +9,7 @@ import java.io.FileInputStream
 import java.io.InputStream
 import java.io.InputStreamReader
 import java.nio.charset.StandardCharsets
+import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicReference
@@ -25,7 +26,11 @@ data class DecodeSnapshot(
     val displayComposing: String,
     val candidates: List<ImeCandidate>,
     val t9SidebarSyllables: List<String> = emptyList(),
-)
+    val lockedPrefixText: String = "",
+) {
+    val hasActiveComposition: Boolean
+        get() = rawBuffer.isNotEmpty() || lockedPrefixText.isNotEmpty()
+}
 
 enum class LexiconSource {
     UNLOADED,
@@ -34,20 +39,23 @@ enum class LexiconSource {
 }
 
 /**
- * Offline Chinese & English IME Decoder (`SenaPinyinImeEngine` v4).
+ * Offline Chinese & English IME Decoder (`SenaPinyinImeEngine` v5).
  *
- * Architecture & real-device guarantees across 9-Key T9, 26-Key Full Pinyin, Shuangpin, and English:
- * 1. AAPT2-proof dual-path + magic-byte lexicon loader: handles BOTH `.tsv.gz` (raw GZIP stream) AND
- *    `.tsv` (plain UTF-8 when Android AAPT2 decompresses & strips `.gz` during APK packaging).
- * 2. Strict Keystroke-to-Letter Conservation Law in 9-Key T9: pressing N physical keys (`2..9`) NEVER
- *    produces > N Latin letters in `displayComposing` or left-sidebar prefixes (eliminating `42 -> ge'a`).
- * 3. Single-Syllable Integrity Rule across 9-Key T9 and 26-Key Full Pinyin: complete single syllables
- *    (`42 -> ha/ga`, `33 -> de`, `7464 -> qing`, `xie`, `jie`, `tian`, `xian`, `bian`, `yue`, `guan`)
- *    never get hijacked by zero-initial noise splits (`xi'e` "喜恶", `e'e` "哦哦", `si'ni` "死你").
- * 4. Corpus-weighted syllable ranking + 410-syllable curated character head + Frecency 2.5s rollback.
+ * Core capabilities & real-device guarantees:
+ * 1. AAPT2-proof dual-path + magic-byte lexicon loader (`.tsv.gz` + decompressed `.tsv`).
+ * 2. Strict Keystroke-to-Letter Conservation Law in 9-Key T9 + Single-Syllable Integrity across T9 & 26-Key.
+ * 3. Two-Stage Composing Prefix Stack (`lockedPrefixStack`) for lossless Smart Backspace + Step-by-Step
+ *    Custom Compound Phrase Auto-Synthesis + Syllable-Granularity Long-Press Backspace.
+ * 4. Heterogeneous First-Screen Slotting (`Slot 1~5` dynamic personalized + prefix escape hatch + exact-key fallback)
+ *    paired with Deterministic Long-Tail Stability (`Slot 6+` standard corpus order).
+ * 5. Host-Scene Contextual Weight Overlay (`IM_SOCIAL`, `WORK_OFFICE`, `SEARCH_ECOMMERCE`, `ADDRESS_FORM`, `CODE_NOTES`),
+ *    Cold-Start Multi-Word Jianpin Completion, Inline Mixed Zh-En Pass-Through (`查看PDF文件`, `对齐OKR`),
+ *    16-Char Contextual High-PMI Association with Stop-Word Suppression, Privacy Incognito Circuit Breaker,
+ *    and 32-Syllable / 64-Char Extreme Input Stream Protection.
  */
 class SenaPinyinImeEngine(
     context: Context? = null,
+    val personalStore: SenaPersonalLexiconStore = SenaPersonalLexiconStore.createForContext(context),
 ) {
 
     private enum class SegKind {
@@ -62,18 +70,50 @@ class SenaPinyinImeEngine(
         val consumedLen: Int,
     )
 
-    private val rawInput = StringBuilder()
-    private var lockedT9Syllable: String? = null
-    private val userBoostMap = HashMap<String, Int>()
-    private var lastCommittedWord: String? = null
-    private var lastCommitTimestampMs: Long = 0L
+    private data class LockedPrefixPiece(
+        val word: String,
+        val rawSlice: String,
+        val spacedPinyin: String,
+    )
 
+    private data class RankedPhraseHit(
+        val word: String,
+        val dynamicScore: Int,
+        val deterministicScore: Int,
+        val isSuppressed: Boolean,
+    )
+
+    private val rawInput = StringBuilder()
+    private val lockedPrefixStack = ArrayList<LockedPrefixPiece>(4)
+    private var lockedT9Syllable: String? = null
+    private val recentContextWindow = StringBuilder(24)
+
+    @Volatile
+    private var lastSyntheticClockMs: Long = 0L
+
+    var activeScene: ImeHostScene = ImeHostScene.GENERAL
     var spatialErrorCorrectionEnabled: Boolean = true
     var fuzzyPinyinEnabled: Boolean = false
+
+    val isIncognitoSession: Boolean
+        get() = personalStore.incognitoReadOnly
 
     fun configureTypingAssists(spatialCorrection: Boolean, fuzzyPinyin: Boolean) {
         spatialErrorCorrectionEnabled = spatialCorrection
         fuzzyPinyinEnabled = fuzzyPinyin
+    }
+
+    fun configureEditorSession(
+        packageName: String?,
+        inputType: Int = 0,
+        imeOptions: Int = 0,
+    ) {
+        activeScene = ImePrivacyAndSceneGuard.resolveHostScene(packageName, inputType, imeOptions)
+        val incognito = ImePrivacyAndSceneGuard.isIncognitoOrSensitiveEditor(packageName, inputType, imeOptions)
+        personalStore.incognitoReadOnly = incognito
+        personalStore.clearSessionTransientState()
+        recentContextWindow.setLength(0)
+        clear()
     }
 
     init {
@@ -81,31 +121,183 @@ class SenaPinyinImeEngine(
     }
 
     val isComposing: Boolean
-        get() = rawInput.isNotEmpty()
+        get() = rawInput.isNotEmpty() || lockedPrefixStack.isNotEmpty()
 
     fun currentRawBuffer(): String = rawInput.toString()
 
+    fun currentLockedPrefixText(): String =
+        if (lockedPrefixStack.isEmpty()) "" else lockedPrefixStack.joinToString("") { it.word }
+
+    fun currentRecentContext(): String = recentContextWindow.toString()
+
     fun clear() {
         rawInput.clear()
+        lockedPrefixStack.clear()
         lockedT9Syllable = null
     }
 
+    private fun observeClock(nowMs: Long) {
+        lastSyntheticClockMs = if (nowMs in 1L..999_999_999_999L) nowMs else 0L
+    }
+
+    private fun evalNowMs(): Long {
+        val syn = lastSyntheticClockMs
+        return if (syn > 0L) syn else System.currentTimeMillis()
+    }
+
+    private fun appendToRecentContext(committed: String) {
+        if (personalStore.incognitoReadOnly || committed.isEmpty()) return
+        if (ImePrivacyAndSceneGuard.containsSensitivePattern(committed)) return
+        recentContextWindow.append(committed)
+        if (recentContextWindow.length > 16) {
+            recentContextWindow.delete(0, recentContextWindow.length - 16)
+        }
+    }
+
+    /**
+     * Enforces dual hard circuit breaker (`<= 32` syllables AND `<= 64` raw characters; `<= 32` digits in T9)
+     * so pocket-mashing or 100-CPS fuzzing can NEVER trigger Lattice OOM or main-thread ANR.
+     */
     fun appendKey(ch: Char, layout: ImeKeyboardLayout): DecodeSnapshot {
-        if (rawInput.length < MAX_COMPOSING_LEN) {
+        val canAppend = when (layout) {
+            ImeKeyboardLayout.T9_PINYIN -> rawInput.length < MAX_T9_COMPOSING_DIGITS
+            ImeKeyboardLayout.ENGLISH_QWERTY -> rawInput.length < MAX_COMPOSING_CHARS
+            else -> {
+                if (rawInput.length >= MAX_COMPOSING_CHARS) {
+                    false
+                } else if (rawInput.length < MAX_COMPOSING_SYLLABLES) {
+                    true
+                } else {
+                    val lex = activeLexicon()
+                    val lockedSyls = lockedPrefixStack.sumOf { piece ->
+                        piece.spacedPinyin.count { it == '\'' } + 1
+                    }
+                    val curSegs = segmentFullPinyinDag(rawInput.toString().lowercase(Locale.ROOT), lex).size
+                    (lockedSyls + curSegs) < MAX_COMPOSING_SYLLABLES
+                }
+            }
+        }
+        if (canAppend) {
             rawInput.append(ch)
             lockedT9Syllable = null
         }
         return decodeCurrent(layout)
     }
 
+    /**
+     * Two-stage Smart Backspace:
+     * 1. Clears T9 syllable filter lock if active.
+     * 2. If user previously locked a partial prefix candidate in the current composing session,
+     *    undoes that prefix lock and restores the full Pinyin buffer without losing trailing letters!
+     * 3. Otherwise removes the trailing raw keystroke character.
+     */
     fun backspace(layout: ImeKeyboardLayout): Boolean {
-        if (rawInput.isEmpty()) return false
+        if (!isComposing) return false
         if (lockedT9Syllable != null) {
             lockedT9Syllable = null
             return true
         }
-        rawInput.deleteCharAt(rawInput.length - 1)
+        if (lockedPrefixStack.isNotEmpty()) {
+            val popped = lockedPrefixStack.removeAt(lockedPrefixStack.lastIndex)
+            rawInput.insert(0, popped.rawSlice)
+            return true
+        }
+        if (rawInput.isNotEmpty()) {
+            rawInput.deleteCharAt(rawInput.length - 1)
+            return true
+        }
+        return false
+    }
+
+    /**
+     * Syllable-granularity fast backspace for long-press repeat (`>= 340ms` hold):
+     * deletes an entire trailing Pinyin syllable per repeat tick instead of slow single-letter deletion.
+     */
+    fun backspaceSyllable(layout: ImeKeyboardLayout): Boolean {
+        if (!isComposing) return false
+        lockedT9Syllable = null
+        if (rawInput.isEmpty()) {
+            if (lockedPrefixStack.isNotEmpty()) {
+                lockedPrefixStack.removeAt(lockedPrefixStack.lastIndex)
+                return true
+            }
+            return false
+        }
+
+        val raw = rawInput.toString()
+        when (layout) {
+            ImeKeyboardLayout.QWERTY_PINYIN -> {
+                if (raw.endsWith("'")) {
+                    rawInput.deleteCharAt(rawInput.length - 1)
+                    return true
+                }
+                val lex = activeLexicon()
+                val segs = segmentFullPinyinDag(raw.lowercase(Locale.ROOT), lex)
+                if (segs.size <= 1) {
+                    rawInput.clear()
+                } else {
+                    val cutStart = segs[segs.size - 2].consumedLen.coerceIn(0, rawInput.length - 1)
+                    rawInput.delete(cutStart, rawInput.length)
+                    while (rawInput.endsWith("'")) {
+                        rawInput.deleteCharAt(rawInput.length - 1)
+                    }
+                }
+            }
+            ImeKeyboardLayout.SHUANGPIN_XIAOHE,
+            ImeKeyboardLayout.SHUANGPIN_ZIRANMA -> {
+                val drop = if (rawInput.length >= 2) 2 else 1
+                rawInput.delete(rawInput.length - drop, rawInput.length)
+            }
+            ImeKeyboardLayout.T9_PINYIN -> {
+                val lex = activeLexicon()
+                val cleanDigits = raw.replace("'", "")
+                val (syls, acc, _) = segmentT9DigitsViterbi(cleanDigits, null, lex)
+                if (syls.size <= 1 || acc.size <= 1) {
+                    rawInput.clear()
+                } else {
+                    val keepDigits = acc[acc.size - 2].coerceIn(0, rawInput.length - 1)
+                    rawInput.delete(keepDigits, rawInput.length)
+                }
+            }
+            ImeKeyboardLayout.ENGLISH_QWERTY -> {
+                rawInput.deleteCharAt(rawInput.length - 1)
+            }
+        }
         return true
+    }
+
+    /**
+     * Cycles manual syllable boundary `'` at ambiguous multi-syllable split points when the user taps
+     * the top syllable strip (e.g. `xian` -> `xi'an` -> `xian`, or `fangan` -> `fan'gan` -> `fang'an`).
+     */
+    fun cycleManualSyllableDelimiter(layout: ImeKeyboardLayout): DecodeSnapshot {
+        if (layout != ImeKeyboardLayout.QWERTY_PINYIN || rawInput.length < 3) {
+            return decodeCurrent(layout)
+        }
+        val lex = activeLexicon()
+        val rawStr = rawInput.toString()
+        if (rawStr.contains("'")) {
+            val stripped = rawStr.replace("'", "")
+            rawInput.setLength(0)
+            rawInput.append(stripped)
+            return decodeCurrent(layout)
+        }
+        val lower = rawStr.lowercase(Locale.ROOT)
+        // Find an alternative valid syllable split differing from default DAG segmentation
+        val defaultSegs = segmentFullPinyinDag(lower, lex)
+        val defaultFirstLen = defaultSegs.firstOrNull()?.text?.length ?: 0
+        for (splitAt in (lower.length - 1) downTo 1) {
+            if (splitAt == defaultFirstLen) continue
+            val left = lower.substring(0, splitAt)
+            val right = lower.substring(splitAt)
+            if (lex.syllableChars.containsKey(left) &&
+                (lex.syllableChars.containsKey(right) || segmentChunkDag(right, 0, lex).all { it.kind == SegKind.EXACT_SYLLABLE })
+            ) {
+                rawInput.insert(splitAt, '\'')
+                break
+            }
+        }
+        return decodeCurrent(layout)
     }
 
     fun lockT9SyllableFilter(syllable: String, layout: ImeKeyboardLayout): DecodeSnapshot {
@@ -114,94 +306,256 @@ class SenaPinyinImeEngine(
     }
 
     /**
-     * Commits chosen candidate; if partial prefix of multi-syllable buffer, keeps remainder composing.
+     * Flushes any partially locked prefix + remaining raw ASCII (used by 26-Key Enter raw commit).
      */
-    fun chooseCandidate(index: Int, layout: ImeKeyboardLayout): Pair<String, DecodeSnapshot> {
+    fun flushComposingAsRaw(): String {
+        val out = currentLockedPrefixText() + rawInput.toString().replace("'", "")
+        clear()
+        return out
+    }
+
+    /**
+     * Flushes any partially locked prefix + top decoded candidate for remaining buffer (used before layout/panel switches).
+     */
+    fun flushComposingTopCandidates(layout: ImeKeyboardLayout, nowMs: Long = evalNowMs()): String {
+        if (!isComposing) return ""
+        var guard = 0
+        var lastCommitted = ""
+        while (isComposing && guard < 16) {
+            guard++
+            val (committed, _) = chooseCandidate(0, layout, nowMs)
+            if (committed.isNotEmpty()) {
+                lastCommitted = committed
+            }
+        }
+        if (isComposing) {
+            val tail = flushComposingAsRaw()
+            return if (lastCommitted.isNotEmpty()) lastCommitted + tail else tail
+        }
+        return lastCommitted
+    }
+
+    /**
+     * Selects candidate at [index]:
+     * - If partial prefix (`consumedInputLen < rawInput.length`), pushes onto `lockedPrefixStack` so
+     *   Backspace can losslessly undo the selection, returning `""` until final syllable is resolved!
+     * - Once all syllables are consumed, atomically returns the complete composed text and synthesizes
+     *   multi-step custom compound phrases into [personalStore].
+     */
+    fun chooseCandidate(
+        index: Int,
+        layout: ImeKeyboardLayout,
+        nowMs: Long = evalNowMs(),
+    ): Pair<String, DecodeSnapshot> {
+        observeClock(nowMs)
+        if (rawInput.isEmpty()) {
+            val prefixOnly = currentLockedPrefixText()
+            clear()
+            appendToRecentContext(prefixOnly)
+            return prefixOnly to decodeCurrent(layout)
+        }
+
         val snap = decodeCurrent(layout)
         val picked = snap.candidates.getOrNull(index)
         if (picked == null) {
-            val raw = rawInput.toString()
-            clear()
-            return raw to decodeCurrent(layout)
+            val rawOut = flushComposingAsRaw()
+            return rawOut to decodeCurrent(layout)
         }
-        recordUserSelection(picked.text)
-        val consume = picked.consumedInputLen.coerceIn(1, rawInput.length.coerceAtLeast(1))
-        if (consume >= rawInput.length) {
-            clear()
-        } else {
-            rawInput.delete(0, consume)
-            while (rawInput.startsWith("'")) {
-                rawInput.deleteCharAt(0)
+
+        val consume = picked.consumedInputLen.coerceIn(1, rawInput.length)
+        val consumedRawSlice = rawInput.substring(0, consume)
+        val consumedSpaced = resolveSpacedPinyinForSlice(consumedRawSlice, picked.text, layout)
+
+        if (consume < rawInput.length) {
+            // Partial selection: push onto Two-Stage Composing Stack without premature irreversible commit
+            var actualSliceEnd = consume
+            while (actualSliceEnd < rawInput.length && rawInput[actualSliceEnd] == '\'') {
+                actualSliceEnd++
             }
+            val fullRawSlice = rawInput.substring(0, actualSliceEnd)
+            lockedPrefixStack.add(
+                LockedPrefixPiece(
+                    word = picked.text,
+                    rawSlice = fullRawSlice,
+                    spacedPinyin = consumedSpaced,
+                )
+            )
+            rawInput.delete(0, actualSliceEnd)
             lockedT9Syllable = null
+
+            personalStore.recordSelection(
+                word = picked.text,
+                spacedPinyin = consumedSpaced,
+                wasExplicitChoice = index > 0,
+                nowMs = nowMs,
+            )
+            return "" to decodeCurrent(layout)
         }
-        return picked.text to decodeCurrent(layout)
+
+        // Complete resolution of remaining buffer
+        val hadLockedPrefixes = lockedPrefixStack.isNotEmpty()
+        val fullCommitted = currentLockedPrefixText() + picked.text
+        val fullSpacedPinyin = if (hadLockedPrefixes) {
+            (lockedPrefixStack.map { it.spacedPinyin } + consumedSpaced)
+                .filter { it.isNotEmpty() }
+                .joinToString("'")
+        } else {
+            consumedSpaced
+        }
+
+        personalStore.recordSelection(
+            word = picked.text,
+            spacedPinyin = consumedSpaced,
+            wasExplicitChoice = index > 0,
+            nowMs = nowMs,
+        )
+        if (hadLockedPrefixes) {
+            personalStore.recordSynthesizedCompoundPhrase(
+                compoundWord = fullCommitted,
+                compoundSpacedPinyin = fullSpacedPinyin,
+                nowMs = nowMs,
+            )
+        }
+
+        clear()
+        appendToRecentContext(fullCommitted)
+        return fullCommitted to decodeCurrent(layout)
     }
 
-    fun recordUserSelection(word: String, nowMs: Long = System.currentTimeMillis()) {
-        if (word.isEmpty() || word.length > 8) return
-        if (!word.all { isCjkChar(it) }) return
-        userBoostMap[word] = ((userBoostMap[word] ?: 0) + 1).coerceAtMost(20)
-        lastCommittedWord = word
-        lastCommitTimestampMs = nowMs
+    fun recordUserSelection(
+        word: String,
+        nowMs: Long = System.currentTimeMillis(),
+        wasExplicitChoice: Boolean = true,
+        spacedPinyin: String = "",
+    ) {
+        observeClock(nowMs)
+        personalStore.recordSelection(
+            word = word,
+            spacedPinyin = spacedPinyin,
+            wasExplicitChoice = wasExplicitChoice,
+            nowMs = nowMs,
+        )
+        appendToRecentContext(word)
     }
 
     /**
-     * Negative feedback rollback: if user immediately backspaces within 2.5s after committing a word,
-     * decay/undo its Frecency boost so accidental picks never stick permanently.
+     * Negative feedback rollback & self-healing within 3 seconds after commit.
      */
-    fun onImmediateBackspaceAfterCommit(nowMs: Long = System.currentTimeMillis()) {
-        val last = lastCommittedWord ?: return
-        if (nowMs - lastCommitTimestampMs <= 2_500L) {
-            val cur = userBoostMap[last] ?: 0
-            if (cur <= 1) {
-                userBoostMap.remove(last)
-            } else {
-                userBoostMap[last] = cur - 1
-            }
+    fun onImmediateBackspaceAfterCommit(nowMs: Long = System.currentTimeMillis()): Boolean {
+        observeClock(nowMs)
+        if (recentContextWindow.isNotEmpty()) {
+            recentContextWindow.deleteCharAt(recentContextWindow.length - 1)
         }
-        lastCommittedWord = null
-        lastCommitTimestampMs = 0L
+        return personalStore.onImmediateBackspaceAfterCommit(nowMs)
     }
 
     /**
-     * Bigram next-word association after committing a single character or short prefix (e.g. "鹈" -> ["鹕"]).
+     * Explicit manual de-pollution ("隐藏/删除该词") on long-press candidate action.
      */
-    fun predictNextWords(committedWord: String, limit: Int = 12): List<String> {
-        val clean = committedWord.trim()
-        if (clean.isEmpty()) return emptyList()
+    fun forgetOrSuppressCandidate(word: String, nowMs: Long = evalNowMs()) {
+        personalStore.forgetOrSuppressWord(word, nowMs)
+    }
+
+    fun onTrimMemory(aggressive: Boolean = false) {
+        personalStore.trimMemoryOnPressure(aggressive)
+    }
+
+    /**
+     * High-PMI 16-char contextual next-word association with stop-word particle suppression
+     * and low-confidence quiet folding.
+     */
+    fun predictNextWords(
+        committedWord: String,
+        limit: Int = 12,
+        recentContextOverride: String? = null,
+    ): List<String> {
+        if (personalStore.incognitoReadOnly) return emptyList()
         val lex = activeLexicon()
-        val out = ArrayList<String>(limit)
-        val seen = HashSet<String>()
-
-        lex.bigramNext[clean]?.forEach { s ->
-            if (s.isNotEmpty() && seen.add(s) && out.size < limit) out.add(s)
-        }
-        if (clean.length >= 2 && out.size < limit) {
-            val tail = clean.takeLast(1)
-            lex.bigramNext[tail]?.forEach { s ->
-                if (s.isNotEmpty() && seen.add(s) && out.size < limit) out.add(s)
-            }
-        }
-        return out
+        val ctxWindow = recentContextOverride?.takeLast(16)?.ifEmpty { recentContextWindow.toString() }
+            ?: recentContextWindow.toString()
+        return SenaContextualAssociationEngine.predictContextualAssociations(
+            committedWord = committedWord,
+            recentContext16 = ctxWindow,
+            scene = activeScene,
+            userBigrams = personalStore.snapshotUserBigrams(),
+            lexiconBigrams = lex.bigramNext,
+            suppressedWords = personalStore.suppressedWordSet(),
+            limit = limit,
+        )
     }
 
     fun decodeCurrent(layout: ImeKeyboardLayout): DecodeSnapshot {
         val raw = rawInput.toString()
+        val prefixText = currentLockedPrefixText()
         if (raw.isEmpty()) {
-            return DecodeSnapshot("", "", emptyList(), emptyList())
+            return DecodeSnapshot("", prefixText, emptyList(), emptyList(), prefixText)
         }
-        return when (layout) {
+        val baseSnap = when (layout) {
             ImeKeyboardLayout.ENGLISH_QWERTY -> decodeEnglish(raw)
             ImeKeyboardLayout.T9_PINYIN -> decodeT9Pinyin(raw)
             ImeKeyboardLayout.SHUANGPIN_XIAOHE -> decodeShuangpin(raw, isXiaohe = true)
             ImeKeyboardLayout.SHUANGPIN_ZIRANMA -> decodeShuangpin(raw, isXiaohe = false)
             ImeKeyboardLayout.QWERTY_PINYIN -> decodeFullPinyin(raw)
         }
+        if (prefixText.isEmpty()) return baseSnap
+        val mergedDisplay = if (baseSnap.displayComposing.isEmpty()) {
+            prefixText
+        } else {
+            "$prefixText'${baseSnap.displayComposing}"
+        }
+        return baseSnap.copy(
+            displayComposing = mergedDisplay,
+            lockedPrefixText = prefixText,
+        )
+    }
+
+    private fun resolveSpacedPinyinForSlice(
+        rawSlice: String,
+        word: String,
+        layout: ImeKeyboardLayout,
+    ): String {
+        val lex = activeLexicon()
+        val clean = rawSlice.replace("'", "").lowercase(Locale.ROOT)
+        if (clean.isEmpty()) return ""
+        return when (layout) {
+            ImeKeyboardLayout.QWERTY_PINYIN -> {
+                val segs = segmentFullPinyinDag(rawSlice.lowercase(Locale.ROOT), lex)
+                if (segs.all { it.kind == SegKind.EXACT_SYLLABLE } && segs.size == word.length) {
+                    segs.joinToString("'") { it.text }
+                } else {
+                    ""
+                }
+            }
+            ImeKeyboardLayout.SHUANGPIN_XIAOHE,
+            ImeKeyboardLayout.SHUANGPIN_ZIRANMA -> {
+                val isXh = layout == ImeKeyboardLayout.SHUANGPIN_XIAOHE
+                val syls = ArrayList<String>()
+                var idx = 0
+                while (idx + 1 < clean.length) {
+                    syls.add(expandShuangpinPair(clean[idx], clean[idx + 1], isXh, lex))
+                    idx += 2
+                }
+                if (syls.size == word.length && syls.all { lex.syllableChars.containsKey(it) }) {
+                    syls.joinToString("'")
+                } else {
+                    ""
+                }
+            }
+            ImeKeyboardLayout.T9_PINYIN -> {
+                val digits = clean.filter { it in '2'..'9' }
+                val (syls, _, _) = segmentT9DigitsViterbi(digits, lockedT9Syllable, lex)
+                if (syls.size == word.length && syls.all { lex.syllableChars.containsKey(it) }) {
+                    syls.joinToString("'")
+                } else {
+                    ""
+                }
+            }
+            ImeKeyboardLayout.ENGLISH_QWERTY -> ""
+        }
     }
 
     private fun decodeEnglish(raw: String): DecodeSnapshot {
-        val lower = raw.lowercase()
+        val lower = raw.lowercase(Locale.ROOT)
         val isCapitalized = raw.first().isUpperCase()
         val isAllCaps = raw.length >= 2 && raw.all { !it.isLetter() || it.isUpperCase() }
 
@@ -209,9 +563,9 @@ class SenaPinyinImeEngine(
         matches.add(ImeCandidate(raw, raw.length, true))
 
         for (word in ENGLISH_TECH_VOCAB) {
-            if (word.lowercase().startsWith(lower) && !word.equals(raw, ignoreCase = true)) {
+            if (word.lowercase(Locale.ROOT).startsWith(lower) && !word.equals(raw, ignoreCase = true)) {
                 val cased = when {
-                    isAllCaps -> word.uppercase()
+                    isAllCaps -> word.uppercase(Locale.ROOT)
                     isCapitalized -> word.replaceFirstChar { it.uppercaseChar() }
                     else -> word
                 }
@@ -222,14 +576,9 @@ class SenaPinyinImeEngine(
         return DecodeSnapshot(raw, raw, matches)
     }
 
-    /**
-     * Returns a 26-bit mask (bit 0 = 'a' .. bit 25 = 'z') indicating linguistically valid
-     * next letters for dynamic ±3.5dp seam hit-box biasing during 26-Key Full Pinyin composition.
-     * Returns `0` (no bias) when idle or in English/Shuangpin/T9 layouts.
-     */
     fun getValidNextLettersMask(layout: ImeKeyboardLayout): Int {
         if (layout != ImeKeyboardLayout.QWERTY_PINYIN || rawInput.isEmpty()) return 0
-        val lower = rawInput.toString().lowercase()
+        val lower = rawInput.toString().lowercase(Locale.ROOT)
         if (lower.endsWith("'")) return VALID_SYLLABLE_INITIAL_MASK
         val lex = activeLexicon()
         val tailSeg = segmentFullPinyinDag(lower, lex).lastOrNull() ?: return 0
@@ -243,16 +592,122 @@ class SenaPinyinImeEngine(
                 mask = mask or (1 shl (c - 'a'))
             }
         }
-        // If `tail` is already a complete syllable (e.g. "da"), any valid new-syllable initial can also follow
         if (isCompleteSyl) {
             mask = mask or VALID_SYLLABLE_INITIAL_MASK
         }
         return mask
     }
 
+    private data class MixedZhEnResult(
+        val mixedSentence: String,
+        val displayComposing: String,
+        val leadingChineseWord: String?,
+        val leadingConsumedLen: Int,
+    )
+
+    /**
+     * Detects mixed Chinese + whitelisted inline English pass-through tokens (`PDF`, `PPT`, `App`, `OKR`,
+     * `API`, `Bug`, `OK`, `Excel`, `AI`, `UI`, etc.) without hijacking unknown suffixes like `dajiaxyz`.
+     */
+    private fun tryDecodeMixedChineseEnglish(
+        raw: String,
+        cleanLower: String,
+        hasManualApostrophe: Boolean,
+        allExactChinese: Boolean,
+        hasExactChinesePhrase: Boolean,
+        lex: LexiconData,
+    ): MixedZhEnResult? {
+        if (hasManualApostrophe || raw.length !in 4..28 || hasExactChinesePhrase) return null
+        if (raw.any { it == '\'' }) return null
+
+        // Path A: Explicit uppercase English span inside mixed-case input (e.g. `chakanPDFwenjian`, `yongAIshengcheng`)
+        val hasUpper = raw.any { it in 'A'..'Z' }
+        val hasLower = raw.any { it in 'a'..'z' }
+        if (hasUpper && hasLower) {
+            val sbSentence = StringBuilder()
+            val dispParts = ArrayList<String>(8)
+            var firstZhWord: String? = null
+            var firstZhLen = 0
+            var cursor = 0
+            while (cursor < raw.length) {
+                val isUp = raw[cursor] in 'A'..'Z'
+                val start = cursor
+                while (cursor < raw.length && (raw[cursor] in 'A'..'Z') == isUp) {
+                    cursor++
+                }
+                val token = raw.substring(start, cursor)
+                if (isUp) {
+                    val canonical = SenaSceneAndColdStartOverlay.UPPERCASE_ONLY_PASSTHROUGH_TOKENS[token]
+                        ?: SenaSceneAndColdStartOverlay.INLINE_ENGLISH_PASSTHROUGH_TOKENS[token.lowercase(Locale.ROOT)]
+                        ?: if (token.length in 2..6) token else return null
+                    sbSentence.append(canonical)
+                    dispParts.add(canonical)
+                } else {
+                    val segs = segmentChunkDag(token.lowercase(Locale.ROOT), 0, lex)
+                    if (segs.isEmpty() || !segs.all { it.kind == SegKind.EXACT_SYLLABLE }) return null
+                    val zh = assembleGreedySentence(segs.map { it.text }, lex)
+                    if (zh.isEmpty()) return null
+                    if (start == 0) {
+                        firstZhWord = zh
+                        firstZhLen = token.length
+                    }
+                    sbSentence.append(zh)
+                    dispParts.addAll(segs.map { it.text })
+                }
+            }
+            if (sbSentence.isNotEmpty()) {
+                return MixedZhEnResult(
+                    mixedSentence = sbSentence.toString(),
+                    displayComposing = dispParts.joinToString("'"),
+                    leadingChineseWord = firstZhWord,
+                    leadingConsumedLen = firstZhLen,
+                )
+            }
+        }
+
+        // Path B: All-lowercase inline whitelisted English token (e.g. `chakanpdfwenjian`, `duiqiokr`)
+        if (allExactChinese) return null
+        for ((engLower, canonical) in SenaSceneAndColdStartOverlay.INLINE_ENGLISH_PASSTHROUGH_TOKENS) {
+            val pos = cleanLower.indexOf(engLower)
+            if (pos < 0) continue
+            val left = cleanLower.substring(0, pos)
+            val right = cleanLower.substring(pos + engLower.length)
+            if (left.isEmpty() && right.isEmpty()) continue
+            if (left.length == 1 || right.length == 1) continue
+
+            val leftSegs = if (left.isNotEmpty()) segmentChunkDag(left, 0, lex) else emptyList()
+            if (left.isNotEmpty() && (leftSegs.isEmpty() || !leftSegs.all { it.kind == SegKind.EXACT_SYLLABLE })) {
+                continue
+            }
+            val rightSegs = if (right.isNotEmpty()) segmentChunkDag(right, 0, lex) else emptyList()
+            if (right.isNotEmpty() && (rightSegs.isEmpty() || !rightSegs.all { it.kind == SegKind.EXACT_SYLLABLE })) {
+                continue
+            }
+
+            val leftZh = if (leftSegs.isNotEmpty()) assembleGreedySentence(leftSegs.map { it.text }, lex) else ""
+            if (left.isNotEmpty() && leftZh.isEmpty()) continue
+            val rightZh = if (rightSegs.isNotEmpty()) assembleGreedySentence(rightSegs.map { it.text }, lex) else ""
+            if (right.isNotEmpty() && rightZh.isEmpty()) continue
+
+            val disp = ArrayList<String>(leftSegs.size + rightSegs.size + 1)
+            disp.addAll(leftSegs.map { it.text })
+            disp.add(canonical)
+            disp.addAll(rightSegs.map { it.text })
+
+            return MixedZhEnResult(
+                mixedSentence = leftZh + canonical + rightZh,
+                displayComposing = disp.joinToString("'"),
+                leadingChineseWord = leftZh.takeIf { it.isNotEmpty() },
+                leadingConsumedLen = left.length,
+            )
+        }
+        return null
+    }
+
     private fun decodeFullPinyin(raw: String): DecodeSnapshot {
         val lex = activeLexicon()
-        val cleanLower = raw.lowercase()
+        val nowMs = evalNowMs()
+        val cleanLower = raw.lowercase(Locale.ROOT)
         val physicalKeyCount = cleanLower.count { it in 'a'..'z' }
 
         if (physicalKeyCount == 1) {
@@ -270,9 +725,28 @@ class SenaPinyinImeEngine(
         val syllables = segments.map { it.text }
         val accLengths = IntArray(segments.size) { i -> segments[i].consumedLen }
         val rawClean = cleanLower.replace("'", "")
+        val joinedExact = syllables.joinToString("'")
+
+        val hasExactChinesePhrase = !hasInvalidAscii && (
+            lex.byExactSpaced.containsKey(joinedExact) ||
+                lex.byCompact.containsKey(rawClean) ||
+                SenaSceneAndColdStartOverlay.BY_EXACT_SPACED.containsKey(joinedExact) ||
+                SenaSceneAndColdStartOverlay.BY_COMPACT.containsKey(rawClean) ||
+                personalStore.matchCustomPhrases(joinedExact, rawClean, "", nowMs).isNotEmpty()
+            )
+
+        val mixedHit = tryDecodeMixedChineseEnglish(
+            raw = raw,
+            cleanLower = cleanLower,
+            hasManualApostrophe = hasManualApostrophe,
+            allExactChinese = allExact,
+            hasExactChinesePhrase = hasExactChinesePhrase,
+            lex = lex,
+        )
 
         val baseCandidates = buildChineseCandidates(
             lex = lex,
+            nowMs = nowMs,
             rawLen = raw.length,
             physicalKeyCount = physicalKeyCount,
             rawClean = rawClean,
@@ -283,8 +757,26 @@ class SenaPinyinImeEngine(
             hasManualApostrophe = hasManualApostrophe,
         )
 
-        if (!spatialErrorCorrectionEnabled && !fuzzyPinyinEnabled) {
-            return DecodeSnapshot(raw, display, baseCandidates)
+        if (mixedHit != null) {
+            val mixedOut = ArrayList<ImeCandidate>(baseCandidates.size + 4)
+            val seen = HashSet<String>(baseCandidates.size + 4)
+            fun push(c: ImeCandidate) {
+                if (c.text.isNotEmpty() && seen.add(c.text) && mixedOut.size < MAX_CANDIDATE_POOL) {
+                    mixedOut.add(c)
+                }
+            }
+            push(ImeCandidate(mixedHit.mixedSentence, raw.length, true))
+            if (!mixedHit.leadingChineseWord.isNullOrEmpty() && mixedHit.leadingConsumedLen > 0) {
+                push(ImeCandidate(mixedHit.leadingChineseWord, mixedHit.leadingConsumedLen, false))
+            }
+            for (c in baseCandidates) push(c)
+            return DecodeSnapshot(raw, mixedHit.displayComposing, mixedOut)
+        }
+
+        // Circuit breaker on long inputs (>20 letters or >12 syllables): freeze O(26*N) spatial/fuzzy expansion
+        val allowDeepAssists = rawClean.length <= DEEP_SEARCH_CHAR_CAP && syllables.size <= 12
+        if (!allowDeepAssists || (!spatialErrorCorrectionEnabled && !fuzzyPinyinEnabled)) {
+            return DecodeSnapshot(raw, display, appendZeroMatchEnglishCompletionsIfNeeded(raw, baseCandidates))
         }
 
         val isSingleExactSyllable = !hasManualApostrophe &&
@@ -300,7 +792,7 @@ class SenaPinyinImeEngine(
         if (fuzzyPinyinEnabled && !hasInvalidAscii) {
             if (syllables.size == 1) {
                 for (fSyl in expandFuzzySyllableVariants(syllables[0], lex.syllableChars)) {
-                    for (ch in rankSyllableChars(fSyl, lex).take(4)) {
+                    for (ch in rankSyllableCharsFirstScreen(fSyl, lex, nowMs).take(4)) {
                         if (!fuzzySingleChars.contains(ch)) fuzzySingleChars.add(ch)
                     }
                 }
@@ -315,8 +807,10 @@ class SenaPinyinImeEngine(
                                 for (k in 0 until minOf(3, ids.size)) {
                                     val id = ids[k]
                                     val w = lex.phraseWords[id]
-                                    if (passesKeyLengthGate(w, physicalKeyCount)) {
-                                        fuzzyPhrases.add(w to (lex.phraseWeights[id] + (userBoostMap[w] ?: 0) * 600))
+                                    if (passesKeyLengthGate(w, physicalKeyCount) && !personalStore.isSuppressed(w)) {
+                                        val pBoost = personalStore.computePersonalBoostScore(w, nowMs)
+                                        val sBoost = SenaSceneAndColdStartOverlay.sceneBonusForWord(activeScene, w)
+                                        fuzzyPhrases.add(w to (lex.phraseWeights[id] + pBoost + sBoost))
                                     }
                                 }
                             }
@@ -340,10 +834,10 @@ class SenaPinyinImeEngine(
         val spatialBackups = ArrayList<String>(4)
 
         if (spatialErrorCorrectionEnabled && !hasManualApostrophe && !isSingleExactSyllable && rawClean.length in 2..18) {
-            val joinedExact = syllables.joinToString("'")
             val exactPhraseWeight = maxOf(
                 lex.byExactSpaced[joinedExact]?.firstOrNull()?.let { lex.phraseWeights[it] } ?: 0,
                 lex.byCompact[rawClean]?.firstOrNull()?.let { lex.phraseWeights[it] } ?: 0,
+                SenaSceneAndColdStartOverlay.BY_COMPACT[rawClean]?.firstOrNull()?.baseWeight ?: 0,
                 if (syllables.size == 2 && syllables[1].length == 1) {
                     lex.bySylPlusInitial["${syllables[0]}'${syllables[1]}"]?.firstOrNull()?.let { lex.phraseWeights[it] } ?: 0
                 } else 0
@@ -363,8 +857,10 @@ class SenaPinyinImeEngine(
                         for (k in 0 until minOf(2, ids.size)) {
                             val id = ids[k]
                             val w = lex.phraseWords[id]
-                            if (w.length >= 2 && passesKeyLengthGate(w, physicalKeyCount)) {
-                                val wt = lex.phraseWeights[id] + (userBoostMap[w] ?: 0) * 600
+                            if (w.length >= 2 && passesKeyLengthGate(w, physicalKeyCount) && !personalStore.isSuppressed(w)) {
+                                val wt = lex.phraseWeights[id] +
+                                    personalStore.computePersonalBoostScore(w, nowMs) +
+                                    SenaSceneAndColdStartOverlay.sceneBonusForWord(activeScene, w)
                                 neighborHits.add(SpatialHit(w, lex.phrasePinyins[id], wt))
                             }
                         }
@@ -374,8 +870,8 @@ class SenaPinyinImeEngine(
                         lex.bySylPlusInitial[spiKey]?.let { ids ->
                             val id = ids[0]
                             val w = lex.phraseWords[id]
-                            if (w.length >= 2 && passesKeyLengthGate(w, physicalKeyCount)) {
-                                val wt = lex.phraseWeights[id] + (userBoostMap[w] ?: 0) * 600 - 200
+                            if (w.length >= 2 && passesKeyLengthGate(w, physicalKeyCount) && !personalStore.isSuppressed(w)) {
+                                val wt = lex.phraseWeights[id] + personalStore.computePersonalBoostScore(w, nowMs) - 200
                                 neighborHits.add(SpatialHit(w, spiKey, wt))
                             }
                         }
@@ -384,7 +880,6 @@ class SenaPinyinImeEngine(
                 buf[pos] = orig
             }
 
-            // Long-sentence 1-edit repair when exact input has broken/invalid segmentation (e.g. bangwoxirgedenglu)
             if (neighborHits.isEmpty() && exactPhraseWeight == 0 && rawClean.length >= 6 && (hasInvalidAscii || !allExact)) {
                 val prioritizedPositions = LinkedHashSet<Int>(buf.size)
                 var segCursor = 0
@@ -456,9 +951,18 @@ class SenaPinyinImeEngine(
             }
         }
 
-        for (leadWord in spatialLeads) {
-            pushUnique(ImeCandidate(leadWord, raw.length, true))
+        // Guarantee exact-keystroke baseline candidate in Slot-2 or Slot-3 when spatial correction takes Slot-1
+        if (spatialLeads.isNotEmpty()) {
+            pushUnique(ImeCandidate(spatialLeads[0], raw.length, true))
+            val exactBaseline = baseCandidates.firstOrNull { it.text != raw }
+            if (spatialLeads.size >= 2) {
+                pushUnique(ImeCandidate(spatialLeads[1], raw.length, true))
+            }
+            if (exactBaseline != null) {
+                pushUnique(exactBaseline)
+            }
         }
+
         if (fuzzyPhrases.isNotEmpty() && !allExact) {
             for ((fw, _) in fuzzyPhrases.take(2)) {
                 pushUnique(ImeCandidate(fw, raw.length, true))
@@ -482,7 +986,40 @@ class SenaPinyinImeEngine(
             }
         }
 
-        return DecodeSnapshot(raw, display, enhanced)
+        return DecodeSnapshot(raw, display, appendZeroMatchEnglishCompletionsIfNeeded(raw, enhanced))
+    }
+
+    /**
+     * Ensures unsegmentable / zero-Chinese-match inputs (e.g. `xyz`, `https`, `docker`) NEVER show an empty bar:
+     * `Slot-1` keeps the exact raw ASCII string, and `Slot-2+` offers English tech vocabulary completions.
+     */
+    private fun appendZeroMatchEnglishCompletionsIfNeeded(
+        raw: String,
+        current: List<ImeCandidate>,
+    ): List<ImeCandidate> {
+        val hasCjk = current.any { cand -> cand.text.any { isCjkChar(it) } }
+        if (hasCjk && current.isNotEmpty()) return current
+
+        val out = ArrayList<ImeCandidate>(16)
+        val seen = HashSet<String>(16)
+        fun push(text: String) {
+            if (text.isNotEmpty() && seen.add(text)) {
+                out.add(ImeCandidate(text, raw.length, true))
+            }
+        }
+        push(raw)
+        for (c in current) push(c.text)
+
+        val lower = raw.replace("'", "").lowercase(Locale.ROOT)
+        if (lower.length >= 2) {
+            for (w in ENGLISH_TECH_VOCAB) {
+                if (w.lowercase(Locale.ROOT).startsWith(lower) && !w.equals(raw, ignoreCase = true)) {
+                    push(w)
+                    if (out.size >= 10) break
+                }
+            }
+        }
+        return out
     }
 
     private fun buildSingleKeyFullPinyinSnapshot(
@@ -495,7 +1032,7 @@ class SenaPinyinImeEngine(
 
         fun addChar(c: Char) {
             val s = c.toString()
-            if (seen.add(s)) {
+            if (seen.add(s) && !personalStore.isSuppressed(s)) {
                 candidates.add(ImeCandidate(s, raw.length, true))
             }
         }
@@ -533,7 +1070,8 @@ class SenaPinyinImeEngine(
 
     private fun decodeShuangpin(raw: String, isXiaohe: Boolean): DecodeSnapshot {
         val lex = activeLexicon()
-        val clean = raw.lowercase().replace("'", "")
+        val nowMs = evalNowMs()
+        val clean = raw.lowercase(Locale.ROOT).replace("'", "")
         val physicalKeyCount = clean.count { it in 'a'..'z' }
         val syllables = ArrayList<String>()
         val rawLengths = ArrayList<Int>()
@@ -563,6 +1101,7 @@ class SenaPinyinImeEngine(
         }
         val candidates = buildChineseCandidates(
             lex = lex,
+            nowMs = nowMs,
             rawLen = raw.length,
             physicalKeyCount = physicalKeyCount,
             rawClean = syllables.joinToString(""),
@@ -577,6 +1116,7 @@ class SenaPinyinImeEngine(
 
     private fun decodeT9Pinyin(rawDigits: String): DecodeSnapshot {
         val lex = activeLexicon()
+        val nowMs = evalNowMs()
         val digits = rawDigits.filter { it in '2'..'9' || it == '\'' }
         if (digits.isEmpty()) {
             return DecodeSnapshot(rawDigits, rawDigits, listOf(ImeCandidate(rawDigits, rawDigits.length)))
@@ -585,15 +1125,12 @@ class SenaPinyinImeEngine(
         val physicalKeyCount = cleanDigits.length
         val locked = lockedT9Syllable
 
-        // Dedicated single-key T9 channel: 1 key == 1 letter in display & sidebar, 0% multi-char phrases
         if (physicalKeyCount == 1) {
             return buildSingleKeyT9Snapshot(rawDigits, cleanDigits[0], locked, lex)
         }
 
-        // 1. Viterbi Dynamic Programming segmentation across T9 digit lattice (strictly conserving letter count == physicalKeyCount)
         val (bestSyllables, accLengths, lockedSecondPos) = segmentT9DigitsViterbi(cleanDigits, locked, lex)
 
-        // 2. Build left sidebar syllable filters (strictly bounded by `pinyinToT9Digits(s).length <= cleanDigits.length`)
         val sidebar = ArrayList<String>(12)
         val firstOpts = ArrayList<String>()
         for (len in minOf(6, cleanDigits.length) downTo 1) {
@@ -623,7 +1160,6 @@ class SenaPinyinImeEngine(
             }
         }
         if (sidebar.isEmpty()) {
-            // Only offer 1-letter valid Pinyin initials for the first pressed key (never > cleanDigits.length letters)
             val initialsForFirstKey = T9_DIGIT_VALID_INITIALS[cleanDigits[0]].orEmpty()
             for (initCh in initialsForFirstKey) {
                 val s = initCh.toString()
@@ -638,7 +1174,6 @@ class SenaPinyinImeEngine(
         }
         val hasCompleteSingleT9Syllable = fullSingleSyllables.isNotEmpty()
 
-        // 3. Collect T9 phrase matches (`byT9Digits`, `byT9Initials`, `byT9Prefix`) with Single-Syllable Integrity
         fun matchesLock(sp: String): Boolean {
             if (locked == null) return true
             if (locked.length == 1 && !lex.syllableChars.containsKey(locked)) {
@@ -649,23 +1184,61 @@ class SenaPinyinImeEngine(
             return matchesFirst || matchesSecond
         }
 
-        val dominantExactPhrases = ArrayList<Pair<Int, Int>>(16)
-        val secondaryPhrases = ArrayList<Pair<Int, Int>>(32)
+        data class T9PhraseEntry(val word: String, val sp: String, val score: Int, val isExactFullDigits: Boolean)
+        val dominantExactPhrases = ArrayList<T9PhraseEntry>(20)
+        val secondaryPhrases = ArrayList<T9PhraseEntry>(32)
+
+        // User custom synthesized phrases on T9
+        for ((uWord, meta) in personalStore.matchCustomT9Phrases(cleanDigits, nowMs)) {
+            if (!passesKeyLengthGate(uWord, physicalKeyCount)) continue
+            val (uSp, uScore) = meta
+            if (!matchesLock(uSp)) continue
+            val exactLen = uSp.count { it != '\'' } == cleanDigits.length
+            if (!hasCompleteSingleT9Syllable || cleanDigits.length >= 4) {
+                dominantExactPhrases.add(T9PhraseEntry(uWord, uSp, uScore + 4500, exactLen))
+            } else {
+                secondaryPhrases.add(T9PhraseEntry(uWord, uSp, uScore + 1500, exactLen))
+            }
+        }
+
+        // Cold-start & host-scene overlay phrases on T9
+        SenaSceneAndColdStartOverlay.BY_T9_DIGITS[cleanDigits]?.forEach { ov ->
+            if (passesKeyLengthGate(ov.word, physicalKeyCount) && matchesLock(ov.spacedPinyin) && !personalStore.isSuppressed(ov.word)) {
+                val wt = SenaSceneAndColdStartOverlay.effectiveOverlayWeight(ov, activeScene)
+                val pBoost = personalStore.computePersonalBoostScore(ov.word, nowMs)
+                val isDominant = !hasCompleteSingleT9Syllable || (cleanDigits.length >= 4 && wt >= T9_SINGLE_SYLLABLE_OVERRIDE_WEIGHT)
+                if (isDominant) {
+                    dominantExactPhrases.add(T9PhraseEntry(ov.word, ov.spacedPinyin, wt + 4500 + pBoost, true))
+                } else {
+                    secondaryPhrases.add(T9PhraseEntry(ov.word, ov.spacedPinyin, wt + 1200 + pBoost, true))
+                }
+            }
+        }
+        if (cleanDigits.length in 3..5) {
+            SenaSceneAndColdStartOverlay.BY_T9_INITIALS[cleanDigits]?.forEach { ov ->
+                if (passesKeyLengthGate(ov.word, physicalKeyCount) && matchesLock(ov.spacedPinyin) && !personalStore.isSuppressed(ov.word)) {
+                    val wt = SenaSceneAndColdStartOverlay.effectiveOverlayWeight(ov, activeScene)
+                    val pBoost = personalStore.computePersonalBoostScore(ov.word, nowMs)
+                    val entry = T9PhraseEntry(ov.word, ov.spacedPinyin, wt + 1500 + pBoost, false)
+                    if (!hasCompleteSingleT9Syllable) dominantExactPhrases.add(entry) else secondaryPhrases.add(entry)
+                }
+            }
+        }
 
         lex.byT9Digits[cleanDigits]?.let { ids ->
             for (id in ids) {
                 val word = lex.phraseWords[id]
-                if (!passesKeyLengthGate(word, physicalKeyCount)) continue
+                if (!passesKeyLengthGate(word, physicalKeyCount) || personalStore.isSuppressed(word)) continue
                 val sp = lex.phrasePinyins[id]
                 if (!matchesLock(sp)) continue
-                val wt = lex.phraseWeights[id]
-                val boost = (userBoostMap[word] ?: 0) * 600
+                val wt = lex.phraseWeights[id] + SenaSceneAndColdStartOverlay.sceneBonusForWord(activeScene, word)
+                val boost = personalStore.computePersonalBoostScore(word, nowMs)
                 val isDominantOverSingle = !hasCompleteSingleT9Syllable ||
                     (cleanDigits.length >= 4 && wt >= T9_SINGLE_SYLLABLE_OVERRIDE_WEIGHT)
                 if (isDominantOverSingle) {
-                    dominantExactPhrases.add(id to (wt + 4500 + boost))
+                    dominantExactPhrases.add(T9PhraseEntry(word, sp, wt + 4500 + boost, true))
                 } else if (cleanDigits.length >= 3 && wt >= 500) {
-                    secondaryPhrases.add(id to (wt + 1200 + boost))
+                    secondaryPhrases.add(T9PhraseEntry(word, sp, wt + 1200 + boost, true))
                 }
             }
         }
@@ -674,15 +1247,16 @@ class SenaPinyinImeEngine(
             lex.byT9Initials[cleanDigits]?.let { ids ->
                 for (id in ids) {
                     val word = lex.phraseWords[id]
-                    if (!passesKeyLengthGate(word, physicalKeyCount)) continue
+                    if (!passesKeyLengthGate(word, physicalKeyCount) || personalStore.isSuppressed(word)) continue
                     val sp = lex.phrasePinyins[id]
                     if (!matchesLock(sp)) continue
-                    val boost = (userBoostMap[word] ?: 0) * 600
+                    val boost = personalStore.computePersonalBoostScore(word, nowMs) +
+                        SenaSceneAndColdStartOverlay.sceneBonusForWord(activeScene, word)
                     val score = lex.phraseWeights[id] + 1400 + boost
                     if (!hasCompleteSingleT9Syllable) {
-                        dominantExactPhrases.add(id to score)
+                        dominantExactPhrases.add(T9PhraseEntry(word, sp, score, false))
                     } else {
-                        secondaryPhrases.add(id to score)
+                        secondaryPhrases.add(T9PhraseEntry(word, sp, score, false))
                     }
                 }
             }
@@ -692,31 +1266,28 @@ class SenaPinyinImeEngine(
             lex.byT9Prefix[cleanDigits]?.let { ids ->
                 for (id in ids) {
                     val word = lex.phraseWords[id]
-                    if (!passesKeyLengthGate(word, physicalKeyCount)) continue
+                    if (!passesKeyLengthGate(word, physicalKeyCount) || personalStore.isSuppressed(word)) continue
                     val sp = lex.phrasePinyins[id]
                     if (!matchesLock(sp)) continue
-                    val boost = (userBoostMap[word] ?: 0) * 600
+                    val boost = personalStore.computePersonalBoostScore(word, nowMs)
                     val score = lex.phraseWeights[id] + 500 + boost
                     if (!hasCompleteSingleT9Syllable) {
-                        dominantExactPhrases.add(id to score)
+                        dominantExactPhrases.add(T9PhraseEntry(word, sp, score, false))
                     } else {
-                        secondaryPhrases.add(id to score)
+                        secondaryPhrases.add(T9PhraseEntry(word, sp, score, false))
                     }
                 }
             }
         }
 
-        dominantExactPhrases.sortByDescending { it.second }
-        secondaryPhrases.sortByDescending { it.second }
+        dominantExactPhrases.sortByDescending { it.score }
+        secondaryPhrases.sortByDescending { it.score }
 
-        // 4. Determine `effectiveComposing` with STRICT keystroke-to-letter conservation (`letterCount <= physicalKeyCount`)
-        val topExactFullId = dominantExactPhrases.firstOrNull { (id, _) ->
-            lex.byT9Digits[cleanDigits]?.contains(id) == true
-        }?.first
+        val topExactFullSp = dominantExactPhrases.firstOrNull { it.isExactFullDigits }?.sp
         val allViterbiExact = bestSyllables.isNotEmpty() && bestSyllables.all { lex.syllableChars.containsKey(it) }
 
         val effectiveComposing: String = when {
-            topExactFullId != null -> lex.phrasePinyins[topExactFullId]
+            topExactFullSp != null && topExactFullSp.count { it != '\'' } <= physicalKeyCount -> topExactFullSp
             hasCompleteSingleT9Syllable -> {
                 if (locked != null && fullSingleSyllables.contains(locked)) {
                     locked
@@ -728,10 +1299,10 @@ class SenaPinyinImeEngine(
             }
             allViterbiExact -> bestSyllables.joinToString("'")
             else -> {
-                val topPhraseId = dominantExactPhrases.firstOrNull()?.first
-                if (topPhraseId != null) {
-                    val sp = lex.phrasePinyins[topPhraseId]
-                    val isJianpin = lex.byT9Initials[cleanDigits]?.contains(topPhraseId) == true
+                val topPhrase = dominantExactPhrases.firstOrNull()
+                if (topPhrase != null) {
+                    val sp = topPhrase.sp
+                    val isJianpin = sp.split("'").size == physicalKeyCount && sp.count { it != '\'' } > physicalKeyCount
                     if (isJianpin) {
                         extractInitialsComposing(sp, physicalKeyCount)
                     } else {
@@ -743,7 +1314,6 @@ class SenaPinyinImeEngine(
             }
         }
 
-        // 5. Assemble candidates in natural priority order
         val candidates = ArrayList<ImeCandidate>(MAX_CANDIDATE_POOL)
         val seen = HashSet<String>(MAX_CANDIDATE_POOL * 2)
 
@@ -753,49 +1323,43 @@ class SenaPinyinImeEngine(
             }
         }
 
-        // 5a. Dominant whole-word / non-colliding Jianpin / prefix phrases
-        for ((id, _) in dominantExactPhrases) {
-            addCand(lex.phraseWords[id], rawDigits.length)
+        for (entry in dominantExactPhrases) {
+            addCand(entry.word, rawDigits.length)
             if (candidates.size >= 20) break
         }
 
-        // 5b. When `cleanDigits` is a complete single T9 syllable (e.g. 42 -> ha/ga, 33 -> de, 7464 -> qing),
-        //     surface the top high-frequency characters of matching exact syllables BEFORE Jianpin noise!
         if (hasCompleteSingleT9Syllable) {
             val activeFullSyls = when {
                 locked != null && fullSingleSyllables.contains(locked) -> listOf(locked)
                 locked != null && locked.length == 1 -> fullSingleSyllables.filter { it.startsWith(locked) }
                 else -> fullSingleSyllables
             }
-            // Lead with top 3 chars of the primary syllable, then top 2 chars of each sibling exact syllable
             activeFullSyls.firstOrNull()?.let { primarySyl ->
-                for (ch in rankSyllableChars(primarySyl, lex).take(4)) {
+                for (ch in rankSyllableCharsFirstScreen(primarySyl, lex, nowMs).take(4)) {
                     addCand(ch.toString(), rawDigits.length)
                 }
             }
             for (sibSyl in activeFullSyls.drop(1)) {
-                for (ch in rankSyllableChars(sibSyl, lex).take(2)) {
+                for (ch in rankSyllableCharsFirstScreen(sibSyl, lex, nowMs).take(2)) {
                     addCand(ch.toString(), rawDigits.length)
                 }
             }
-            // Next surface secondary Jianpin / prefix phrases (up to 12) so T9 Jianpin on 2-3 keys remains handy
             var secAdded = 0
-            for ((id, _) in secondaryPhrases) {
-                addCand(lex.phraseWords[id], rawDigits.length)
+            for (entry in secondaryPhrases) {
+                addCand(entry.word, rawDigits.length)
                 secAdded++
                 if (secAdded >= 12) break
             }
-            // Then surface all remaining single characters of the matching exact syllables
             for (syl in activeFullSyls) {
-                for (ch in rankSyllableChars(syl, lex)) {
+                for (ch in rankSyllableCharsDeterministicLongTail(syl, lex)) {
                     addCand(ch.toString(), rawDigits.length)
                 }
             }
         }
 
-        // 5c. Viterbi path multi-syllable / partial prefix / 1st-syllable character candidates
         for (c in buildChineseCandidates(
             lex = lex,
+            nowMs = nowMs,
             rawLen = rawDigits.length,
             physicalKeyCount = physicalKeyCount,
             rawClean = bestSyllables.joinToString(""),
@@ -809,11 +1373,10 @@ class SenaPinyinImeEngine(
             addCand(c.text, c.consumedInputLen)
         }
 
-        // 5d. Surface single-character candidates from alternative 1st-syllable T9 readings (e.g. prefix partial pick)
         if (locked == null && cleanDigits.length <= 6) {
             for (altSyl in firstOpts.take(6)) {
                 val altLen = pinyinToT9Digits(altSyl).length.coerceAtMost(rawDigits.length)
-                val chars = rankSyllableChars(altSyl, lex)
+                val chars = rankSyllableCharsDeterministicLongTail(altSyl, lex)
                 for (i in 0 until minOf(12, chars.size)) {
                     addCand(chars[i].toString(), altLen)
                 }
@@ -840,7 +1403,7 @@ class SenaPinyinImeEngine(
         val seen = HashSet<String>(48)
 
         fun addToken(tok: String) {
-            if (tok.isNotEmpty() && seen.add(tok)) {
+            if (tok.isNotEmpty() && seen.add(tok) && !personalStore.isSuppressed(tok)) {
                 candidates.add(ImeCandidate(tok, rawDigits.length, true))
             }
         }
@@ -870,7 +1433,7 @@ class SenaPinyinImeEngine(
 
             val exactSyls = lex.t9ExactSyllables[digit.toString()].orEmpty()
             for (syl in exactSyls) {
-                for (ch in rankSyllableChars(syl, lex).take(8)) {
+                for (ch in rankSyllableCharsDeterministicLongTail(syl, lex).take(8)) {
                     addToken(ch.toString())
                 }
             }
@@ -889,7 +1452,6 @@ class SenaPinyinImeEngine(
             addToken(digit.toString())
         }
 
-        // Left sidebar on 1-key T9 strictly contains 1-letter valid initials/syllables (`length == 1`)
         val sidebar = ArrayList<String>(6)
         for (initCh in validInitials) {
             val s = initCh.toString()
@@ -910,10 +1472,6 @@ class SenaPinyinImeEngine(
         )
     }
 
-    /**
-     * Viterbi DP segmentation over T9 digit lattice with STRICT keystroke-to-letter conservation:
-     * Every transition consuming `len` digits emits token(s) whose total letter count equals `len`.
-     */
     private fun segmentT9DigitsViterbi(
         cleanDigits: String,
         locked: String?,
@@ -931,7 +1489,6 @@ class SenaPinyinImeEngine(
             val lockDigits = pinyinToT9Digits(locked)
             if (lockDigits.isNotEmpty() && lockDigits.length <= n && cleanDigits.startsWith(lockDigits)) {
                 if (locked.length == 1 && !lex.syllableChars.containsKey(locked)) {
-                    // 1-letter initial lock (e.g. 'g' or 'h'): try matching a full syllable starting with `locked`
                     var matchedFull = false
                     for (len1 in minOf(6, n) downTo 2) {
                         val sub1 = cleanDigits.substring(0, len1)
@@ -986,7 +1543,6 @@ class SenaPinyinImeEngine(
         for (i in 0 until m) {
             if (dp[i] <= Int.MIN_VALUE / 8) continue
 
-            // 1. Dictionary phrase transition across [i .. i+len) (exact letter count == len)
             val maxPhraseSpan = minOf(16, m - i)
             for (len in 2..maxPhraseSpan) {
                 val sub = rem.substring(i, i + len)
@@ -1010,7 +1566,6 @@ class SenaPinyinImeEngine(
                 }
             }
 
-            // 2. Complete single-syllable transition (exact letter count == len)
             val maxSylSpan = minOf(6, m - i)
             for (len in maxSylSpan downTo 1) {
                 val sub = rem.substring(i, i + len)
@@ -1027,8 +1582,6 @@ class SenaPinyinImeEngine(
                 }
             }
 
-            // 3. Trailing valid syllable prefix ONLY at the end of input (`i + len == m`),
-            //    emitting `pref.take(len)` so letter count is strictly equal to `len`!
             for (len in minOf(4, m - i) downTo 1) {
                 if (i + len == m) {
                     val sub = rem.substring(i, i + len)
@@ -1044,7 +1597,6 @@ class SenaPinyinImeEngine(
                 }
             }
 
-            // 4. Single-digit 1-letter initial fallback (`len == 1`, strictly 1 letter for 1 key)
             if (i + 1 <= m) {
                 val singleLetter = T9_PREFERRED_INITIAL[rem[i]]?.toString()
                     ?: T9_DIGIT_LETTERS[rem[i]]?.firstOrNull()?.toString()
@@ -1084,15 +1636,41 @@ class SenaPinyinImeEngine(
         return Triple(allSyls, allAcc.toIntArray(), lockedSecond)
     }
 
-    private fun rankSyllableChars(syl: String, lex: LexiconData): List<Char> {
+    /**
+     * Personalized ranking for First-Screen Efficiency Zone (`Slot 0..4`):
+     * elevates user-boosted single characters to the front while pushing suppressed chars to the tail.
+     */
+    private fun rankSyllableCharsFirstScreen(syl: String, lex: LexiconData, nowMs: Long): List<Char> {
         val rawChars = lex.syllableChars[syl].orEmpty()
         if (rawChars.isEmpty()) return emptyList()
-        if (userBoostMap.isEmpty()) return rawChars.toList()
-        return rawChars.toList().sortedByDescending { ch -> userBoostMap[ch.toString()] ?: 0 }
+        if (personalStore.size == 0) return rawChars.toList()
+        return rawChars.mapIndexed { idx, ch ->
+            val boost = personalStore.computePersonalBoostScore(ch.toString(), nowMs)
+            // Base ordering tie-breaker keeps standard curated order when boost == 0
+            ch to (boost * 10 - idx)
+        }.sortedByDescending { it.second }.map { it.first }
+    }
+
+    /**
+     * Deterministic standard modern Chinese frequency order for `Slot 5+` (Long-Tail Zone):
+     * guarantees rare/long-tail characters never jump unpredictably across sessions, while sinking suppressed chars.
+     */
+    private fun rankSyllableCharsDeterministicLongTail(syl: String, lex: LexiconData): List<Char> {
+        val rawChars = lex.syllableChars[syl].orEmpty()
+        if (rawChars.isEmpty()) return emptyList()
+        if (personalStore.size == 0) return rawChars.toList()
+        val normal = ArrayList<Char>(rawChars.length)
+        val sunk = ArrayList<Char>(4)
+        for (ch in rawChars) {
+            if (personalStore.isSuppressed(ch.toString())) sunk.add(ch) else normal.add(ch)
+        }
+        normal.addAll(sunk)
+        return normal
     }
 
     private fun buildChineseCandidates(
         lex: LexiconData,
+        nowMs: Long,
         rawLen: Int,
         physicalKeyCount: Int,
         rawClean: String,
@@ -1105,10 +1683,15 @@ class SenaPinyinImeEngine(
     ): List<ImeCandidate> {
         val result = ArrayList<ImeCandidate>(MAX_CANDIDATE_POOL)
         val seen = HashSet<String>(MAX_CANDIDATE_POOL * 2)
+        val suppressedTail = ArrayList<ImeCandidate>(4)
 
-        fun addUnique(text: String, consumedLen: Int) {
-            if (text.isNotEmpty() && seen.add(text) && result.size < MAX_CANDIDATE_POOL) {
-                result.add(ImeCandidate(text, consumedLen.coerceIn(1, rawLen), consumedLen >= rawLen))
+        fun addUnique(text: String, consumedLen: Int, allowSuppressSink: Boolean = true) {
+            if (text.isEmpty() || !seen.add(text) || result.size >= MAX_CANDIDATE_POOL) return
+            val cand = ImeCandidate(text, consumedLen.coerceIn(1, rawLen), consumedLen >= rawLen)
+            if (allowSuppressSink && personalStore.isSuppressed(text)) {
+                suppressedTail.add(cand)
+            } else {
+                result.add(cand)
             }
         }
 
@@ -1118,33 +1701,39 @@ class SenaPinyinImeEngine(
             syllables.size == 1 &&
             lex.syllableChars.containsKey(syllables[0])
 
-        // Single-Syllable Integrity Path (e.g., 26-Key `da`, `xie`, `jie`, `tian`, `xian`, `bian`, `yue`, `guan`):
-        // Top single characters ALWAYS lead #1, followed by high-frequency apostrophe-omitted 2-char words (`西安`, `提案`),
-        // then remaining homophone characters!
+        // Single-Syllable Integrity Path:
+        // First-Screen Efficiency Zone (Top 4) incorporates personalized boost; Slot 6+ stays in deterministic corpus order!
         if (isSingleExactSyllable) {
             val singleSyl = syllables[0]
-            val rankedChars = rankSyllableChars(singleSyl, lex)
-            for (ch in rankedChars.take(4)) {
+            val firstScreenChars = rankSyllableCharsFirstScreen(singleSyl, lex, nowMs)
+            for (ch in firstScreenChars.take(4)) {
                 addUnique(ch.toString(), rawLen)
             }
             if (rawClean.length >= 3) {
-                val compactHits = ArrayList<Pair<Int, Int>>(8)
+                val compactHits = ArrayList<Pair<String, Int>>(8)
                 lex.byCompact[rawClean]?.let { ids ->
                     for (id in ids) {
                         val w = lex.phraseWords[id]
                         val wt = lex.phraseWeights[id]
-                        if (w.length >= 2 && passesKeyLengthGate(w, physicalKeyCount) && wt >= 1000) {
-                            val boost = (userBoostMap[w] ?: 0) * 600
-                            compactHits.add(id to (wt + boost))
+                        if (w.length >= 2 && passesKeyLengthGate(w, physicalKeyCount) && wt >= 1000 && !personalStore.isSuppressed(w)) {
+                            val boost = personalStore.computePersonalBoostScore(w, nowMs) +
+                                SenaSceneAndColdStartOverlay.sceneBonusForWord(activeScene, w)
+                            compactHits.add(w to (wt + boost))
                         }
                     }
                 }
+                for ((uWord, uScore) in personalStore.matchCustomPhrases("", rawClean, "", nowMs)) {
+                    if (uWord.length >= 2 && passesKeyLengthGate(uWord, physicalKeyCount)) {
+                        compactHits.add(uWord to uScore)
+                    }
+                }
                 compactHits.sortByDescending { it.second }
-                for ((id, _) in compactHits.take(4)) {
-                    addUnique(lex.phraseWords[id], rawLen)
+                for ((w, _) in compactHits.take(4)) {
+                    addUnique(w, rawLen)
                 }
             }
-            for (ch in rankedChars.drop(4)) {
+            // Deterministic Long-Tail single characters (`Slot 6+`)
+            for (ch in rankSyllableCharsDeterministicLongTail(singleSyl, lex)) {
                 addUnique(ch.toString(), rawLen)
             }
             if (result.size < 48) {
@@ -1159,27 +1748,93 @@ class SenaPinyinImeEngine(
                     if (result.size >= 64) break
                 }
             }
+            for (sc in suppressedTail) {
+                if (result.size < MAX_CANDIDATE_POOL) result.add(sc)
+            }
             if (includeRawFallback) {
-                addUnique(rawInput.toString(), rawLen)
+                addUnique(rawInput.toString(), rawLen, allowSuppressSink = false)
             }
             return result
         }
 
-        // 1. Indexed exact, Syl+Initial (`da'j` -> `大家`), Jianpin, and prefix phrase matches
-        val phraseHits = ArrayList<Pair<Int, Int>>(48)
-        fun collectIds(ids: IntArray?, bonus: Int) {
-            if (ids == null) return
-            for (id in ids) {
-                val w = lex.phraseWords[id]
-                if (!passesKeyLengthGate(w, physicalKeyCount)) continue
-                val boost = (userBoostMap[w] ?: 0) * 600
-                phraseHits.add(id to (lex.phraseWeights[id] + bonus + boost))
+        // Multi-syllable & Jianpin phrase collection with dual scoring (dynamic First-Screen vs deterministic Long-Tail)
+        val hitMap = LinkedHashMap<String, RankedPhraseHit>(64)
+        fun mergePhraseHit(word: String, baseDetScore: Int, dynDelta: Int) {
+            if (!passesKeyLengthGate(word, physicalKeyCount)) return
+            val sup = personalStore.isSuppressed(word)
+            val dyn = if (sup) SenaPersonalLexiconStore.SUPPRESSED_PENALTY_SCORE else (baseDetScore + dynDelta)
+            val prev = hitMap[word]
+            if (prev == null || dyn > prev.dynamicScore) {
+                hitMap[word] = RankedPhraseHit(
+                    word = word,
+                    dynamicScore = dyn,
+                    deterministicScore = maxOf(prev?.deterministicScore ?: Int.MIN_VALUE, baseDetScore),
+                    isSuppressed = sup,
+                )
             }
         }
 
         val pureJianpin = rawClean.length in 2..6 &&
             physicalKeyCount <= 6 &&
             rawClean.all { lex.validPrefixes.contains(it.toString()) }
+
+        // 1a. Personal custom synthesized/learned phrases
+        val jianpinQuery = when {
+            pureJianpin -> rawClean
+            !hasInvalidAscii && syllables.size in 2..6 -> initials
+            else -> ""
+        }
+        for ((uWord, uScore) in personalStore.matchCustomPhrases(
+            exactSpaced = if (!hasInvalidAscii) joinedExact else "",
+            compact = if (!hasInvalidAscii) rawClean else "",
+            initials = jianpinQuery,
+            nowMs = nowMs,
+        )) {
+            mergePhraseHit(uWord, baseDetScore = 4800, dynDelta = uScore)
+        }
+
+        // 1b. Cold-Start & Host-Scene Overlay phrases (including 3-letter Jianpin prefix like `bhy` -> `不好意思`)
+        if (!hasInvalidAscii) {
+            SenaSceneAndColdStartOverlay.BY_EXACT_SPACED[joinedExact]?.forEach { ov ->
+                val sceneDelta = SenaSceneAndColdStartOverlay.effectiveOverlayWeight(ov, activeScene) - ov.baseWeight
+                val pDelta = personalStore.computePersonalBoostScore(ov.word, nowMs)
+                mergePhraseHit(ov.word, ov.baseWeight + 4000, sceneDelta + pDelta)
+            }
+            SenaSceneAndColdStartOverlay.BY_COMPACT[rawClean]?.forEach { ov ->
+                val sceneDelta = SenaSceneAndColdStartOverlay.effectiveOverlayWeight(ov, activeScene) - ov.baseWeight
+                val pDelta = personalStore.computePersonalBoostScore(ov.word, nowMs)
+                mergePhraseHit(ov.word, ov.baseWeight + 3800, sceneDelta + pDelta)
+            }
+        }
+        if (pureJianpin) {
+            // Allow 3-letter leading Jianpin for 4-char high-frequency colloquial idioms (e.g. `bhy` -> `不好意思`, length 4 <= 4)
+            SenaSceneAndColdStartOverlay.BY_JIANPIN_OR_PREFIX[rawClean]?.forEach { ov ->
+                val allowIdiomPrefix = rawClean.length >= 3 && ov.word.length <= rawClean.length + 1
+                if (passesKeyLengthGate(ov.word, physicalKeyCount) || allowIdiomPrefix) {
+                    val sceneDelta = SenaSceneAndColdStartOverlay.effectiveOverlayWeight(ov, activeScene) - ov.baseWeight
+                    val pDelta = personalStore.computePersonalBoostScore(ov.word, nowMs)
+                    val sup = personalStore.isSuppressed(ov.word)
+                    val baseDet = ov.baseWeight + 2200
+                    val dyn = if (sup) SenaPersonalLexiconStore.SUPPRESSED_PENALTY_SCORE else (baseDet + sceneDelta + pDelta)
+                    val prev = hitMap[ov.word]
+                    if (prev == null || dyn > prev.dynamicScore) {
+                        hitMap[ov.word] = RankedPhraseHit(ov.word, dyn, baseDet, sup)
+                    }
+                }
+            }
+        }
+
+        // 1c. Base 146k lexicon phrases
+        fun collectIds(ids: IntArray?, bonus: Int) {
+            if (ids == null) return
+            for (id in ids) {
+                val w = lex.phraseWords[id]
+                val baseDet = lex.phraseWeights[id] + bonus
+                val dynDelta = personalStore.computePersonalBoostScore(w, nowMs) +
+                    SenaSceneAndColdStartOverlay.sceneBonusForWord(activeScene, w)
+                mergePhraseHit(w, baseDet, dynDelta)
+            }
+        }
 
         if (!hasInvalidAscii) {
             collectIds(lex.byExactSpaced[joinedExact], bonus = 4000)
@@ -1200,34 +1855,80 @@ class SenaPinyinImeEngine(
             collectIds(lex.byInitials[initials], bonus = 1000)
         }
 
-        phraseHits.sortByDescending { it.second }
-        val hasExactDictionaryPhrase = !hasInvalidAscii &&
-            (lex.byExactSpaced.containsKey(joinedExact) || lex.byCompact.containsKey(rawClean))
+        val nonSuppressedHits = hitMap.values.filter { !it.isSuppressed }
+        // First-Screen Efficiency Zone (Top 5): sorted by full dynamic personalized + scene score
+        val dynamicTop = nonSuppressedHits.sortedByDescending { it.dynamicScore }
 
-        for ((id, _) in phraseHits) {
-            addUnique(lex.phraseWords[id], rawLen)
-            if (result.size >= 18) break
-        }
+        val hasExactDictionaryPhrase = !hasInvalidAscii && (
+            lex.byExactSpaced.containsKey(joinedExact) ||
+                lex.byCompact.containsKey(rawClean) ||
+                SenaSceneAndColdStartOverlay.BY_EXACT_SPACED.containsKey(joinedExact) ||
+                SenaSceneAndColdStartOverlay.BY_COMPACT.containsKey(rawClean) ||
+                personalStore.matchCustomPhrases(joinedExact, rawClean, "", nowMs).isNotEmpty()
+            )
 
-        // 2. Greedy multi-word sentence assembly ONLY when all syllables are valid Chinese pinyin tokens
+        // Assemble greedy whole-sentence candidate when all syllables are valid
+        var greedySentence: String? = null
         if (!hasInvalidAscii && allExactSyllables && syllables.size >= 2) {
             val assembled = assembleGreedySentence(syllables, lex)
-            if (assembled.length >= 2 && assembled.all { isCjkChar(it) }) {
-                if (!hasExactDictionaryPhrase) {
-                    if (seen.add(assembled)) {
-                        result.add(0, ImeCandidate(assembled, rawLen, true))
-                    }
-                } else {
-                    addUnique(assembled, rawLen)
+            if (assembled.length >= 2 && assembled.all { isCjkChar(it) } && !personalStore.isSuppressed(assembled)) {
+                greedySentence = assembled
+            }
+        }
+
+        if (greedySentence != null && !hasExactDictionaryPhrase) {
+            addUnique(greedySentence, rawLen)
+        }
+
+        // Fill First-Screen Top-5 Dynamic Zone, reserving Slot-2 (`index 1`) on >= 4-syllable inputs
+        // for a high-frequency 2/3-syllable leading prefix word (Heterogeneous Slotting)!
+        var prefixEscapeCandidate: ImeCandidate? = null
+        if (syllables.size >= 4) {
+            for (span in minOf(3, syllables.size - 1) downTo 2) {
+                val subKey = syllables.subList(0, span).joinToString("'")
+                val consumed = rawPerSyllable.getOrElse(span - 1) { rawLen }
+                val ovPref = SenaSceneAndColdStartOverlay.BY_EXACT_SPACED[subKey]?.firstOrNull()
+                val lexPrefId = lex.byExactSpaced[subKey]?.firstOrNull()
+                val prefWord = ovPref?.word ?: lexPrefId?.let { lex.phraseWords[it] }
+                if (prefWord != null && passesKeyLengthGate(prefWord, consumed) && !personalStore.isSuppressed(prefWord)) {
+                    prefixEscapeCandidate = ImeCandidate(prefWord, consumed.coerceIn(1, rawLen), false)
+                    break
                 }
             }
         }
 
-        // 3. Partial prefix phrase matches (consuming valid leading syllables, leaving invalid suffix composing)
+        for (hit in dynamicTop.take(FIRST_SCREEN_DYNAMIC_SLOTS)) {
+            addUnique(hit.word, rawLen)
+            if (result.size == 1 && prefixEscapeCandidate != null && prefixEscapeCandidate.text != result[0].text) {
+                addUnique(prefixEscapeCandidate.text, prefixEscapeCandidate.consumedInputLen)
+            }
+        }
+        if (result.size == 1 && prefixEscapeCandidate != null && prefixEscapeCandidate.text != result[0].text) {
+            addUnique(prefixEscapeCandidate.text, prefixEscapeCandidate.consumedInputLen)
+        }
+
+        if (greedySentence != null && hasExactDictionaryPhrase) {
+            addUnique(greedySentence, rawLen)
+        }
+
+        // Long-Tail Deterministic Zone (`Slot 6+`): sorted strictly by static deterministic dictionary weight
+        val deterministicRest = nonSuppressedHits
+            .sortedByDescending { it.deterministicScore }
+        for (hit in deterministicRest) {
+            addUnique(hit.word, rawLen)
+            if (result.size >= 22) break
+        }
+
+        // Partial prefix phrase matches (consuming valid leading syllables, leaving remainder composing)
         if (syllables.size >= 2) {
             for (span in minOf(4, syllables.size - 1) downTo 2) {
                 val subKey = syllables.subList(0, span).joinToString("'")
                 val consumed = rawPerSyllable.getOrElse(span - 1) { rawLen }
+                SenaSceneAndColdStartOverlay.BY_EXACT_SPACED[subKey]?.forEach { ov ->
+                    if (passesKeyLengthGate(ov.word, consumed)) {
+                        addUnique(ov.word, consumed)
+                    }
+                }
                 val subIds = lex.byExactSpaced[subKey]
                 if (subIds != null) {
                     for (i in 0 until minOf(4, subIds.size)) {
@@ -1240,10 +1941,10 @@ class SenaPinyinImeEngine(
             }
         }
 
-        // 4. All single-character candidates for the 1st syllable (supports full 8,105 char browsing)
+        // All single-character candidates for the 1st syllable in deterministic corpus order
         val firstSyl = syllables.firstOrNull().orEmpty()
         val firstConsumed = rawPerSyllable.getOrElse(0) { rawLen }
-        for (ch in rankSyllableChars(firstSyl, lex)) {
+        for (ch in rankSyllableCharsDeterministicLongTail(firstSyl, lex)) {
             addUnique(ch.toString(), firstConsumed)
         }
 
@@ -1260,15 +1961,21 @@ class SenaPinyinImeEngine(
             }
         }
 
+        for (hit in hitMap.values.filter { it.isSuppressed }) {
+            if (seen.add(hit.word) && result.size < MAX_CANDIDATE_POOL) {
+                result.add(ImeCandidate(hit.word, rawLen, true))
+            }
+        }
+        for (sc in suppressedTail) {
+            if (result.size < MAX_CANDIDATE_POOL) result.add(sc)
+        }
+
         if (includeRawFallback) {
-            addUnique(rawInput.toString(), rawLen)
+            addUnique(rawInput.toString(), rawLen, allowSuppressSink = false)
         }
         return result
     }
 
-    /**
-     * Strict sentence assembly: refuses to stitch non-Chinese ASCII letters into Chinese output.
-     */
     private fun assembleGreedySentence(syllables: List<String>, lex: LexiconData): String {
         val sb = StringBuilder()
         var i = 0
@@ -1277,9 +1984,19 @@ class SenaPinyinImeEngine(
             var matchedSpan = 0
             for (span in minOf(4, syllables.size - i) downTo 2) {
                 val key = syllables.subList(i, i + span).joinToString("'")
+                val ovHit = SenaSceneAndColdStartOverlay.BY_EXACT_SPACED[key]?.firstOrNull()
+                if (ovHit != null && !personalStore.isSuppressed(ovHit.word)) {
+                    matchedWord = ovHit.word
+                    matchedSpan = span
+                    break
+                }
                 val hitIds = lex.byExactSpaced[key]
                 if (hitIds != null && hitIds.isNotEmpty()) {
-                    matchedWord = lex.phraseWords[hitIds[0]]
+                    val bestId = hitIds.maxByOrNull { id ->
+                        val w = lex.phraseWords[id]
+                        lex.phraseWeights[id] + SenaSceneAndColdStartOverlay.sceneBonusForWord(activeScene, w)
+                    } ?: hitIds[0]
+                    matchedWord = lex.phraseWords[bestId]
                     matchedSpan = span
                     break
                 }
@@ -1297,12 +2014,6 @@ class SenaPinyinImeEngine(
         return sb.toString()
     }
 
-    /**
-     * Global Dynamic Programming Syllable DAG segmentation for 26-Key Full Pinyin.
-     * Preserves complete single syllables (`xie`, `jie`, `tian`, `xian`, `bian`, `yue`, `guan`)
-     * when un-apostrophed, segments `dajia -> da'jia` ("大家") and `fangan -> fang'an` ("方案"),
-     * and marks unsegmentable suffixes as `INVALID_ASCII`.
-     */
     private fun segmentFullPinyinDag(lowerRaw: String, lex: LexiconData): List<PinyinSegment> {
         val out = ArrayList<PinyinSegment>()
         var cursor = 0
@@ -1330,10 +2041,13 @@ class SenaPinyinImeEngine(
         val m = chunk.length
         if (m == 0) return emptyList()
 
-        // Single-Syllable Integrity Rule: an un-apostrophed complete single Pinyin syllable
-        // (e.g. "xie", "jie", "tian", "xian", "bian", "yue", "guan") always stays intact as 1 syllable.
         if (m <= 6 && lex.syllableChars.containsKey(chunk)) {
             return listOf(PinyinSegment(chunk, SegKind.EXACT_SYLLABLE, baseOffset + m))
+        }
+
+        // Fast linear greedy syllable cut past 36 un-apostrophed characters to bound memory/CPU strictly
+        if (m > 36) {
+            return segmentOverlongChunkGreedy(chunk, baseOffset, lex)
         }
 
         val dp = IntArray(m + 1) { Int.MIN_VALUE / 4 }
@@ -1346,7 +2060,6 @@ class SenaPinyinImeEngine(
             if (dp[i] <= Int.MIN_VALUE / 8) continue
             val prevTailSyl = if (i > 0) backSegs[i]?.lastOrNull()?.text else null
 
-            // 1. Dictionary phrase transition across [i .. i+len) (up to 16 letters)
             val maxPhraseLen = minOf(16, m - i)
             for (len in 2..maxPhraseLen) {
                 val sub = chunk.substring(i, i + len)
@@ -1356,7 +2069,6 @@ class SenaPinyinImeEngine(
                     val w = lex.phraseWords[topId]
                     if (!passesKeyLengthGate(w, len)) continue
                     val wt = lex.phraseWeights[topId]
-                    // Prevent low-weight zero-initial splits ("喜恶" xi'e, "固安" gu'an) from hijacking single syllables inside sentences
                     if (len <= 5 && lex.syllableChars.containsKey(sub) && wt < 2500) continue
                     val syls = lex.phrasePinyins[topId].split("'")
                     val firstSyl = syls.firstOrNull().orEmpty()
@@ -1385,11 +2097,9 @@ class SenaPinyinImeEngine(
                 }
             }
 
-            // 2. Single exact syllable transition (1..6 letters)
             val maxSylLen = minOf(6, m - i)
             for (len in maxSylLen downTo 1) {
                 val sub = chunk.substring(i, i + len)
-                // Rare 1-letter colloquial nasal interjections ("m"="呒", "n"="嗯") never stand alone inside un-apostrophed multi-letter chunks
                 if (len == 1 && m > 1 && (sub == "m" || sub == "n")) continue
                 if (lex.syllableChars.containsKey(sub)) {
                     val freqBonus = ((lex.syllableScores[sub] ?: 100) / 4000).coerceIn(1, 140)
@@ -1413,7 +2123,6 @@ class SenaPinyinImeEngine(
                 }
             }
 
-            // 3. Trailing valid prefix (only at end of chunk or before apostrophe, e.g. `daj` -> `da'j`)
             if (i + 1 <= m) {
                 for (len in minOf(5, m - i) downTo 1) {
                     if (i + len == m) {
@@ -1440,7 +2149,6 @@ class SenaPinyinImeEngine(
                     }
                 }
 
-                // 4. Fallback single unsegmentable character (heavily penalized -> INVALID_ASCII)
                 val single = chunk.substring(i, i + 1)
                 val mergesIntoPrev = prevTailSyl != null &&
                     (single[0] == 'a' || single[0] == 'o' || single[0] == 'e') &&
@@ -1481,13 +2189,52 @@ class SenaPinyinImeEngine(
         return flat
     }
 
+    private fun segmentOverlongChunkGreedy(
+        chunk: String,
+        baseOffset: Int,
+        lex: LexiconData,
+    ): List<PinyinSegment> {
+        val out = ArrayList<PinyinSegment>(32)
+        var i = 0
+        val m = chunk.length
+        while (i < m) {
+            var matched = false
+            for (len in minOf(6, m - i) downTo 1) {
+                val sub = chunk.substring(i, i + len)
+                if (len == 1 && (sub == "m" || sub == "n")) continue
+                if (lex.syllableChars.containsKey(sub)) {
+                    i += len
+                    out.add(PinyinSegment(sub, SegKind.EXACT_SYLLABLE, baseOffset + i))
+                    matched = true
+                    break
+                }
+            }
+            if (!matched) {
+                val rem = chunk.substring(i)
+                if (rem.length <= 5 && lex.validPrefixes.contains(rem)) {
+                    i = m
+                    out.add(PinyinSegment(rem, SegKind.VALID_PREFIX, baseOffset + m))
+                } else {
+                    val ch = chunk.substring(i, i + 1)
+                    i += 1
+                    out.add(PinyinSegment(ch, SegKind.INVALID_ASCII, baseOffset + i))
+                }
+            }
+        }
+        return out
+    }
+
     companion object {
         private val ASSET_LEXICON_CANDIDATES = listOf(
             "ime_dict/zh_lexicon.tsv.gz",
             "ime_dict/zh_lexicon.tsv",
         )
+        const val MAX_COMPOSING_SYLLABLES = 32
+        const val MAX_COMPOSING_CHARS = 64
+        const val MAX_T9_COMPOSING_DIGITS = 32
+        const val FIRST_SCREEN_DYNAMIC_SLOTS = 5
+        private const val DEEP_SEARCH_CHAR_CAP = 20
         private const val MAX_CANDIDATE_POOL = 160
-        private const val MAX_COMPOSING_LEN = 32
         private const val BUCKET_CAP = 24
         private const val T9_SINGLE_SYLLABLE_OVERRIDE_WEIGHT = 2200
 
@@ -1631,10 +2378,6 @@ class SenaPinyinImeEngine(
             return cachedLexicon ?: buildEmergencySeedLexicon()
         }
 
-        /**
-         * Opens lexicon stream across both Android `AssetManager` (supporting BOTH `.tsv.gz` AND
-         * AAPT2-decompressed `.tsv`) and JVM unit-test relative asset paths.
-         */
         private fun openLexiconStream(context: Context?): InputStream? {
             if (context != null) {
                 for (assetPath in ASSET_LEXICON_CANDIDATES) {
@@ -1660,10 +2403,6 @@ class SenaPinyinImeEngine(
             return null
         }
 
-        /**
-         * Auto-detects GZIP magic header (`0x1F 0x8B`) vs plain UTF-8 TSV stream so AAPT2 asset
-         * decompression/renaming on real Android devices never fails or falls back to emergency seed.
-         */
         private fun parseLexiconStream(rawStream: InputStream): LexiconData? {
             val buffered = BufferedInputStream(rawStream, 32 * 1024)
             buffered.mark(4)
@@ -1898,7 +2637,6 @@ class SenaPinyinImeEngine(
                 bigramOut[k] = v.toTypedArray()
             }
 
-            // Rank colliding T9 syllables by real corpus syllable usage score (e.g. `42 -> ["ha", "ga"]`)
             val orderedSyls = sylMap.keys.sortedByDescending { sylScores[it] ?: 0 }
             val t9ExactSyl = HashMap<String, MutableList<String>>(512)
             val t9ExactLetterPref = HashMap<String, String>(1024)
@@ -2013,7 +2751,7 @@ class SenaPinyinImeEngine(
             "que" to "却确缺雀瘸鹊", "qun" to "群裙逡",
             "ran" to "然燃染冉髯", "rang" to "让嚷壤攘瓤", "rao" to "绕扰饶娆", "re" to "热惹喏", "ren" to "人认任忍仁刃韧妊",
             "reng" to "仍扔礽", "ri" to "日", "rong" to "容荣融绒溶嵘榕", "rou" to "肉柔揉蹂鞣", "ru" to "如入辱儒乳汝茹蠕",
-            "ruan" to "软阮朊", "rui" to "瑞锐蕊睿蚋", "run" to "润闰", "ruo" to "若弱偌箬",
+            "ruan" to "软阮阮", "rui" to "瑞锐蕊睿蚋", "run" to "润闰", "ruo" to "若弱偌箬",
             "sa" to "撒萨飒洒卅", "sai" to "赛塞腮鳃噻", "san" to "三散伞叁", "sang" to "桑丧嗓搡", "sao" to "扫嫂骚搔臊",
             "se" to "色瑟涩塞啬", "sen" to "森", "seng" to "僧", "sha" to "杀沙啥傻纱刹厦鲨", "shai" to "晒筛色骰",
             "shan" to "山闪善扇衫删擅珊", "shang" to "上商伤尚赏裳晌", "shao" to "少烧稍绍哨勺梢", "she" to "设社射舍涉蛇舌摄",
@@ -2122,7 +2860,7 @@ class SenaPinyinImeEngine(
 
         fun pinyinToT9Digits(pinyin: String): String {
             val sb = StringBuilder(pinyin.length)
-            for (ch in pinyin.lowercase()) {
+            for (ch in pinyin.lowercase(Locale.ROOT)) {
                 val d = when (ch) {
                     in 'a'..'c' -> '2'
                     in 'd'..'f' -> '3'
@@ -2235,13 +2973,14 @@ class SenaPinyinImeEngine(
             "ChatGPT", "Claude", "Compose", "concurrency", "configuration", "context", "coroutine",
             "cursor", "database", "debug", "DeepSeek", "deliverable", "deployment", "design",
             "distributed", "Docker", "documentation", "endpoint", "exception", "feature", "Flux",
-            "frontend", "function", "gateway", "GitHub", "Golang", "implementation", "interface",
-            "JSON", "JWT", "keyboard", "Kotlin", "Kubernetes", "latency", "Markdown", "memory",
-            "microservice", "Midjourney", "mobile", "model", "module", "optimization", "parameter",
-            "performance", "pipeline", "PostgreSQL", "production", "prompt", "Python", "React",
-            "Redis", "refactor", "repository", "request", "response", "Rust", "schema", "security",
-            "service", "Sora", "SQL", "streaming", "Swift", "SwiftUI", "system", "template",
-            "testing", "thread", "timeout", "token", "TypeScript", "validation", "video", "workflow",
+            "frontend", "function", "gateway", "GitHub", "Golang", "HTTPS", "implementation",
+            "interface", "JSON", "JWT", "keyboard", "Kotlin", "Kubernetes", "latency", "Markdown",
+            "memory", "microservice", "Midjourney", "mobile", "model", "module", "optimization",
+            "parameter", "performance", "pipeline", "PostgreSQL", "production", "prompt", "Python",
+            "React", "Redis", "refactor", "repository", "request", "response", "Rust", "schema",
+            "security", "service", "Sora", "SQL", "streaming", "Swift", "SwiftUI", "system",
+            "template", "testing", "thread", "timeout", "token", "TypeScript", "validation",
+            "video", "workflow",
         )
 
         val VALID_SYLLABLE_INITIAL_MASK: Int = run {
