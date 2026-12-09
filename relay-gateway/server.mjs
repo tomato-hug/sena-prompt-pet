@@ -13,7 +13,8 @@ const defaultDbPath =
 
 export function createNodeRelayApp(options = {}) {
   const dbPath = options.dbPath ?? defaultDbPath;
-  const store = options.store ?? createSqliteQuotaStore({ dbPath });
+  // 账本与 handler 共用同一时钟：启动清理（过期幂等记录 / 悬挂预占）必须和请求路径看到同一个 now
+  const store = options.store ?? createSqliteQuotaStore({ dbPath, nowFn: options.nowFn });
   const handler = createSenaRelayHandler({
     ...options,
     store,
