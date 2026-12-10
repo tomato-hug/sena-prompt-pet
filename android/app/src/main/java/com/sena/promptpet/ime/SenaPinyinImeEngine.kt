@@ -249,13 +249,16 @@ class SenaPinyinImeEngine(
                 rawInput.delete(rawInput.length - drop, rawInput.length)
             }
             ImeKeyboardLayout.T9_PINYIN -> {
-                val lex = activeLexicon()
-                val cleanDigits = raw.replace("'", "")
-                val (syls, acc, _) = segmentT9DigitsViterbi(cleanDigits, null, lex)
-                if (syls.size <= 1 || acc.size <= 1) {
+                val dispParts = decodeT9Pinyin(raw).displayComposing
+                    .split("'")
+                    .filter { it.isNotEmpty() }
+                if (dispParts.size <= 1) {
                     rawInput.clear()
                 } else {
-                    val keepDigits = acc[acc.size - 2].coerceIn(0, rawInput.length - 1)
+                    val keepDigits = dispParts
+                        .dropLast(1)
+                        .sumOf { pinyinToT9Digits(it).length.coerceAtLeast(1) }
+                        .coerceIn(0, rawInput.length - 1)
                     rawInput.delete(keepDigits, rawInput.length)
                 }
             }

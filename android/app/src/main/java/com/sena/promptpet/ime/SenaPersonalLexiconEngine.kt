@@ -260,6 +260,7 @@ object SenaSceneAndColdStartOverlay {
         Triple("搞定了", "gao'ding'le", 5050 to ImeHostScene.GENERAL),
         // Workplace & Collaboration
         Triple("颗粒度", "ke'li'du", 4950 to ImeHostScene.WORK_OFFICE),
+        Triple("对齐", "dui'qi", 3600 to ImeHostScene.WORK_OFFICE),
         Triple("对齐一下", "dui'qi'yi'xia", 5250 to ImeHostScene.WORK_OFFICE),
         Triple("同步一下", "tong'bu'yi'xia", 5200 to ImeHostScene.WORK_OFFICE),
         Triple("已发邮箱", "yi'fa'you'xiang", 5000 to ImeHostScene.WORK_OFFICE),
