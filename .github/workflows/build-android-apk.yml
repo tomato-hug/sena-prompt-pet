@@ -57,7 +57,7 @@ jobs:
           if [ -n "$PUBLISH_TAG" ]; then
             VERSION_NAME="${PUBLISH_TAG#v}"
           else
-            BUILD_SEQ=$((RUN_NUM - 2))
+            BUILD_SEQ=$((RUN_NUM - 3))
             VERSION_NAME="2.2.0-mobile.${BUILD_SEQ}"
           fi
 

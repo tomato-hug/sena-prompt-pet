@@ -1878,12 +1878,14 @@ class SenaPinyinImeEngine(
             SenaSceneAndColdStartOverlay.BY_EXACT_SPACED[joinedExact]?.forEach { ov ->
                 val sceneDelta = SenaSceneAndColdStartOverlay.effectiveOverlayWeight(ov, activeScene) - ov.baseWeight
                 val pDelta = personalStore.computePersonalBoostScore(ov.word, nowMs) + contextBonusFor(ov.word)
-                mergePhraseHit(ov.word, ov.baseWeight + 4000, sceneDelta + pDelta)
+                mergePhraseHit(ov.word, ov.baseWeight + 5200, sceneDelta + pDelta)
             }
-            SenaSceneAndColdStartOverlay.BY_COMPACT[rawClean]?.forEach { ov ->
-                val sceneDelta = SenaSceneAndColdStartOverlay.effectiveOverlayWeight(ov, activeScene) - ov.baseWeight
-                val pDelta = personalStore.computePersonalBoostScore(ov.word, nowMs) + contextBonusFor(ov.word)
-                mergePhraseHit(ov.word, ov.baseWeight + 3800, sceneDelta + pDelta)
+            if (!hasManualApostrophe) {
+                SenaSceneAndColdStartOverlay.BY_COMPACT[rawClean]?.forEach { ov ->
+                    val sceneDelta = SenaSceneAndColdStartOverlay.effectiveOverlayWeight(ov, activeScene) - ov.baseWeight
+                    val pDelta = personalStore.computePersonalBoostScore(ov.word, nowMs) + contextBonusFor(ov.word)
+                    mergePhraseHit(ov.word, ov.baseWeight + 4800, sceneDelta + pDelta)
+                }
             }
         }
         if (pureJianpin) {
@@ -1918,14 +1920,14 @@ class SenaPinyinImeEngine(
         }
 
         if (!hasInvalidAscii) {
-            collectIds(lex.byExactSpaced[joinedExact], bonus = 4000)
-            if (joinedExact.replace("'", "") != rawClean) {
-                collectIds(lex.byCompact[rawClean], bonus = 3800)
+            collectIds(lex.byExactSpaced[joinedExact], bonus = 5200)
+            if (!hasManualApostrophe && joinedExact.replace("'", "") != rawClean) {
+                collectIds(lex.byCompact[rawClean], bonus = 4800)
             }
             if (syllables.size == 2 && syllables[1].length == 1) {
                 collectIds(lex.bySylPlusInitial["${syllables[0]}'${syllables[1]}"], bonus = 3200)
             }
-            if (rawClean.length in 3..6) {
+            if (!hasManualApostrophe && rawClean.length in 3..6) {
                 collectIds(lex.byCompactPrefix[rawClean], bonus = 400)
             }
         }

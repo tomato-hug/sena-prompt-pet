@@ -1678,7 +1678,7 @@ class SenaImeAndRelayTest {
 
         engine.clear()
         engine.primeContextFromEditor("昨晚突发")
-        for (c in "845426") engine.appendKey(c, ImeKeyboardLayout.T9_PINYIN)
+        for (c in "7445426") engine.appendKey(c, ImeKeyboardLayout.T9_PINYIN)
         assertEquals("事件", engine.decodeCurrent(ImeKeyboardLayout.T9_PINYIN).candidates.first().text)
 
         engine.clear()

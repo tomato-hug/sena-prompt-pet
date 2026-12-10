@@ -558,8 +558,9 @@ class KeyboardTouchPlaneController(
             val idx = slot.actionSelectedIdx
             if (idx != null && idx in hadActionMenu.options.indices) {
                 slot.committed = true
+                val execT0 = System.nanoTime()
                 callbacks.onCommitActionLongPressOption(hadActionMenu.options[idx])
-                val totalMicros = ((System.nanoTime().coerceAtLeast(nowNano) - slot.downNano).coerceAtLeast(0L)) / 1_000L
+                val totalMicros = holdMicros + ((System.nanoTime() - execT0).coerceAtLeast(0L)) / 1_000L
                 telemetryProbe?.recordOutcome(
                     pointerId = slot.pointerId,
                     spec = slot.initialSpec,
@@ -591,8 +592,9 @@ class KeyboardTouchPlaneController(
             val idx = slot.t9SelectedIdx
             if (idx != null && idx in hadT9Menu.options.indices) {
                 slot.committed = true
+                val execT0 = System.nanoTime()
                 callbacks.onCommitT9PopupToken(hadT9Menu.options[idx])
-                val totalMicros = ((System.nanoTime().coerceAtLeast(nowNano) - slot.downNano).coerceAtLeast(0L)) / 1_000L
+                val totalMicros = holdMicros + ((System.nanoTime() - execT0).coerceAtLeast(0L)) / 1_000L
                 telemetryProbe?.recordOutcome(
                     pointerId = slot.pointerId,
                     spec = slot.initialSpec,
@@ -624,8 +626,9 @@ class KeyboardTouchPlaneController(
             val sec = slot.initialSpec.secondaryToken
             if (!sec.isNullOrEmpty()) {
                 slot.committed = true
+                val execT0 = System.nanoTime()
                 callbacks.onCommitSecondaryToken(sec)
-                val totalMicros = ((System.nanoTime().coerceAtLeast(nowNano) - slot.downNano).coerceAtLeast(0L)) / 1_000L
+                val totalMicros = holdMicros + ((System.nanoTime() - execT0).coerceAtLeast(0L)) / 1_000L
                 telemetryProbe?.recordOutcome(
                     pointerId = slot.pointerId,
                     spec = slot.initialSpec,
@@ -814,14 +817,15 @@ class KeyboardTouchPlaneController(
         if (slot.committed || slot.cancelled) return
         slot.committed = true
         val holdMicros = ((nowNano - slot.downNano).coerceAtLeast(0L)) / 1_000L
+        val execStartNano = System.nanoTime()
         when (target.kind) {
             TouchKeyKind.QWERTY_LETTER -> callbacks.onCommitQwertyLetter(target.primaryChar)
             TouchKeyKind.T9_CELL -> callbacks.onCommitT9Tap(target)
             TouchKeyKind.ACTION_TAP -> target.onTapAction?.invoke()
             TouchKeyKind.REPEAT_BACKSPACE -> callbacks.onTriggerBackspace()
         }
-        val afterCommitNano = System.nanoTime().coerceAtLeast(nowNano)
-        val downToCommitMicros = ((afterCommitNano - slot.downNano).coerceAtLeast(0L)) / 1_000L
+        val execMicros = ((System.nanoTime() - execStartNano).coerceAtLeast(0L)) / 1_000L
+        val downToCommitMicros = holdMicros + execMicros
         telemetryProbe?.recordOutcome(
             pointerId = slot.pointerId,
             spec = target,
