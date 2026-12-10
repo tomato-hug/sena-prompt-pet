@@ -7303,7 +7303,22 @@ function encodeWebpFromPng(pngPath, exactLossless = false, destWebpPath = null) 
   const tmpWebpPath = `/tmp/enc_${process.pid}_${path.basename(finalWebpPath)}`;
   const args = exactLossless
     ? ['-mt', '-lossless', '-z', '3', '-quiet', pngPath, '-o', tmpWebpPath]
-    : ['-mt', '-near_lossless', '60', '-z', '1', '-quiet', pngPath, '-o', tmpWebpPath];
+    : [
+        '-mt',
+        '-q',
+        '94',
+        '-alpha_q',
+        '100',
+        '-alpha_method',
+        '1',
+        '-sharp_yuv',
+        '-m',
+        '4',
+        '-quiet',
+        pngPath,
+        '-o',
+        tmpWebpPath,
+      ];
   try {
     execFileSync(CWEBP_BIN, args);
     fs.copyFileSync(tmpWebpPath, finalWebpPath);
