@@ -1446,14 +1446,14 @@ class SenaImeAndRelayTest {
             val store2 = SenaPersonalLexiconStore(datFile, bakFile)
             assertEquals(PersonalStoreLoadStatus.PRIMARY_OK, store2.loadFromDiskWithSelfHealing())
             assertTrue(store2.isSuppressed("测试脏词"))
-            assertTrue(store2.matchCustomPhrases("lin'xing'nai", "linxingnai").any { it.first == "林星奈" })
+            assertTrue(store2.matchCustomPhrases("lin'xing'nai", "linxingnai", "lxn", 15_000L).any { it.first == "林星奈" })
             assertEquals("纠缠", store2.snapshotUserBigrams()["量子"]?.firstOrNull()?.first)
 
             // 2. Corrupt primary .dat -> automatic self-healing recovery from .bak
             datFile.writeText("SENA_ULEX_V1|deadbeef|99\nCORRUPT_PAYLOAD", Charsets.UTF_8)
             val store3 = SenaPersonalLexiconStore(datFile, bakFile)
             assertEquals(PersonalStoreLoadStatus.RECOVERED_FROM_BACKUP, store3.loadFromDiskWithSelfHealing())
-            assertTrue(store3.matchCustomPhrases("lin'xing'nai", "linxingnai").any { it.first == "林星奈" })
+            assertTrue(store3.matchCustomPhrases("lin'xing'nai", "linxingnai", "lxn", 15_000L).any { it.first == "林星奈" })
             assertTrue(store3.isSuppressed("测试脏词"))
 
             // 3. Double corruption (.dat + .bak) -> zero crash, isolates corrupt file & resets cleanly
