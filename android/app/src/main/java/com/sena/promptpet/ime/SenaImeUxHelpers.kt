@@ -308,3 +308,243 @@ data class ActionLongPressMenuSpec(
         }
     }
 }
+
+enum class SelectionSyncAction {
+    NO_OP,
+    EXTERNAL_CURSOR_RESET_COMPOSING,
+}
+
+/**
+ * Pure-JVM local Editor Cursor, Composing-Span & Committed-Tail Tracker inspired by
+ * `Helium314/HeliBoard` (`RichInputConnection`), `fcitx5-android` (`CursorTracker`), and `osfans/trime`.
+ *
+ * Eliminates synchronous cross-process `InputConnection` Binder read IPCs (`getTextBeforeCursor`,
+ * `getSelectedText`) from the per-keystroke / per-commit / 56ms-repeat-backspace hot path,
+ * deduplicates identical `setComposingText` calls, enables in-place `finishComposingText()` commits
+ * when composing text already matches the commit string, and detects external cursor moves or
+ * host-app input clearing (`onUpdateSelection`) so stale Pinyin compositions never leak.
+ */
+class ImeEditorStateTracker(
+    private val maxTailChars: Int = 24,
+) {
+    var selStart: Int = -1
+        private set
+    var selEnd: Int = -1
+        private set
+    var lastSentComposingText: String = ""
+        private set
+
+    var ipcComposingSkippedCount: Long = 0L
+        private set
+    var inPlaceFinishCommitCount: Long = 0L
+        private set
+    var externalComposingResetCount: Long = 0L
+        private set
+
+    private val expectedCursorEnds = ArrayDeque<Int>(16)
+    private val committedTail = StringBuilder(maxTailChars + 8)
+
+    val hasActiveSelection: Boolean
+        get() = selStart >= 0 && selEnd >= 0 && selStart != selEnd
+
+    fun committedTailString(): String = committedTail.toString()
+
+    fun onStartEditor(
+        initialSelStart: Int,
+        initialSelEnd: Int,
+        initialBeforeCursor: String? = null,
+    ) {
+        selStart = initialSelStart
+        selEnd = initialSelEnd
+        lastSentComposingText = ""
+        expectedCursorEnds.clear()
+        committedTail.setLength(0)
+        if (!initialBeforeCursor.isNullOrEmpty()) {
+            appendCommittedTail(initialBeforeCursor)
+        }
+    }
+
+    /**
+     * Returns `true` ONLY when [nextComposing] differs from [lastSentComposingText],
+     * skipping redundant `InputConnection.setComposingText` Binder IPC calls.
+     */
+    fun shouldDispatchComposingText(nextComposing: String): Boolean {
+        if (nextComposing == lastSentComposingText) {
+            ipcComposingSkippedCount++
+            return false
+        }
+        return true
+    }
+
+    fun onComposingTextDispatched(nextComposing: String) {
+        val prevLen = lastSentComposingText.length
+        lastSentComposingText = nextComposing
+        if (selStart >= 0 && selEnd >= 0) {
+            val baseStart = if (prevLen > 0) (minOf(selStart, selEnd) - prevLen).coerceAtLeast(0) else minOf(selStart, selEnd)
+            val predictedEnd = baseStart + nextComposing.length
+            selStart = predictedEnd
+            selEnd = predictedEnd
+            enqueueExpectedCursorEnd(predictedEnd)
+        }
+    }
+
+    /**
+     * Fast-path from `fcitx5-android` & `osfans/trime`: when active composing text in the host editor
+     * is already identical to [committedText] (e.g. English word or raw ASCII commit), calling
+     * `ic.finishComposingText()` commits in-place without tearing down and re-inserting text spans.
+     */
+    fun canFinishComposingInPlace(committedText: String): Boolean =
+        committedText.isNotEmpty() && lastSentComposingText == committedText
+
+    fun onTextCommitted(committedText: String, finishedInPlace: Boolean = false) {
+        val prevCompLen = lastSentComposingText.length
+        lastSentComposingText = ""
+        if (finishedInPlace) {
+            inPlaceFinishCommitCount++
+        }
+        if (committedText.isNotEmpty()) {
+            appendCommittedTail(committedText)
+        }
+        if (selStart >= 0 && selEnd >= 0) {
+            val replaceStart = if (prevCompLen > 0) {
+                (minOf(selStart, selEnd) - prevCompLen).coerceAtLeast(0)
+            } else {
+                minOf(selStart, selEnd)
+            }
+            val predictedEnd = replaceStart + committedText.length
+            selStart = predictedEnd
+            selEnd = predictedEnd
+            enqueueExpectedCursorEnd(predictedEnd)
+        }
+    }
+
+    fun onComposingCleared() {
+        val prevCompLen = lastSentComposingText.length
+        lastSentComposingText = ""
+        if (prevCompLen > 0 && selStart >= 0) {
+            val predictedEnd = (minOf(selStart, selEnd) - prevCompLen).coerceAtLeast(0)
+            selStart = predictedEnd
+            selEnd = predictedEnd
+            enqueueExpectedCursorEnd(predictedEnd)
+        }
+    }
+
+    fun onBackspaceDeletedCommitted(codeUnitsDeleted: Int = 1) {
+        lastSentComposingText = ""
+        if (hasActiveSelection) {
+            val collapsed = minOf(selStart, selEnd).coerceAtLeast(0)
+            selStart = collapsed
+            selEnd = collapsed
+            enqueueExpectedCursorEnd(collapsed)
+            return
+        }
+        if (codeUnitsDeleted > 0 && committedTail.isNotEmpty()) {
+            val drop = minOf(codeUnitsDeleted, committedTail.length)
+            committedTail.delete(committedTail.length - drop, committedTail.length)
+        }
+        if (selStart > 0) {
+            val nextPos = (selStart - codeUnitsDeleted.coerceAtLeast(1)).coerceAtLeast(0)
+            selStart = nextPos
+            selEnd = nextPos
+            enqueueExpectedCursorEnd(nextPos)
+        }
+    }
+
+    /**
+     * Zero-IPC check for double-space-to-period (`"a "` -> `"a。"` / `"a. "`):
+     * returns `true` if the local committed tail ends with a non-whitespace char followed by `' '`.
+     */
+    fun canConvertDoubleSpaceToPeriod(): Boolean {
+        val len = committedTail.length
+        if (len < 2) return false
+        return committedTail[len - 1] == ' ' && !committedTail[len - 2].isWhitespace()
+    }
+
+    fun onDoubleSpaceConvertedToPeriod(periodText: String) {
+        if (committedTail.isNotEmpty() && committedTail.last() == ' ') {
+            committedTail.deleteCharAt(committedTail.length - 1)
+        }
+        appendCommittedTail(periodText)
+        if (selStart >= 1) {
+            val nextPos = (selStart - 1 + periodText.length).coerceAtLeast(0)
+            selStart = nextPos
+            selEnd = nextPos
+            enqueueExpectedCursorEnd(nextPos)
+        }
+    }
+
+    /**
+     * Reconciles asynchronous `InputMethodService.onUpdateSelection` callbacks from the host editor:
+     * - Consumes predicted cursor updates caused by our own `setComposingText` / `commitText` (`NO_OP`).
+     * - Detects external cursor jumps outside `[candidatesStart, candidatesEnd]` or host-app field
+     *   clears (e.g. user tapped WeChat Send button while Pinyin was composing) -> `EXTERNAL_CURSOR_RESET_COMPOSING`.
+     */
+    fun onUpdateSelection(
+        @Suppress("UNUSED_PARAMETER") oldSelStart: Int,
+        @Suppress("UNUSED_PARAMETER") oldSelEnd: Int,
+        newSelStart: Int,
+        newSelEnd: Int,
+        candidatesStart: Int,
+        candidatesEnd: Int,
+        isEngineComposing: Boolean,
+    ): SelectionSyncAction {
+        selStart = newSelStart
+        selEnd = newSelEnd
+
+        if (newSelStart == newSelEnd) {
+            val matchIdx = expectedCursorEnds.indexOf(newSelEnd)
+            if (matchIdx >= 0) {
+                repeat(matchIdx + 1) {
+                    if (expectedCursorEnds.isNotEmpty()) expectedCursorEnds.removeFirst()
+                }
+                return SelectionSyncAction.NO_OP
+            }
+        }
+
+        if (!isEngineComposing) {
+            if (newSelStart == 0 && newSelEnd == 0) {
+                committedTail.setLength(0)
+            }
+            lastSentComposingText = ""
+            return SelectionSyncAction.NO_OP
+        }
+
+        // Case 1: Host app cleared the input box while IME had an active composing span (e.g. tapped Send / Clear)
+        val hostClearedField = newSelStart == 0 &&
+            newSelEnd == 0 &&
+            candidatesStart < 0 &&
+            candidatesEnd < 0 &&
+            lastSentComposingText.isNotEmpty()
+
+        // Case 2: User explicitly tapped or selected outside the active composing span
+        val jumpedOutsideComposingSpan = candidatesStart >= 0 &&
+            candidatesEnd > candidatesStart &&
+            (newSelStart < candidatesStart || newSelEnd > candidatesEnd || newSelStart != newSelEnd)
+
+        if (hostClearedField || jumpedOutsideComposingSpan) {
+            lastSentComposingText = ""
+            expectedCursorEnds.clear()
+            if (newSelStart == 0 && newSelEnd == 0) {
+                committedTail.setLength(0)
+            }
+            externalComposingResetCount++
+            return SelectionSyncAction.EXTERNAL_CURSOR_RESET_COMPOSING
+        }
+
+        return SelectionSyncAction.NO_OP
+    }
+
+    private fun enqueueExpectedCursorEnd(pos: Int) {
+        if (expectedCursorEnds.size >= 16) {
+            expectedCursorEnds.removeFirst()
+        }
+        expectedCursorEnds.addLast(pos)
+    }
+
+    private fun appendCommittedTail(text: String) {
+        committedTail.append(text)
+        if (committedTail.length > maxTailChars) {
+            committedTail.delete(0, committedTail.length - maxTailChars)
+        }
+    }
+}

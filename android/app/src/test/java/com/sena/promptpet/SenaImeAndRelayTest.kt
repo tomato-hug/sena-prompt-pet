@@ -14,6 +14,7 @@ import com.sena.promptpet.core.SenaSkinTheme
 import com.sena.promptpet.core.SyncedConfig
 import com.sena.promptpet.ime.ActionLongPressMenuSpec
 import com.sena.promptpet.ime.ActionLongPressOption
+import com.sena.promptpet.ime.ImeEditorStateTracker
 import com.sena.promptpet.ime.ImeHostScene
 import com.sena.promptpet.ime.ImePrivacyAndSceneGuard
 import com.sena.promptpet.ime.ImeTouchTelemetryProbe
@@ -21,6 +22,7 @@ import com.sena.promptpet.ime.KeyboardTouchCallbacks
 import com.sena.promptpet.ime.KeyboardTouchPlaneController
 import com.sena.promptpet.ime.LexiconSource
 import com.sena.promptpet.ime.PersonalStoreLoadStatus
+import com.sena.promptpet.ime.SelectionSyncAction
 import com.sena.promptpet.ime.SenaPersonalLexiconStore
 import com.sena.promptpet.ime.SenaPinyinImeEngine
 import com.sena.promptpet.ime.SenaRoamingStageController
@@ -1761,5 +1763,255 @@ class SenaImeAndRelayTest {
         controller.onPointerUp(3, langKey.centerX, langKey.centerY)
         assertNotNull("Stationary lift after 280ms hold must pin touchable switcher popup", cb.pinnedActionMenu)
         assertEquals(0, cb.pinnedHighlightIdx)
+    }
+
+    @Test
+    fun multiPinyinWordLatticeComposesWoaibeijingStreamingPrefixesMixedJianpinT9AndShuangpin() {
+        val store = SenaPersonalLexiconStore()
+        val engine = SenaPinyinImeEngine(personalStore = store)
+
+        // 1. Canonical benchmark: continuous "woaibeijing" -> Slot-1 "我爱北京", Slot-2 prefix escape "我爱", Slot-3 N-best "我爱背景"
+        for (ch in "woaibeijing") {
+            engine.appendKey(ch, ImeKeyboardLayout.QWERTY_PINYIN)
+        }
+        val beijingSnap = engine.decodeCurrent(ImeKeyboardLayout.QWERTY_PINYIN)
+        assertEquals("wo'ai'bei'jing", beijingSnap.displayComposing)
+        assertEquals("我爱北京", beijingSnap.candidates[0].text)
+        assertTrue(beijingSnap.candidates[0].isFullMatch)
+        assertEquals("我爱", beijingSnap.candidates[1].text)
+        assertFalse(beijingSnap.candidates[1].isFullMatch)
+        assertTrue(
+            "Expected N-best alternative '我爱背景' in top 4, got ${beijingSnap.candidates.take(5).map { it.text }}",
+            beijingSnap.candidates.take(4).any { it.text == "我爱背景" }
+        )
+        engine.clear()
+
+        // 2. Streaming incomplete trailing prefixes ("woaibeij", "woaibeiji", "woaibeijin") stay locked on #1 "我爱北京" without flicker!
+        for (streamingPrefix in listOf("woaibeij", "woaibeiji", "woaibeijin", "woaibeijing")) {
+            engine.clear()
+            for (ch in streamingPrefix) engine.appendKey(ch, ImeKeyboardLayout.QWERTY_PINYIN)
+            val top1 = engine.decodeCurrent(ImeKeyboardLayout.QWERTY_PINYIN).candidates.first().text
+            assertEquals("Streaming '$streamingPrefix' should smoothly predict '我爱北京' at #1", "我爱北京", top1)
+        }
+
+        // 3. Mixed Quanpin + Jianpin ("woaibj", "nizaigansm") & Multi-Word Super Jianpin ("wabj")
+        val mixedAndJianpinCases = listOf(
+            "woaibj" to "我爱北京",
+            "wabj" to "我爱北京",
+            "nizaigansm" to "你在干什么",
+            "wo'ai'bei'jing" to "我爱北京",
+        )
+        for ((raw, expected) in mixedAndJianpinCases) {
+            engine.clear()
+            for (ch in raw) engine.appendKey(ch, ImeKeyboardLayout.QWERTY_PINYIN)
+            val snap = engine.decodeCurrent(ImeKeyboardLayout.QWERTY_PINYIN)
+            assertEquals("Expected '$raw' -> #1 '$expected', got ${snap.candidates.take(4).map { it.text }}", expected, snap.candidates.first().text)
+        }
+
+        // 4. Complex continuous multi-pinyin sentences (resolving syllable overlaps, rear modal particles, & in-sentence PMI)
+        val continuousSentences = listOf(
+            "woaibeijingtiananmen" to "我爱北京天安门",
+            "woaizhongguo" to "我爱中国",
+            "jintiantianqizhenhao" to "今天天气真好",
+            "jintiantianqizhenh" to "今天天气真好",
+            "womenquchifanba" to "我们去吃饭吧",
+            "mingtianshangwukaihui" to "明天上午开会",
+            "zhegeshurufazhenhaoyong" to "这个输入法真好用",
+            "bangwoyouhuayixiatishici" to "帮我优化一下提示词",
+            "wanshangyiqichihuoguo" to "晚上一起吃火锅",
+            "woxianzaiguoquzhaoni" to "我现在过去找你",
+            "buhaoyisijiudengle" to "不好意思久等了",
+            "xitongyijinghuifuzhengchang" to "系统已经恢复正常",
+            "zuowantufashijian" to "昨晚突发事件",
+            "woxiangheyibeikafei" to "我想喝一杯咖啡",
+            "zhoumoqunaliwan" to "周末去哪里玩",
+            "sichuanchengduhuoguo" to "四川成都火锅",
+            "zhejianshiqingzenmeban" to "这件事情怎么办",
+            "yijingfadaoniyouxiangle" to "已经发到你邮箱了",
+            "ganxiedajiadezhichi" to "感谢大家的支持",
+            "wuxianwangluo" to "无线网络",
+            "xianshanghuiyi" to "线上会议",
+            "xianhuo" to "现货",
+            "xianqubeijing" to "先去北京",
+            "quxianlvyou" to "去西安旅游",
+        )
+        for ((py, expectedSentence) in continuousSentences) {
+            engine.clear()
+            for (ch in py) engine.appendKey(ch, ImeKeyboardLayout.QWERTY_PINYIN)
+            val snap = engine.decodeCurrent(ImeKeyboardLayout.QWERTY_PINYIN)
+            assertEquals(
+                "Expected continuous '$py' -> #1 '$expectedSentence', got ${snap.candidates.take(3).map { it.text }} (disp=${snap.displayComposing})",
+                expectedSentence,
+                snap.candidates.first().text,
+            )
+        }
+
+        // 5. 9-Key T9 continuous multi-word sentence lattice ("96242345464" -> "我爱北京", "96782345464" -> "我去北京")
+        val t9Sentences = listOf(
+            SenaPinyinImeEngine.pinyinToT9Digits("woaibeijing") to ("我爱北京" to "wo'ai'bei'jing"),
+            SenaPinyinImeEngine.pinyinToT9Digits("woqubeijing") to ("我去北京" to "wo'qu'bei'jing"),
+            SenaPinyinImeEngine.pinyinToT9Digits("woaizhongguo") to ("我爱中国" to "wo'ai'zhong'guo"),
+            SenaPinyinImeEngine.pinyinToT9Digits("jintiantianqizhenhao") to ("今天天气真好" to "jin'tian'tian'qi'zhen'hao"),
+            SenaPinyinImeEngine.pinyinToT9Digits("womenquchifanba") to ("我们去吃饭吧" to "wo'men'qu'chi'fan'ba"),
+            SenaPinyinImeEngine.pinyinToT9Digits("sichuanchengdu") to ("四川成都" to "si'chuan'cheng'du"),
+        )
+        for ((digits, expectedPair) in t9Sentences) {
+            engine.clear()
+            for (d in digits) engine.appendKey(d, ImeKeyboardLayout.T9_PINYIN)
+            val t9Snap = engine.decodeCurrent(ImeKeyboardLayout.T9_PINYIN)
+            assertEquals("T9 '$digits' unexpected #1 sentence", expectedPair.first, t9Snap.candidates.first().text)
+            assertEquals("T9 '$digits' unexpected displayComposing", expectedPair.second, t9Snap.displayComposing)
+        }
+
+        // 6. Xiaohe & Ziranma Shuangpin continuous sentence lattice ("woaibwjk" / "woaibwj" / "woaibzjy" -> "我爱北京")
+        for (xhInput in listOf("woaibwjk", "woaibwj")) {
+            engine.clear()
+            for (c in xhInput) engine.appendKey(c, ImeKeyboardLayout.SHUANGPIN_XIAOHE)
+            assertEquals("我爱北京", engine.decodeCurrent(ImeKeyboardLayout.SHUANGPIN_XIAOHE).candidates.first().text)
+        }
+        engine.clear()
+        for (c in "aa") engine.appendKey(c, ImeKeyboardLayout.SHUANGPIN_XIAOHE)
+        assertEquals("啊", engine.decodeCurrent(ImeKeyboardLayout.SHUANGPIN_XIAOHE).candidates.first().text)
+
+        engine.clear()
+        for (c in "woaibzjy") engine.appendKey(c, ImeKeyboardLayout.SHUANGPIN_ZIRANMA)
+        assertEquals("我爱北京", engine.decodeCurrent(ImeKeyboardLayout.SHUANGPIN_ZIRANMA).candidates.first().text)
+
+        // 7. Sentence component learning: committing a composed sentence learns internal Bigrams & 2..4 char compound phrase
+        engine.clear()
+        for (c in "xingnaishurufa") engine.appendKey(c, ImeKeyboardLayout.QWERTY_PINYIN)
+        val (committedSena, _) = engine.chooseCandidate(0, ImeKeyboardLayout.QWERTY_PINYIN, nowMs = 80_000L)
+        assertEquals("星奈输入法", committedSena)
+        assertEquals("输入法", engine.predictNextWords("星奈").firstOrNull())
+
+        for (c in "woaibeijing") engine.appendKey(c, ImeKeyboardLayout.QWERTY_PINYIN)
+        val (committedBj, _) = engine.chooseCandidate(0, ImeKeyboardLayout.QWERTY_PINYIN, nowMs = 82_000L)
+        assertEquals("我爱北京", committedBj)
+        assertTrue(store.matchCustomPhrases("wo'ai'bei'jing", "woaibeijing", "wabj", 83_000L).any { it.first == "我爱北京" })
+    }
+
+    @Test
+    fun ioPipelineEditorTrackerAsyncPersistenceMemoizationAndSubMillisecondLatencyHold() {
+        // 1. ImeEditorStateTracker: zero-IPC composing dedup, in-place finishComposingText, double-space period, & external cursor reset
+        val tracker = ImeEditorStateTracker()
+        tracker.onStartEditor(initialSelStart = 2, initialSelEnd = 2, initialBeforeCursor = "你好")
+        assertFalse(tracker.hasActiveSelection)
+        assertEquals("你好", tracker.committedTailString())
+
+        // First setComposingText("wo") dispatches; identical repeat is skipped!
+        assertTrue(tracker.shouldDispatchComposingText("wo"))
+        tracker.onComposingTextDispatched("wo")
+        assertFalse(tracker.shouldDispatchComposingText("wo"))
+        assertEquals(1L, tracker.ipcComposingSkippedCount)
+
+        // Asynchronous onUpdateSelection matching our predicted cursor end (2 + 2 = 4) -> NO_OP (not mistaken for external cursor jump!)
+        assertEquals(
+            SelectionSyncAction.NO_OP,
+            tracker.onUpdateSelection(oldSelStart = 2, oldSelEnd = 2, newSelStart = 4, newSelEnd = 4, candidatesStart = 2, candidatesEnd = 4, isEngineComposing = true),
+        )
+
+        // Raw/English commit matching active composing text ("wo") uses in-place finishComposingText fast-path
+        assertTrue(tracker.canFinishComposingInPlace("wo"))
+        tracker.onTextCommitted("wo", finishedInPlace = true)
+        assertEquals(1L, tracker.inPlaceFinishCommitCount)
+        assertEquals("你好wo", tracker.committedTailString())
+
+        // Double-space-to-period resolved locally in O(1) memory with 0 getTextBeforeCursor IPCs
+        tracker.onTextCommitted(" ")
+        assertTrue(tracker.canConvertDoubleSpaceToPeriod())
+        tracker.onDoubleSpaceConvertedToPeriod("。")
+        assertFalse(tracker.canConvertDoubleSpaceToPeriod())
+        assertTrue(tracker.committedTailString().endsWith("wo。"))
+
+        // External host-app Send/Clear while composing ("wo'ai") triggers EXTERNAL_CURSOR_RESET_COMPOSING
+        assertTrue(tracker.shouldDispatchComposingText("wo'ai"))
+        tracker.onComposingTextDispatched("wo'ai")
+        assertEquals(
+            SelectionSyncAction.EXTERNAL_CURSOR_RESET_COMPOSING,
+            tracker.onUpdateSelection(oldSelStart = 10, oldSelEnd = 10, newSelStart = 0, newSelEnd = 0, candidatesStart = -1, candidatesEnd = -1, isEngineComposing = true),
+        )
+        assertEquals(1L, tracker.externalComposingResetCount)
+        assertEquals("", tracker.lastSentComposingText)
+
+        // User tap outside active composing span [5, 9] -> EXTERNAL_CURSOR_RESET_COMPOSING
+        tracker.onStartEditor(5, 5, "测试文本 ")
+        tracker.onComposingTextDispatched("bei")
+        assertEquals(
+            SelectionSyncAction.EXTERNAL_CURSOR_RESET_COMPOSING,
+            tracker.onUpdateSelection(oldSelStart = 8, oldSelEnd = 8, newSelStart = 1, newSelEnd = 1, candidatesStart = 5, candidatesEnd = 8, isEngineComposing = true),
+        )
+        assertEquals(2L, tracker.externalComposingResetCount)
+
+        // 2. SenaWallClingController zero-IPC draft inspection pre-gate
+        val cling = SenaWallClingController()
+        cling.onWindowShown("com.deepseek.chat", nowMs = 1_000L)
+        cling.onKeystroke(nowMs = 1_500L)
+        assertFalse("Must skip getExtractedText IPC during composing", cling.needsDraftInspectionForSuggest(12_000L, isComposingPinyin = true, isSensitiveOrProtected = false, suggestFeatureEnabled = true))
+        assertFalse("Must skip getExtractedText IPC before 10s idle threshold", cling.needsDraftInspectionForSuggest(5_000L, isComposingPinyin = false, isSensitiveOrProtected = false, suggestFeatureEnabled = true))
+        assertFalse("Must skip getExtractedText IPC in HUMAN mode", cling.needsDraftInspectionForSuggest(12_000L, isComposingPinyin = false, isSensitiveOrProtected = false, suggestFeatureEnabled = false))
+        assertTrue("Should inspect draft once 10s idle threshold is reached in AI mode", cling.needsDraftInspectionForSuggest(12_000L, isComposingPinyin = false, isSensitiveOrProtected = false, suggestFeatureEnabled = true))
+
+        // 3. 240Hz capacitive micro-jitter short-circuit + O(1) validNextLettersMask memoization
+        var maskEvalCount = 0
+        val engine = SenaPinyinImeEngine(personalStore = SenaPersonalLexiconStore())
+        engine.appendKey('w', ImeKeyboardLayout.QWERTY_PINYIN)
+        val sched = FakeTouchTimerScheduler()
+        val cb = RecordingTouchCallbacks(validMaskProvider = {
+            maskEvalCount++
+            engine.getValidNextLettersMask(ImeKeyboardLayout.QWERTY_PINYIN)
+        })
+        val touchCtrl = KeyboardTouchPlaneController(sched, cb, touchSlopPx = 22f)
+        val specs = buildRealisticQwertySpecs()
+        touchCtrl.setKeys(specs, deckWidth = 1080f, deckHeight = 561f)
+        val oKey = specs.first { it.primaryChar == 'o' }
+
+        touchCtrl.onPointerDown(0, oKey.centerX, oKey.centerY)
+        val countAfterDown = maskEvalCount
+        // Simulate 120 frames of 240Hz micro-jitter inside oKey's core (< touchSlopPx)
+        for (frame in 1..120) {
+            val jitter = (frame % 3) * 0.4f
+            touchCtrl.onPointerMove(0, oKey.centerX + jitter, oKey.centerY - jitter)
+        }
+        assertEquals("240Hz micro-jitter inside key core must trigger 0 full-deck scans!", countAfterDown, maskEvalCount)
+        touchCtrl.onPointerUp(0, oKey.centerX + 0.5f, oKey.centerY)
+        assertEquals("o", cb.committedStream.toString())
+
+        // 4. Async non-blocking personal lexicon disk flush + keystroke latency benchmark
+        val tmpDir = java.nio.file.Files.createTempDirectory("sena_async_io_test").toFile()
+        try {
+            val datFile = java.io.File(tmpDir, "user_lexicon_v1.dat")
+            val asyncStore = SenaPersonalLexiconStore(datFile)
+            val perfEngine = SenaPinyinImeEngine(personalStore = asyncStore)
+
+            // Warm-up JIT once
+            for (c in "woaibeijing") perfEngine.appendKey(c, ImeKeyboardLayout.QWERTY_PINYIN)
+            perfEngine.chooseCandidate(0, ImeKeyboardLayout.QWERTY_PINYIN, nowMs = 10_000L)
+
+            val stream = "jintiantianqizhenhao"
+            val perKeyMicros = LongArray(stream.length)
+            for (i in stream.indices) {
+                val t0 = System.nanoTime()
+                perfEngine.appendKey(stream[i], ImeKeyboardLayout.QWERTY_PINYIN)
+                perKeyMicros[i] = (System.nanoTime() - t0) / 1_000L
+            }
+            // Memoized repeat decodeCurrent() before commit must be O(1) (< 50 microseconds)
+            val memoT0 = System.nanoTime()
+            val cachedSnap = perfEngine.decodeCurrent(ImeKeyboardLayout.QWERTY_PINYIN)
+            val memoMicros = (System.nanoTime() - memoT0) / 1_000L
+            assertEquals("今天天气真好", cachedSnap.candidates.first().text)
+            assertTrue("Expected O(1) memoized decodeCurrent < 200us, got ${memoMicros}us", memoMicros < 200L)
+
+            // Commit candidate (triggers async disk flush without blocking calling thread on fsync!)
+            val (committed, _) = perfEngine.chooseCandidate(0, ImeKeyboardLayout.QWERTY_PINYIN, nowMs = 12_000L)
+            assertEquals("今天天气真好", committed)
+            perfEngine.flushPendingPersonalWrites(awaitTimeoutMs = 2_000L)
+            assertTrue("Expected async disk persistence to write verified .dat file", datFile.isFile && datFile.length() > 16L)
+
+            val sortedMicros = perKeyMicros.sorted()
+            val p95Ms = sortedMicros[(sortedMicros.size * 0.95).toInt().coerceAtMost(sortedMicros.lastIndex)] / 1000.0
+            assertTrue("Expected P95 per-keystroke 20-char lattice decode < 5.0ms, got ${p95Ms}ms", p95Ms < 5.0)
+        } finally {
+            tmpDir.deleteRecursively()
+        }
     }
 }

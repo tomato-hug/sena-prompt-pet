@@ -171,6 +171,7 @@ class SenaCompanionImeService : InputMethodService() {
 
     private val pinyinEngine: SenaPinyinImeEngine by lazy { SenaPinyinImeEngine(applicationContext) }
     private val icController = SafeInputConnectionController()
+    private val editorStateTracker = ImeEditorStateTracker(maxTailChars = 24)
     private val clingController = SenaWallClingController()
     private val roamingController = SenaRoamingStageController()
     private val audienceTracker = AudienceSessionTracker()
@@ -229,6 +230,14 @@ class SenaCompanionImeService : InputMethodService() {
     private var activeT9Key1TopTv: TextView? = null
     private var activeT9RightSepPunctTv: TextView? = null
     private var activeT9LeftRailCol: LinearLayout? = null
+    private val t9LeftRailSylPool = ArrayList<TextView>(12)
+    private var t9LeftRailDividerView: View? = null
+    private val t9LeftRailPunctPool = ArrayList<TextView>(6)
+    private var lastAppliedQwertyUpperCase: Boolean? = null
+    private var lastAppliedShiftVisualState: ShiftState? = null
+    private var lastAppliedCandFontSp: Float = -1f
+    private var lastAppliedCandPadV: Int = -1
+    private var lastAppliedTopBarSignature: String = ""
 
     private val candidateViewPool = ArrayList<TextView>(CANDIDATE_POOL_CAPACITY)
     private var activePooledCandCount: Int = 0
@@ -419,20 +428,30 @@ class SenaCompanionImeService : InputMethodService() {
             if (root == null || !root.isAttachedToWindow || root.windowVisibility != View.VISIBLE) {
                 return
             }
+            val nowMs = System.currentTimeMillis()
             val cfg = SenaNativePrefs.fastCachedConfig(this@SenaCompanionImeService)
-            val draft = if (pinyinEngine.isComposing || icController.isProtectedField) {
-                ""
-            } else {
+            val isProtectedOrLocked = icController.isProtectedField || !SenaNativePrefs.isUserUnlocked(this@SenaCompanionImeService)
+            val suggestEnabled = cfg.idleSuggestEnabled && activeAudienceMode == AudienceMode.AI
+            // Zero-IPC Pre-Gate: ONLY call getExtractedText across Binder IPC once the 10s idle threshold is reached!
+            val draft = if (clingController.needsDraftInspectionForSuggest(
+                    nowMs = nowMs,
+                    isComposingPinyin = pinyinEngine.isComposing,
+                    isSensitiveOrProtected = isProtectedOrLocked,
+                    suggestFeatureEnabled = suggestEnabled,
+                )
+            ) {
                 icController.peekCurrentDraftForIdleCheck(currentInputConnection)
+            } else {
+                ""
             }
             val hasSecret = draft.isNotEmpty() && PromptCompilerEngine.containsSensitiveSecret(draft)
             val prev = clingController.state
             val next = clingController.onIdleTick(
-                nowMs = System.currentTimeMillis(),
+                nowMs = nowMs,
                 currentDraftText = draft,
                 isComposingPinyin = pinyinEngine.isComposing,
-                isSensitiveOrProtected = icController.isProtectedField || !SenaNativePrefs.isUserUnlocked(this@SenaCompanionImeService),
-                suggestFeatureEnabled = cfg.idleSuggestEnabled && activeAudienceMode == AudienceMode.AI,
+                isSensitiveOrProtected = isProtectedOrLocked,
+                suggestFeatureEnabled = suggestEnabled,
                 containsSecret = hasSecret,
             )
             if (next != prev) {
@@ -446,8 +465,10 @@ class SenaCompanionImeService : InputMethodService() {
                     )
                 }
                 ensureRoamingLoopState()
+                refreshTopBarState()
+            } else if (icController.canUndoNow()) {
+                refreshTopBarState()
             }
-            refreshTopBarState()
             mainHandler.postDelayed(this, 500L)
         }
     }
@@ -1171,6 +1192,13 @@ class SenaCompanionImeService : InputMethodService() {
         }
     }
 
+    private fun setTextIfChanged(tv: TextView?, nextText: String) {
+        if (tv == null) return
+        if (tv.text?.toString() != nextText) {
+            tv.text = nextText
+        }
+    }
+
     private fun bindPooledHorizontalCandidates(
         labels: List<String>,
         verticalPadDp: Int,
@@ -1183,22 +1211,36 @@ class SenaCompanionImeService : InputMethodService() {
         val padV = dp(verticalPadDp)
         val accentColor = Color.parseColor(activeTheme.accentHex)
         val primaryColor = Color.parseColor(activeTheme.textPrimaryHex)
+        val fontOrPadChanged = candFontSp != lastAppliedCandFontSp || padV != lastAppliedCandPadV
+        lastAppliedCandFontSp = candFontSp
+        lastAppliedCandPadV = padV
 
+        val prevHover = activePooledHoveredIdx
         activePooledHoveredIdx = null
         activePooledCandCount = count
         activePooledCandCommit = onCommit
-        candScroll.scrollTo(0, 0)
+        if (candScroll.scrollX != 0) {
+            candScroll.scrollTo(0, 0)
+        }
 
         for (i in 0 until count) {
             val tv = candidateViewPool[i]
             val isPrimary = i == 0
-            tv.text = labels[i]
-            tv.alpha = 1.0f
-            tv.background = null
-            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, candFontSp)
-            tv.setTypeface(null, if (isPrimary) Typeface.BOLD else Typeface.NORMAL)
-            tv.setTextColor(if (isPrimary) accentColor else primaryColor)
-            tv.setPadding(padH, padV, padH, padV)
+            setTextIfChanged(tv, labels[i])
+            if (tv.alpha != 1.0f) tv.alpha = 1.0f
+            if (prevHover == i && tv.background != null) tv.background = null
+            if (fontOrPadChanged) {
+                tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, candFontSp)
+                tv.setPadding(padH, padV, padH, padV)
+            }
+            val targetColor = if (isPrimary) accentColor else primaryColor
+            if (tv.currentTextColor != targetColor) {
+                tv.setTextColor(targetColor)
+            }
+            val wantBold = isPrimary
+            if ((tv.typeface?.isBold == true) != wantBold) {
+                tv.setTypeface(null, if (wantBold) Typeface.BOLD else Typeface.NORMAL)
+            }
             if (tv.visibility != View.VISIBLE) {
                 tv.visibility = View.VISIBLE
             }
@@ -1247,6 +1289,14 @@ class SenaCompanionImeService : InputMethodService() {
         activeT9Key1TopTv = null
         activeT9RightSepPunctTv = null
         activeT9LeftRailCol = null
+        t9LeftRailSylPool.clear()
+        t9LeftRailDividerView = null
+        t9LeftRailPunctPool.clear()
+        lastAppliedQwertyUpperCase = null
+        lastAppliedShiftVisualState = null
+        lastAppliedCandFontSp = -1f
+        lastAppliedCandPadV = -1
+        lastAppliedTopBarSignature = ""
 
         val innerView: View = when (subPanelMode) {
             SubPanelMode.NUMERIC_123 -> buildNumeric123Deck(cfg)
@@ -1283,20 +1333,23 @@ class SenaCompanionImeService : InputMethodService() {
             return
         }
         val composing = pinyinEngine.isComposing
-        activeEnterKeyTv?.text = if (composing) "确认" else currentImeActionLabel
-        activeQwertySepKeyTv?.text = if (composing) "分词" else "，"
-        activeT9Key1TopTv?.text = if (composing) "分词" else "，/ ."
-        activeT9RightSepPunctTv?.text = if (composing) "分词" else "。"
+        setTextIfChanged(activeEnterKeyTv, if (composing) "确认" else currentImeActionLabel)
+        setTextIfChanged(activeQwertySepKeyTv, if (composing) "分词" else "，")
+        setTextIfChanged(activeT9Key1TopTv, if (composing) "分词" else "，/ .")
+        setTextIfChanged(activeT9RightSepPunctTv, if (composing) "分词" else "。")
 
         activeEnglishShiftKeyTv?.let { shiftTv ->
-            val shiftActive = shiftState != ShiftState.OFF
-            shiftTv.text = if (shiftState == ShiftState.CAPS_LOCK) "⇪" else "⇧"
-            shiftTv.setTextColor(Color.parseColor(if (shiftActive) activeTheme.accentHex else activeTheme.textPrimaryHex))
-            shiftTv.background = sogouKeyBg(
-                if (shiftActive) activeTheme.keyPrimaryHex else activeTheme.keyFuncHex,
-                activeTheme.keyFuncRimHex,
-                cornerDp = 6
-            )
+            if (lastAppliedShiftVisualState != shiftState) {
+                lastAppliedShiftVisualState = shiftState
+                val shiftActive = shiftState != ShiftState.OFF
+                setTextIfChanged(shiftTv, if (shiftState == ShiftState.CAPS_LOCK) "⇪" else "⇧")
+                shiftTv.setTextColor(Color.parseColor(if (shiftActive) activeTheme.accentHex else activeTheme.textPrimaryHex))
+                shiftTv.background = sogouKeyBg(
+                    if (shiftActive) activeTheme.keyPrimaryHex else activeTheme.keyFuncHex,
+                    activeTheme.keyFuncRimHex,
+                    cornerDp = 6
+                )
+            }
         }
         if (qwertyLetterViews.isNotEmpty()) {
             refreshQwertyLetterCase()
@@ -1773,55 +1826,99 @@ class SenaCompanionImeService : InputMethodService() {
         return deck
     }
 
-    private fun populateT9LeftRailColumn(leftCol: LinearLayout, snap: DecodeSnapshot) {
-        leftCol.removeAllViews()
-        val sylItems = snap.t9SidebarSyllables
+    private fun ensureT9LeftRailPoolInitialized(leftCol: LinearLayout) {
+        if (t9LeftRailSylPool.isNotEmpty()) return
         val defaultPuncts = listOf("。", "，", "？", "！", "、", "：")
-
-        if (sylItems.isNotEmpty()) {
-            for (syl in sylItems) {
-                val isLocked = syl == lockedT9SylUi
-                leftCol.addView(TextView(this).apply {
-                    text = syl
-                    gravity = Gravity.CENTER
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
-                    setTypeface(null, if (isLocked) Typeface.BOLD else Typeface.NORMAL)
-                    setTextColor(Color.parseColor(if (isLocked) activeTheme.accentHex else activeTheme.textPrimaryHex))
-                    background = flatPillBg(if (isLocked) activeTheme.keyPrimaryHex else "#00000000", cornerDp = 5)
-                    setPadding(dp(2), dp(8), dp(2), dp(8))
-                    layoutParams = LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT
-                    ).apply { bottomMargin = dp(2) }
-                    setOnClickListener {
-                        SenaHapticEngine.onLightTap(this@SenaCompanionImeService, this)
-                        lockedT9SylUi = if (lockedT9SylUi == syl) null else syl
-                        val nextSnap = if (lockedT9SylUi != null) {
-                            pinyinEngine.lockT9SyllableFilter(syl, ImeKeyboardLayout.T9_PINYIN)
-                        } else {
-                            pinyinEngine.lockT9SyllableFilter("", ImeKeyboardLayout.T9_PINYIN)
-                        }
-                        applyDecodeSnapshot(nextSnap)
-                        updateDynamicDeckChromeInPlace(nextSnap)
+        for (i in 0 until 12) {
+            val tv = TextView(this).apply {
+                gravity = Gravity.CENTER
+                visibility = View.GONE
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                setPadding(dp(2), dp(8), dp(2), dp(8))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(2) }
+                setOnClickListener {
+                    val syl = tag as? String ?: return@setOnClickListener
+                    if (syl.isEmpty()) return@setOnClickListener
+                    SenaHapticEngine.onLightTap(this@SenaCompanionImeService, this)
+                    lockedT9SylUi = if (lockedT9SylUi == syl) null else syl
+                    val nextSnap = if (lockedT9SylUi != null) {
+                        pinyinEngine.lockT9SyllableFilter(syl, ImeKeyboardLayout.T9_PINYIN)
+                    } else {
+                        pinyinEngine.lockT9SyllableFilter("", ImeKeyboardLayout.T9_PINYIN)
                     }
-                })
-            }
-            if (sylItems.size < 4) {
-                leftCol.addView(View(this).apply {
-                    setBackgroundColor(Color.parseColor(activeTheme.dividerHex))
-                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1).apply {
-                        topMargin = dp(3)
-                        bottomMargin = dp(3)
-                    }
-                })
-                for (p in defaultPuncts.take(4 - sylItems.size + 1)) {
-                    leftCol.addView(makeLeftRailPunctCell(p))
+                    applyDecodeSnapshot(nextSnap)
+                    updateDynamicDeckChromeInPlace(nextSnap)
                 }
             }
-        } else {
-            for (p in defaultPuncts) {
-                leftCol.addView(makeLeftRailPunctCell(p))
+            t9LeftRailSylPool.add(tv)
+            leftCol.addView(tv)
+        }
+        val div = View(this).apply {
+            visibility = View.GONE
+            setBackgroundColor(Color.parseColor(activeTheme.dividerHex))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1).apply {
+                topMargin = dp(3)
+                bottomMargin = dp(3)
             }
+        }
+        t9LeftRailDividerView = div
+        leftCol.addView(div)
+        for (p in defaultPuncts) {
+            val pTv = makeLeftRailPunctCell(p).apply { visibility = View.GONE }
+            t9LeftRailPunctPool.add(pTv)
+            leftCol.addView(pTv)
+        }
+    }
+
+    private fun populateT9LeftRailColumn(leftCol: LinearLayout, snap: DecodeSnapshot) {
+        ensureT9LeftRailPoolInitialized(leftCol)
+        val sylItems = snap.t9SidebarSyllables
+        val sylCount = minOf(sylItems.size, t9LeftRailSylPool.size)
+        val accentColor = Color.parseColor(activeTheme.accentHex)
+        val primaryColor = Color.parseColor(activeTheme.textPrimaryHex)
+
+        for (i in 0 until sylCount) {
+            val syl = sylItems[i]
+            val isLocked = syl == lockedT9SylUi
+            val tv = t9LeftRailSylPool[i]
+            tv.tag = syl
+            setTextIfChanged(tv, syl)
+            val wantBold = isLocked
+            if ((tv.typeface?.isBold == true) != wantBold) {
+                tv.setTypeface(null, if (wantBold) Typeface.BOLD else Typeface.NORMAL)
+            }
+            val targetColor = if (isLocked) accentColor else primaryColor
+            if (tv.currentTextColor != targetColor) {
+                tv.setTextColor(targetColor)
+            }
+            tv.background = if (isLocked) flatPillBg(activeTheme.keyPrimaryHex, cornerDp = 5) else null
+            if (tv.visibility != View.VISIBLE) tv.visibility = View.VISIBLE
+        }
+        for (i in sylCount until t9LeftRailSylPool.size) {
+            val tv = t9LeftRailSylPool[i]
+            tv.tag = null
+            if (tv.visibility != View.GONE) tv.visibility = View.GONE
+        }
+
+        val showDivider = sylCount in 1..3
+        val div = t9LeftRailDividerView
+        if (div != null) {
+            val wantDivVis = if (showDivider) View.VISIBLE else View.GONE
+            if (div.visibility != wantDivVis) div.visibility = wantDivVis
+        }
+
+        val punctShowCount = when {
+            sylCount == 0 -> t9LeftRailPunctPool.size
+            sylCount < 4 -> minOf(t9LeftRailPunctPool.size, 4 - sylCount + 1)
+            else -> 0
+        }
+        for (i in t9LeftRailPunctPool.indices) {
+            val pTv = t9LeftRailPunctPool[i]
+            val wantVis = if (i < punctShowCount) View.VISIBLE else View.GONE
+            if (pTv.visibility != wantVis) pTv.visibility = wantVis
         }
     }
 
@@ -2972,6 +3069,27 @@ class SenaCompanionImeService : InputMethodService() {
         updateDynamicDeckChromeInPlace(snap)
     }
 
+    private fun commitTextToHost(ic: android.view.inputmethod.InputConnection?, text: String) {
+        if (ic == null) return
+        if (editorStateTracker.canFinishComposingInPlace(text)) {
+            ic.finishComposingText()
+            editorStateTracker.onTextCommitted(text, finishedInPlace = true)
+            return
+        }
+        val hadComposingSpan = editorStateTracker.lastSentComposingText.isNotEmpty()
+        if (hadComposingSpan) {
+            ic.beginBatchEdit()
+            try {
+                ic.commitText(text, 1)
+            } finally {
+                ic.endBatchEdit()
+            }
+        } else {
+            ic.commitText(text, 1)
+        }
+        editorStateTracker.onTextCommitted(text, finishedInPlace = false)
+    }
+
     private fun onDigitOrPunctuationPressed(token: String) {
         notifyCompanionKeystroke()
         lastDirectSpaceMs = 0L
@@ -2979,10 +3097,7 @@ class SenaCompanionImeService : InputMethodService() {
         if (pinyinEngine.isComposing) {
             val committed = pinyinEngine.flushComposingTopCandidates(activeLayout)
             lockedT9SylUi = null
-            val ic = currentInputConnection
-            ic?.beginBatchEdit()
-            ic?.commitText(committed + token, 1)
-            ic?.endBatchEdit()
+            commitTextToHost(currentInputConnection, committed + token)
             val emptySnap = pinyinEngine.decodeCurrent(activeLayout)
             applyDecodeSnapshot(emptySnap, skipIcComposingUpdate = true)
             updateDynamicDeckChromeInPlace(emptySnap)
@@ -3002,13 +3117,16 @@ class SenaCompanionImeService : InputMethodService() {
         val now = SystemClock.uptimeMillis()
         val ic = currentInputConnection
         if (cfg.doubleSpacePeriodEnabled && ic != null && now - lastDirectSpaceMs in 40L..340L) {
-            val before = ic.getTextBeforeCursor(2, 0)?.toString().orEmpty()
-            if (before.length == 2 && before[1] == ' ' && !before[0].isWhitespace()) {
+            if (editorStateTracker.canConvertDoubleSpaceToPeriod()) {
                 val period = if (activeLayout == ImeKeyboardLayout.ENGLISH_QWERTY) ". " else "。"
                 ic.beginBatchEdit()
-                ic.deleteSurroundingText(1, 0)
-                ic.commitText(period, 1)
-                ic.endBatchEdit()
+                try {
+                    ic.deleteSurroundingText(1, 0)
+                    ic.commitText(period, 1)
+                } finally {
+                    ic.endBatchEdit()
+                }
+                editorStateTracker.onDoubleSpaceConvertedToPeriod(period)
                 lastDirectSpaceMs = 0L
                 return
             }
@@ -3026,20 +3144,15 @@ class SenaCompanionImeService : InputMethodService() {
             lockedT9SylUi = null
             if (activeLayout == ImeKeyboardLayout.T9_PINYIN) {
                 val committed = pinyinEngine.flushComposingTopCandidates(activeLayout)
-                ic.commitText(committed, 1)
-                val hostBefore = if (!pinyinEngine.isIncognitoSession) {
-                    ic.getTextBeforeCursor(16, 0)?.toString()
-                } else {
-                    null
-                }
+                commitTextToHost(ic, committed)
                 activeAssociations = pinyinEngine.predictNextWords(
                     committedWord = committed,
                     limit = 12,
-                    recentContextOverride = hostBefore,
+                    recentContextOverride = if (!pinyinEngine.isIncognitoSession) editorStateTracker.committedTailString() else null,
                 )
             } else {
                 val raw = pinyinEngine.flushComposingAsRaw()
-                ic.commitText(raw, 1)
+                commitTextToHost(ic, raw)
             }
             val emptySnap = pinyinEngine.decodeCurrent(activeLayout)
             applyDecodeSnapshot(emptySnap, skipIcComposingUpdate = true)
@@ -3047,7 +3160,7 @@ class SenaCompanionImeService : InputMethodService() {
             return
         }
         if (!sendDefaultEditorAction(true)) {
-            ic.commitText("\n", 1)
+            commitTextToHost(ic, "\n")
         }
     }
 
@@ -3082,10 +3195,11 @@ class SenaCompanionImeService : InputMethodService() {
         clearAssociations()
         pinyinEngine.onImmediateBackspaceAfterCommit()
         val ic = currentInputConnection ?: return
-        val selected = ic.getSelectedText(0)
-        if (!selected.isNullOrEmpty()) {
+        if (editorStateTracker.hasActiveSelection) {
+            editorStateTracker.onBackspaceDeletedCommitted(0)
             ic.commitText("", 1)
         } else {
+            editorStateTracker.onBackspaceDeletedCommitted(1)
             ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL))
             ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL))
         }
@@ -3100,17 +3214,12 @@ class SenaCompanionImeService : InputMethodService() {
         if (!remainingSnap.hasActiveComposition) {
             val isEnMode = activeLayout == ImeKeyboardLayout.ENGLISH_QWERTY
             val suffix = if (isEnMode) " " else ""
-            ic.commitText(committed + suffix, 1)
-            val hostBefore = if (!isEnMode && !pinyinEngine.isIncognitoSession) {
-                ic.getTextBeforeCursor(16, 0)?.toString()
-            } else {
-                null
-            }
+            commitTextToHost(ic, committed + suffix)
             activeAssociations = if (!isEnMode) {
                 pinyinEngine.predictNextWords(
                     committedWord = committed,
                     limit = 12,
-                    recentContextOverride = hostBefore,
+                    recentContextOverride = if (!pinyinEngine.isIncognitoSession) editorStateTracker.committedTailString() else null,
                 )
             } else {
                 emptyList()
@@ -3209,18 +3318,12 @@ class SenaCompanionImeService : InputMethodService() {
 
             bindPooledHorizontalCandidates(activeAssociations, verticalPadDp = 4) { idx ->
                 val chosen = activeAssociations.getOrNull(idx) ?: return@bindPooledHorizontalCandidates
-                val ic = currentInputConnection
-                ic?.commitText(chosen, 1)
+                commitTextToHost(currentInputConnection, chosen)
                 pinyinEngine.recordUserSelection(chosen, wasExplicitChoice = true)
-                val hostBefore = if (!pinyinEngine.isIncognitoSession) {
-                    ic?.getTextBeforeCursor(16, 0)?.toString()
-                } else {
-                    null
-                }
                 activeAssociations = pinyinEngine.predictNextWords(
                     committedWord = chosen,
                     limit = 12,
-                    recentContextOverride = hostBefore,
+                    recentContextOverride = if (!pinyinEngine.isIncognitoSession) editorStateTracker.committedTailString() else null,
                 )
                 syncTopBarModeVisibility()
             }
@@ -3242,19 +3345,21 @@ class SenaCompanionImeService : InputMethodService() {
         if (!snap.hasActiveComposition) {
             isCandidateBarTouchLocked = false
             pendingDeferredDecodeSnapshot = null
-            if (!skipIcComposingUpdate) {
+            if (!skipIcComposingUpdate && editorStateTracker.lastSentComposingText.isNotEmpty()) {
                 ic?.finishComposingText()
+                editorStateTracker.onComposingCleared()
             }
             syncTopBarModeVisibility()
             return
         }
 
         activeAssociations = emptyList()
-        if (!skipIcComposingUpdate) {
+        if (!skipIcComposingUpdate && editorStateTracker.shouldDispatchComposingText(snap.displayComposing)) {
             ic?.setComposingText(snap.displayComposing, 1)
+            editorStateTracker.onComposingTextDispatched(snap.displayComposing)
         }
         composingSyllableTv?.apply {
-            text = snap.displayComposing
+            setTextIfChanged(this, snap.displayComposing)
             if (visibility != View.VISIBLE) visibility = View.VISIBLE
         }
         if (roleTriggerWrap?.visibility != View.GONE) roleTriggerWrap?.visibility = View.GONE
@@ -3289,9 +3394,18 @@ class SenaCompanionImeService : InputMethodService() {
         isCandidateBarTouchLocked = false
         pendingDeferredDecodeSnapshot = null
         activeAssociations = emptyList()
-        currentInputConnection?.commitText("", 1)
+        val ic = currentInputConnection
+        if (ic != null) {
+            ic.beginBatchEdit()
+            try {
+                ic.commitText("", 1)
+            } finally {
+                ic.endBatchEdit()
+            }
+        }
+        editorStateTracker.onComposingCleared()
         val emptySnap = pinyinEngine.decodeCurrent(activeLayout)
-        applyDecodeSnapshot(emptySnap)
+        applyDecodeSnapshot(emptySnap, skipIcComposingUpdate = true)
         updateDynamicDeckChromeInPlace(emptySnap)
     }
 
@@ -3304,7 +3418,7 @@ class SenaCompanionImeService : InputMethodService() {
         isCandidateBarTouchLocked = false
         pendingDeferredDecodeSnapshot = null
         activeAssociations = emptyList()
-        ic?.commitText(committed, 1)
+        commitTextToHost(ic, committed)
         val emptySnap = pinyinEngine.decodeCurrent(activeLayout)
         applyDecodeSnapshot(emptySnap, skipIcComposingUpdate = true)
         updateDynamicDeckChromeInPlace(emptySnap)
@@ -3312,7 +3426,7 @@ class SenaCompanionImeService : InputMethodService() {
 
     private fun commitDirectText(text: String) {
         notifyCompanionKeystroke()
-        currentInputConnection?.commitText(text, 1)
+        commitTextToHost(currentInputConnection, text)
     }
 
     private fun notifyCompanionKeystroke(isBackspace: Boolean = false) {
@@ -3371,9 +3485,18 @@ class SenaCompanionImeService : InputMethodService() {
 
         icController.onStartEditorSession(info)
         currentImeActionLabel = resolveImeActionLabel(info, cfg.isEn)
-        if (!icController.isProtectedField && SenaNativePrefs.isUserUnlocked(this)) {
-            val beforeCursor = runCatching { currentInputConnection?.getTextBeforeCursor(24, 0)?.toString() }.getOrNull()
-            pinyinEngine.primeContextFromEditor(beforeCursor)
+        val initialBeforeCursor = if (!icController.isProtectedField && SenaNativePrefs.isUserUnlocked(this)) {
+            runCatching { currentInputConnection?.getTextBeforeCursor(24, 0)?.toString() }.getOrNull()
+        } else {
+            null
+        }
+        editorStateTracker.onStartEditor(
+            initialSelStart = info?.initialSelStart ?: -1,
+            initialSelEnd = info?.initialSelEnd ?: -1,
+            initialBeforeCursor = initialBeforeCursor,
+        )
+        if (initialBeforeCursor != null) {
+            pinyinEngine.primeContextFromEditor(initialBeforeCursor)
         } else {
             pinyinEngine.clearRecentContext()
         }
@@ -3399,6 +3522,48 @@ class SenaCompanionImeService : InputMethodService() {
         mainHandler.postDelayed(idleWatchdogRunnable, 500L)
     }
 
+    override fun onUpdateSelection(
+        oldSelStart: Int,
+        oldSelEnd: Int,
+        newSelStart: Int,
+        newSelEnd: Int,
+        candidatesStart: Int,
+        candidatesEnd: Int,
+    ) {
+        super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
+        val action = editorStateTracker.onUpdateSelection(
+            oldSelStart = oldSelStart,
+            oldSelEnd = oldSelEnd,
+            newSelStart = newSelStart,
+            newSelEnd = newSelEnd,
+            candidatesStart = candidatesStart,
+            candidatesEnd = candidatesEnd,
+            isEngineComposing = pinyinEngine.isComposing,
+        )
+        if (action == SelectionSyncAction.EXTERNAL_CURSOR_RESET_COMPOSING) {
+            // User tapped outside composing span or host app cleared/sent the field:
+            // finish any lingering host span and drop stale Pinyin composition cleanly!
+            runCatching { currentInputConnection?.finishComposingText() }
+            pinyinEngine.clear()
+            if (newSelStart == 0 && newSelEnd == 0) {
+                pinyinEngine.clearRecentContext()
+            }
+            lockedT9SylUi = null
+            isCandidateBarTouchLocked = false
+            pendingDeferredDecodeSnapshot = null
+            activeAssociations = emptyList()
+            val emptySnap = pinyinEngine.decodeCurrent(activeLayout)
+            applyDecodeSnapshot(emptySnap, skipIcComposingUpdate = true)
+            if (subPanelMode == SubPanelMode.CANDIDATE_GRID) {
+                subPanelMode = SubPanelMode.MAIN_KEYBOARD
+                candidateGridFilter = CandidateGridFilter.ALL
+                rebuildKeyboardDeck(SenaNativePrefs.fastCachedConfig(this))
+            } else {
+                updateDynamicDeckChromeInPlace(emptySnap)
+            }
+        }
+    }
+
     override fun onFinishInputView(finishingInput: Boolean) {
         mainHandler.removeCallbacks(idleWatchdogRunnable)
         mainHandler.removeCallbacks(standaloneBackspaceRepeatRunnable)
@@ -3406,6 +3571,8 @@ class SenaCompanionImeService : InputMethodService() {
         touchPlaneController.cancelAllActivePointers()
         dismissFloatingPopups()
         pinyinEngine.clear()
+        pinyinEngine.flushPendingPersonalWrites(awaitTimeoutMs = 0L)
+        editorStateTracker.onStartEditor(-1, -1, null)
         lockedT9SylUi = null
         candidateGridFilter = CandidateGridFilter.ALL
         isCandidateBarTouchLocked = false
@@ -4317,9 +4484,18 @@ class SenaCompanionImeService : InputMethodService() {
             "✦ $baseName ▾"
         }
 
+        val canUndo = icController.canUndoNow()
+        val locked = icController.isProtectedField || !SenaNativePrefs.isUserUnlocked(this)
+        val mergedBadge = transientButtonSuccessText.orEmpty()
+        val roleOpen = subPanelMode == SubPanelMode.ROLE_PANEL
+        val signature = "${cfg.skin}|${cfg.locale}|$roleShort|$roleOpen|$canUndo|$locked|$isOptimizingNow|$mergedBadge|$isHuman|$subPanelMode"
+        if (signature == lastAppliedTopBarSignature) {
+            return
+        }
+        lastAppliedTopBarSignature = signature
+
         roleTriggerTv?.apply {
-            text = roleShort
-            val roleOpen = subPanelMode == SubPanelMode.ROLE_PANEL
+            setTextIfChanged(this, roleShort)
             setTextColor(Color.parseColor(if (roleOpen) activeTheme.accentHex else activeTheme.textPrimaryHex))
             setTypeface(null, if (roleOpen) Typeface.BOLD else Typeface.NORMAL)
             background = flatPillBg(
@@ -4328,25 +4504,22 @@ class SenaCompanionImeService : InputMethodService() {
             )
         }
 
-        val canUndo = icController.canUndoNow()
         undoBtn?.apply {
-            text = if (isEn) "Undo" else "撤回"
+            setTextIfChanged(this, if (isEn) "Undo" else "撤回")
             visibility = if (canUndo && !isOptimizingNow) View.VISIBLE else View.GONE
         }
 
-        val locked = icController.isProtectedField || !SenaNativePrefs.isUserUnlocked(this)
-        val mergedBadge = transientButtonSuccessText
         optimizeBtn?.apply {
             isEnabled = !locked
             alpha = if (locked) 0.42f else 1.0f
             when {
                 isOptimizingNow -> {
-                    text = if (isEn) "Cancel" else "取消"
+                    setTextIfChanged(this, if (isEn) "Cancel" else "取消")
                     setTextColor(Color.WHITE)
                     background = flatPillBg("#DC2626", cornerDp = 999)
                 }
-                !mergedBadge.isNullOrBlank() -> {
-                    text = mergedBadge
+                mergedBadge.isNotBlank() -> {
+                    setTextIfChanged(this, mergedBadge)
                     setTextColor(Color.parseColor(activeTheme.accentHex))
                     background = GradientDrawable().apply {
                         setColor(Color.parseColor(activeTheme.accentSoftHex))
@@ -4355,7 +4528,7 @@ class SenaCompanionImeService : InputMethodService() {
                     }
                 }
                 isHuman -> {
-                    text = if (isEn) "✨ Polish" else "✨ 润色"
+                    setTextIfChanged(this, if (isEn) "✨ Polish" else "✨ 润色")
                     setTextColor(Color.parseColor(activeTheme.accentHex))
                     background = GradientDrawable().apply {
                         setColor(Color.parseColor(activeTheme.accentSoftHex))
@@ -4364,7 +4537,7 @@ class SenaCompanionImeService : InputMethodService() {
                     }
                 }
                 else -> {
-                    text = if (isEn) "AI Rewrite" else "AI帮写"
+                    setTextIfChanged(this, if (isEn) "AI Rewrite" else "AI帮写")
                     setTextColor(Color.WHITE)
                     background = flatPillBg(activeTheme.accentHex, cornerDp = 999)
                 }
@@ -4384,8 +4557,10 @@ class SenaCompanionImeService : InputMethodService() {
 
     private fun refreshQwertyLetterCase() {
         val upper = activeLayout == ImeKeyboardLayout.ENGLISH_QWERTY && shiftState != ShiftState.OFF
+        if (lastAppliedQwertyUpperCase == upper) return
+        lastAppliedQwertyUpperCase = upper
         for ((ch, tv) in qwertyLetterViews) {
-            tv.text = if (upper) ch.uppercaseChar().toString() else ch.toString()
+            setTextIfChanged(tv, if (upper) ch.uppercaseChar().toString() else ch.toString())
         }
     }
 
@@ -4656,6 +4831,12 @@ class SenaCompanionImeService : InputMethodService() {
         pw.println("=== SenaCompanionImeService Runtime Diagnostics ===")
         pw.println("activeLayout=${activeLayout.wireValue} | subPanel=$subPanelMode | host=$currentHostPackage | topBarMode=$activeTopBarHeightMode")
         pw.println("stageRowWidthPx=$stageW | roamTrackWidthPx=$trackW | avatarX=$avX | avatarW=$avW | hintLeft=$hintLeft | hintW=$hintW | avatarHintOverlap=$overlap")
+        pw.println(
+            "editorIoTracker: sel=(${editorStateTracker.selStart},${editorStateTracker.selEnd}) | " +
+                "ipcComposingSkipped=${editorStateTracker.ipcComposingSkippedCount} | " +
+                "inPlaceFinishCommits=${editorStateTracker.inPlaceFinishCommitCount} | " +
+                "externalComposingResets=${editorStateTracker.externalComposingResetCount}"
+        )
         pw.print(touchTelemetryProbe.formatReport(tailCount = 20))
         pw.flush()
     }

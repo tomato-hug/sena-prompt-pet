@@ -142,6 +142,8 @@ class KeyboardTouchPlaneController(
         var currentSpec: TouchKeySpec? = initialSpec
         var lastX: Float = downX
         var lastY: Float = downY
+        var lastResolvedX: Float = downX
+        var lastResolvedY: Float = downY
         var committed: Boolean = false
         var cancelled: Boolean = false
         var movedPastSlop: Boolean = false
@@ -407,6 +409,19 @@ class KeyboardTouchPlaneController(
                     }
                     return
                 }
+                // Fast-path for 120Hz/240Hz capacitive micro-jitter: skip full-deck Voronoi scan
+                // when finger hasn't left initial key's 75% core before slop or moved < 1.5px since last scan!
+                if (!slot.movedPastSlop && slot.currentSpec?.id == slot.initialSpec.id &&
+                    slot.initialSpec.containsCore(x, y, coreRatio = 0.75f)
+                ) {
+                    return
+                }
+                if (hypot(x - slot.lastResolvedX, y - slot.lastResolvedY) < 1.5f) {
+                    return
+                }
+                slot.lastResolvedX = x
+                slot.lastResolvedY = y
+
                 // Slide-to-Correct across QWERTY letters (never accidentally crosses into Backspace/Enter!)
                 val resolved = resolveTargetAt(x, y)
                 if (resolved == null) {

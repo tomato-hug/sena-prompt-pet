@@ -126,6 +126,32 @@ class SenaWallClingController {
         return false
     }
 
+    fun idleElapsedMs(nowMs: Long): Long = (nowMs - lastKeystrokeAtMs).coerceAtLeast(0L)
+
+    /**
+     * Zero-IPC pre-gate for `idleWatchdogRunnable`: returns `true` ONLY when the 10-second idle
+     * AI-Rewrite suggestion window has actually been reached and is eligible to inspect the draft,
+     * avoiding 500ms background `InputConnection.getExtractedText` Binder IPC polling during normal typing/idle.
+     */
+    fun needsDraftInspectionForSuggest(
+        nowMs: Long,
+        isComposingPinyin: Boolean,
+        isSensitiveOrProtected: Boolean,
+        suggestFeatureEnabled: Boolean,
+    ): Boolean {
+        if (!suggestFeatureEnabled || isComposingPinyin || isSensitiveOrProtected || !sessionEdited) {
+            return false
+        }
+        if (state == WallClingState.HIDDEN ||
+            state == WallClingState.CLING_CASTING ||
+            state == WallClingState.CLING_SUGGEST_READY
+        ) {
+            return false
+        }
+        if (isAppCurrentlyMuted(activePackage, nowMs)) return false
+        return idleElapsedMs(nowMs) >= SUGGEST_IDLE_MS
+    }
+
     /**
      * Periodic tick (~500ms while keyboard is visible) advancing idle states & 10s suggestion gate.
      */

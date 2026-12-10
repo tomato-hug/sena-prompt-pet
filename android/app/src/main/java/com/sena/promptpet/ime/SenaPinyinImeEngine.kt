@@ -83,17 +83,56 @@ class SenaPinyinImeEngine(
         val isSuppressed: Boolean,
     )
 
+    private data class LatticeSentenceHit(
+        val text: String,
+        val displayComposing: String,
+        val wordPieces: List<String>,
+        val wordSpacedPinyins: List<String>,
+        val score: Int,
+        val isAllExactSpelling: Boolean,
+    )
+
     private val rawInput = StringBuilder()
     private val lockedPrefixStack = ArrayList<LockedPrefixPiece>(4)
     private var lockedT9Syllable: String? = null
     private val recentContextWindow = StringBuilder(24)
+    private val lastLatticeSentenceMeta = HashMap<String, LatticeSentenceHit>(8)
+
+    private var stateRevision: Long = 1L
+    private var cachedDecodeLayout: ImeKeyboardLayout? = null
+    private var cachedDecodeStateRev: Long = -1L
+    private var cachedDecodeStoreRev: Long = -1L
+    private var cachedDecodeLexSource: LexiconSource = LexiconSource.UNLOADED
+    private var cachedDecodeSnapshot: DecodeSnapshot? = null
+
+    private var cachedMaskLayout: ImeKeyboardLayout? = null
+    private var cachedMaskStateRev: Long = -1L
+    private var cachedMaskValue: Int = 0
 
     @Volatile
     private var lastSyntheticClockMs: Long = 0L
 
     var activeScene: ImeHostScene = ImeHostScene.GENERAL
+        set(value) {
+            if (field != value) {
+                field = value
+                stateRevision++
+            }
+        }
     var spatialErrorCorrectionEnabled: Boolean = true
+        set(value) {
+            if (field != value) {
+                field = value
+                stateRevision++
+            }
+        }
     var fuzzyPinyinEnabled: Boolean = false
+        set(value) {
+            if (field != value) {
+                field = value
+                stateRevision++
+            }
+        }
 
     val isIncognitoSession: Boolean
         get() = personalStore.incognitoReadOnly
@@ -134,10 +173,16 @@ class SenaPinyinImeEngine(
         rawInput.clear()
         lockedPrefixStack.clear()
         lockedT9Syllable = null
+        lastLatticeSentenceMeta.clear()
+        stateRevision++
     }
 
     private fun observeClock(nowMs: Long) {
-        lastSyntheticClockMs = if (nowMs in 1L..999_999_999_999L) nowMs else 0L
+        val next = if (nowMs in 1L..999_999_999_999L) nowMs else 0L
+        if (lastSyntheticClockMs != next) {
+            lastSyntheticClockMs = next
+            stateRevision++
+        }
     }
 
     private fun evalNowMs(): Long {
@@ -152,6 +197,7 @@ class SenaPinyinImeEngine(
         if (recentContextWindow.length > 16) {
             recentContextWindow.delete(0, recentContextWindow.length - 16)
         }
+        stateRevision++
     }
 
     /**
@@ -160,6 +206,7 @@ class SenaPinyinImeEngine(
      */
     fun primeContextFromEditor(beforeCursor: String?) {
         recentContextWindow.setLength(0)
+        stateRevision++
         if (personalStore.incognitoReadOnly || beforeCursor.isNullOrEmpty()) return
         val tail = beforeCursor.takeLast(24).trim()
         if (tail.isEmpty() || ImePrivacyAndSceneGuard.containsSensitivePattern(tail)) return
@@ -170,7 +217,10 @@ class SenaPinyinImeEngine(
     }
 
     fun clearRecentContext() {
-        recentContextWindow.setLength(0)
+        if (recentContextWindow.isNotEmpty()) {
+            recentContextWindow.setLength(0)
+            stateRevision++
+        }
     }
 
     /**
@@ -199,6 +249,7 @@ class SenaPinyinImeEngine(
         if (canAppend) {
             rawInput.append(ch)
             lockedT9Syllable = null
+            stateRevision++
         }
         return decodeCurrent(layout)
     }
@@ -210,19 +261,22 @@ class SenaPinyinImeEngine(
      *    undoes that prefix lock and restores the full Pinyin buffer without losing trailing letters!
      * 3. Otherwise removes the trailing raw keystroke character.
      */
-    fun backspace(layout: ImeKeyboardLayout): Boolean {
+    fun backspace(@Suppress("UNUSED_PARAMETER") layout: ImeKeyboardLayout): Boolean {
         if (!isComposing) return false
         if (lockedT9Syllable != null) {
             lockedT9Syllable = null
+            stateRevision++
             return true
         }
         if (lockedPrefixStack.isNotEmpty()) {
             val popped = lockedPrefixStack.removeAt(lockedPrefixStack.lastIndex)
             rawInput.insert(0, popped.rawSlice)
+            stateRevision++
             return true
         }
         if (rawInput.isNotEmpty()) {
             rawInput.deleteCharAt(rawInput.length - 1)
+            stateRevision++
             return true
         }
         return false
@@ -238,6 +292,7 @@ class SenaPinyinImeEngine(
         if (rawInput.isEmpty()) {
             if (lockedPrefixStack.isNotEmpty()) {
                 lockedPrefixStack.removeAt(lockedPrefixStack.lastIndex)
+                stateRevision++
                 return true
             }
             return false
@@ -248,6 +303,7 @@ class SenaPinyinImeEngine(
             ImeKeyboardLayout.QWERTY_PINYIN -> {
                 if (raw.endsWith("'")) {
                     rawInput.deleteCharAt(rawInput.length - 1)
+                    stateRevision++
                     return true
                 }
                 val lex = activeLexicon()
@@ -285,6 +341,7 @@ class SenaPinyinImeEngine(
                 rawInput.deleteCharAt(rawInput.length - 1)
             }
         }
+        stateRevision++
         return true
     }
 
@@ -302,6 +359,7 @@ class SenaPinyinImeEngine(
             val stripped = rawStr.replace("'", "")
             rawInput.setLength(0)
             rawInput.append(stripped)
+            stateRevision++
             return decodeCurrent(layout)
         }
         val lower = rawStr.lowercase(Locale.ROOT)
@@ -323,6 +381,7 @@ class SenaPinyinImeEngine(
                 )
             if (rightValid) {
                 rawInput.insert(splitAt, '\'')
+                stateRevision++
                 break
             }
         }
@@ -330,7 +389,11 @@ class SenaPinyinImeEngine(
     }
 
     fun lockT9SyllableFilter(syllable: String, layout: ImeKeyboardLayout): DecodeSnapshot {
-        lockedT9Syllable = syllable.ifBlank { null }
+        val next = syllable.ifBlank { null }
+        if (lockedT9Syllable != next) {
+            lockedT9Syllable = next
+            stateRevision++
+        }
         return decodeCurrent(layout)
     }
 
@@ -393,7 +456,12 @@ class SenaPinyinImeEngine(
 
         val consume = picked.consumedInputLen.coerceIn(1, rawInput.length)
         val consumedRawSlice = rawInput.substring(0, consume)
-        val consumedSpaced = resolveSpacedPinyinForSlice(consumedRawSlice, picked.text, layout)
+        val latticeHit = if (consume == rawInput.length) lastLatticeSentenceMeta[picked.text] else null
+        val consumedSpaced = latticeHit?.wordSpacedPinyins
+            ?.takeIf { it.isNotEmpty() && it.all { sp -> sp.isNotEmpty() } }
+            ?.joinToString("'")
+            ?.takeIf { sp -> sp.split("'").size == picked.text.length }
+            ?: resolveSpacedPinyinForSlice(consumedRawSlice, picked.text, layout)
 
         if (consume < rawInput.length) {
             // Partial selection: push onto Two-Stage Composing Stack without premature irreversible commit
@@ -411,6 +479,7 @@ class SenaPinyinImeEngine(
             )
             rawInput.delete(0, actualSliceEnd)
             lockedT9Syllable = null
+            stateRevision++
 
             personalStore.recordSelection(
                 word = picked.text,
@@ -432,12 +501,21 @@ class SenaPinyinImeEngine(
             consumedSpaced
         }
 
-        personalStore.recordSelection(
-            word = picked.text,
-            spacedPinyin = consumedSpaced,
-            wasExplicitChoice = index > 0,
-            nowMs = nowMs,
-        )
+        if (latticeHit != null && latticeHit.wordPieces.size >= 2 && !hadLockedPrefixes) {
+            personalStore.recordCommittedSentenceComponents(
+                wordPieces = latticeHit.wordPieces,
+                wordSpacedPinyins = latticeHit.wordSpacedPinyins,
+                wasExplicitChoice = index > 0,
+                nowMs = nowMs,
+            )
+        } else {
+            personalStore.recordSelection(
+                word = picked.text,
+                spacedPinyin = consumedSpaced,
+                wasExplicitChoice = index > 0,
+                nowMs = nowMs,
+            )
+        }
         if (hadLockedPrefixes) {
             personalStore.recordSynthesizedCompoundPhrase(
                 compoundWord = fullCommitted,
@@ -474,6 +552,7 @@ class SenaPinyinImeEngine(
         observeClock(nowMs)
         if (recentContextWindow.isNotEmpty()) {
             recentContextWindow.deleteCharAt(recentContextWindow.length - 1)
+            stateRevision++
         }
         return personalStore.onImmediateBackspaceAfterCommit(nowMs)
     }
@@ -485,7 +564,12 @@ class SenaPinyinImeEngine(
         personalStore.forgetOrSuppressWord(word, nowMs)
     }
 
+    fun flushPendingPersonalWrites(awaitTimeoutMs: Long = 0L) {
+        personalStore.flushPendingDiskWrites(awaitTimeoutMs)
+    }
+
     fun onTrimMemory(aggressive: Boolean = false) {
+        personalStore.flushPendingDiskWrites(awaitTimeoutMs = 0L)
         personalStore.trimMemoryOnPressure(aggressive)
     }
 
@@ -514,28 +598,51 @@ class SenaPinyinImeEngine(
     }
 
     fun decodeCurrent(layout: ImeKeyboardLayout): DecodeSnapshot {
+        val storeRev = personalStore.mutationVersion
+        val lexSrc = cachedLexiconSource
+        val existingSnap = cachedDecodeSnapshot
+        if (existingSnap != null &&
+            cachedDecodeLayout == layout &&
+            cachedDecodeStateRev == stateRevision &&
+            cachedDecodeStoreRev == storeRev &&
+            cachedDecodeLexSource == lexSrc
+        ) {
+            return existingSnap
+        }
+
+        lastLatticeSentenceMeta.clear()
         val raw = rawInput.toString()
         val prefixText = currentLockedPrefixText()
-        if (raw.isEmpty()) {
-            return DecodeSnapshot("", prefixText, emptyList(), emptyList(), prefixText)
-        }
-        val baseSnap = when (layout) {
-            ImeKeyboardLayout.ENGLISH_QWERTY -> decodeEnglish(raw)
-            ImeKeyboardLayout.T9_PINYIN -> decodeT9Pinyin(raw)
-            ImeKeyboardLayout.SHUANGPIN_XIAOHE -> decodeShuangpin(raw, isXiaohe = true)
-            ImeKeyboardLayout.SHUANGPIN_ZIRANMA -> decodeShuangpin(raw, isXiaohe = false)
-            ImeKeyboardLayout.QWERTY_PINYIN -> decodeFullPinyin(raw)
-        }
-        if (prefixText.isEmpty()) return baseSnap
-        val mergedDisplay = if (baseSnap.displayComposing.isEmpty()) {
-            prefixText
+        val computed: DecodeSnapshot = if (raw.isEmpty()) {
+            DecodeSnapshot("", prefixText, emptyList(), emptyList(), prefixText)
         } else {
-            "$prefixText'${baseSnap.displayComposing}"
+            val baseSnap = when (layout) {
+                ImeKeyboardLayout.ENGLISH_QWERTY -> decodeEnglish(raw)
+                ImeKeyboardLayout.T9_PINYIN -> decodeT9Pinyin(raw)
+                ImeKeyboardLayout.SHUANGPIN_XIAOHE -> decodeShuangpin(raw, isXiaohe = true)
+                ImeKeyboardLayout.SHUANGPIN_ZIRANMA -> decodeShuangpin(raw, isXiaohe = false)
+                ImeKeyboardLayout.QWERTY_PINYIN -> decodeFullPinyin(raw)
+            }
+            if (prefixText.isEmpty()) {
+                baseSnap
+            } else {
+                val mergedDisplay = if (baseSnap.displayComposing.isEmpty()) {
+                    prefixText
+                } else {
+                    "$prefixText'${baseSnap.displayComposing}"
+                }
+                baseSnap.copy(
+                    displayComposing = mergedDisplay,
+                    lockedPrefixText = prefixText,
+                )
+            }
         }
-        return baseSnap.copy(
-            displayComposing = mergedDisplay,
-            lockedPrefixText = prefixText,
-        )
+        cachedDecodeLayout = layout
+        cachedDecodeStateRev = stateRevision
+        cachedDecodeStoreRev = storeRev
+        cachedDecodeLexSource = cachedLexiconSource
+        cachedDecodeSnapshot = computed
+        return computed
     }
 
     private fun resolveSpacedPinyinForSlice(
@@ -607,23 +714,35 @@ class SenaPinyinImeEngine(
 
     fun getValidNextLettersMask(layout: ImeKeyboardLayout): Int {
         if (layout != ImeKeyboardLayout.QWERTY_PINYIN || rawInput.isEmpty()) return 0
+        if (cachedMaskLayout == layout && cachedMaskStateRev == stateRevision) {
+            return cachedMaskValue
+        }
         val lower = rawInput.toString().lowercase(Locale.ROOT)
-        if (lower.endsWith("'")) return VALID_SYLLABLE_INITIAL_MASK
-        val lex = activeLexicon()
-        val tailSeg = segmentFullPinyinDag(lower, lex).lastOrNull() ?: return 0
-        val tail = tailSeg.text
-        if (tail.isEmpty() || tailSeg.kind == SegKind.INVALID_ASCII) return 0
-
-        var mask = 0
-        val isCompleteSyl = lex.syllableChars.containsKey(tail)
-        for (c in 'a'..'z') {
-            if (lex.validPrefixes.contains(tail + c)) {
-                mask = mask or (1 shl (c - 'a'))
+        val mask = if (lower.endsWith("'")) {
+            VALID_SYLLABLE_INITIAL_MASK
+        } else {
+            val lex = activeLexicon()
+            val tailSeg = segmentFullPinyinDag(lower, lex).lastOrNull()
+            val tail = tailSeg?.text.orEmpty()
+            if (tail.isEmpty() || tailSeg?.kind == SegKind.INVALID_ASCII) {
+                0
+            } else {
+                var m = 0
+                val isCompleteSyl = lex.syllableChars.containsKey(tail)
+                for (c in 'a'..'z') {
+                    if (lex.validPrefixes.contains(tail + c)) {
+                        m = m or (1 shl (c - 'a'))
+                    }
+                }
+                if (isCompleteSyl) {
+                    m = m or VALID_SYLLABLE_INITIAL_MASK
+                }
+                m
             }
         }
-        if (isCompleteSyl) {
-            mask = mask or VALID_SYLLABLE_INITIAL_MASK
-        }
+        cachedMaskLayout = layout
+        cachedMaskStateRev = stateRevision
+        cachedMaskValue = mask
         return mask
     }
 
@@ -764,6 +883,10 @@ class SenaPinyinImeEngine(
                 personalStore.matchCustomPhrases(joinedExact, rawClean, "", nowMs).isNotEmpty()
             )
 
+        val isSingleExactSyllable = !hasManualApostrophe &&
+            syllables.size == 1 &&
+            lex.syllableChars.containsKey(syllables[0])
+
         val mixedHit = tryDecodeMixedChineseEnglish(
             raw = raw,
             cleanLower = cleanLower,
@@ -772,6 +895,23 @@ class SenaPinyinImeEngine(
             hasExactChinesePhrase = hasExactChinesePhrase,
             lex = lex,
         )
+
+        val latticeSentences: List<LatticeSentenceHit> = if (!isSingleExactSyllable && mixedHit == null && physicalKeyCount >= 2) {
+            composeFullPinyinLatticeSentences(cleanLower, lex, nowMs).also { list ->
+                for (hit in list) {
+                    lastLatticeSentenceMeta[hit.text] = hit
+                }
+            }
+        } else {
+            emptyList()
+        }
+
+        if (!hasExactChinesePhrase && !hasManualApostrophe && latticeSentences.isNotEmpty()) {
+            val topDisp = latticeSentences[0].displayComposing
+            if (topDisp.isNotEmpty()) {
+                display = topDisp
+            }
+        }
 
         val baseCandidates = buildChineseCandidates(
             lex = lex,
@@ -784,6 +924,7 @@ class SenaPinyinImeEngine(
             allExactSyllables = allExact,
             hasInvalidAscii = hasInvalidAscii,
             hasManualApostrophe = hasManualApostrophe,
+            latticeSentences = latticeSentences,
         )
 
         if (mixedHit != null) {
@@ -807,10 +948,6 @@ class SenaPinyinImeEngine(
         if (!allowDeepAssists || (!spatialErrorCorrectionEnabled && !fuzzyPinyinEnabled)) {
             return DecodeSnapshot(raw, display, appendZeroMatchEnglishCompletionsIfNeeded(raw, baseCandidates))
         }
-
-        val isSingleExactSyllable = !hasManualApostrophe &&
-            syllables.size == 1 &&
-            lex.syllableChars.containsKey(syllables[0])
 
         val enhanced = ArrayList<ImeCandidate>(baseCandidates.size + 12)
         val seenWords = HashSet<String>(baseCandidates.size * 2)
@@ -863,13 +1000,18 @@ class SenaPinyinImeEngine(
         val spatialBackups = ArrayList<String>(4)
 
         if (spatialErrorCorrectionEnabled && !hasManualApostrophe && !isSingleExactSyllable && rawClean.length in 2..18) {
+            val latticeExactBaseline = latticeSentences.firstOrNull()
+                ?.takeIf { hit -> hit.isAllExactSpelling || hit.wordPieces.all { p -> p.length >= 2 } }
+                ?.let { hit -> (hit.score + 4000).coerceAtLeast(1500) }
+                ?: 0
             val exactPhraseWeight = maxOf(
                 lex.byExactSpaced[joinedExact]?.firstOrNull()?.let { lex.phraseWeights[it] } ?: 0,
                 lex.byCompact[rawClean]?.firstOrNull()?.let { lex.phraseWeights[it] } ?: 0,
                 SenaSceneAndColdStartOverlay.BY_COMPACT[rawClean]?.firstOrNull()?.baseWeight ?: 0,
                 if (syllables.size == 2 && syllables[1].length == 1) {
                     lex.bySylPlusInitial["${syllables[0]}'${syllables[1]}"]?.firstOrNull()?.let { lex.phraseWeights[it] } ?: 0
-                } else 0
+                } else 0,
+                latticeExactBaseline,
             )
 
             data class SpatialHit(val word: String, val py: String, val score: Int)
@@ -909,7 +1051,7 @@ class SenaPinyinImeEngine(
                 buf[pos] = orig
             }
 
-            if (neighborHits.isEmpty() && exactPhraseWeight == 0 && rawClean.length >= 6 && (hasInvalidAscii || !allExact)) {
+            if (neighborHits.isEmpty() && exactPhraseWeight == 0 && latticeSentences.isEmpty() && rawClean.length >= 6 && (hasInvalidAscii || !allExact)) {
                 val prioritizedPositions = LinkedHashSet<Int>(buf.size)
                 var segCursor = 0
                 for (seg in segments) {
@@ -1130,6 +1272,15 @@ class SenaPinyinImeEngine(
             sum += rawLengths[i]
             accLengths[i] = sum
         }
+        val shuangpinLattice = if (syllables.size >= 2) {
+            composeSyllableLatticeSentences(syllables, allExact, lex, nowMs).also { list ->
+                for (hit in list) {
+                    lastLatticeSentenceMeta[hit.text] = hit
+                }
+            }
+        } else {
+            emptyList()
+        }
         val candidates = buildChineseCandidates(
             lex = lex,
             nowMs = nowMs,
@@ -1141,6 +1292,7 @@ class SenaPinyinImeEngine(
             allExactSyllables = allExact,
             hasInvalidAscii = false,
             hasManualApostrophe = raw.contains('\''),
+            latticeSentences = shuangpinLattice,
         )
         return DecodeSnapshot(raw, syllables.joinToString("'"), candidates)
     }
@@ -1332,7 +1484,20 @@ class SenaPinyinImeEngine(
         dominantExactPhrases.sortByDescending { it.score }
         secondaryPhrases.sortByDescending { it.score }
 
+        val t9LatticeSentences: List<LatticeSentenceHit> =
+            if (!hasCompleteSingleT9Syllable && cleanDigits.length >= 4 && !digits.contains('\'')) {
+                composeT9LatticeSentences(cleanDigits, locked, lockedSecondPos, lex, nowMs).also { list ->
+                    for (hit in list) {
+                        lastLatticeSentenceMeta[hit.text] = hit
+                    }
+                }
+            } else {
+                emptyList()
+            }
+
         val topExactFullSp = dominantExactPhrases.firstOrNull { it.isExactFullDigits }?.sp
+        val topT9LatticeSp = t9LatticeSentences.firstOrNull()?.displayComposing
+            ?.takeIf { it.isNotEmpty() && it.count { ch -> ch != '\'' } <= physicalKeyCount }
         val allViterbiExact = bestSyllables.isNotEmpty() && bestSyllables.all { lex.syllableChars.containsKey(it) }
 
         val effectiveComposing: String = when {
@@ -1346,6 +1511,7 @@ class SenaPinyinImeEngine(
                     fullSingleSyllables.first()
                 }
             }
+            dominantExactPhrases.isEmpty() && topT9LatticeSp != null -> topT9LatticeSp
             allViterbiExact -> bestSyllables.joinToString("'")
             else -> {
                 val topPhrase = dominantExactPhrases.firstOrNull()
@@ -1357,6 +1523,8 @@ class SenaPinyinImeEngine(
                     } else {
                         truncateSpacedPinyinToLetterBudget(sp, physicalKeyCount)
                     }
+                } else if (topT9LatticeSp != null) {
+                    topT9LatticeSp
                 } else {
                     truncateSpacedPinyinToLetterBudget(bestSyllables.joinToString("'"), physicalKeyCount)
                 }
@@ -1372,9 +1540,17 @@ class SenaPinyinImeEngine(
             }
         }
 
+        if (dominantExactPhrases.isEmpty() && t9LatticeSentences.isNotEmpty()) {
+            addCand(t9LatticeSentences[0].text, rawDigits.length)
+        }
+
         for (entry in dominantExactPhrases) {
             addCand(entry.word, rawDigits.length)
             if (candidates.size >= 20) break
+        }
+
+        for (latHit in t9LatticeSentences.take(2)) {
+            addCand(latHit.text, rawDigits.length)
         }
 
         if (hasCompleteSingleT9Syllable) {
@@ -1742,6 +1918,7 @@ class SenaPinyinImeEngine(
         hasInvalidAscii: Boolean,
         hasManualApostrophe: Boolean = false,
         includeRawFallback: Boolean = true,
+        latticeSentences: List<LatticeSentenceHit> = emptyList(),
     ): List<ImeCandidate> {
         val result = ArrayList<ImeCandidate>(MAX_CANDIDATE_POOL)
         val seen = HashSet<String>(MAX_CANDIDATE_POOL * 2)
@@ -1944,23 +2121,35 @@ class SenaPinyinImeEngine(
 
         val hasExactDictionaryPhrase = !hasInvalidAscii && (
             lex.byExactSpaced.containsKey(joinedExact) ||
-                lex.byCompact.containsKey(rawClean) ||
+                (if (!hasManualApostrophe) lex.byCompact.containsKey(rawClean) else false) ||
                 SenaSceneAndColdStartOverlay.BY_EXACT_SPACED.containsKey(joinedExact) ||
-                SenaSceneAndColdStartOverlay.BY_COMPACT.containsKey(rawClean) ||
-                personalStore.matchCustomPhrases(joinedExact, rawClean, "", nowMs).isNotEmpty()
+                (if (!hasManualApostrophe) SenaSceneAndColdStartOverlay.BY_COMPACT.containsKey(rawClean) else false) ||
+                personalStore.matchCustomPhrases(joinedExact, if (!hasManualApostrophe) rawClean else "", "", nowMs).isNotEmpty()
             )
 
-        // Assemble greedy whole-sentence candidate when all syllables are valid
-        var greedySentence: String? = null
-        if (!hasInvalidAscii && allExactSyllables && syllables.size >= 2) {
-            val assembled = assembleGreedySentence(syllables, lex)
-            if (assembled.length >= 2 && assembled.all { isCjkChar(it) } && !personalStore.isSuppressed(assembled)) {
-                greedySentence = assembled
+        // Resolve N-best Word-Lattice composed sentences (or fallback syllable-lattice assembly)
+        val validLatticeSentences: List<LatticeSentenceHit> = if (latticeSentences.isNotEmpty()) {
+            latticeSentences.filter { hit ->
+                hit.text.length >= 2 &&
+                    hit.text.all { isCjkChar(it) } &&
+                    passesKeyLengthGate(hit.text, physicalKeyCount) &&
+                    !personalStore.isSuppressed(hit.text)
             }
+        } else if (!hasInvalidAscii && allExactSyllables && syllables.size >= 2) {
+            composeSyllableLatticeSentences(syllables, allExactSyllables, lex, nowMs)
+                .filter { hit ->
+                    hit.text.length >= 2 &&
+                        hit.text.all { isCjkChar(it) } &&
+                        passesKeyLengthGate(hit.text, physicalKeyCount) &&
+                        !personalStore.isSuppressed(hit.text)
+                }
+        } else {
+            emptyList()
         }
 
-        if (greedySentence != null && !hasExactDictionaryPhrase) {
-            addUnique(greedySentence, rawLen)
+        val primarySentence: LatticeSentenceHit? = validLatticeSentences.firstOrNull()
+        val secondarySentence: LatticeSentenceHit? = validLatticeSentences.getOrNull(1)?.takeIf { sec ->
+            primarySentence != null && (primarySentence.score - sec.score) <= 6_800
         }
 
         // Fill First-Screen Top-5 Dynamic Zone, reserving Slot-2 (`index 1`) on >= 4-syllable inputs
@@ -1980,6 +2169,25 @@ class SenaPinyinImeEngine(
             }
         }
 
+        val hasMonolithicJianpinPhrase = pureJianpin && (
+            lex.byInitials.containsKey(rawClean) ||
+                SenaSceneAndColdStartOverlay.BY_JIANPIN_OR_PREFIX.containsKey(rawClean) ||
+                personalStore.matchCustomPhrases("", "", rawClean, nowMs).isNotEmpty()
+            )
+        val sentenceLeadsBeforePhrases = primarySentence != null &&
+            !hasExactDictionaryPhrase &&
+            (primarySentence.isAllExactSpelling || !hasMonolithicJianpinPhrase)
+
+        if (sentenceLeadsBeforePhrases && primarySentence != null) {
+            addUnique(primarySentence.text, rawLen)
+            if (result.size == 1 && prefixEscapeCandidate != null && prefixEscapeCandidate.text != result[0].text) {
+                addUnique(prefixEscapeCandidate.text, prefixEscapeCandidate.consumedInputLen)
+            }
+            if (secondarySentence != null) {
+                addUnique(secondarySentence.text, rawLen)
+            }
+        }
+
         for (hit in dynamicTop.take(FIRST_SCREEN_DYNAMIC_SLOTS)) {
             addUnique(hit.word, rawLen)
             if (result.size == 1 && prefixEscapeCandidate != null && prefixEscapeCandidate.text != result[0].text) {
@@ -1990,8 +2198,11 @@ class SenaPinyinImeEngine(
             addUnique(prefixEscapeCandidate.text, prefixEscapeCandidate.consumedInputLen)
         }
 
-        if (greedySentence != null && hasExactDictionaryPhrase) {
-            addUnique(greedySentence, rawLen)
+        if (primarySentence != null && !sentenceLeadsBeforePhrases) {
+            addUnique(primarySentence.text, rawLen)
+            if (secondarySentence != null) {
+                addUnique(secondarySentence.text, rawLen)
+            }
         }
 
         // Long-Tail Deterministic Zone (`Slot 6+`): sorted strictly by static deterministic dictionary weight
@@ -2061,42 +2272,1006 @@ class SenaPinyinImeEngine(
     }
 
     private fun assembleGreedySentence(syllables: List<String>, lex: LexiconData): String {
+        val latticeHits = composeSyllableLatticeSentences(syllables, allExact = true, lex = lex, nowMs = evalNowMs())
+        if (latticeHits.isNotEmpty()) {
+            return latticeHits[0].text
+        }
         val sb = StringBuilder()
-        var i = 0
-        while (i < syllables.size) {
-            var matchedWord: String? = null
-            var matchedSpan = 0
-            for (span in minOf(4, syllables.size - i) downTo 2) {
-                val key = syllables.subList(i, i + span).joinToString("'")
-                val ovHit = SenaSceneAndColdStartOverlay.BY_EXACT_SPACED[key]?.firstOrNull()
-                if (ovHit != null && !personalStore.isSuppressed(ovHit.word)) {
-                    matchedWord = ovHit.word
-                    matchedSpan = span
-                    break
-                }
-                val hitIds = lex.byExactSpaced[key]
-                if (hitIds != null && hitIds.isNotEmpty()) {
-                    val bestId = hitIds.maxByOrNull { id ->
-                        val w = lex.phraseWords[id]
-                        lex.phraseWeights[id] + SenaSceneAndColdStartOverlay.sceneBonusForWord(activeScene, w)
-                    } ?: hitIds[0]
-                    matchedWord = lex.phraseWords[bestId]
-                    matchedSpan = span
-                    break
-                }
-            }
-            if (matchedWord != null) {
-                sb.append(matchedWord)
-                i += matchedSpan
-            } else {
-                val syl = syllables[i]
-                val topChar = rankSyllableCharsFirstScreen(syl, lex, evalNowMs()).firstOrNull()
-                    ?: lex.syllableChars[syl]?.firstOrNull() ?: return ""
-                sb.append(topChar)
-                i += 1
-            }
+        for (syl in syllables) {
+            val topChar = rankSyllableCharsFirstScreen(syl, lex, evalNowMs()).firstOrNull()
+                ?: lex.syllableChars[syl]?.firstOrNull() ?: return ""
+            sb.append(topChar)
         }
         return sb.toString()
+    }
+
+    private data class BeamState(
+        val score: Int,
+        val text: String,
+        val dispTokens: List<String>,
+        val wordPieces: List<String>,
+        val wordSpacedPinyins: List<String>,
+        val isAllExact: Boolean,
+    )
+
+    private data class LatticeEdge(
+        val endPos: Int,
+        val word: String,
+        val dispTokens: List<String>,
+        val wordSpacedPy: String,
+        val baseScore: Int,
+        val startsWithZeroInitialVowel: Boolean,
+        val firstToken: String,
+        val isExactEdge: Boolean,
+    )
+
+    private fun pushBeamCandidate(
+        bucket: ArrayList<BeamState>,
+        candidate: BeamState,
+        beamWidth: Int,
+    ) {
+        for (idx in bucket.indices) {
+            val ex = bucket[idx]
+            if (ex.text == candidate.text) {
+                if (candidate.score > ex.score) {
+                    bucket[idx] = candidate
+                    bucket.sortByDescending { it.score }
+                }
+                return
+            }
+        }
+        if (bucket.size < beamWidth || candidate.score > bucket.last().score) {
+            bucket.add(candidate)
+            bucket.sortByDescending { it.score }
+            if (bucket.size > beamWidth) {
+                bucket.removeAt(bucket.lastIndex)
+            }
+        }
+    }
+
+    private fun isStandardSentenceSyllable(syl: String, fullCleanLen: Int, lex: LexiconData): Boolean {
+        if (!lex.syllableChars.containsKey(syl)) return false
+        if (syl in NASAL_INTERJECTION_SYLLABLES && fullCleanLen > syl.length) return false
+        return true
+    }
+
+    private fun parseJianpinInitialVariants(sub: String): List<Pair<String, List<String>>> {
+        val out = ArrayList<Pair<String, List<String>>>(2)
+        if (sub.length in 2..6 && sub.all { it in 'a'..'z' && it != 'i' && it != 'u' && it != 'v' }) {
+            out.add(sub to sub.map { it.toString() })
+        }
+        if (sub.contains("zh") || sub.contains("ch") || sub.contains("sh")) {
+            val toks = ArrayList<String>(6)
+            var idx = 0
+            var ok = true
+            while (idx < sub.length) {
+                if (idx + 1 < sub.length) {
+                    val d2 = sub.substring(idx, idx + 2)
+                    if (d2 == "zh" || d2 == "ch" || d2 == "sh") {
+                        toks.add(d2)
+                        idx += 2
+                        continue
+                    }
+                }
+                val c = sub[idx]
+                if (c in 'a'..'z' && c != 'i' && c != 'u' && c != 'v') {
+                    toks.add(c.toString())
+                    idx += 1
+                } else {
+                    ok = false
+                    break
+                }
+            }
+            if (ok && toks.size in 2..6) {
+                val initKey = toks.joinToString("") { it.substring(0, 1) }
+                if (initKey != sub) {
+                    out.add(initKey to toks)
+                }
+            }
+        }
+        return out
+    }
+
+    /**
+     * Unified Character-Offset N-Best Word-Lattice Beam Search (`rime/librime` `Syllabifier` + `Poet`
+     * & `fcitx/libime` `SegmentGraph` + `Lattice` architecture) for 26-Key Full Pinyin:
+     * - Simultaneously resolves syllable segmentation ambiguities (`xian` vs `xi'an`, `fangan` vs `fan'gan`)
+     *   and word-level sentence composition (`woaibeijing -> 我爱北京`, `womenquchifanba -> 我们去吃饭吧`).
+     * - Supports streaming trailing prefix completion (`woaibeij / woaibeiji / woaibeijin -> 我爱北京`),
+     *   Mixed Quanpin + Jianpin (`woaibj -> 我爱北京`, `nizaigansm -> 你在干什么`), and Multi-Word Super Jianpin
+     *   (`wabj -> 我爱北京`) while strictly disqualifying mid-syllable Jianpin noise when full Pinyin is valid.
+     */
+    private fun composeFullPinyinLatticeSentences(
+        cleanLowerWithQuotes: String,
+        lex: LexiconData,
+        nowMs: Long,
+    ): List<LatticeSentenceHit> {
+        val sbClean = StringBuilder(cleanLowerWithQuotes.length)
+        val mustBreakMask = BooleanArray(cleanLowerWithQuotes.length + 1)
+        var pendingQuote = false
+        for (ch in cleanLowerWithQuotes) {
+            if (ch == '\'') {
+                if (sbClean.isNotEmpty()) pendingQuote = true
+            } else if (ch in 'a'..'z') {
+                if (pendingQuote) {
+                    mustBreakMask[sbClean.length] = true
+                    pendingQuote = false
+                }
+                sbClean.append(ch)
+            } else {
+                return emptyList()
+            }
+        }
+        val trailingExplicitQuote = pendingQuote
+        val raw = sbClean.toString()
+        val m = raw.length
+        if (m < 2 || m > 48) return emptyList()
+
+        fun crossesManualQuote(start: Int, end: Int): Boolean {
+            for (p in (start + 1) until end) {
+                if (mustBreakMask[p]) return true
+            }
+            return false
+        }
+
+        fun matchesManualQuotesForSyllables(start: Int, end: Int, syls: List<String>): Boolean {
+            var hasInternalQuote = false
+            for (p in (start + 1) until end) {
+                if (mustBreakMask[p]) {
+                    hasInternalQuote = true
+                    break
+                }
+            }
+            if (!hasInternalQuote) return true
+            var cursor = start
+            val internalBoundaries = BooleanArray(end + 1)
+            for (k in 0 until syls.size - 1) {
+                cursor += syls[k].length
+                if (cursor in (start + 1) until end) {
+                    internalBoundaries[cursor] = true
+                }
+            }
+            for (p in (start + 1) until end) {
+                if (mustBreakMask[p] && !internalBoundaries[p]) return false
+            }
+            return true
+        }
+
+        // 1. Forward & backward Normal-Spelling reachability (`librime` SpellingType disqualification law)
+        val fwdExact = BooleanArray(m + 1)
+        fwdExact[0] = true
+        for (i in 0 until m) {
+            if (!fwdExact[i]) continue
+            val maxL = minOf(6, m - i)
+            for (len in 1..maxL) {
+                val endP = i + len
+                if (!crossesManualQuote(i, endP) && isStandardSentenceSyllable(raw.substring(i, endP), m, lex)) {
+                    fwdExact[endP] = true
+                }
+            }
+        }
+        val isAllExactReachable = fwdExact[m]
+        var canSingleTrailingPrefixComplete = false
+        if (!isAllExactReachable && !trailingExplicitQuote) {
+            for (k in (m - 5).coerceAtLeast(0) until m) {
+                if (fwdExact[k] && !crossesManualQuote(k, m) && lex.validPrefixes.contains(raw.substring(k, m))) {
+                    canSingleTrailingPrefixComplete = true
+                    break
+                }
+            }
+        }
+        val hasRepeatedCharRun = run {
+            var streak = 1
+            var found = false
+            for (k in 1 until m) {
+                if (raw[k] == raw[k - 1]) {
+                    streak++
+                    if (streak >= 3) {
+                        found = true
+                        break
+                    }
+                } else {
+                    streak = 1
+                }
+            }
+            found
+        }
+        val hasAnyVowel = raw.any { it == 'a' || it == 'e' || it == 'i' || it == 'o' || it == 'u' || it == 'v' }
+        val allowJianpinEdges = !isAllExactReachable &&
+            !canSingleTrailingPrefixComplete &&
+            !hasRepeatedCharRun &&
+            (hasAnyVowel || m <= 4) &&
+            m in 3..14
+
+        val revValid = BooleanArray(m + 1)
+        revValid[m] = true
+        if (!isAllExactReachable && !trailingExplicitQuote) {
+            for (k in (m - 5).coerceAtLeast(0) until m) {
+                if (!crossesManualQuote(k, m) && lex.validPrefixes.contains(raw.substring(k, m))) {
+                    revValid[k] = true
+                }
+            }
+        }
+        for (i in (m - 1) downTo 0) {
+            val maxL = minOf(6, m - i)
+            for (len in 1..maxL) {
+                val endP = i + len
+                if (revValid[endP] && !crossesManualQuote(i, endP) && isStandardSentenceSyllable(raw.substring(i, endP), m, lex)) {
+                    revValid[i] = true
+                    break
+                }
+            }
+        }
+
+        val leftCtxBase = if (personalStore.incognitoReadOnly) {
+            currentLockedPrefixText()
+        } else {
+            (recentContextWindow.toString() + currentLockedPrefixText()).takeLast(12)
+        }
+        val userBigrams = if (personalStore.incognitoReadOnly) emptyMap() else personalStore.snapshotUserBigrams()
+
+        val beams = Array(m + 1) { ArrayList<BeamState>(LATTICE_BEAM_WIDTH + 1) }
+        beams[0].add(BeamState(0, "", emptyList(), emptyList(), emptyList(), true))
+
+        val ctxTargets = HashSet<String>(16)
+        val edges = ArrayList<LatticeEdge>(32)
+
+        for (i in 0 until m) {
+            val activeBeams = beams[i]
+            if (activeBeams.isEmpty()) continue
+
+            ctxTargets.clear()
+            for (b in activeBeams) {
+                val combined = (leftCtxBase + b.text).takeLast(8)
+                SenaContextualAssociationEngine.collectInSentenceCollocationTargets(combined, userBigrams, ctxTargets)
+            }
+            edges.clear()
+
+            // Edge Group A: Exact multi-syllable phrases (personal custom + cold-start overlay + 146k lexicon)
+            val maxPhraseLen = minOf(16, m - i)
+            for (len in 2..maxPhraseLen) {
+                val endP = i + len
+                if (!allowJianpinEdges && !revValid[endP]) continue
+                val sub = raw.substring(i, endP)
+                val hasInternalQuote = crossesManualQuote(i, endP)
+                val isSingleSylCollision = !hasInternalQuote && len <= 5 && isStandardSentenceSyllable(sub, m, lex)
+
+                // A1. Personal learned custom phrases
+                if (personalStore.size > 0) {
+                    for ((uWord, uScore) in personalStore.matchCustomPhrases("", sub, "", nowMs)) {
+                        if (uWord.length < 2 || uWord.length > len || personalStore.isSuppressed(uWord)) continue
+                        val uSp = resolveCustomWordSpacedPinyin(uWord, sub, lex)
+                        val uSyls = if (uSp.isNotEmpty()) uSp.split("'") else listOf(sub)
+                        if (uSp.isNotEmpty() && !matchesManualQuotesForSyllables(i, endP, uSyls)) continue
+                        val k = uSyls.size.coerceAtLeast(uWord.length)
+                        val multiCover = if (k >= 3) (k - 2) * LATTICE_EXTRA_SYL_COVER else 0
+                        val firstTok = uSyls.firstOrNull().orEmpty()
+                        edges.add(
+                            LatticeEdge(
+                                endPos = endP,
+                                word = uWord,
+                                dispTokens = uSyls,
+                                wordSpacedPy = uSp,
+                                baseScore = LATTICE_WORD_BASE_NET + uScore + multiCover,
+                                startsWithZeroInitialVowel = !mustBreakMask[i] && firstTok.isNotEmpty() && isZeroInitVowel(firstTok[0]),
+                                firstToken = firstTok,
+                                isExactEdge = true,
+                            )
+                        )
+                    }
+                }
+
+                // A2. Cold-Start & Host-Scene Overlay phrases
+                SenaSceneAndColdStartOverlay.BY_COMPACT[sub]?.forEach { ov ->
+                    if (ov.word.length in 2..len && !personalStore.isSuppressed(ov.word)) {
+                        val syls = ov.spacedPinyin.split("'")
+                        if (syls.size >= 2 && matchesManualQuotesForSyllables(i, endP, syls)) {
+                            val wt = SenaSceneAndColdStartOverlay.effectiveOverlayWeight(ov, activeScene) +
+                                personalStore.computePersonalBoostScore(ov.word, nowMs)
+                            val innerPen = if (isSingleSylCollision && !(i == 0 && len == m && wt >= 5000)) -2200 else 0
+                            val multiCover = (syls.size - 2) * LATTICE_EXTRA_SYL_COVER
+                            val firstTok = syls[0]
+                            edges.add(
+                                LatticeEdge(
+                                    endPos = endP,
+                                    word = ov.word,
+                                    dispTokens = syls,
+                                    wordSpacedPy = ov.spacedPinyin,
+                                    baseScore = LATTICE_WORD_BASE_NET + wt + multiCover + innerPen,
+                                    startsWithZeroInitialVowel = !mustBreakMask[i] && isZeroInitVowel(firstTok[0]),
+                                    firstToken = firstTok,
+                                    isExactEdge = true,
+                                )
+                            )
+                        }
+                    }
+                }
+
+                // A3. Base 146k lexicon phrases
+                val ids = lex.byCompact[sub]
+                if (ids != null) {
+                    for (idxH in ids.indices) {
+                        val id = ids[idxH]
+                        val w = lex.phraseWords[id]
+                        if (idxH >= 4 && !ctxTargets.contains(w)) continue
+                        if (w.length < 2 || w.length > len || personalStore.isSuppressed(w)) continue
+                        val sp = lex.phrasePinyins[id]
+                        val syls = sp.split("'")
+                        val k = syls.size
+                        if (k < 2 || !matchesManualQuotesForSyllables(i, endP, syls)) continue
+                        val wt = lex.phraseWeights[id] +
+                            SenaSceneAndColdStartOverlay.sceneBonusForWord(activeScene, w) +
+                            personalStore.computePersonalBoostScore(w, nowMs)
+                        val innerPen = if (isSingleSylCollision && !(i == 0 && len == m && wt >= 5000)) -2200 else 0
+                        val multiCover = (k - 2) * LATTICE_EXTRA_SYL_COVER
+                        val firstTok = syls[0]
+                        edges.add(
+                            LatticeEdge(
+                                endPos = endP,
+                                word = w,
+                                dispTokens = syls,
+                                wordSpacedPy = sp,
+                                baseScore = LATTICE_WORD_BASE_NET + wt + multiCover + innerPen,
+                                startsWithZeroInitialVowel = !mustBreakMask[i] && isZeroInitVowel(firstTok[0]),
+                                firstToken = firstTok,
+                                isExactEdge = true,
+                            )
+                        )
+                    }
+                }
+            }
+
+            // Edge Group B: Exact single-syllable unigrams (top 2 common spoken chars + active PMI target + rear modals)
+            val maxSylLen = minOf(6, m - i)
+            for (len in maxSylLen downTo 1) {
+                val endP = i + len
+                if (crossesManualQuote(i, endP)) continue
+                if (!allowJianpinEdges && !revValid[endP]) continue
+                val sub = raw.substring(i, endP)
+                if (isStandardSentenceSyllable(sub, m, lex)) {
+                    val rankedChars = rankSyllableCharsFirstScreen(sub, lex, nowMs)
+                    val isRear = (endP == m && m >= 4)
+                    val maxCheck = minOf(6, rankedChars.size)
+                    for (rankIdx in 0 until maxCheck) {
+                        val chStr = rankedChars[rankIdx].toString()
+                        if (rankIdx >= 2 && !ctxTargets.contains(chStr)) continue
+                        val baseNet = CORE_UNIGRAM_NET_SCORE[chStr] ?: (-2600 - rankIdx * 140)
+                        val pBoost = (personalStore.computePersonalBoostScore(chStr, nowMs) / 3).coerceIn(-2000, 2200)
+                        edges.add(
+                            LatticeEdge(
+                                endPos = endP,
+                                word = chStr,
+                                dispTokens = listOf(sub),
+                                wordSpacedPy = sub,
+                                baseScore = baseNet - rankIdx * 60 + pBoost,
+                                startsWithZeroInitialVowel = !mustBreakMask[i] && isZeroInitVowel(sub[0]),
+                                firstToken = sub,
+                                isExactEdge = true,
+                            )
+                        )
+                    }
+                    if (isRear) {
+                        REAR_MODAL_PARTICLE_BY_SYLLABLE[sub]?.let { modalCh ->
+                            if (!personalStore.isSuppressed(modalCh)) {
+                                edges.add(
+                                    LatticeEdge(
+                                        endPos = endP,
+                                        word = modalCh,
+                                        dispTokens = listOf(sub),
+                                        wordSpacedPy = sub,
+                                        baseScore = -1950,
+                                        startsWithZeroInitialVowel = !mustBreakMask[i] && isZeroInitVowel(sub[0]),
+                                        firstToken = sub,
+                                        isExactEdge = true,
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Edge Group C: Streaming trailing 2-syllable prefix completion at end of input (`endP == m`)
+            // Enables steady `woaibeij -> woaibeiji -> woaibeijin -> 我爱北京` without mid-word candidate flicker!
+            val remLen = m - i
+            if (!trailingExplicitQuote && remLen in 2..8 && m >= 3) {
+                val sub = raw.substring(i, m)
+                for (s1Len in minOf(5, remLen - 1) downTo 1) {
+                    val splitPos = i + s1Len
+                    if (crossesManualQuote(i, splitPos) || crossesManualQuote(splitPos, m)) continue
+                    val s1 = sub.substring(0, s1Len)
+                    val p2 = sub.substring(s1Len)
+                    if (isStandardSentenceSyllable(s1, m, lex) && lex.validPrefixes.contains(p2)) {
+                        val spiIds = lex.bySylPlusInitial["$s1'${p2[0]}"]
+                        if (spiIds != null) {
+                            var added = 0
+                            for (id in spiIds) {
+                                val sp = lex.phrasePinyins[id]
+                                val spParts = sp.split("'")
+                                if (spParts.size == 2 && spParts[1].startsWith(p2) && spParts[1].length > p2.length) {
+                                    val w = lex.phraseWords[id]
+                                    if (personalStore.isSuppressed(w)) continue
+                                    val missingChars = spParts[1].length - p2.length
+                                    val wt = lex.phraseWeights[id] +
+                                        SenaSceneAndColdStartOverlay.sceneBonusForWord(activeScene, w) +
+                                        personalStore.computePersonalBoostScore(w, nowMs)
+                                    edges.add(
+                                        LatticeEdge(
+                                            endPos = m,
+                                            word = w,
+                                            dispTokens = listOf(s1, p2),
+                                            wordSpacedPy = "",
+                                            baseScore = LATTICE_WORD_BASE_NET + wt - 1100 * missingChars,
+                                            startsWithZeroInitialVowel = !mustBreakMask[i] && isZeroInitVowel(s1[0]),
+                                            firstToken = s1,
+                                            isExactEdge = false,
+                                        )
+                                    )
+                                    added++
+                                    if (added >= 3) break
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Edge Group D: Mixed Quanpin + Jianpin & Multi-Word Super Jianpin (`woaibj`, `wabj`, `nizaigansm`)
+            if (allowJianpinEdges) {
+                val maxJLen = minOf(6, m - i)
+                for (len in 2..maxJLen) {
+                    val endP = i + len
+                    val sub = raw.substring(i, endP)
+                    for ((initKey, dispToks) in parseJianpinInitialVariants(sub)) {
+                        if (personalStore.size > 0) {
+                            for ((uWord, uScore) in personalStore.matchCustomPhrases("", "", initKey, nowMs)) {
+                                if (uWord.length >= 2 && !personalStore.isSuppressed(uWord)) {
+                                    val k = uWord.length
+                                    val multiCover = if (k >= 3) (k - 2) * 1800 else 0
+                                    edges.add(
+                                        LatticeEdge(
+                                            endPos = endP,
+                                            word = uWord,
+                                            dispTokens = dispToks,
+                                            wordSpacedPy = "",
+                                            baseScore = LATTICE_WORD_BASE_NET + uScore + multiCover - 1600,
+                                            startsWithZeroInitialVowel = !mustBreakMask[i] && isZeroInitVowel(sub[0]),
+                                            firstToken = dispToks[0],
+                                            isExactEdge = false,
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                        SenaSceneAndColdStartOverlay.BY_JIANPIN_OR_PREFIX[initKey]?.forEach { ov ->
+                            if (ov.initials == initKey && !personalStore.isSuppressed(ov.word)) {
+                                val wt = SenaSceneAndColdStartOverlay.effectiveOverlayWeight(ov, activeScene) +
+                                    personalStore.computePersonalBoostScore(ov.word, nowMs)
+                                val k = ov.word.length
+                                val multiCover = if (k >= 3) (k - 2) * 1800 else 0
+                                edges.add(
+                                    LatticeEdge(
+                                        endPos = endP,
+                                        word = ov.word,
+                                        dispTokens = dispToks,
+                                        wordSpacedPy = "",
+                                        baseScore = LATTICE_WORD_BASE_NET + wt + multiCover - 1600,
+                                        startsWithZeroInitialVowel = !mustBreakMask[i] && isZeroInitVowel(sub[0]),
+                                        firstToken = dispToks[0],
+                                        isExactEdge = false,
+                                    )
+                                )
+                            }
+                        }
+                        val jIds = lex.byInitials[initKey]
+                        if (jIds != null) {
+                            for (idxJ in jIds.indices) {
+                                val id = jIds[idxJ]
+                                val wt0 = lex.phraseWeights[id]
+                                if (wt0 < 1200) continue
+                                val w = lex.phraseWords[id]
+                                if (idxJ >= 5 && !ctxTargets.contains(w)) continue
+                                if (personalStore.isSuppressed(w)) continue
+                                val wt = wt0 +
+                                    SenaSceneAndColdStartOverlay.sceneBonusForWord(activeScene, w) +
+                                    personalStore.computePersonalBoostScore(w, nowMs)
+                                val k = w.length
+                                val multiCover = if (k >= 3) (k - 2) * 1800 else 0
+                                edges.add(
+                                    LatticeEdge(
+                                        endPos = endP,
+                                        word = w,
+                                        dispTokens = dispToks,
+                                        wordSpacedPy = "",
+                                        baseScore = LATTICE_WORD_BASE_NET + wt + multiCover - 1600,
+                                        startsWithZeroInitialVowel = !mustBreakMask[i] && isZeroInitVowel(sub[0]),
+                                        firstToken = dispToks[0],
+                                        isExactEdge = false,
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Edge Group E: Trailing single incomplete syllable prefix fallback at `endP == m`
+            if (!isAllExactReachable && !trailingExplicitQuote && remLen in 1..5 && !crossesManualQuote(i, m)) {
+                val sub = raw.substring(i, m)
+                if (lex.validPrefixes.contains(sub) && !isStandardSentenceSyllable(sub, m, lex)) {
+                    var bestSyl: String? = null
+                    var bestSylSc = Int.MIN_VALUE
+                    for ((candSyl, _) in lex.syllableChars) {
+                        if (candSyl.startsWith(sub)) {
+                            val sc = lex.syllableScores[candSyl] ?: 0
+                            if (sc > bestSylSc) {
+                                bestSylSc = sc
+                                bestSyl = candSyl
+                            }
+                        }
+                    }
+                    if (bestSyl != null) {
+                        val topCh = rankSyllableCharsFirstScreen(bestSyl, lex, nowMs).firstOrNull()
+                        if (topCh != null) {
+                            edges.add(
+                                LatticeEdge(
+                                    endPos = m,
+                                    word = topCh.toString(),
+                                    dispTokens = listOf(sub),
+                                    wordSpacedPy = "",
+                                    baseScore = -3600,
+                                    startsWithZeroInitialVowel = !mustBreakMask[i] && isZeroInitVowel(sub[0]),
+                                    firstToken = sub,
+                                    isExactEdge = false,
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (edges.isEmpty()) continue
+
+            for (prev in activeBeams) {
+                val prevTailTok = prev.dispTokens.lastOrNull()
+                val ctxTail = (leftCtxBase + prev.text).takeLast(8)
+                for (edge in edges) {
+                    val zeroMergePen = if (
+                        prevTailTok != null &&
+                        edge.startsWithZeroInitialVowel &&
+                        lex.syllableChars.containsKey(prevTailTok + edge.firstToken)
+                    ) {
+                        -15_000
+                    } else {
+                        0
+                    }
+                    val transBonus = SenaContextualAssociationEngine.lookupInSentenceTransitionBonus(
+                        contextTail = ctxTail,
+                        candidateWord = edge.word,
+                        scene = activeScene,
+                        userBigrams = userBigrams,
+                    )
+                    val totalScore = prev.score + edge.baseScore + zeroMergePen + transBonus
+                    pushBeamCandidate(
+                        bucket = beams[edge.endPos],
+                        candidate = BeamState(
+                            score = totalScore,
+                            text = prev.text + edge.word,
+                            dispTokens = prev.dispTokens + edge.dispTokens,
+                            wordPieces = prev.wordPieces + edge.word,
+                            wordSpacedPinyins = prev.wordSpacedPinyins + edge.wordSpacedPy,
+                            isAllExact = prev.isAllExact && edge.isExactEdge,
+                        ),
+                        beamWidth = LATTICE_BEAM_WIDTH,
+                    )
+                }
+            }
+        }
+
+        return beams[m].take(3).map { st ->
+            LatticeSentenceHit(
+                text = st.text,
+                displayComposing = st.dispTokens.joinToString("'"),
+                wordPieces = st.wordPieces,
+                wordSpacedPinyins = st.wordSpacedPinyins,
+                score = st.score,
+                isAllExactSpelling = st.isAllExact,
+            )
+        }
+    }
+
+    /**
+     * Syllable-Array Word-Lattice Beam Search powering Shuangpin (`Xiaohe` & `Ziranma`) and Mixed-Zh-En
+     * continuous multi-pinyin sentence composition (`woaibwjk / woaibwj / woaibzjy -> 我爱北京`).
+     */
+    private fun composeSyllableLatticeSentences(
+        syllables: List<String>,
+        allExact: Boolean,
+        lex: LexiconData,
+        nowMs: Long,
+    ): List<LatticeSentenceHit> {
+        val n = syllables.size
+        if (n < 2 || n > 32) return emptyList()
+
+        val leftCtxBase = if (personalStore.incognitoReadOnly) {
+            currentLockedPrefixText()
+        } else {
+            (recentContextWindow.toString() + currentLockedPrefixText()).takeLast(12)
+        }
+        val userBigrams = if (personalStore.incognitoReadOnly) emptyMap() else personalStore.snapshotUserBigrams()
+
+        val beams = Array(n + 1) { ArrayList<BeamState>(LATTICE_BEAM_WIDTH + 1) }
+        beams[0].add(BeamState(0, "", emptyList(), emptyList(), emptyList(), allExact))
+
+        val ctxTargets = HashSet<String>(16)
+        val edges = ArrayList<LatticeEdge>(24)
+
+        for (i in 0 until n) {
+            val activeBeams = beams[i]
+            if (activeBeams.isEmpty()) continue
+            ctxTargets.clear()
+            for (b in activeBeams) {
+                SenaContextualAssociationEngine.collectInSentenceCollocationTargets(
+                    (leftCtxBase + b.text).takeLast(8),
+                    userBigrams,
+                    ctxTargets,
+                )
+            }
+            edges.clear()
+
+            val maxSpan = minOf(6, n - i)
+            for (span in 2..maxSpan) {
+                val endP = i + span
+                val subSyls = syllables.subList(i, endP)
+                val key = subSyls.joinToString("'")
+
+                if (personalStore.size > 0) {
+                    for ((uWord, uScore) in personalStore.matchCustomPhrases(key, "", "", nowMs)) {
+                        if (!personalStore.isSuppressed(uWord)) {
+                            val multiCover = (span - 2) * LATTICE_EXTRA_SYL_COVER
+                            edges.add(
+                                LatticeEdge(endP, uWord, subSyls, key, LATTICE_WORD_BASE_NET + uScore + multiCover, false, subSyls[0], true)
+                            )
+                        }
+                    }
+                }
+                SenaSceneAndColdStartOverlay.BY_EXACT_SPACED[key]?.forEach { ov ->
+                    if (!personalStore.isSuppressed(ov.word)) {
+                        val wt = SenaSceneAndColdStartOverlay.effectiveOverlayWeight(ov, activeScene) +
+                            personalStore.computePersonalBoostScore(ov.word, nowMs)
+                        val multiCover = (span - 2) * LATTICE_EXTRA_SYL_COVER
+                        edges.add(
+                            LatticeEdge(endP, ov.word, subSyls, key, LATTICE_WORD_BASE_NET + wt + multiCover, false, subSyls[0], true)
+                        )
+                    }
+                }
+                val ids = lex.byExactSpaced[key]
+                if (ids != null) {
+                    for (idxH in ids.indices) {
+                        val id = ids[idxH]
+                        val w = lex.phraseWords[id]
+                        if (idxH >= 4 && !ctxTargets.contains(w)) continue
+                        if (personalStore.isSuppressed(w)) continue
+                        val wt = lex.phraseWeights[id] +
+                            SenaSceneAndColdStartOverlay.sceneBonusForWord(activeScene, w) +
+                            personalStore.computePersonalBoostScore(w, nowMs)
+                        val multiCover = (span - 2) * LATTICE_EXTRA_SYL_COVER
+                        edges.add(
+                            LatticeEdge(endP, w, subSyls, key, LATTICE_WORD_BASE_NET + wt + multiCover, false, subSyls[0], true)
+                        )
+                    }
+                }
+
+                // Trailing odd-key Shuangpin initial completion (`woaibwj` -> `bei` + `j` -> `北京`)
+                if (span == 2 && endP == n && !lex.syllableChars.containsKey(subSyls[1]) && lex.validPrefixes.contains(subSyls[1])) {
+                    val p2 = subSyls[1]
+                    val spiIds = lex.bySylPlusInitial["${subSyls[0]}'${p2[0]}"]
+                    if (spiIds != null) {
+                        var added = 0
+                        for (id in spiIds) {
+                            val spParts = lex.phrasePinyins[id].split("'")
+                            if (spParts.size == 2 && spParts[1].startsWith(p2)) {
+                                val w = lex.phraseWords[id]
+                                if (personalStore.isSuppressed(w)) continue
+                                val wt = lex.phraseWeights[id] +
+                                    SenaSceneAndColdStartOverlay.sceneBonusForWord(activeScene, w) +
+                                    personalStore.computePersonalBoostScore(w, nowMs)
+                                edges.add(
+                                    LatticeEdge(n, w, subSyls, "", LATTICE_WORD_BASE_NET + wt - 1100, false, subSyls[0], false)
+                                )
+                                added++
+                                if (added >= 3) break
+                            }
+                        }
+                    }
+                }
+            }
+
+            val syl = syllables[i]
+            if (lex.syllableChars.containsKey(syl)) {
+                val rankedChars = rankSyllableCharsFirstScreen(syl, lex, nowMs)
+                val isRear = (i + 1 == n && n >= 3)
+                for (rankIdx in 0 until minOf(6, rankedChars.size)) {
+                    val chStr = rankedChars[rankIdx].toString()
+                    if (rankIdx >= 2 && !ctxTargets.contains(chStr)) continue
+                    val baseNet = CORE_UNIGRAM_NET_SCORE[chStr] ?: (-2600 - rankIdx * 140)
+                    val pBoost = (personalStore.computePersonalBoostScore(chStr, nowMs) / 3).coerceIn(-2000, 2200)
+                    edges.add(
+                        LatticeEdge(i + 1, chStr, listOf(syl), syl, baseNet - rankIdx * 60 + pBoost, false, syl, true)
+                    )
+                }
+                if (isRear) {
+                    REAR_MODAL_PARTICLE_BY_SYLLABLE[syl]?.let { mc ->
+                        if (!personalStore.isSuppressed(mc)) {
+                            edges.add(LatticeEdge(i + 1, mc, listOf(syl), syl, -1950, false, syl, true))
+                        }
+                    }
+                }
+            } else if (i + 1 == n && lex.validPrefixes.contains(syl)) {
+                val bestSyl = lex.syllableChars.keys
+                    .filter { it.startsWith(syl) }
+                    .maxByOrNull { lex.syllableScores[it] ?: 0 }
+                val topCh = bestSyl?.let { rankSyllableCharsFirstScreen(it, lex, nowMs).firstOrNull() }
+                if (topCh != null) {
+                    edges.add(LatticeEdge(n, topCh.toString(), listOf(syl), "", -3600, false, syl, false))
+                }
+            }
+
+            if (edges.isEmpty()) continue
+            for (prev in activeBeams) {
+                val ctxTail = (leftCtxBase + prev.text).takeLast(8)
+                for (edge in edges) {
+                    val transBonus = SenaContextualAssociationEngine.lookupInSentenceTransitionBonus(
+                        contextTail = ctxTail,
+                        candidateWord = edge.word,
+                        scene = activeScene,
+                        userBigrams = userBigrams,
+                    )
+                    pushBeamCandidate(
+                        bucket = beams[edge.endPos],
+                        candidate = BeamState(
+                            score = prev.score + edge.baseScore + transBonus,
+                            text = prev.text + edge.word,
+                            dispTokens = prev.dispTokens + edge.dispTokens,
+                            wordPieces = prev.wordPieces + edge.word,
+                            wordSpacedPinyins = prev.wordSpacedPinyins + edge.wordSpacedPy,
+                            isAllExact = prev.isAllExact && edge.isExactEdge,
+                        ),
+                        beamWidth = LATTICE_BEAM_WIDTH,
+                    )
+                }
+            }
+        }
+
+        return beams[n].take(3).map { st ->
+            LatticeSentenceHit(
+                text = st.text,
+                displayComposing = st.dispTokens.joinToString("'"),
+                wordPieces = st.wordPieces,
+                wordSpacedPinyins = st.wordSpacedPinyins,
+                score = st.score,
+                isAllExactSpelling = st.isAllExact,
+            )
+        }
+    }
+
+    /**
+     * 9-Key T9 Digit-Offset N-Best Word-Lattice Beam Search (`96242345464 -> 我爱北京 (wo'ai'bei'jing)`,
+     * `96782345464 -> 我去北京 (wo'qu'bei'jing)`, `54684268426749436426 -> 今天天气真好`, `966367824432622 -> 我们去吃饭吧`).
+     * Evaluates top multi-syllable T9 phrases and top 4 single-syllable readings per digit span while strictly
+     * preserving T9 Keystroke-to-Letter Conservation (`letterCount <= cleanDigits.length`) and T9 sidebar locks.
+     */
+    private fun composeT9LatticeSentences(
+        cleanDigits: String,
+        locked: String?,
+        lockedSecondPos: Boolean,
+        lex: LexiconData,
+        nowMs: Long,
+    ): List<LatticeSentenceHit> {
+        val n = cleanDigits.length
+        if (n < 4 || n > MAX_T9_COMPOSING_DIGITS) return emptyList()
+
+        val leftCtxBase = if (personalStore.incognitoReadOnly) {
+            currentLockedPrefixText()
+        } else {
+            (recentContextWindow.toString() + currentLockedPrefixText()).takeLast(12)
+        }
+        val userBigrams = if (personalStore.incognitoReadOnly) emptyMap() else personalStore.snapshotUserBigrams()
+
+        val beams = Array(n + 1) { ArrayList<BeamState>(LATTICE_BEAM_WIDTH + 1) }
+        beams[0].add(BeamState(0, "", emptyList(), emptyList(), emptyList(), true))
+
+        val ctxTargets = HashSet<String>(16)
+        val edges = ArrayList<LatticeEdge>(28)
+
+        for (i in 0 until n) {
+            val activeBeams = beams[i]
+            if (activeBeams.isEmpty()) continue
+            ctxTargets.clear()
+            for (b in activeBeams) {
+                SenaContextualAssociationEngine.collectInSentenceCollocationTargets(
+                    (leftCtxBase + b.text).takeLast(8),
+                    userBigrams,
+                    ctxTargets,
+                )
+            }
+            edges.clear()
+
+            fun firstEdgeMatchesLock(syls: List<String>): Boolean {
+                if (locked.isNullOrEmpty() || i > 0) return true
+                val firstSyl = syls.firstOrNull().orEmpty()
+                if (locked.length == 1 && !lex.syllableChars.containsKey(locked)) {
+                    return firstSyl.startsWith(locked)
+                }
+                if (firstSyl == locked) return true
+                if (lockedSecondPos && syls.size >= 2 && syls[1] == locked) return true
+                return false
+            }
+
+            // 1. Multi-syllable T9 phrases (custom user + cold-start overlay + 146k lexicon)
+            val maxPhraseSpan = minOf(16, n - i)
+            for (len in 2..maxPhraseSpan) {
+                val endP = i + len
+                val sub = cleanDigits.substring(i, endP)
+                val collidesSingle = lex.t9ExactSyllables.containsKey(sub)
+
+                if (personalStore.size > 0) {
+                    for ((uWord, meta) in personalStore.matchCustomT9Phrases(sub, nowMs)) {
+                        val (uSp, uScore) = meta
+                        if (uWord.length !in 2..len || personalStore.isSuppressed(uWord)) continue
+                        if (uSp.count { it != '\'' } != len) continue
+                        val syls = uSp.split("'")
+                        if (!firstEdgeMatchesLock(syls)) continue
+                        val multiCover = (syls.size - 2).coerceAtLeast(0) * LATTICE_EXTRA_SYL_COVER
+                        edges.add(
+                            LatticeEdge(endP, uWord, syls, uSp, LATTICE_WORD_BASE_NET + uScore + multiCover, false, syls[0], true)
+                        )
+                    }
+                }
+
+                SenaSceneAndColdStartOverlay.BY_T9_DIGITS[sub]?.forEach { ov ->
+                    if (ov.word.length in 2..len && !personalStore.isSuppressed(ov.word)) {
+                        val syls = ov.spacedPinyin.split("'")
+                        if (syls.size >= 2 && firstEdgeMatchesLock(syls)) {
+                            val wt = SenaSceneAndColdStartOverlay.effectiveOverlayWeight(ov, activeScene) +
+                                personalStore.computePersonalBoostScore(ov.word, nowMs)
+                            if (!(collidesSingle && (len <= 3 || wt < T9_SINGLE_SYLLABLE_OVERRIDE_WEIGHT))) {
+                                val innerPen = if (collidesSingle && !(i == 0 && len == n)) -2200 else 0
+                                val multiCover = (syls.size - 2) * LATTICE_EXTRA_SYL_COVER
+                                edges.add(
+                                    LatticeEdge(endP, ov.word, syls, ov.spacedPinyin, LATTICE_WORD_BASE_NET + wt + multiCover + innerPen, false, syls[0], true)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                val ids = lex.byT9Digits[sub]
+                if (ids != null) {
+                    for (idxH in ids.indices) {
+                        val id = ids[idxH]
+                        val w = lex.phraseWords[id]
+                        if (idxH >= 4 && !ctxTargets.contains(w)) continue
+                        if (w.length !in 2..len || personalStore.isSuppressed(w)) continue
+                        val wt0 = lex.phraseWeights[id]
+                        if (collidesSingle && (len <= 3 || wt0 < T9_SINGLE_SYLLABLE_OVERRIDE_WEIGHT)) continue
+                        val sp = lex.phrasePinyins[id]
+                        val syls = sp.split("'")
+                        if (syls.size < 2 || !firstEdgeMatchesLock(syls)) continue
+                        val wt = wt0 +
+                            SenaSceneAndColdStartOverlay.sceneBonusForWord(activeScene, w) +
+                            personalStore.computePersonalBoostScore(w, nowMs)
+                        val innerPen = if (collidesSingle && !(i == 0 && len == n)) -2200 else 0
+                        val multiCover = (syls.size - 2) * LATTICE_EXTRA_SYL_COVER
+                        edges.add(
+                            LatticeEdge(endP, w, syls, sp, LATTICE_WORD_BASE_NET + wt + multiCover + innerPen, false, syls[0], true)
+                        )
+                    }
+                }
+            }
+
+            // 2. Single-syllable T9 readings across top 4 valid syllables for digit span `sub`
+            val maxSylSpan = minOf(6, n - i)
+            for (len in maxSylSpan downTo 1) {
+                val endP = i + len
+                val sub = cleanDigits.substring(i, endP)
+                val sylList = lex.t9ExactSyllables[sub].orEmpty()
+                val isRear = (endP == n && n >= 4)
+                for (sIdx in 0 until minOf(4, sylList.size)) {
+                    val syl = sylList[sIdx]
+                    if (syl in NASAL_INTERJECTION_SYLLABLES && n > len) continue
+                    if (!firstEdgeMatchesLock(listOf(syl))) continue
+                    val rankedChars = rankSyllableCharsFirstScreen(syl, lex, nowMs)
+                    if (rankedChars.isEmpty()) continue
+                    val sylRankPen = sIdx * 90
+                    for (rankIdx in 0 until minOf(3, rankedChars.size)) {
+                        val chStr = rankedChars[rankIdx].toString()
+                        if (rankIdx >= 1 && sIdx >= 1 && !ctxTargets.contains(chStr)) continue
+                        val baseNet = CORE_UNIGRAM_NET_SCORE[chStr] ?: (-2600 - rankIdx * 150)
+                        val pBoost = (personalStore.computePersonalBoostScore(chStr, nowMs) / 3).coerceIn(-2000, 2200)
+                        edges.add(
+                            LatticeEdge(endP, chStr, listOf(syl), syl, baseNet - sylRankPen - rankIdx * 80 + pBoost, false, syl, true)
+                        )
+                    }
+                    if (isRear) {
+                        REAR_MODAL_PARTICLE_BY_SYLLABLE[syl]?.let { mc ->
+                            if (!personalStore.isSuppressed(mc)) {
+                                edges.add(
+                                    LatticeEdge(endP, mc, listOf(syl), syl, -1950 - sylRankPen, false, syl, true)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (edges.isEmpty()) continue
+            for (prev in activeBeams) {
+                if (locked != null && lockedSecondPos && prev.dispTokens.size == 1) {
+                    val ctxTail = (leftCtxBase + prev.text).takeLast(8)
+                    for (edge in edges) {
+                        if (edge.dispTokens.firstOrNull() != locked) continue
+                        val transBonus = SenaContextualAssociationEngine.lookupInSentenceTransitionBonus(
+                            ctxTail, edge.word, activeScene, userBigrams,
+                        )
+                        pushBeamCandidate(
+                            beams[edge.endPos],
+                            BeamState(
+                                score = prev.score + edge.baseScore + transBonus,
+                                text = prev.text + edge.word,
+                                dispTokens = prev.dispTokens + edge.dispTokens,
+                                wordPieces = prev.wordPieces + edge.word,
+                                wordSpacedPinyins = prev.wordSpacedPinyins + edge.wordSpacedPy,
+                                isAllExact = prev.isAllExact && edge.isExactEdge,
+                            ),
+                            LATTICE_BEAM_WIDTH,
+                        )
+                    }
+                    continue
+                }
+
+                val ctxTail = (leftCtxBase + prev.text).takeLast(8)
+                for (edge in edges) {
+                    val transBonus = SenaContextualAssociationEngine.lookupInSentenceTransitionBonus(
+                        ctxTail, edge.word, activeScene, userBigrams,
+                    )
+                    pushBeamCandidate(
+                        beams[edge.endPos],
+                        BeamState(
+                            score = prev.score + edge.baseScore + transBonus,
+                            text = prev.text + edge.word,
+                            dispTokens = prev.dispTokens + edge.dispTokens,
+                            wordPieces = prev.wordPieces + edge.word,
+                            wordSpacedPinyins = prev.wordSpacedPinyins + edge.wordSpacedPy,
+                            isAllExact = prev.isAllExact && edge.isExactEdge,
+                        ),
+                        LATTICE_BEAM_WIDTH,
+                    )
+                }
+            }
+        }
+
+        return beams[n]
+            .filter { st -> st.dispTokens.sumOf { it.length } <= n }
+            .take(3)
+            .map { st ->
+                LatticeSentenceHit(
+                    text = st.text,
+                    displayComposing = st.dispTokens.joinToString("'"),
+                    wordPieces = st.wordPieces,
+                    wordSpacedPinyins = st.wordSpacedPinyins,
+                    score = st.score,
+                    isAllExactSpelling = st.isAllExact,
+                )
+            }
+    }
+
+    private fun resolveCustomWordSpacedPinyin(word: String, compactSub: String, lex: LexiconData): String {
+        val segs = segmentChunkDag(compactSub, 0, lex)
+        if (segs.size == word.length && segs.all { it.kind == SegKind.EXACT_SYLLABLE }) {
+            return segs.joinToString("'") { it.text }
+        }
+        return ""
     }
 
     private fun segmentFullPinyinDag(lowerRaw: String, lex: LexiconData): List<PinyinSegment> {
@@ -2154,7 +3329,8 @@ class SenaPinyinImeEngine(
                     val w = lex.phraseWords[topId]
                     if (!passesKeyLengthGate(w, len)) continue
                     val wt = lex.phraseWeights[topId]
-                    if (len <= 5 && lex.syllableChars.containsKey(sub) && wt < 2500) continue
+                    val isSingleSylCollision = len <= 5 && lex.syllableChars.containsKey(sub)
+                    if (isSingleSylCollision && !(i == 0 && len == m && wt >= 5000)) continue
                     val syls = lex.phrasePinyins[topId].split("'")
                     val firstSyl = syls.firstOrNull().orEmpty()
                     val zeroInitMergePenalty = if (
@@ -2163,7 +3339,7 @@ class SenaPinyinImeEngine(
                         (firstSyl[0] == 'a' || firstSyl[0] == 'o' || firstSyl[0] == 'e') &&
                         lex.syllableChars.containsKey(prevTailSyl + firstSyl)
                     ) {
-                        -8000
+                        -15_000
                     } else {
                         0
                     }
@@ -2186,7 +3362,7 @@ class SenaPinyinImeEngine(
             val maxSylLen = minOf(6, m - i)
             for (len in maxSylLen downTo 1) {
                 val sub = chunk.substring(i, i + len)
-                if (len == 1 && m > 1 && (sub == "m" || sub == "n")) continue
+                if (m > len && sub in NASAL_INTERJECTION_SYLLABLES) continue
                 if (lex.syllableChars.containsKey(sub)) {
                     val freqBonus = ((lex.syllableScores[sub] ?: 100) / 4000).coerceIn(1, 140)
                     val zeroInitMergePenalty = if (
@@ -2194,7 +3370,7 @@ class SenaPinyinImeEngine(
                         (sub[0] == 'a' || sub[0] == 'o' || sub[0] == 'e') &&
                         lex.syllableChars.containsKey(prevTailSyl + sub)
                     ) {
-                        -8000
+                        -15_000
                     } else {
                         0
                     }
@@ -2219,7 +3395,7 @@ class SenaPinyinImeEngine(
                                 (sub[0] == 'a' || sub[0] == 'o' || sub[0] == 'e') &&
                                 lex.validPrefixes.contains(prevTailSyl + sub)
                             ) {
-                                -8000
+                                -15_000
                             } else {
                                 0
                             }
@@ -2244,10 +3420,11 @@ class SenaPinyinImeEngine(
                 } else {
                     SegKind.INVALID_ASCII
                 }
+                // Lexicographical valid-spelling dominance: INVALID_ASCII (-120_000) can NEVER overpower a valid syllable parse!
                 val penalty = when {
-                    mergesIntoPrev -> -8000
+                    mergesIntoPrev -> -125_000
                     kind == SegKind.VALID_PREFIX -> 100
-                    else -> -1400
+                    else -> -120_000
                 }
                 val score = dp[i] + penalty
                 if (score > dp[i + 1]) {
@@ -2323,6 +3500,32 @@ class SenaPinyinImeEngine(
         private const val MAX_CANDIDATE_POOL = 160
         private const val BUCKET_CAP = 24
         private const val T9_SINGLE_SYLLABLE_OVERRIDE_WEIGHT = 2200
+        private const val LATTICE_BEAM_WIDTH = 8
+        private const val LATTICE_WORD_BASE_NET = -4800
+        private const val LATTICE_EXTRA_SYL_COVER = 2450
+
+        private val NASAL_INTERJECTION_SYLLABLES: Set<String> = setOf("m", "n", "ng", "hm", "hng")
+
+        private val REAR_MODAL_PARTICLE_BY_SYLLABLE: Map<String, String> = mapOf(
+            "ba" to "吧",
+            "ma" to "吗",
+            "ne" to "呢",
+            "la" to "啦",
+            "ya" to "呀",
+            "a" to "啊",
+        )
+
+        private val CORE_UNIGRAM_NET_SCORE: Map<String, Int> = mapOf(
+            "的" to -2150, "了" to -2250, "我" to -2250, "你" to -2280, "他" to -2350, "是" to -2300,
+            "在" to -2350, "有" to -2350, "不" to -2320, "去" to -2280, "就" to -2400, "都" to -2400,
+            "也" to -2400, "要" to -2400, "会" to -2420, "这" to -2350, "那" to -2420, "给" to -2350,
+            "被" to -2480, "把" to -2480, "和" to -2380, "跟" to -2450, "对" to -2450, "让" to -2450,
+            "先" to -2350, "再" to -2450, "吃" to -2350, "喝" to -2320, "看" to -2400, "说" to -2380,
+            "想" to -2350, "爱" to -2400, "好" to -2400, "很" to -2380, "真" to -2420, "请" to -2350,
+            "个" to -2320, "上" to -2420, "下" to -2420, "到" to -2380, "过" to -2420, "来" to -2380,
+        )
+
+        private fun isZeroInitVowel(c: Char): Boolean = c == 'a' || c == 'o' || c == 'e'
 
         private class LexiconData(
             val syllableChars: Map<String, String>,
@@ -3024,8 +4227,12 @@ class SenaPinyinImeEngine(
                 val direct = "$c1$c2"
                 if (lex.syllableChars.containsKey(direct)) return direct
                 val zeroMap = mapOf(
-                    "ah" to "ang", "eh" to "eng", "an" to "an", "en" to "en",
+                    "aa" to "a", "oo" to "o", "ee" to "e",
+                    "ah" to "ang", "eg" to "eng", "eh" to "eng", "an" to "an", "en" to "en",
                     "ai" to "ai", "ei" to "ei", "ao" to "ao", "ou" to "ou", "er" to "er",
+                    "oa" to "a", "oo" to "o", "oe" to "e", "og" to "eng", "oh" to "ang",
+                    "on" to "en", "oj" to "an", "od" to "ai", "ol" to "ai", "ow" to "ei",
+                    "oz" to "ei", "oc" to "ao", "ok" to "ao", "ob" to "ou",
                 )
                 zeroMap[direct]?.let { return it }
             }

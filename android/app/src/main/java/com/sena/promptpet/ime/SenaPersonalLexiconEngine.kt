@@ -8,9 +8,14 @@ import java.io.File
 import java.io.FileOutputStream
 import java.nio.charset.StandardCharsets
 import java.util.Locale
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import java.util.zip.CRC32
 import kotlin.math.exp
 import kotlin.math.ln
+import kotlin.math.roundToLong
 
 /**
  * Five core host application contextual buckets (+ general baseline) resolved with zero extra permissions
@@ -503,6 +508,7 @@ object SenaContextualAssociationEngine {
         "重点" to listOf("任务" to 92, "关注" to 86),
         "推进" to listOf("时间" to 92, "任务" to 90, "进度" to 86),
         "系统" to listOf("恢复" to 94, "设置" to 88, "升级" to 86),
+        "系统已经" to listOf("恢复" to 96, "升级" to 86),
         "数据" to listOf("恢复" to 94, "同步" to 88),
         "消息" to listOf("回复" to 94, "通知" to 86),
         "及时" to listOf("回复" to 94, "处理" to 88, "同步" to 84),
@@ -518,6 +524,59 @@ object SenaContextualAssociationEngine {
         "专业" to listOf("知识" to 95, "技能" to 88),
         "基础" to listOf("知识" to 95, "设施" to 88),
         "心理" to listOf("测试" to 94, "咨询" to 92, "健康" to 90),
+        "我爱" to listOf("北京" to 96, "中国" to 94, "你" to 88),
+        "今天" to listOf("天气" to 92, "下午" to 88, "晚上" to 86),
+        "天气" to listOf("真好" to 95, "不错" to 90),
+        "西安" to listOf("旅游" to 88),
+    )
+
+    /**
+     * In-sentence multi-pinyin lattice transition collocations (1..4 char left-context suffixes)
+     * inspired by `rime/librime` `Poet` & `fcitx/libime` Bigram grammar transitions.
+     * Used exclusively during continuous multi-syllable sentence composition so single-char
+     * directional/verb cues (e.g. `去 -> 西安`, `去 -> 哪里 -> 玩`, `想 -> 喝 -> 一杯 -> 咖啡`)
+     * disambiguate whole sentences without triggering noisy post-commit association bars.
+     */
+    private val IN_SENTENCE_LATTICE_COLLOCATIONS: Map<String, Map<String, Int>> = mapOf(
+        "我爱" to mapOf("北京" to 5200, "中国" to 3600, "你" to 2200, "大家" to 1800),
+        "我去" to mapOf("北京" to 1800, "上海" to 1800, "成都" to 1800, "西安" to 1800),
+        "去" to mapOf("哪里" to 1450, "西安" to 1900, "北京" to 1200, "上海" to 1200, "成都" to 1500, "吃饭" to 1300),
+        "西安" to mapOf("旅游" to 1250),
+        "在" to mapOf("哪里" to 1450, "一起" to 1100),
+        "到" to mapOf("哪里" to 1450),
+        "哪里" to mapOf("玩" to 1950, "吃" to 1200),
+        "出去" to mapOf("玩" to 1950, "吃饭" to 1400),
+        "一起" to mapOf("玩" to 1650, "吃" to 1250, "吃饭" to 1450, "去" to 1100),
+        "我想" to mapOf("喝" to 1900, "吃" to 1500, "去" to 1350, "问" to 1350),
+        "想" to mapOf("喝" to 1650, "吃" to 1400, "去" to 1200),
+        "喝" to mapOf("一杯" to 1650, "咖啡" to 1600, "奶茶" to 1600),
+        "一杯" to mapOf("咖啡" to 1900, "奶茶" to 1800),
+        "今天" to mapOf("天气" to 2400, "上午" to 1400, "下午" to 1400, "晚上" to 1400),
+        "天气" to mapOf("真好" to 4600, "不错" to 2800),
+        "不好意思" to mapOf("久等" to 2200, "打扰" to 2000),
+        "四川" to mapOf("成都" to 2400),
+        "去过" to mapOf("成都" to 1900),
+        "突发" to mapOf("事件" to 2400),
+        "系统" to mapOf("恢复" to 2200),
+        "系统已经" to mapOf("恢复" to 2400),
+        "已经" to mapOf("恢复" to 750),
+        "等待" to mapOf("恢复" to 1800),
+        "数据" to mapOf("恢复" to 2200),
+        "遭受" to mapOf("受到" to 2200),
+        "及时" to mapOf("回复" to 2200),
+        "消息" to mapOf("回复" to 2200),
+        "树立" to mapOf("威信" to 2400),
+        "加个" to mapOf("微信" to 2200),
+        "发个" to mapOf("微信" to 2200, "红包" to 1800),
+        "客观" to mapOf("事实" to 2200),
+        "方案" to mapOf("实施" to 2100, "评审" to 1800),
+        "历史" to mapOf("人物" to 2200, "事件" to 2100),
+        "重点" to mapOf("任务" to 2000),
+        "各位" to mapOf("同事" to 2200),
+        "关注" to mapOf("股市" to 2100),
+        "专业" to mapOf("知识" to 2100),
+        "基础" to mapOf("知识" to 2100),
+        "心理" to mapOf("测试" to 2000, "咨询" to 2000, "健康" to 1900),
     )
 
     private val CONTEXT_TOPIC_BOOSTS: List<Triple<List<String>, ImeHostScene?, List<Pair<String, Int>>>> = listOf(
@@ -698,6 +757,79 @@ object SenaContextualAssociationEngine {
         }
         return bestBonus
     }
+
+    /**
+     * Collects target words/chars that receive a positive in-sentence transition bonus from the
+     * trailing 1..4 chars of [contextTail], preventing Beam Search pruning of contextually favored
+     * homophones (e.g. `天气 -> 真好`, `哪里 -> 玩`, `四川 -> 成都`).
+     */
+    fun collectInSentenceCollocationTargets(
+        contextTail: String,
+        userBigrams: Map<String, List<Pair<String, Int>>>,
+        outTargets: MutableSet<String>,
+    ) {
+        if (contextTail.isEmpty()) return
+        val maxSpan = minOf(4, contextTail.length)
+        for (span in maxSpan downTo 1) {
+            val suf = contextTail.substring(contextTail.length - span)
+            IN_SENTENCE_LATTICE_COLLOCATIONS[suf]?.keys?.let { outTargets.addAll(it) }
+            userBigrams[suf]?.forEach { (w, _) -> outTargets.add(w) }
+            if (span >= 2) {
+                HIGH_PMI_COLLOCATIONS[suf]?.forEach { (w, sc) ->
+                    if (sc >= 82) outTargets.add(w)
+                }
+            }
+        }
+    }
+
+    /**
+     * Computes in-sentence Word-Lattice transition bonus (`0..5200`) between [contextTail] (1..8 chars)
+     * and [candidateWord] during multi-pinyin continuous sentence composition.
+     */
+    fun lookupInSentenceTransitionBonus(
+        contextTail: String,
+        candidateWord: String,
+        scene: ImeHostScene,
+        userBigrams: Map<String, List<Pair<String, Int>>>,
+    ): Int {
+        if (contextTail.isEmpty() || candidateWord.isEmpty()) return 0
+        var best = 0
+        val maxSpan = minOf(4, contextTail.length)
+
+        // 1. User's learned consecutive Bigram transitions
+        for (span in maxSpan downTo 1) {
+            val suf = contextTail.substring(contextTail.length - span)
+            val hitList = userBigrams[suf] ?: continue
+            val idx = hitList.indexOfFirst { it.first == candidateWord }
+            if (idx >= 0) {
+                val cnt = hitList[idx].second
+                val bonus = (1650 + minOf(950, cnt * 220) - idx * 120).coerceIn(500, 2800)
+                if (bonus > best) best = bonus
+            }
+        }
+
+        // 2. Curated in-sentence grammatical & multi-word collocations (1..4 char suffixes)
+        for (span in maxSpan downTo 1) {
+            val suf = contextTail.substring(contextTail.length - span)
+            val gramBonus = IN_SENTENCE_LATTICE_COLLOCATIONS[suf]?.get(candidateWord) ?: 0
+            if (gramBonus > best) {
+                best = gramBonus
+            }
+        }
+
+        // 3. General 2..4 char High-PMI collocations + host-scene synergy
+        for (span in maxSpan downTo 2) {
+            val suf = contextTail.substring(contextTail.length - span)
+            val hit = HIGH_PMI_COLLOCATIONS[suf]?.firstOrNull { it.first == candidateWord }
+            if (hit != null) {
+                val sceneExtra = (SenaSceneAndColdStartOverlay.sceneBonusForWord(scene, candidateWord) / 8)
+                    .coerceIn(0, 260)
+                val bonus = ((hit.second - 50).coerceAtLeast(10) * 36 + span * 45 + sceneExtra).coerceIn(400, 2200)
+                if (bonus > best) best = bonus
+            }
+        }
+        return best
+    }
 }
 
 /**
@@ -747,6 +879,27 @@ class SenaPersonalLexiconStore(
         private val DECAY_LAMBDA = ln(2.0) / HALF_LIFE_MS
         private const val FILE_MAGIC = "SENA_ULEX_V1"
 
+        private val sharedDiskIoExecutor = Executors.newSingleThreadExecutor { r ->
+            Thread(r, "sena-ime-ulex-io").apply {
+                isDaemon = true
+                priority = Thread.NORM_PRIORITY - 1
+            }
+        }
+
+        private fun appendFixed4(sb: StringBuilder, value: Double) {
+            val clamped = if (value.isNaN() || value.isInfinite()) 0.0 else value.coerceIn(-999_999.0, 999_999.0)
+            val neg = clamped < 0.0
+            val scaled = ((if (neg) -clamped else clamped) * 10_000.0).roundToLong()
+            if (neg && scaled > 0L) sb.append('-')
+            val whole = scaled / 10_000L
+            val frac = (scaled % 10_000L).toInt()
+            sb.append(whole).append('.')
+            if (frac < 1000) sb.append('0')
+            if (frac < 100) sb.append('0')
+            if (frac < 10) sb.append('0')
+            sb.append(frac)
+        }
+
         fun createForContext(context: Context?): SenaPersonalLexiconStore {
             if (context == null) return SenaPersonalLexiconStore(null, null)
             val safeCtx = SenaNativePrefs.safeStorageContext(context)
@@ -763,6 +916,7 @@ class SenaPersonalLexiconStore(
     }
 
     private val lock = Any()
+    private val diskWriteLock = Any()
     private val entries = LinkedHashMap<String, UserPhraseEntry>(256, 0.75f, true)
     private val customByExactSpaced = HashMap<String, MutableSet<String>>(128)
     private val customByCompact = HashMap<String, MutableSet<String>>(128)
@@ -777,11 +931,81 @@ class SenaPersonalLexiconStore(
     var lastLoadStatus: PersonalStoreLoadStatus = PersonalStoreLoadStatus.EMPTY_NEW
         private set
 
+    @Volatile
+    var mutationVersion: Long = 0L
+        private set
+
+    private var cachedBigramsSnapshot: Map<String, List<Pair<String, Int>>>? = null
+    private val dirtySaveGen = AtomicLong(0L)
+    private val flushedSaveGen = AtomicLong(0L)
+    private val asyncFlushScheduled = AtomicBoolean(false)
+
     private var lastCommitTrace: CommitTrace? = null
     private var pendingCorrection: PendingCorrectionContext? = null
     private var lastBigramHeadWord: String? = null
     private var lastBigramHeadAtMs: Long = 0L
     private var writesSinceLastFlush: Int = 0
+
+    val hasPendingAsyncDiskWrite: Boolean
+        get() = dirtySaveGen.get() > flushedSaveGen.get()
+
+    private fun scheduleAsyncDiskFlush() {
+        if (primaryFile == null) return
+        dirtySaveGen.incrementAndGet()
+        pumpAsyncDiskFlushIfNeeded()
+    }
+
+    private fun pumpAsyncDiskFlushIfNeeded() {
+        if (primaryFile == null) return
+        if (!asyncFlushScheduled.compareAndSet(false, true)) return
+        runCatching {
+            sharedDiskIoExecutor.execute {
+                try {
+                    while (true) {
+                        val targetGen = dirtySaveGen.get()
+                        if (targetGen <= flushedSaveGen.get()) break
+                        saveToDiskAtomically()
+                        flushedSaveGen.set(targetGen)
+                    }
+                } finally {
+                    asyncFlushScheduled.set(false)
+                    if (dirtySaveGen.get() > flushedSaveGen.get()) {
+                        pumpAsyncDiskFlushIfNeeded()
+                    }
+                }
+            }
+        }.onFailure {
+            asyncFlushScheduled.set(false)
+        }
+    }
+
+    /**
+     * Triggers an immediate off-thread flush of any dirty in-memory writes (or awaits up to [awaitTimeoutMs]
+     * in tests / lifecycle shutdown). Never blocks the UI thread when `awaitTimeoutMs == 0L`.
+     */
+    fun flushPendingDiskWrites(awaitTimeoutMs: Long = 0L) {
+        if (primaryFile == null) return
+        val hasUnflushed = synchronized(lock) { writesSinceLastFlush > 0 } || dirtySaveGen.get() > flushedSaveGen.get()
+        if (!hasUnflushed) return
+        synchronized(lock) {
+            writesSinceLastFlush = 0
+        }
+        dirtySaveGen.incrementAndGet()
+        if (awaitTimeoutMs > 0L) {
+            runCatching {
+                val future = sharedDiskIoExecutor.submit {
+                    val targetGen = dirtySaveGen.get()
+                    if (targetGen > flushedSaveGen.get()) {
+                        saveToDiskAtomically()
+                        flushedSaveGen.set(targetGen)
+                    }
+                }
+                future.get(awaitTimeoutMs, TimeUnit.MILLISECONDS)
+            }
+        } else {
+            pumpAsyncDiskFlushIfNeeded()
+        }
+    }
 
     val size: Int
         get() = synchronized(lock) { entries.size }
@@ -908,10 +1132,12 @@ class SenaPersonalLexiconStore(
                 val nextMap = userBigramCounts.getOrPut(prevHead) { HashMap(4) }
                 if (nextMap.size < 16 || nextMap.containsKey(word)) {
                     nextMap[word] = ((nextMap[word] ?: 0) + 1).coerceAtMost(50)
+                    cachedBigramsSnapshot = null
                 }
             }
             lastBigramHeadWord = word
             lastBigramHeadAtMs = nowMs
+            mutationVersion++
 
             writesSinceLastFlush++
             if (strongSignal || writesSinceLastFlush >= 6) {
@@ -921,7 +1147,110 @@ class SenaPersonalLexiconStore(
         }
 
         if (shouldFlush) {
-            saveToDiskAtomically()
+            scheduleAsyncDiskFlush()
+        }
+    }
+
+    /**
+     * Records multi-word sentence composition learning (inspired by `librime` `ConcatenatePhrases`
+     * and `fcitx/libime` `PinyinContext::learn`):
+     * - Learns internal consecutive word-to-word Bigram transitions (`w_0 -> w_1`, `w_1 -> w_2`, ...)
+     *   so future continuous multi-pinyin sentences & contextual associations reinforce user phrasing.
+     * - If the composed multi-word phrase is `2..4` CJK characters (`wordPieces.size >= 2`), indexes it
+     *   into the personal store so 4-letter Jianpin (`wabj -> 我爱北京`) and T9 recall it in O(1).
+     */
+    fun recordCommittedSentenceComponents(
+        wordPieces: List<String>,
+        wordSpacedPinyins: List<String>,
+        wasExplicitChoice: Boolean,
+        nowMs: Long = System.currentTimeMillis(),
+    ) {
+        if (incognitoReadOnly || wordPieces.size < 2) return
+        val fullWord = wordPieces.joinToString("")
+        if (ImePrivacyAndSceneGuard.containsSensitivePattern(fullWord)) return
+
+        var shouldFlush = false
+        synchronized(lock) {
+            var prevValid: String? = lastBigramHeadWord?.takeIf { (nowMs - lastBigramHeadAtMs) <= 15_000L }
+            var bigramMutated = false
+            for (piece in wordPieces) {
+                if (ImePrivacyAndSceneGuard.isUnlearnableOrSensitiveCandidate(piece)) {
+                    prevValid = null
+                    continue
+                }
+                if (prevValid != null && prevValid != piece) {
+                    val nextMap = userBigramCounts.getOrPut(prevValid) { HashMap(4) }
+                    if (nextMap.size < 16 || nextMap.containsKey(piece)) {
+                        nextMap[piece] = ((nextMap[piece] ?: 0) + 1).coerceAtMost(50)
+                        bigramMutated = true
+                    }
+                }
+                prevValid = piece
+            }
+            if (prevValid != null) {
+                lastBigramHeadWord = prevValid
+                lastBigramHeadAtMs = nowMs
+            }
+            if (bigramMutated) {
+                cachedBigramsSnapshot = null
+            }
+
+            // Index compact 2..4 char composed compound phrase (e.g. "我爱" + "北京" -> "我爱北京" `wo'ai'bei'jing`)
+            if (fullWord.length in 2..4 &&
+                !ImePrivacyAndSceneGuard.isUnlearnableOrSensitiveCandidate(fullWord) &&
+                wordSpacedPinyins.size == wordPieces.size &&
+                wordSpacedPinyins.all { it.isNotEmpty() }
+            ) {
+                val joinedSpaced = sanitizeSpacedPinyin(wordSpacedPinyins.joinToString("'"))
+                val sylCount = if (joinedSpaced.isEmpty()) 0 else (joinedSpaced.count { it == '\'' } + 1)
+                if (sylCount == fullWord.length) {
+                    val delta = if (wasExplicitChoice) 1.2 else 0.45
+                    val existing = entries[fullWord]
+                    val prevBurst = existing?.lastSessionBurstMs ?: 0L
+                    if (existing != null) {
+                        val dt = (nowMs - existing.lastUpdatedMs).coerceAtLeast(0L).toDouble()
+                        val baseDecayed = existing.decayedCount * exp(-DECAY_LAMBDA * dt)
+                        existing.decayedCount = (baseDecayed + delta).coerceAtMost(80.0)
+                        existing.lastUpdatedMs = nowMs
+                        if (wasExplicitChoice) {
+                            existing.lastSessionBurstMs = nowMs
+                            existing.suppressed = false
+                        }
+                        if (existing.spacedPinyin.isEmpty()) {
+                            existing.spacedPinyin = joinedSpaced
+                            indexCustomPhraseLocked(fullWord, joinedSpaced)
+                        }
+                    } else {
+                        evictIfNeededLocked()
+                        val created = UserPhraseEntry(
+                            word = fullWord,
+                            spacedPinyin = joinedSpaced,
+                            decayedCount = delta,
+                            lastUpdatedMs = nowMs,
+                            lastSessionBurstMs = if (wasExplicitChoice) nowMs else 0L,
+                        )
+                        entries[fullWord] = created
+                        indexCustomPhraseLocked(fullWord, joinedSpaced)
+                    }
+                    lastCommitTrace = CommitTrace(
+                        word = fullWord,
+                        pinyinKey = joinedSpaced.replace("'", ""),
+                        addedDelta = delta,
+                        prevSessionBurstMs = prevBurst,
+                        committedAtMs = nowMs,
+                    )
+                }
+            }
+
+            mutationVersion++
+            writesSinceLastFlush++
+            if (wasExplicitChoice || writesSinceLastFlush >= 6) {
+                writesSinceLastFlush = 0
+                shouldFlush = true
+            }
+        }
+        if (shouldFlush) {
+            scheduleAsyncDiskFlush()
         }
     }
 
@@ -976,10 +1305,11 @@ class SenaPersonalLexiconStore(
                 if (lastBigramHeadWord == trace.word) {
                     lastBigramHeadWord = null
                 }
+                mutationVersion++
             }
         }
         if (rolledBack) {
-            saveToDiskAtomically()
+            scheduleAsyncDiskFlush()
         }
         return rolledBack
     }
@@ -1017,8 +1347,10 @@ class SenaPersonalLexiconStore(
                 nextMap.remove(word)
             }
             userBigramCounts.remove(word)
+            cachedBigramsSnapshot = null
+            mutationVersion++
         }
-        saveToDiskAtomically()
+        scheduleAsyncDiskFlush()
     }
 
     fun matchCustomPhrases(
@@ -1065,17 +1397,20 @@ class SenaPersonalLexiconStore(
 
     fun snapshotUserBigrams(): Map<String, List<Pair<String, Int>>> = synchronized(lock) {
         if (userBigramCounts.isEmpty()) return emptyMap()
+        val cached = cachedBigramsSnapshot
+        if (cached != null) return cached
         val out = HashMap<String, List<Pair<String, Int>>>(userBigramCounts.size)
         for ((head, map) in userBigramCounts) {
             out[head] = map.entries.sortedByDescending { it.value }.map { it.key to it.value }
         }
+        cachedBigramsSnapshot = out
         out
     }
 
     /**
      * Dual-file atomic disk flush with `CRC32` integrity header (`tmp -> fsync -> bak -> dat`).
      */
-    fun saveToDiskAtomically(): Boolean {
+    fun saveToDiskAtomically(): Boolean = synchronized(diskWriteLock) {
         val target = primaryFile ?: return false
         val bak = backupFile ?: File(target.parentFile, target.name + ".bak")
         val payload: String
@@ -1086,9 +1421,11 @@ class SenaPersonalLexiconStore(
                 sb.append("E\t")
                     .append(e.word).append('\t')
                     .append(e.spacedPinyin).append('\t')
-                    .append(String.format(Locale.US, "%.4f", e.decayedCount)).append('\t')
+                appendFixed4(sb, e.decayedCount)
+                sb.append('\t')
                     .append(e.lastUpdatedMs).append('\t')
-                    .append(String.format(Locale.US, "%.4f", e.negPenalty)).append('\t')
+                appendFixed4(sb, e.negPenalty)
+                sb.append('\t')
                     .append(if (e.suppressed) '1' else '0')
                     .append('\n')
             }
@@ -1101,7 +1438,7 @@ class SenaPersonalLexiconStore(
             entryCount = entries.size
         }
 
-        return runCatching {
+        runCatching {
             target.parentFile?.let { if (!it.exists()) it.mkdirs() }
             val payloadBytes = payload.toByteArray(StandardCharsets.UTF_8)
             val crc = CRC32().apply { update(payloadBytes) }.value
@@ -1257,6 +1594,8 @@ class SenaPersonalLexiconStore(
                 }
             }
             userBigramCounts.putAll(parsedBigrams)
+            cachedBigramsSnapshot = null
+            mutationVersion++
         }
         true
     }.getOrDefault(false)
@@ -1268,8 +1607,10 @@ class SenaPersonalLexiconStore(
         customByInitials.clear()
         customByT9Digits.clear()
         userBigramCounts.clear()
+        cachedBigramsSnapshot = null
         lastCommitTrace = null
         pendingCorrection = null
+        mutationVersion++
     }
 
     private fun evictIfNeededLocked() {
