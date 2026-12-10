@@ -93,9 +93,26 @@ if [ -n "$NDK_DIR" ] && [ -d "$NDK_DIR" ]; then
   fi
 fi
 
-# 5. Run Gradle unit tests & assemble APKs
+# 5. Run Gradle unit tests & assemble APKs (with automatic retry against transient CI Maven Central socket timeouts)
 echo "✦ 正在调用 Gradle 运行单测并打包 Android APK..."
-gradle -p "$ROOT_DIR/android" testDebugUnitTest assembleDebug assembleRelease
+GRADLE_NET_OPTS=(
+  "-Dorg.gradle.internal.http.connectionTimeout=120000"
+  "-Dorg.gradle.internal.http.socketTimeout=120000"
+  "-Dorg.gradle.internal.repository.max.tentatives=5"
+)
+GRADLE_OK="false"
+for attempt in 1 2 3; do
+  if gradle "${GRADLE_NET_OPTS[@]}" -p "$ROOT_DIR/android" testDebugUnitTest assembleDebug assembleRelease; then
+    GRADLE_OK="true"
+    break
+  fi
+  echo "⚠️ Gradle 第 ${attempt} 次执行遇到依赖网络波动或异常，5 秒后重试..."
+  sleep 5
+done
+if [ "$GRADLE_OK" != "true" ]; then
+  echo "❌ Gradle 编译或单测未通过！"
+  exit 1
+fi
 
 rm -rf "$ROOT_DIR/dist-mobile"
 mkdir -p "$ROOT_DIR/dist-mobile"
