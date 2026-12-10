@@ -57,7 +57,8 @@ jobs:
           if [ -n "$PUBLISH_TAG" ]; then
             VERSION_NAME="${PUBLISH_TAG#v}"
           else
-            VERSION_NAME="2.2.0-mobile.${RUN_NUM}"
+            BUILD_SEQ=$((RUN_NUM - 1))
+            VERSION_NAME="2.2.0-mobile.${BUILD_SEQ}"
           fi
 
           # 内测保护：默认绝不向公开仓库创建 GitHub Release，仅当手动触发且显式设置 publish_public_prerelease=true 时才发布

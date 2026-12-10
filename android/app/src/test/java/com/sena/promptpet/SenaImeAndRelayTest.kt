@@ -1611,7 +1611,7 @@ class SenaImeAndRelayTest {
     @Test
     fun problem3FrostRecalibratedHomophonesThreeTierSingleCharIsolationAndInComposingBigramsHold() {
         val store = SenaPersonalLexiconStore()
-        val engine = SenaPinyinImeEngine(personalStoreOverride = store)
+        val engine = SenaPinyinImeEngine(personalStore = store)
 
         // 1. All 24 colloquial homophone benchmarks rank #1 out-of-the-box (unclamped rime-frost calibration)
         val colloquialBenchmarks = listOf(
@@ -1665,8 +1665,9 @@ class SenaImeAndRelayTest {
         val aiAll = engine.decodeCurrent(ImeKeyboardLayout.QWERTY_PINYIN).candidates.map { it.text }
         val rareIdx = aiAll.indexOf("愛")
         assertTrue("Expected Traditional '愛' preserved in Slot 6+ long-tail, got idx=$rareIdx", rareIdx >= 5)
-        store.recordSelection("愛", "ai", wasExplicitChoice = true, nowMs = 50_000L)
-        engine.advanceSyntheticClockForTest(50_100L)
+        val (committedRare, _) = engine.chooseCandidate(rareIdx, ImeKeyboardLayout.QWERTY_PINYIN, nowMs = 50_000L)
+        assertEquals("愛", committedRare)
+        for (c in "ai") engine.appendKey(c, ImeKeyboardLayout.QWERTY_PINYIN)
         assertEquals("愛", engine.decodeCurrent(ImeKeyboardLayout.QWERTY_PINYIN).candidates.first().text)
 
         // 3. In-Composing Contextual Bigram Reranking (both 26-Key and 9-Key T9)
