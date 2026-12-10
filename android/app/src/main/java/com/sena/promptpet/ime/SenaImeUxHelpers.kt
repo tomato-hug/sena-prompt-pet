@@ -1,5 +1,6 @@
 package com.sena.promptpet.ime
 
+import com.sena.promptpet.core.ImeKeyboardLayout
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -67,12 +68,6 @@ data class T9LongPressMenuSpec(
  * clear, or undo.
  */
 class SenaRoamingStageController {
-    companion object {
-        const val MIN_STAGE_TRAVEL_PX = 24f
-        const val RAPID_BACKSPACE_WINDOW_MS = 1_500L
-        const val RAPID_BACKSPACE_TRIGGER_COUNT = 3
-        const val CORRECTION_REACT_DURATION_MS = 900L
-    }
 
     var stageWidthPx: Float = 0f
         private set
@@ -191,6 +186,125 @@ class SenaRoamingStageController {
             WallClingState.HIDDEN,
             WallClingState.CLING_DORMANT_STILL -> false
             else -> true
+        }
+    }
+
+    /**
+     * Updates roaming track bounds for a horizontally exclusive two-zone stage row
+     * (`[ avatarRoamTrack | inlineHintTv ]`) and immediately clamps [currentXPx] & [targetXPx]
+     * so `AvatarRect ∩ HintTextRect == 0 px²` across every dynamic resize (`[撤回]` show/hide or hint text change).
+     */
+    fun applyExclusiveTwoZoneBounds(
+        stageTotalWidthPx: Int,
+        hintWidthPx: Int,
+        gapPx: Int,
+        avatarWidth: Float,
+    ): Float {
+        val exclusiveTrackW = computeExclusiveTrackWidth(
+            stageTotalWidthPx = stageTotalWidthPx,
+            hintWidthPx = hintWidthPx,
+            gapPx = gapPx,
+        )
+        updateBounds(exclusiveTrackW.toFloat(), avatarWidth)
+        return currentXPx
+    }
+
+    companion object {
+        const val MIN_STAGE_TRAVEL_PX = 24f
+        const val RAPID_BACKSPACE_WINDOW_MS = 1_500L
+        const val RAPID_BACKSPACE_TRIGGER_COUNT = 3
+        const val CORRECTION_REACT_DURATION_MS = 900L
+
+        fun computeExclusiveTrackWidth(
+            stageTotalWidthPx: Int,
+            hintWidthPx: Int,
+            gapPx: Int,
+        ): Int {
+            val safeTotal = stageTotalWidthPx.coerceAtLeast(0)
+            if (hintWidthPx <= 0) return safeTotal
+            return (safeTotal - hintWidthPx - gapPx.coerceAtLeast(0)).coerceAtLeast(0)
+        }
+
+        fun shouldMergeShortHintIntoOptimizeButton(
+            stageTotalWidthPx: Int,
+            compactThresholdPx: Int,
+        ): Boolean = stageTotalWidthPx in 1 until compactThresholdPx
+
+        fun hasHorizontalOverlap(
+            avatarLeftPx: Float,
+            avatarWidthPx: Float,
+            hintLeftPx: Float,
+            hintWidthPx: Float,
+        ): Boolean {
+            if (avatarWidthPx <= 0f || hintWidthPx <= 0f) return false
+            val avatarRight = avatarLeftPx + avatarWidthPx
+            val hintRight = hintLeftPx + hintWidthPx
+            return minOf(avatarRight, hintRight) > maxOf(avatarLeftPx, hintLeftPx)
+        }
+    }
+}
+
+data class ActionLongPressOption(
+    val id: String,
+    val label: String,
+)
+
+/**
+ * Pure-JVM specification for Action-Key (`[中/英]`) 280ms Bidirectional Keyboard Layout Switcher Popup.
+ *
+ * Supports two complementary ergonomic paths without penalizing `< 280ms` short-tap Zh/En toggle:
+ * 1. **One-Stroke Hold & Slide**: Hold `280ms`, slide horizontally onto `[ 九宫格 | 26键 | 双拼 ]`, and lift to commit immediately.
+ * 2. **Stationary Lift -> Pin-to-Tap**: Hold `280ms` and lift without sliding (`!movedPastSlop`), keeping the touchable
+ *    popup open for [PINNED_POPUP_AUTO_DISMISS_MS] so the user can tap any target pill directly.
+ */
+data class ActionLongPressMenuSpec(
+    val options: List<ActionLongPressOption>,
+    val anchorIndex: Int,
+    val preferredSwitchIndex: Int,
+) {
+    companion object {
+        const val LONG_PRESS_DELAY_MS = 280L
+        const val PINNED_POPUP_AUTO_DISMISS_MS = 2_800L
+        const val CANCEL_SLIDE_DOWN_DP = 28f
+
+        const val OPT_T9 = "t9"
+        const val OPT_QWERTY = "qwerty"
+        const val OPT_SHUANGPIN = "shuangpin"
+
+        fun chineseLayoutSwitcher(
+            activeChineseLayout: ImeKeyboardLayout,
+        ): ActionLongPressMenuSpec {
+            val opts = listOf(
+                ActionLongPressOption(OPT_T9, "九宫格"),
+                ActionLongPressOption(OPT_QWERTY, "26键"),
+                ActionLongPressOption(OPT_SHUANGPIN, "双拼"),
+            )
+            val currentIdx = when (activeChineseLayout) {
+                ImeKeyboardLayout.T9_PINYIN -> 0
+                ImeKeyboardLayout.SHUANGPIN_XIAOHE, ImeKeyboardLayout.SHUANGPIN_ZIRANMA -> 2
+                else -> 1
+            }
+            val oppositePrimaryIdx = if (currentIdx == 0) 1 else 0
+            return ActionLongPressMenuSpec(
+                options = opts,
+                anchorIndex = currentIdx,
+                preferredSwitchIndex = oppositePrimaryIdx,
+            )
+        }
+
+        fun resolveSlideIndex(
+            optionCount: Int,
+            anchorIndex: Int,
+            deltaXPx: Float,
+            deltaYPx: Float,
+            cellWidthPx: Float,
+            cancelThresholdPx: Float,
+        ): Int? {
+            if (optionCount <= 0) return null
+            if (deltaYPx > cancelThresholdPx) return null
+            val safeCellWidth = cellWidthPx.coerceAtLeast(1f)
+            val step = (deltaXPx / safeCellWidth).roundToInt()
+            return (anchorIndex + step).coerceIn(0, optionCount - 1)
         }
     }
 }

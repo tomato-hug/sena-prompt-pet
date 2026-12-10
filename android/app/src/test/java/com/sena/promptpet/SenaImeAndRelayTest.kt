@@ -12,8 +12,11 @@ import com.sena.promptpet.core.RelayExhaustionKind
 import com.sena.promptpet.core.SenaNativePrefs
 import com.sena.promptpet.core.SenaSkinTheme
 import com.sena.promptpet.core.SyncedConfig
+import com.sena.promptpet.ime.ActionLongPressMenuSpec
+import com.sena.promptpet.ime.ActionLongPressOption
 import com.sena.promptpet.ime.ImeHostScene
 import com.sena.promptpet.ime.ImePrivacyAndSceneGuard
+import com.sena.promptpet.ime.ImeTouchTelemetryProbe
 import com.sena.promptpet.ime.KeyboardTouchCallbacks
 import com.sena.promptpet.ime.KeyboardTouchPlaneController
 import com.sena.promptpet.ime.LexiconSource
@@ -23,6 +26,7 @@ import com.sena.promptpet.ime.SenaPinyinImeEngine
 import com.sena.promptpet.ime.SenaRoamingStageController
 import com.sena.promptpet.ime.SenaWallClingController
 import com.sena.promptpet.ime.T9LongPressMenuSpec
+import com.sena.promptpet.ime.TouchCancelReason
 import com.sena.promptpet.ime.TouchKeyKind
 import com.sena.promptpet.ime.TouchKeySpec
 import com.sena.promptpet.ime.TouchTimerScheduler
@@ -784,6 +788,11 @@ class SenaImeAndRelayTest {
         var previewIsSecondary: Boolean = false
         var t9PopupMenu: T9LongPressMenuSpec? = null
         var t9PopupSelectedIdx: Int? = null
+        var actionPopupMenu: ActionLongPressMenuSpec? = null
+        var actionPopupSelectedIdx: Int? = null
+        var pinnedActionMenu: ActionLongPressMenuSpec? = null
+        var pinnedHighlightIdx: Int? = null
+        val committedActionOptions = ArrayList<ActionLongPressOption>()
         var backspaceCount: Int = 0
 
         override fun currentValidNextLettersMask(): Int = validMaskProvider()
@@ -812,6 +821,27 @@ class SenaImeAndRelayTest {
         override fun onDismissT9LongPressPopup() {
             t9PopupMenu = null
             t9PopupSelectedIdx = null
+        }
+        override fun onShowActionLongPressPopup(spec: TouchKeySpec, menuSpec: ActionLongPressMenuSpec, selectedIndex: Int?) {
+            actionPopupMenu = menuSpec
+            actionPopupSelectedIdx = selectedIndex
+            pinnedActionMenu = null
+        }
+        override fun onUpdateActionLongPressPopupSelection(selectedIndex: Int?) {
+            actionPopupSelectedIdx = selectedIndex
+        }
+        override fun onPinActionLongPressPopupForTap(spec: TouchKeySpec, menuSpec: ActionLongPressMenuSpec, highlightedIndex: Int) {
+            pinnedActionMenu = menuSpec
+            pinnedHighlightIdx = highlightedIndex
+        }
+        override fun onDismissActionLongPressPopup() {
+            actionPopupMenu = null
+            actionPopupSelectedIdx = null
+            pinnedActionMenu = null
+            pinnedHighlightIdx = null
+        }
+        override fun onCommitActionLongPressOption(option: ActionLongPressOption) {
+            committedActionOptions.add(option)
         }
         override fun onCommitQwertyLetter(ch: Char) { committedStream.append(ch) }
         override fun onCommitSecondaryToken(token: String) { committedStream.append(token) }
@@ -1466,5 +1496,269 @@ class SenaImeAndRelayTest {
         } finally {
             tmpDir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun problem1ExclusiveTwoZoneStageGuaranteesZeroAvatarHintOverlapAndNarrowMerge() {
+        val controller = SenaRoamingStageController()
+        val avatarW = 102f // 34dp @ 3x density
+        val gapPx = 12     // 4dp @ 3x density
+
+        // 1. Wide idle track without hint -> Sena patrols across [0, 420 - 102]
+        controller.applyExclusiveTwoZoneBounds(stageTotalWidthPx = 420, hintWidthPx = 0, gapPx = gapPx, avatarWidth = avatarW)
+        controller.pickNextTarget(minStepPx = 48f)
+        repeat(30) { controller.step(dtMs = 50L, speedPxPerSec = 240f) }
+        assertTrue("Expected Sena to roam toward right side when hint is hidden", controller.currentXPx > 160f)
+
+        // 2. Polish completes -> [撤回] pill appears (shrinking stageTotalWidthPx 420 -> 210) AND "已润色" hint (96px) shows!
+        val stageAfterUndo = 210
+        val hintW = 96
+        val clampedX = controller.applyExclusiveTwoZoneBounds(
+            stageTotalWidthPx = stageAfterUndo,
+            hintWidthPx = hintW,
+            gapPx = gapPx,
+            avatarWidth = avatarW,
+        )
+        val exclusiveTrackW = SenaRoamingStageController.computeExclusiveTrackWidth(stageAfterUndo, hintW, gapPx)
+        val hintLeftPx = (exclusiveTrackW + gapPx).toFloat()
+        assertEquals(0f, clampedX, 0.01f)
+        assertFalse(
+            "Avatar rect [${clampedX}, ${clampedX + avatarW}] must NEVER overlap hint rect [${hintLeftPx}, ${hintLeftPx + hintW}]",
+            SenaRoamingStageController.hasHorizontalOverlap(clampedX, avatarW, hintLeftPx, hintW.toFloat()),
+        )
+
+        // Verify across 100 roaming patrol ticks & multiple screen widths (320dp / 360dp / 412dp / one-handed 82%)
+        for (stageTotal in listOf(380, 310, 260, 220)) {
+            for (activeHintW in listOf(0, 84, 118, 144)) {
+                controller.applyExclusiveTwoZoneBounds(stageTotal, activeHintW, gapPx, avatarW)
+                val trackW = SenaRoamingStageController.computeExclusiveTrackWidth(stageTotal, activeHintW, gapPx)
+                val hLeft = (trackW + gapPx).toFloat()
+                repeat(20) {
+                    controller.pickNextTarget(minStepPx = 24f)
+                    controller.step(dtMs = 60L, speedPxPerSec = 220f)
+                    if (activeHintW > 0 && trackW >= avatarW.toInt()) {
+                        assertFalse(
+                            SenaRoamingStageController.hasHorizontalOverlap(
+                                controller.currentXPx,
+                                avatarW,
+                                hLeft,
+                                activeHintW.toFloat(),
+                            )
+                        )
+                    }
+                }
+            }
+        }
+
+        // 3. Narrow/one-handed stage (< 96dp = 288px @ 3x) merges short "已润色" badge onto optimize button
+        assertTrue(SenaRoamingStageController.shouldMergeShortHintIntoOptimizeButton(stageTotalWidthPx = 240, compactThresholdPx = 288))
+        assertFalse(SenaRoamingStageController.shouldMergeShortHintIntoOptimizeButton(stageTotalWidthPx = 320, compactThresholdPx = 288))
+    }
+
+    @Test
+    fun problem2InPlaceRelayoutPreservesInFlightPointersAndTelemetryDistinguishesTrueDrops() {
+        val timer = FakeTouchTimerScheduler()
+        val cb = RecordingTouchCallbacks()
+        val probe = ImeTouchTelemetryProbe(capacity = 64)
+        val controller = KeyboardTouchPlaneController(
+            scheduler = timer,
+            callbacks = cb,
+            telemetryProbe = probe,
+        )
+        val baseKeys = buildRealisticQwertySpecs()
+        controller.setKeys(baseKeys, deckWidth = 1080f, deckHeight = 560f, preserveInFlightPointers = false)
+
+        val keyS = baseKeys.first { it.id == "q_s" }
+        val keyH = baseKeys.first { it.id == "q_h" }
+        val keyI = baseKeys.first { it.id == "q_i" }
+
+        // 1. Thumb A presses 's' -> mid-press top-bar 42dp->52dp relayout shifts Y by +26px with preserveInFlightPointers=true
+        assertTrue(controller.onPointerDown(pointerId = 0, x = keyS.centerX, y = keyS.centerY, nowNano = 1_000_000L))
+        val shiftedKeys = baseKeys.map { it.copy(top = it.top + 26f, bottom = it.bottom + 26f) }
+        controller.setKeys(shiftedKeys, deckWidth = 1080f, deckHeight = 586f, preserveInFlightPointers = true)
+        assertTrue("In-flight pointer on 's' must survive same-topology onLayout!", controller.hasActivePointers)
+
+        // Thumb B presses 'h' while Thumb A is still down (chord preemption) -> then both lift -> Thumb A presses 'i'
+        assertTrue(controller.onPointerDown(pointerId = 1, x = keyH.centerX, y = keyH.centerY + 26f, nowNano = 22_000_000L))
+        controller.onPointerUp(pointerId = 0, x = keyS.centerX, y = keyS.centerY + 26f, nowNano = 35_000_000L)
+        controller.onPointerUp(pointerId = 1, x = keyH.centerX, y = keyH.centerY + 26f, nowNano = 58_000_000L)
+        assertTrue(controller.onPointerDown(pointerId = 0, x = keyI.centerX, y = keyI.centerY + 26f, nowNano = 70_000_000L))
+        controller.onPointerUp(pointerId = 0, x = keyI.centerX, y = keyI.centerY + 26f, nowNano = 105_000_000L)
+
+        assertEquals("shi", cb.committedStream.toString())
+        val healthySnap = probe.snapshot()
+        assertEquals(3L, healthySnap.totalDownEvents)
+        assertEquals(3L, healthySnap.committedCount)
+        assertEquals(0L, healthySnap.trueDropCount)
+        assertEquals(1L, healthySnap.inPlaceGeometryPreserveCount)
+        assertEquals("HEALTHY", healthySnap.verdict)
+
+        // 2. Verify explicit topology change & system ACTION_CANCEL are accurately classified as true drops
+        assertTrue(controller.onPointerDown(pointerId = 2, x = keyS.centerX, y = keyS.centerY + 26f, nowNano = 200_000_000L))
+        controller.cancelAllActivePointers(reason = TouchCancelReason.SYSTEM_ACTION_CANCEL, nowNano = 215_000_000L)
+        assertTrue(controller.onPointerDown(pointerId = 3, x = keyH.centerX, y = keyH.centerY + 26f, nowNano = 300_000_000L))
+        controller.setKeys(emptyList(), deckWidth = 1080f, deckHeight = 560f, preserveInFlightPointers = false)
+
+        val dropSnap = probe.snapshot()
+        assertEquals(1L, dropSnap.systemCancelDropCount)
+        assertEquals(1L, dropSnap.layoutResetDropCount)
+        assertEquals(2L, dropSnap.trueDropCount)
+        assertEquals("TRUE_TOUCH_DROP", dropSnap.verdict)
+        assertTrue(probe.formatReport().contains("DROPPED_SYSTEM_CANCEL"))
+        assertTrue(probe.formatReport().contains("DROPPED_LAYOUT_RESET"))
+    }
+
+    @Test
+    fun problem3FrostRecalibratedHomophonesThreeTierSingleCharIsolationAndInComposingBigramsHold() {
+        val store = SenaPersonalLexiconStore()
+        val engine = SenaPinyinImeEngine(personalStoreOverride = store)
+
+        // 1. All 24 colloquial homophone benchmarks rank #1 out-of-the-box (unclamped rime-frost calibration)
+        val colloquialBenchmarks = listOf(
+            "shoudao" to "收到",
+            "shijian" to "时间",
+            "yixia" to "一下",
+            "renwu" to "任务",
+            "jishi" to "及时",
+            "jiqi" to "机器",
+            "shizai" to "是在",
+            "zhenshi" to "真是",
+            "xinli" to "心里",
+            "nali" to "那里",
+            "nage" to "那个",
+            "tongshi" to "同时",
+            "huifu" to "回复",
+            "qita" to "其他",
+            "tamen" to "他们",
+            "tade" to "他的",
+            "zhishi" to "只是",
+            "yiwei" to "以为",
+            "shishi" to "试试",
+            "tongyi" to "同意",
+            "xianshi" to "显示",
+            "gushi" to "故事",
+            "chengdu" to "程度",
+            "weixin" to "微信",
+        )
+        for ((py, expectedTop1) in colloquialBenchmarks) {
+            engine.clear()
+            for (c in py) engine.appendKey(c, ImeKeyboardLayout.QWERTY_PINYIN)
+            val top1 = engine.decodeCurrent(ImeKeyboardLayout.QWERTY_PINYIN).candidates.firstOrNull()?.text
+            assertEquals("Expected '$expectedTop1' at #1 for '$py'", expectedTop1, top1)
+        }
+
+        // 2. Three-Tier Single-Char Stratification: 0.0% Traditional/vulgar pollution in First-Screen Top 5,
+        //    while Traditional variants remain 100% reachable in Slot 6+ long-tail
+        val forbiddenFirstScreen = setOf("愛", "幫", "繃", "敗", "擺", "體", "題", "護", "戶", "滬", "屄", "屌", "肏", "扌")
+        for (syl in listOf("ai", "bang", "beng", "bai", "ti", "hu", "bi", "diao")) {
+            engine.clear()
+            for (c in syl) engine.appendKey(c, ImeKeyboardLayout.QWERTY_PINYIN)
+            val cands = engine.decodeCurrent(ImeKeyboardLayout.QWERTY_PINYIN).candidates.map { it.text }
+            val firstScreen = cands.take(5)
+            for (bad in forbiddenFirstScreen) {
+                assertFalse("First-screen Top 5 for '$syl' polluted by '$bad': $firstScreen", firstScreen.contains(bad))
+            }
+        }
+        // Verify long-tail reachability & explicit user-choice promotion for Traditional '愛'
+        engine.clear()
+        for (c in "ai") engine.appendKey(c, ImeKeyboardLayout.QWERTY_PINYIN)
+        val aiAll = engine.decodeCurrent(ImeKeyboardLayout.QWERTY_PINYIN).candidates.map { it.text }
+        val rareIdx = aiAll.indexOf("愛")
+        assertTrue("Expected Traditional '愛' preserved in Slot 6+ long-tail, got idx=$rareIdx", rareIdx >= 5)
+        store.recordSelection("愛", "ai", wasExplicitChoice = true, nowMs = 50_000L)
+        engine.advanceSyntheticClockForTest(50_100L)
+        assertEquals("愛", engine.decodeCurrent(ImeKeyboardLayout.QWERTY_PINYIN).candidates.first().text)
+
+        // 3. In-Composing Contextual Bigram Reranking (both 26-Key and 9-Key T9)
+        engine.clear()
+        engine.primeContextFromEditor("昨晚突发")
+        for (c in "shijian") engine.appendKey(c, ImeKeyboardLayout.QWERTY_PINYIN)
+        assertEquals("事件", engine.decodeCurrent(ImeKeyboardLayout.QWERTY_PINYIN).candidates.first().text)
+
+        engine.clear()
+        engine.primeContextFromEditor("昨晚突发")
+        for (c in "845426") engine.appendKey(c, ImeKeyboardLayout.T9_PINYIN)
+        assertEquals("事件", engine.decodeCurrent(ImeKeyboardLayout.T9_PINYIN).candidates.first().text)
+
+        engine.clear()
+        engine.primeContextFromEditor("等待系统")
+        for (c in "huifu") engine.appendKey(c, ImeKeyboardLayout.QWERTY_PINYIN)
+        assertEquals("恢复", engine.decodeCurrent(ImeKeyboardLayout.QWERTY_PINYIN).candidates.first().text)
+
+        engine.clear()
+        engine.primeContextFromEditor("不幸遭受")
+        for (c in "shoudao") engine.appendKey(c, ImeKeyboardLayout.QWERTY_PINYIN)
+        assertEquals("受到", engine.decodeCurrent(ImeKeyboardLayout.QWERTY_PINYIN).candidates.first().text)
+    }
+
+    @Test
+    fun problem4BidirectionalLangKeyLongPressSlideAndPinToTapSwitchWithoutBreakingShortTap() {
+        val timer = FakeTouchTimerScheduler()
+        val cb = RecordingTouchCallbacks()
+        val controller = KeyboardTouchPlaneController(
+            scheduler = timer,
+            callbacks = cb,
+            touchSlopPx = 20f,
+            actionPopupCellWidthPx = 150f,
+            t9SlideCancelDownPx = 70f,
+        )
+        var activeChineseLayout = ImeKeyboardLayout.QWERTY_PINYIN
+        var activeModeLayout = ImeKeyboardLayout.QWERTY_PINYIN
+
+        val langKey = TouchKeySpec(
+            id = "q_lang",
+            kind = TouchKeyKind.ACTION_TAP,
+            left = 750f,
+            top = 420f,
+            right = 900f,
+            bottom = 540f,
+            onTapAction = {
+                activeModeLayout = ImeKeyboardLayout.nextChineseOrEnglishToggle(activeModeLayout, activeChineseLayout)
+            },
+            actionMenuProvider = {
+                ActionLongPressMenuSpec.chineseLayoutSwitcher(activeChineseLayout)
+            },
+        )
+        controller.setKeys(listOf(langKey), deckWidth = 1080f, deckHeight = 560f, preserveInFlightPointers = false)
+
+        // 1. Short tap (< 280ms) -> 0ms extra-latency Zh <-> En toggle, NO popup opened
+        controller.onPointerDown(0, langKey.centerX, langKey.centerY)
+        timer.advanceBy(90L)
+        assertNull(cb.actionPopupMenu)
+        controller.onPointerUp(0, langKey.centerX, langKey.centerY)
+        assertEquals(ImeKeyboardLayout.ENGLISH_QWERTY, activeModeLayout)
+        controller.onPointerDown(0, langKey.centerX, langKey.centerY)
+        timer.advanceBy(80L)
+        controller.onPointerUp(0, langKey.centerX, langKey.centerY)
+        assertEquals(ImeKeyboardLayout.QWERTY_PINYIN, activeModeLayout)
+
+        // 2. 280ms hold on 26-Key + slide left 1 cell (-155px) + release -> switches directly to T9 九宫格!
+        controller.onPointerDown(1, langKey.centerX, langKey.centerY)
+        timer.advanceBy(285L)
+        assertNotNull(cb.actionPopupMenu)
+        assertEquals(1, cb.actionPopupSelectedIdx) // anchored on 26键 (index 1)
+        controller.onPointerMove(1, langKey.centerX - 155f, langKey.centerY)
+        assertEquals(0, cb.actionPopupSelectedIdx) // hovered on 九宫格 (index 0)
+        controller.onPointerUp(1, langKey.centerX - 155f, langKey.centerY)
+        assertEquals(ActionLongPressMenuSpec.OPT_T9, cb.committedActionOptions.lastOrNull()?.id)
+        activeChineseLayout = ImeKeyboardLayout.T9_PINYIN
+        activeModeLayout = ImeKeyboardLayout.T9_PINYIN
+
+        // 3. 280ms hold on T9 九宫格 + slide right 1 cell (+155px) + release -> switches symmetrically back to 26键!
+        controller.onPointerDown(2, langKey.centerX, langKey.centerY)
+        timer.advanceBy(285L)
+        assertEquals(0, cb.actionPopupSelectedIdx) // anchored on 九宫格 (index 0)
+        controller.onPointerMove(2, langKey.centerX + 155f, langKey.centerY)
+        assertEquals(1, cb.actionPopupSelectedIdx) // hovered on 26键 (index 1)
+        controller.onPointerUp(2, langKey.centerX + 155f, langKey.centerY)
+        assertEquals(ActionLongPressMenuSpec.OPT_QWERTY, cb.committedActionOptions.lastOrNull()?.id)
+        activeChineseLayout = ImeKeyboardLayout.QWERTY_PINYIN
+
+        // 4. 280ms hold + stationary lift (!movedPastSlop) -> pins popup open for 2.8s touch-to-select highlighting 九宫格 (index 0)
+        controller.onPointerDown(3, langKey.centerX, langKey.centerY)
+        timer.advanceBy(285L)
+        controller.onPointerUp(3, langKey.centerX, langKey.centerY)
+        assertNotNull("Stationary lift after 280ms hold must pin touchable switcher popup", cb.pinnedActionMenu)
+        assertEquals(0, cb.pinnedHighlightIdx)
     }
 }

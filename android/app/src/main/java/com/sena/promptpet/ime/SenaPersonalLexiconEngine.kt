@@ -496,6 +496,28 @@ object SenaContextualAssociationEngine {
         "优惠" to listOf("券" to 95, "活动" to 86, "力度" to 82),
         "快递" to listOf("驿站" to 90, "放门口" to 88, "单号" to 86),
         "单元" to listOf("测试" to 88, "楼" to 85),
+        // High-PMI homophone disambiguation pairs for in-composing contextual reranking
+        "遭受" to listOf("受到" to 96, "损失" to 88),
+        "突发" to listOf("事件" to 96, "情况" to 88),
+        "历史" to listOf("人物" to 95, "事件" to 92),
+        "重点" to listOf("任务" to 92, "关注" to 86),
+        "推进" to listOf("时间" to 92, "任务" to 90, "进度" to 86),
+        "系统" to listOf("恢复" to 94, "设置" to 88, "升级" to 86),
+        "数据" to listOf("恢复" to 94, "同步" to 88),
+        "消息" to listOf("回复" to 94, "通知" to 86),
+        "及时" to listOf("回复" to 94, "处理" to 88, "同步" to 84),
+        "加个" to listOf("微信" to 96, "好友" to 90),
+        "发个" to listOf("微信" to 95, "红包" to 88, "定位" to 84),
+        "树立" to listOf("威信" to 96, "榜样" to 86),
+        "客观" to listOf("事实" to 96, "原因" to 86),
+        "方案" to listOf("实施" to 94, "落地" to 90, "评审" to 86),
+        "各位" to listOf("同事" to 94, "老师" to 88),
+        "关注" to listOf("股市" to 92, "进展" to 86),
+        "四川" to listOf("成都" to 96),
+        "去过" to listOf("成都" to 90),
+        "专业" to listOf("知识" to 95, "技能" to 88),
+        "基础" to listOf("知识" to 95, "设施" to 88),
+        "心理" to listOf("测试" to 94, "咨询" to 92, "健康" to 90),
     )
 
     private val CONTEXT_TOPIC_BOOSTS: List<Triple<List<String>, ImeHostScene?, List<Pair<String, Int>>>> = listOf(
@@ -628,6 +650,53 @@ object SenaContextualAssociationEngine {
             out.add(particleRanked[0])
         }
         return out
+    }
+
+    /**
+     * Computes an in-composing contextual Bigram bonus (0..2200) when the user is actively typing
+     * a word immediately after `recentContext16` (or after an already-locked prefix in the same buffer).
+     * Resolves homophone ties contextually (e.g. "突发" + `shijian` -> "事件" > "时间";
+     * "系统" + `huifu` -> "恢复" > "回复"; "遭受" + `shoudao` -> "受到" > "收到") while staying strictly
+     * bounded (`<= 2200`) so explicit user personalization (`+4800..+6300`) always wins.
+     */
+    fun lookupInComposingCollocationBonus(
+        recentContext16: String,
+        lockedPrefix: String,
+        candidateWord: String,
+        scene: ImeHostScene,
+        userBigrams: Map<String, List<Pair<String, Int>>>,
+    ): Int {
+        if (candidateWord.isEmpty()) return 0
+        val combined = (recentContext16 + lockedPrefix).takeLast(16)
+        if (combined.isEmpty()) return 0
+
+        var bestBonus = 0
+
+        // 1. User's learned consecutive Bigram transitions on 1..4 char trailing context suffixes
+        for (span in minOf(4, combined.length) downTo 1) {
+            val suffix = combined.takeLast(span)
+            val hitList = userBigrams[suffix] ?: continue
+            val idx = hitList.indexOfFirst { it.first == candidateWord }
+            if (idx >= 0) {
+                val cnt = hitList[idx].second
+                val bonus = (1350 + minOf(650, cnt * 180) - idx * 120).coerceIn(450, 2200)
+                if (bonus > bestBonus) bestBonus = bonus
+            }
+        }
+
+        // 2. High-PMI modern Chinese collocation suffixes (4 -> 3 -> 2 chars)
+        for (span in minOf(4, combined.length) downTo 2) {
+            val suffix = combined.takeLast(span)
+            val hit = HIGH_PMI_COLLOCATIONS[suffix]?.firstOrNull { it.first == candidateWord }
+            if (hit != null) {
+                val pmiScore = hit.second
+                val sceneExtra = (SenaSceneAndColdStartOverlay.sceneBonusForWord(scene, candidateWord) / 8)
+                    .coerceIn(0, 260)
+                val bonus = ((pmiScore - 50).coerceAtLeast(10) * 34 + span * 45 + sceneExtra).coerceIn(400, 1950)
+                if (bonus > bestBonus) bestBonus = bonus
+            }
+        }
+        return bestBonus
     }
 }
 

@@ -27,6 +27,7 @@ data class TouchKeySpec(
     val previewLabel: String = "",
     val secondaryToken: String? = null,
     val onTapAction: (() -> Unit)? = null,
+    val actionMenuProvider: (() -> ActionLongPressMenuSpec?)? = null,
 ) {
     val width: Float get() = (right - left).coerceAtLeast(1f)
     val height: Float get() = (bottom - top).coerceAtLeast(1f)
@@ -95,24 +96,13 @@ interface KeyboardTouchCallbacks {
     fun onTriggerBackspaceRepeat() {
         onTriggerBackspace()
     }
+    fun onShowActionLongPressPopup(spec: TouchKeySpec, menuSpec: ActionLongPressMenuSpec, selectedIndex: Int?) {}
+    fun onUpdateActionLongPressPopupSelection(selectedIndex: Int?) {}
+    fun onPinActionLongPressPopupForTap(spec: TouchKeySpec, menuSpec: ActionLongPressMenuSpec, highlightedIndex: Int) {}
+    fun onDismissActionLongPressPopup() {}
+    fun onCommitActionLongPressOption(option: ActionLongPressOption) {}
 }
 
-/**
- * Pure-JVM, deterministic Zero-Dead-Zone & Multi-Pointer Chord Preemption Touch Engine
- * for both 26-Key (Full Pinyin / Shuangpin / English) and 9-Key T9 keyboards.
- *
- * Solves 5 core mobile IME touch bottlenecks simultaneously:
- * 1. **0% Dead-Zone Partitioning**: Eliminates all `4dp/5dp` inter-key margins and `15dp` `A/L` side padding
- *    via nearest-edge partitioning across the entire keyboard plane.
- * 2. **Dynamic Bayesian Hit-Box Bias**: Uses 26-bit valid Pinyin continuation mask to rescue `±2.2dp` rim/seam
- *    grazes while strictly protecting the central `75%` core of every physical keycap.
- * 3. **100% `ACTION_DOWN` Tactile Phase Alignment**: Fires linear-actuator tick on `ACTION_DOWN` across BOTH
- *    9-Key T9 and 26-Key, eliminating the `50–90ms` `ACTION_UP` haptic lag on T9 cells.
- * 4. **Multi-Pointer Chord Preemption**: When Thumb B presses down while Thumb A is still down, Thumb A's pending
- *    character is immediately settled in chronological press order (0% dropped keys, 0% transposition errors).
- * 5. **26-Key Slide-to-Correct + Unoccluded Magnifier Bubble + 300ms Secondary Digit/Symbol Long-Press**, and
- *    **9-Key T9 TouchSlop Long-Press Guard + Out-of-Bounds Slide Cancel**.
- */
 class KeyboardTouchPlaneController(
     private val scheduler: TouchTimerScheduler,
     private val callbacks: KeyboardTouchCallbacks,
@@ -120,12 +110,15 @@ class KeyboardTouchPlaneController(
     var boundaryBiasPx: Float = 16f,
     var outOfDeckCancelMarginPx: Float = 64f,
     var t9PopupCellWidthPx: Float = 108f,
+    var actionPopupCellWidthPx: Float = 152f,
     var t9SlideCancelDownPx: Float = 64f,
-    var t9OutOfKeyCancelMarginPx: Float = 38f,
+    var t9OutOfKeyCancelMarginPx: Float = 72f,
+    val telemetryProbe: ImeTouchTelemetryProbe? = null,
 ) {
     companion object {
         const val QWERTY_LONG_PRESS_MS = 300L
         const val T9_LONG_PRESS_MS = T9LongPressMenuSpec.LONG_PRESS_DELAY_MS
+        const val ACTION_LONG_PRESS_MS = ActionLongPressMenuSpec.LONG_PRESS_DELAY_MS
         const val BACKSPACE_REPEAT_INITIAL_MS = 340L
         const val BACKSPACE_REPEAT_STEP_MS = 56L
 
@@ -141,9 +134,10 @@ class KeyboardTouchPlaneController(
 
     private class PointerSlot(
         val pointerId: Int,
-        val initialSpec: TouchKeySpec,
+        var initialSpec: TouchKeySpec,
         val downX: Float,
         val downY: Float,
+        val downNano: Long,
     ) {
         var currentSpec: TouchKeySpec? = initialSpec
         var lastX: Float = downX
@@ -154,6 +148,8 @@ class KeyboardTouchPlaneController(
         var qwertySecondaryActive: Boolean = false
         var t9MenuSpec: T9LongPressMenuSpec? = null
         var t9SelectedIdx: Int? = null
+        var actionMenuSpec: ActionLongPressMenuSpec? = null
+        var actionSelectedIdx: Int? = null
         val timerToken = Any()
     }
 
@@ -172,8 +168,31 @@ class KeyboardTouchPlaneController(
     val hasActivePointers: Boolean
         get() = activePointers.isNotEmpty()
 
-    fun setKeys(newKeys: List<TouchKeySpec>, deckWidth: Float = 0f, deckHeight: Float = 0f) {
-        cancelAllActivePointers()
+    /**
+     * Updates registered key bounds. When [preserveInFlightPointers] is `true` (e.g. an `onLayout` pass
+     * triggered by top-bar height / candidate-bar updates without changing the active keyboard topology),
+     * active pointers are rebound in-place so in-flight presses NEVER suffer mid-stroke `cancelAllActivePointers()`.
+     */
+    fun setKeys(
+        newKeys: List<TouchKeySpec>,
+        deckWidth: Float = 0f,
+        deckHeight: Float = 0f,
+        preserveInFlightPointers: Boolean = true,
+    ) {
+        val byId = if (preserveInFlightPointers && activePointers.isNotEmpty() && newKeys.isNotEmpty()) {
+            newKeys.associateBy { it.id }
+        } else {
+            null
+        }
+        val canPreserveAll = byId != null && activePointers.values.all { slot ->
+            val next = byId[slot.initialSpec.id]
+            next != null && next.kind == slot.initialSpec.kind
+        }
+
+        if (!canPreserveAll && activePointers.isNotEmpty()) {
+            cancelAllActivePointers(TouchCancelReason.LAYOUT_RESET)
+        }
+
         keys.clear()
         keys.addAll(newKeys)
         if (newKeys.isEmpty()) {
@@ -186,6 +205,17 @@ class KeyboardTouchPlaneController(
             deckMinY = minOf(0f, newKeys.minOf { it.top })
             deckMaxX = maxOf(deckWidth, newKeys.maxOf { it.right })
             deckMaxY = maxOf(deckHeight, newKeys.maxOf { it.bottom })
+        }
+
+        if (canPreserveAll && byId != null) {
+            for (slot in activePointers.values) {
+                slot.initialSpec = byId.getValue(slot.initialSpec.id)
+                val curId = slot.currentSpec?.id
+                if (curId != null) {
+                    slot.currentSpec = byId[curId]
+                }
+            }
+            telemetryProbe?.recordInPlaceGeometryPreserved()
         }
     }
 
@@ -255,14 +285,28 @@ class KeyboardTouchPlaneController(
         return bestKey
     }
 
-    fun onPointerDown(pointerId: Int, x: Float, y: Float): Boolean {
-        val hit = resolveTargetAt(x, y) ?: return false
+    fun onPointerDown(
+        pointerId: Int,
+        x: Float,
+        y: Float,
+        nowNano: Long = System.nanoTime(),
+    ): Boolean {
+        callbacks.onDismissActionLongPressPopup()
+        val hit = resolveTargetAt(x, y)
+        telemetryProbe?.recordDownAttempt(mapped = hit != null, pointerId = pointerId, x = x, y = y)
+        if (hit == null) return false
 
         // 1. Multi-Pointer Chord Preemption: immediately settle any earlier uncommitted pointer in press order!
-        preemptEarlierPointersBeforeNewDown()
+        preemptEarlierPointersBeforeNewDown(nowNano)
 
         // 2. Register new pointer slot & fire unified ACTION_DOWN haptic + visual state
-        val slot = PointerSlot(pointerId = pointerId, initialSpec = hit, downX = x, downY = y)
+        val slot = PointerSlot(
+            pointerId = pointerId,
+            initialSpec = hit,
+            downX = x,
+            downY = y,
+            downNano = nowNano,
+        )
         activePointers[pointerId] = slot
         incrementKeyVisualPress(hit.id)
         callbacks.onKeyDownHaptic(hit)
@@ -274,10 +318,10 @@ class KeyboardTouchPlaneController(
                 val sec = hit.secondaryToken
                 if (!sec.isNullOrEmpty()) {
                     scheduler.postDelayed(slot.timerToken, QWERTY_LONG_PRESS_MS) {
-                        if (!slot.committed && !slot.cancelled && !slot.movedPastSlop && slot.currentSpec?.id == hit.id) {
+                        if (!slot.committed && !slot.cancelled && !slot.movedPastSlop && slot.currentSpec?.id == slot.initialSpec.id) {
                             slot.qwertySecondaryActive = true
-                            callbacks.onLongPressSecondaryHaptic(hit)
-                            callbacks.onShowQwertyKeyPreview(hit, sec, isSecondary = true)
+                            callbacks.onLongPressSecondaryHaptic(slot.initialSpec)
+                            callbacks.onShowQwertyKeyPreview(slot.initialSpec, sec, isSecondary = true)
                         }
                     }
                 }
@@ -285,12 +329,12 @@ class KeyboardTouchPlaneController(
             TouchKeyKind.T9_CELL -> {
                 scheduler.postDelayed(slot.timerToken, T9_LONG_PRESS_MS) {
                     if (!slot.committed && !slot.cancelled && !slot.movedPastSlop) {
-                        val menu = T9LongPressMenuSpec.forKey(hit.primaryChar, callbacks.isPinyinComposing())
+                        val menu = T9LongPressMenuSpec.forKey(slot.initialSpec.primaryChar, callbacks.isPinyinComposing())
                         if (menu != null) {
                             slot.t9MenuSpec = menu
                             slot.t9SelectedIdx = menu.defaultIndex
-                            callbacks.onLongPressSecondaryHaptic(hit)
-                            callbacks.onShowT9LongPressPopup(hit, menu, menu.defaultIndex)
+                            callbacks.onLongPressSecondaryHaptic(slot.initialSpec)
+                            callbacks.onShowT9LongPressPopup(slot.initialSpec, menu, menu.defaultIndex)
                         }
                     }
                 }
@@ -298,10 +342,34 @@ class KeyboardTouchPlaneController(
             TouchKeyKind.REPEAT_BACKSPACE -> {
                 slot.committed = true
                 callbacks.onTriggerBackspace()
+                val commitOverheadMicros = ((System.nanoTime().coerceAtLeast(nowNano) - nowNano).coerceAtLeast(0L)) / 1_000L
+                telemetryProbe?.recordOutcome(
+                    pointerId = pointerId,
+                    spec = hit,
+                    downX = x,
+                    downY = y,
+                    upX = x,
+                    upY = y,
+                    holdMicros = 0L,
+                    downToCommitMicros = commitOverheadMicros,
+                    outcome = TouchOutcomeCode.COMMITTED_REPEAT_BACKSPACE,
+                )
                 scheduleNextBackspaceRepeat(slot, BACKSPACE_REPEAT_INITIAL_MS)
             }
             TouchKeyKind.ACTION_TAP -> {
-                // Visual + haptic already fired on DOWN; semantic action commits on UP or chord preemption
+                if (hit.actionMenuProvider != null) {
+                    scheduler.postDelayed(slot.timerToken, ACTION_LONG_PRESS_MS) {
+                        if (!slot.committed && !slot.cancelled && !slot.movedPastSlop) {
+                            val menu = slot.initialSpec.actionMenuProvider?.invoke()
+                            if (menu != null && menu.options.isNotEmpty()) {
+                                slot.actionMenuSpec = menu
+                                slot.actionSelectedIdx = menu.anchorIndex
+                                callbacks.onLongPressSecondaryHaptic(slot.initialSpec)
+                                callbacks.onShowActionLongPressPopup(slot.initialSpec, menu, menu.anchorIndex)
+                            }
+                        }
+                    }
+                }
             }
         }
         return true
@@ -321,6 +389,8 @@ class KeyboardTouchPlaneController(
             if (slot.initialSpec.kind == TouchKeyKind.QWERTY_LETTER && !slot.qwertySecondaryActive) {
                 scheduler.cancel(slot.timerToken)
             } else if (slot.initialSpec.kind == TouchKeyKind.T9_CELL && slot.t9MenuSpec == null) {
+                scheduler.cancel(slot.timerToken)
+            } else if (slot.initialSpec.kind == TouchKeyKind.ACTION_TAP && slot.actionMenuSpec == null) {
                 scheduler.cancel(slot.timerToken)
             }
         }
@@ -392,15 +462,34 @@ class KeyboardTouchPlaneController(
 
             TouchKeyKind.ACTION_TAP -> {
                 if (slot.committed) return
-                val k = slot.initialSpec
-                val outOfKey = x < k.left - t9OutOfKeyCancelMarginPx ||
-                    x > k.right + t9OutOfKeyCancelMarginPx ||
-                    y < k.top - t9OutOfKeyCancelMarginPx ||
-                    y > k.bottom + t9OutOfKeyCancelMarginPx
-                if (outOfKey && slot.currentSpec != null) {
-                    setPointerHoveredSpec(slot, null)
-                } else if (!outOfKey && slot.currentSpec == null) {
-                    setPointerHoveredSpec(slot, k)
+                val actionMenu = slot.actionMenuSpec
+                if (actionMenu != null) {
+                    val nextIdx = ActionLongPressMenuSpec.resolveSlideIndex(
+                        optionCount = actionMenu.options.size,
+                        anchorIndex = actionMenu.anchorIndex,
+                        deltaXPx = dx,
+                        deltaYPx = dy,
+                        cellWidthPx = actionPopupCellWidthPx,
+                        cancelThresholdPx = t9SlideCancelDownPx,
+                    )
+                    if (nextIdx != slot.actionSelectedIdx) {
+                        slot.actionSelectedIdx = nextIdx
+                        callbacks.onUpdateActionLongPressPopupSelection(nextIdx)
+                        if (nextIdx != null) {
+                            callbacks.onSlideOrPopupTickHaptic(slot.initialSpec)
+                        }
+                    }
+                } else {
+                    val k = slot.initialSpec
+                    val outOfKey = x < k.left - t9OutOfKeyCancelMarginPx ||
+                        x > k.right + t9OutOfKeyCancelMarginPx ||
+                        y < k.top - t9OutOfKeyCancelMarginPx ||
+                        y > k.bottom + t9OutOfKeyCancelMarginPx
+                    if (outOfKey && slot.currentSpec != null) {
+                        setPointerHoveredSpec(slot, null)
+                    } else if (!outOfKey && slot.currentSpec == null) {
+                        setPointerHoveredSpec(slot, k)
+                    }
                 }
             }
 
@@ -410,10 +499,11 @@ class KeyboardTouchPlaneController(
         }
     }
 
-    fun onPointerUp(pointerId: Int, x: Float, y: Float) {
+    fun onPointerUp(pointerId: Int, x: Float, y: Float, nowNano: Long = System.nanoTime()) {
         onPointerMove(pointerId, x, y)
         val slot = activePointers.remove(pointerId) ?: return
         val lastHoveredSpec = slot.currentSpec
+        val holdMicros = ((nowNano - slot.downNano).coerceAtLeast(0L)) / 1_000L
         scheduler.cancel(slot.timerToken)
         setPointerHoveredSpec(slot, null)
 
@@ -427,13 +517,105 @@ class KeyboardTouchPlaneController(
             callbacks.onHideQwertyKeyPreview()
         }
 
-        if (slot.committed || slot.cancelled) return
+        if (slot.committed) return
+        if (slot.cancelled) {
+            telemetryProbe?.recordOutcome(
+                pointerId = slot.pointerId,
+                spec = slot.initialSpec,
+                downX = slot.downX,
+                downY = slot.downY,
+                upX = x,
+                upY = y,
+                holdMicros = holdMicros,
+                downToCommitMicros = holdMicros,
+                outcome = TouchOutcomeCode.DROPPED_OUT_OF_BOUNDS,
+            )
+            return
+        }
+
+        val hadActionMenu = slot.actionMenuSpec
+        if (hadActionMenu != null) {
+            if (!slot.movedPastSlop) {
+                callbacks.onPinActionLongPressPopupForTap(
+                    spec = slot.initialSpec,
+                    menuSpec = hadActionMenu,
+                    highlightedIndex = hadActionMenu.preferredSwitchIndex,
+                )
+                telemetryProbe?.recordOutcome(
+                    pointerId = slot.pointerId,
+                    spec = slot.initialSpec,
+                    downX = slot.downX,
+                    downY = slot.downY,
+                    upX = x,
+                    upY = y,
+                    holdMicros = holdMicros,
+                    downToCommitMicros = holdMicros,
+                    outcome = TouchOutcomeCode.ACTION_MENU_PINNED,
+                )
+                return
+            }
+            callbacks.onDismissActionLongPressPopup()
+            val idx = slot.actionSelectedIdx
+            if (idx != null && idx in hadActionMenu.options.indices) {
+                slot.committed = true
+                callbacks.onCommitActionLongPressOption(hadActionMenu.options[idx])
+                val totalMicros = ((System.nanoTime().coerceAtLeast(nowNano) - slot.downNano).coerceAtLeast(0L)) / 1_000L
+                telemetryProbe?.recordOutcome(
+                    pointerId = slot.pointerId,
+                    spec = slot.initialSpec,
+                    downX = slot.downX,
+                    downY = slot.downY,
+                    upX = x,
+                    upY = y,
+                    holdMicros = holdMicros,
+                    downToCommitMicros = maxOf(holdMicros, totalMicros),
+                    outcome = TouchOutcomeCode.COMMITTED_ACTION_MENU,
+                )
+            } else {
+                telemetryProbe?.recordOutcome(
+                    pointerId = slot.pointerId,
+                    spec = slot.initialSpec,
+                    downX = slot.downX,
+                    downY = slot.downY,
+                    upX = x,
+                    upY = y,
+                    holdMicros = holdMicros,
+                    downToCommitMicros = holdMicros,
+                    outcome = TouchOutcomeCode.DROPPED_OUT_OF_BOUNDS,
+                )
+            }
+            return
+        }
 
         if (hadT9Menu != null) {
             val idx = slot.t9SelectedIdx
             if (idx != null && idx in hadT9Menu.options.indices) {
                 slot.committed = true
                 callbacks.onCommitT9PopupToken(hadT9Menu.options[idx])
+                val totalMicros = ((System.nanoTime().coerceAtLeast(nowNano) - slot.downNano).coerceAtLeast(0L)) / 1_000L
+                telemetryProbe?.recordOutcome(
+                    pointerId = slot.pointerId,
+                    spec = slot.initialSpec,
+                    downX = slot.downX,
+                    downY = slot.downY,
+                    upX = x,
+                    upY = y,
+                    holdMicros = holdMicros,
+                    downToCommitMicros = maxOf(holdMicros, totalMicros),
+                    outcome = TouchOutcomeCode.COMMITTED_LONG_PRESS,
+                )
+            } else {
+                telemetryProbe?.recordOutcome(
+                    pointerId = slot.pointerId,
+                    spec = slot.initialSpec,
+                    downX = slot.downX,
+                    downY = slot.downY,
+                    upX = x,
+                    upY = y,
+                    holdMicros = holdMicros,
+                    downToCommitMicros = holdMicros,
+                    outcome = TouchOutcomeCode.DROPPED_OUT_OF_BOUNDS,
+                )
             }
             return
         }
@@ -443,6 +625,18 @@ class KeyboardTouchPlaneController(
             if (!sec.isNullOrEmpty()) {
                 slot.committed = true
                 callbacks.onCommitSecondaryToken(sec)
+                val totalMicros = ((System.nanoTime().coerceAtLeast(nowNano) - slot.downNano).coerceAtLeast(0L)) / 1_000L
+                telemetryProbe?.recordOutcome(
+                    pointerId = slot.pointerId,
+                    spec = slot.initialSpec,
+                    downX = slot.downX,
+                    downY = slot.downY,
+                    upX = x,
+                    upY = y,
+                    holdMicros = holdMicros,
+                    downToCommitMicros = maxOf(holdMicros, totalMicros),
+                    outcome = TouchOutcomeCode.COMMITTED_LONG_PRESS,
+                )
             }
             return
         }
@@ -466,25 +660,89 @@ class KeyboardTouchPlaneController(
                 if (insideTolerance) k else null
             }
             TouchKeyKind.REPEAT_BACKSPACE -> null
-        } ?: return
+        }
 
-        commitSlotTarget(slot, target)
+        if (target == null) {
+            telemetryProbe?.recordOutcome(
+                pointerId = slot.pointerId,
+                spec = slot.initialSpec,
+                downX = slot.downX,
+                downY = slot.downY,
+                upX = x,
+                upY = y,
+                holdMicros = holdMicros,
+                downToCommitMicros = holdMicros,
+                outcome = TouchOutcomeCode.DROPPED_OUT_OF_BOUNDS,
+            )
+            return
+        }
+
+        commitSlotTarget(slot, target, nowNano = nowNano, upX = x, upY = y, outcome = TouchOutcomeCode.COMMITTED_NORMAL)
     }
 
-    fun cancelAllActivePointers() {
+    fun cancelAllActivePointers(
+        reason: TouchCancelReason = TouchCancelReason.MANUAL_CLEAR,
+        nowNano: Long = System.nanoTime(),
+    ) {
         scheduler.cancelAll()
         for (slot in activePointers.values) {
+            if (!slot.committed && !slot.cancelled) {
+                val holdMicros = ((nowNano - slot.downNano).coerceAtLeast(0L)) / 1_000L
+                val outcome = when (reason) {
+                    TouchCancelReason.LAYOUT_RESET -> TouchOutcomeCode.DROPPED_LAYOUT_RESET
+                    TouchCancelReason.SYSTEM_ACTION_CANCEL -> TouchOutcomeCode.DROPPED_SYSTEM_CANCEL
+                    TouchCancelReason.MANUAL_CLEAR -> null
+                }
+                if (outcome != null) {
+                    telemetryProbe?.recordOutcome(
+                        pointerId = slot.pointerId,
+                        spec = slot.initialSpec,
+                        downX = slot.downX,
+                        downY = slot.downY,
+                        upX = slot.lastX,
+                        upY = slot.lastY,
+                        holdMicros = holdMicros,
+                        downToCommitMicros = holdMicros,
+                        outcome = outcome,
+                    )
+                }
+            }
             setPointerHoveredSpec(slot, null)
         }
         activePointers.clear()
         pressedKeyRefCounts.clear()
         callbacks.onHideQwertyKeyPreview()
         callbacks.onDismissT9LongPressPopup()
+        callbacks.onDismissActionLongPressPopup()
     }
 
-    private fun preemptEarlierPointersBeforeNewDown() {
+    private fun preemptEarlierPointersBeforeNewDown(nowNano: Long) {
         for (slot in activePointers.values) {
             if (slot.committed || slot.cancelled) continue
+            val holdMicros = ((nowNano - slot.downNano).coerceAtLeast(0L)) / 1_000L
+            if (slot.actionMenuSpec != null) {
+                val menu = slot.actionMenuSpec!!
+                val idx = slot.actionSelectedIdx
+                scheduler.cancel(slot.timerToken)
+                callbacks.onDismissActionLongPressPopup()
+                slot.actionMenuSpec = null
+                slot.committed = true
+                if (idx != null && idx in menu.options.indices) {
+                    callbacks.onCommitActionLongPressOption(menu.options[idx])
+                    telemetryProbe?.recordOutcome(
+                        pointerId = slot.pointerId,
+                        spec = slot.initialSpec,
+                        downX = slot.downX,
+                        downY = slot.downY,
+                        upX = slot.lastX,
+                        upY = slot.lastY,
+                        holdMicros = holdMicros,
+                        downToCommitMicros = holdMicros,
+                        outcome = TouchOutcomeCode.COMMITTED_PREEMPTED,
+                    )
+                }
+                continue
+            }
             if (slot.t9MenuSpec != null) {
                 val menu = slot.t9MenuSpec!!
                 val idx = slot.t9SelectedIdx
@@ -494,6 +752,17 @@ class KeyboardTouchPlaneController(
                 slot.committed = true
                 if (idx != null && idx in menu.options.indices) {
                     callbacks.onCommitT9PopupToken(menu.options[idx])
+                    telemetryProbe?.recordOutcome(
+                        pointerId = slot.pointerId,
+                        spec = slot.initialSpec,
+                        downX = slot.downX,
+                        downY = slot.downY,
+                        upX = slot.lastX,
+                        upY = slot.lastY,
+                        holdMicros = holdMicros,
+                        downToCommitMicros = holdMicros,
+                        outcome = TouchOutcomeCode.COMMITTED_PREEMPTED,
+                    )
                 }
                 continue
             }
@@ -503,28 +772,67 @@ class KeyboardTouchPlaneController(
                 slot.committed = true
                 if (!sec.isNullOrEmpty()) {
                     callbacks.onCommitSecondaryToken(sec)
+                    telemetryProbe?.recordOutcome(
+                        pointerId = slot.pointerId,
+                        spec = slot.initialSpec,
+                        downX = slot.downX,
+                        downY = slot.downY,
+                        upX = slot.lastX,
+                        upY = slot.lastY,
+                        holdMicros = holdMicros,
+                        downToCommitMicros = holdMicros,
+                        outcome = TouchOutcomeCode.COMMITTED_PREEMPTED,
+                    )
                 }
                 continue
             }
             val target = slot.currentSpec
             scheduler.cancel(slot.timerToken)
             if (target != null && target.kind != TouchKeyKind.REPEAT_BACKSPACE) {
-                commitSlotTarget(slot, target)
+                commitSlotTarget(
+                    slot = slot,
+                    target = target,
+                    nowNano = nowNano,
+                    upX = slot.lastX,
+                    upY = slot.lastY,
+                    outcome = TouchOutcomeCode.COMMITTED_PREEMPTED,
+                )
             } else {
                 slot.cancelled = true
             }
         }
     }
 
-    private fun commitSlotTarget(slot: PointerSlot, target: TouchKeySpec) {
+    private fun commitSlotTarget(
+        slot: PointerSlot,
+        target: TouchKeySpec,
+        nowNano: Long,
+        upX: Float,
+        upY: Float,
+        outcome: TouchOutcomeCode,
+    ) {
         if (slot.committed || slot.cancelled) return
         slot.committed = true
+        val holdMicros = ((nowNano - slot.downNano).coerceAtLeast(0L)) / 1_000L
         when (target.kind) {
             TouchKeyKind.QWERTY_LETTER -> callbacks.onCommitQwertyLetter(target.primaryChar)
             TouchKeyKind.T9_CELL -> callbacks.onCommitT9Tap(target)
             TouchKeyKind.ACTION_TAP -> target.onTapAction?.invoke()
             TouchKeyKind.REPEAT_BACKSPACE -> callbacks.onTriggerBackspace()
         }
+        val afterCommitNano = System.nanoTime().coerceAtLeast(nowNano)
+        val downToCommitMicros = ((afterCommitNano - slot.downNano).coerceAtLeast(0L)) / 1_000L
+        telemetryProbe?.recordOutcome(
+            pointerId = slot.pointerId,
+            spec = target,
+            downX = slot.downX,
+            downY = slot.downY,
+            upX = upX,
+            upY = upY,
+            holdMicros = holdMicros,
+            downToCommitMicros = maxOf(holdMicros, downToCommitMicros),
+            outcome = outcome,
+        )
     }
 
     private fun scheduleNextBackspaceRepeat(slot: PointerSlot, delayMs: Long) {
@@ -585,11 +893,13 @@ class TouchPlaneDeckLayout(
         val previewLabelProvider: (() -> String)? = null,
         val secondaryToken: String? = null,
         val onTapAction: (() -> Unit)? = null,
+        val actionMenuProvider: (() -> ActionLongPressMenuSpec?)? = null,
     )
 
     private val boundViews = ArrayList<BoundKeyView>(48)
     private val passthroughViews = ArrayList<View>(2)
     private var geometryDirty: Boolean = true
+    private var topologyDirty: Boolean = true
     private var delegatingToPassthrough: Boolean = false
 
     init {
@@ -602,11 +912,13 @@ class TouchPlaneDeckLayout(
         boundViews.clear()
         passthroughViews.clear()
         geometryDirty = true
+        topologyDirty = true
     }
 
     fun registerKeyView(binding: BoundKeyView) {
         boundViews.add(binding)
         geometryDirty = true
+        topologyDirty = true
     }
 
     fun registerPassthroughRegion(view: View) {
@@ -620,7 +932,10 @@ class TouchPlaneDeckLayout(
 
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
         super.onLayout(changed, l, t, r, b)
-        syncGeometryToController()
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q && width > 0 && height > 0) {
+            systemGestureExclusionRects = listOf(android.graphics.Rect(0, 0, width, height))
+        }
+        syncGeometryToController(preserveInFlightPointers = !topologyDirty)
     }
 
     private fun computeCoordsRelativeToDeck(child: View): FloatArray? {
@@ -637,7 +952,7 @@ class TouchPlaneDeckLayout(
         return floatArrayOf(x, y, x + child.width, y + child.height)
     }
 
-    fun syncGeometryToController() {
+    fun syncGeometryToController(preserveInFlightPointers: Boolean = !topologyDirty) {
         if (width <= 0 || height <= 0) return
         val specs = ArrayList<TouchKeySpec>(boundViews.size)
         for (b in boundViews) {
@@ -654,11 +969,18 @@ class TouchPlaneDeckLayout(
                     previewLabel = b.previewLabelProvider?.invoke().orEmpty(),
                     secondaryToken = b.secondaryToken,
                     onTapAction = b.onTapAction,
+                    actionMenuProvider = b.actionMenuProvider,
                 )
             )
         }
-        controller.setKeys(specs, width.toFloat(), height.toFloat())
+        controller.setKeys(
+            newKeys = specs,
+            deckWidth = width.toFloat(),
+            deckHeight = height.toFloat(),
+            preserveInFlightPointers = preserveInFlightPointers,
+        )
         geometryDirty = false
+        topologyDirty = false
     }
 
     private fun isInsidePassthroughView(x: Float, y: Float): Boolean {
@@ -686,7 +1008,7 @@ class TouchPlaneDeckLayout(
     override fun onTouchEvent(ev: MotionEvent): Boolean {
         if (delegatingToPassthrough) return super.onTouchEvent(ev)
         if (geometryDirty) {
-            syncGeometryToController()
+            syncGeometryToController(preserveInFlightPointers = !topologyDirty)
         }
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
@@ -707,12 +1029,12 @@ class TouchPlaneDeckLayout(
                 val pid = ev.getPointerId(idx)
                 controller.onPointerUp(pid, ev.getX(idx), ev.getY(idx))
                 if (ev.actionMasked == MotionEvent.ACTION_UP && controller.hasActivePointers) {
-                    controller.cancelAllActivePointers()
+                    controller.cancelAllActivePointers(TouchCancelReason.MANUAL_CLEAR)
                 }
                 return true
             }
             MotionEvent.ACTION_CANCEL -> {
-                controller.cancelAllActivePointers()
+                controller.cancelAllActivePointers(TouchCancelReason.SYSTEM_ACTION_CANCEL)
                 return true
             }
         }

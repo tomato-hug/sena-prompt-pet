@@ -155,6 +155,25 @@ class SenaPinyinImeEngine(
     }
 
     /**
+     * Primes the 16-char in-composing context window from the host editor's text before cursor
+     * (subject to strict incognito & sensitive-pattern privacy circuit breakers).
+     */
+    fun primeContextFromEditor(beforeCursor: String?) {
+        recentContextWindow.setLength(0)
+        if (personalStore.incognitoReadOnly || beforeCursor.isNullOrEmpty()) return
+        val tail = beforeCursor.takeLast(24).trim()
+        if (tail.isEmpty() || ImePrivacyAndSceneGuard.containsSensitivePattern(tail)) return
+        val cjkClean = tail.takeLast(16)
+        if (cjkClean.any { isCjkChar(it) }) {
+            recentContextWindow.append(cjkClean)
+        }
+    }
+
+    fun clearRecentContext() {
+        recentContextWindow.setLength(0)
+    }
+
+    /**
      * Enforces dual hard circuit breaker (`<= 32` syllables AND `<= 64` raw characters; `<= 32` digits in T9)
      * so pocket-mashing or 100-CPS fuzzing can NEVER trigger Lattice OOM or main-thread ANR.
      */
@@ -1052,9 +1071,10 @@ class SenaPinyinImeEngine(
             addChar(c)
         }
 
-        val exactSelf = lex.syllableChars[ch.toString()].orEmpty()
-        for (c in exactSelf) {
-            addChar(c)
+        val selfKey = ch.toString()
+        val exactSelf = lex.syllableChars[selfKey].orEmpty()
+        for (i in 0 until lex.commonCharLimit(selfKey)) {
+            addChar(exactSelf[i])
         }
 
         val matchingSyls = lex.syllableChars.keys
@@ -1062,7 +1082,8 @@ class SenaPinyinImeEngine(
             .sortedByDescending { lex.syllableScores[it] ?: 0 }
         for (syl in matchingSyls) {
             val chars = lex.syllableChars[syl].orEmpty()
-            for (i in 0 until minOf(4, chars.length)) {
+            val lim = minOf(4, lex.commonCharLimit(syl))
+            for (i in 0 until lim) {
                 addChar(chars[i])
             }
             if (candidates.size >= 36) break
@@ -1211,11 +1232,28 @@ class SenaPinyinImeEngine(
             }
         }
 
+        val lockedPrefixStr = currentLockedPrefixText()
+        val activeUserBigrams = if (personalStore.incognitoReadOnly || (recentContextWindow.isEmpty() && lockedPrefixStr.isEmpty())) {
+            emptyMap()
+        } else {
+            personalStore.snapshotUserBigrams()
+        }
+        fun t9ContextBonus(word: String): Int {
+            if (personalStore.incognitoReadOnly || (recentContextWindow.isEmpty() && lockedPrefixStr.isEmpty())) return 0
+            return SenaContextualAssociationEngine.lookupInComposingCollocationBonus(
+                recentContext16 = recentContextWindow.toString(),
+                lockedPrefix = lockedPrefixStr,
+                candidateWord = word,
+                scene = activeScene,
+                userBigrams = activeUserBigrams,
+            )
+        }
+
         // Cold-start & host-scene overlay phrases on T9
         SenaSceneAndColdStartOverlay.BY_T9_DIGITS[cleanDigits]?.forEach { ov ->
             if (passesKeyLengthGate(ov.word, physicalKeyCount) && matchesLock(ov.spacedPinyin) && !personalStore.isSuppressed(ov.word)) {
                 val wt = SenaSceneAndColdStartOverlay.effectiveOverlayWeight(ov, activeScene)
-                val pBoost = personalStore.computePersonalBoostScore(ov.word, nowMs)
+                val pBoost = personalStore.computePersonalBoostScore(ov.word, nowMs) + t9ContextBonus(ov.word)
                 val isDominant = !hasCompleteSingleT9Syllable || (cleanDigits.length >= 4 && wt >= T9_SINGLE_SYLLABLE_OVERRIDE_WEIGHT)
                 if (isDominant) {
                     dominantExactPhrases.add(T9PhraseEntry(ov.word, ov.spacedPinyin, wt + 4500 + pBoost, true))
@@ -1228,7 +1266,7 @@ class SenaPinyinImeEngine(
             SenaSceneAndColdStartOverlay.BY_T9_INITIALS[cleanDigits]?.forEach { ov ->
                 if (passesKeyLengthGate(ov.word, physicalKeyCount) && matchesLock(ov.spacedPinyin) && !personalStore.isSuppressed(ov.word)) {
                     val wt = SenaSceneAndColdStartOverlay.effectiveOverlayWeight(ov, activeScene)
-                    val pBoost = personalStore.computePersonalBoostScore(ov.word, nowMs)
+                    val pBoost = personalStore.computePersonalBoostScore(ov.word, nowMs) + t9ContextBonus(ov.word)
                     val entry = T9PhraseEntry(ov.word, ov.spacedPinyin, wt + 1500 + pBoost, false)
                     if (!hasCompleteSingleT9Syllable) dominantExactPhrases.add(entry) else secondaryPhrases.add(entry)
                 }
@@ -1242,7 +1280,7 @@ class SenaPinyinImeEngine(
                 val sp = lex.phrasePinyins[id]
                 if (!matchesLock(sp)) continue
                 val wt = lex.phraseWeights[id] + SenaSceneAndColdStartOverlay.sceneBonusForWord(activeScene, word)
-                val boost = personalStore.computePersonalBoostScore(word, nowMs)
+                val boost = personalStore.computePersonalBoostScore(word, nowMs) + t9ContextBonus(word)
                 val isDominantOverSingle = !hasCompleteSingleT9Syllable ||
                     (cleanDigits.length >= 4 && wt >= T9_SINGLE_SYLLABLE_OVERRIDE_WEIGHT)
                 if (isDominantOverSingle) {
@@ -1261,7 +1299,8 @@ class SenaPinyinImeEngine(
                     val sp = lex.phrasePinyins[id]
                     if (!matchesLock(sp)) continue
                     val boost = personalStore.computePersonalBoostScore(word, nowMs) +
-                        SenaSceneAndColdStartOverlay.sceneBonusForWord(activeScene, word)
+                        SenaSceneAndColdStartOverlay.sceneBonusForWord(activeScene, word) +
+                        t9ContextBonus(word)
                     val score = lex.phraseWeights[id] + 1400 + boost
                     if (!hasCompleteSingleT9Syllable) {
                         dominantExactPhrases.add(T9PhraseEntry(word, sp, score, false))
@@ -1279,7 +1318,7 @@ class SenaPinyinImeEngine(
                     if (!passesKeyLengthGate(word, physicalKeyCount) || personalStore.isSuppressed(word)) continue
                     val sp = lex.phrasePinyins[id]
                     if (!matchesLock(sp)) continue
-                    val boost = personalStore.computePersonalBoostScore(word, nowMs)
+                    val boost = personalStore.computePersonalBoostScore(word, nowMs) + t9ContextBonus(word)
                     val score = lex.phraseWeights[id] + 500 + boost
                     if (!hasCompleteSingleT9Syllable) {
                         dominantExactPhrases.add(T9PhraseEntry(word, sp, score, false))
@@ -1429,7 +1468,8 @@ class SenaPinyinImeEngine(
                 .sortedByDescending { lex.syllableScores[it] ?: 0 }
             for (syl in matchingSyls) {
                 val chars = lex.syllableChars[syl].orEmpty()
-                for (i in 0 until minOf(4, chars.length)) {
+                val lim = minOf(4, lex.commonCharLimit(syl))
+                for (i in 0 until lim) {
                     addToken(chars[i].toString())
                 }
                 if (candidates.size >= 32) break
@@ -1442,8 +1482,9 @@ class SenaPinyinImeEngine(
             }
 
             val exactSyls = lex.t9ExactSyllables[digit.toString()].orEmpty()
+            val nowMs = evalNowMs()
             for (syl in exactSyls) {
-                for (ch in rankSyllableCharsDeterministicLongTail(syl, lex).take(8)) {
+                for (ch in rankSyllableCharsFirstScreen(syl, lex, nowMs).take(8)) {
                     addToken(ch.toString())
                 }
             }
@@ -1567,7 +1608,8 @@ class SenaPinyinImeEngine(
                         if (len <= 3) continue
                         if (wt < T9_SINGLE_SYLLABLE_OVERRIDE_WEIGHT) continue
                     }
-                    val phraseScore = dp[i] + 5000 + wt * 2
+                    val segWt = minOf(wt, 6000)
+                    val phraseScore = dp[i] + 5000 + segWt * 2
                     if (phraseScore > dp[i + len]) {
                         dp[i + len] = phraseScore
                         backPos[i + len] = i
@@ -1653,12 +1695,22 @@ class SenaPinyinImeEngine(
     private fun rankSyllableCharsFirstScreen(syl: String, lex: LexiconData, nowMs: Long): List<Char> {
         val rawChars = lex.syllableChars[syl].orEmpty()
         if (rawChars.isEmpty()) return emptyList()
-        if (personalStore.size == 0) return rawChars.toList()
-        return rawChars.mapIndexed { idx, ch ->
-            val boost = personalStore.computePersonalBoostScore(ch.toString(), nowMs)
-            // Base ordering tie-breaker keeps standard curated order when boost == 0
-            ch to (boost * 10 - idx)
-        }.sortedByDescending { it.second }.map { it.first }
+        val commonLimit = lex.commonCharLimit(syl)
+        val commonSlice = rawChars.substring(0, commonLimit)
+        if (personalStore.size == 0) return commonSlice.toList()
+        val scored = ArrayList<Pair<Char, Int>>(commonLimit + 4)
+        for (idx in 0 until rawChars.length) {
+            val ch = rawChars[idx]
+            val s = ch.toString()
+            if (personalStore.isSuppressed(s)) continue
+            val boost = personalStore.computePersonalBoostScore(s, nowMs)
+            // Tier-3 rare/Traditional chars (`idx >= commonLimit`) enter First-Screen ONLY if explicitly user-boosted
+            if (idx < commonLimit || boost > 0) {
+                scored.add(ch to (boost * 10 - idx))
+            }
+        }
+        if (scored.isEmpty()) return commonSlice.toList()
+        return scored.sortedByDescending { it.second }.map { it.first }
     }
 
     /**
@@ -1752,7 +1804,8 @@ class SenaPinyinImeEngine(
                     .sortedByDescending { lex.syllableScores[it] ?: 0 }
                 for (syl in matching) {
                     val chars = lex.syllableChars[syl].orEmpty()
-                    for (i in 0 until minOf(4, chars.length)) {
+                    val lim = minOf(4, lex.commonCharLimit(syl))
+                    for (i in 0 until lim) {
                         addUnique(chars[i].toString(), rawLen)
                     }
                     if (result.size >= 64) break
@@ -1803,16 +1856,33 @@ class SenaPinyinImeEngine(
             mergePhraseHit(uWord, baseDetScore = 4800, dynDelta = uScore)
         }
 
+        val lockedPrefixStr = currentLockedPrefixText()
+        val activeUserBigrams = if (personalStore.incognitoReadOnly || (recentContextWindow.isEmpty() && lockedPrefixStr.isEmpty())) {
+            emptyMap()
+        } else {
+            personalStore.snapshotUserBigrams()
+        }
+        fun contextBonusFor(word: String): Int {
+            if (personalStore.incognitoReadOnly || (recentContextWindow.isEmpty() && lockedPrefixStr.isEmpty())) return 0
+            return SenaContextualAssociationEngine.lookupInComposingCollocationBonus(
+                recentContext16 = recentContextWindow.toString(),
+                lockedPrefix = lockedPrefixStr,
+                candidateWord = word,
+                scene = activeScene,
+                userBigrams = activeUserBigrams,
+            )
+        }
+
         // 1b. Cold-Start & Host-Scene Overlay phrases (including 3-letter Jianpin prefix like `bhy` -> `不好意思`)
         if (!hasInvalidAscii) {
             SenaSceneAndColdStartOverlay.BY_EXACT_SPACED[joinedExact]?.forEach { ov ->
                 val sceneDelta = SenaSceneAndColdStartOverlay.effectiveOverlayWeight(ov, activeScene) - ov.baseWeight
-                val pDelta = personalStore.computePersonalBoostScore(ov.word, nowMs)
+                val pDelta = personalStore.computePersonalBoostScore(ov.word, nowMs) + contextBonusFor(ov.word)
                 mergePhraseHit(ov.word, ov.baseWeight + 4000, sceneDelta + pDelta)
             }
             SenaSceneAndColdStartOverlay.BY_COMPACT[rawClean]?.forEach { ov ->
                 val sceneDelta = SenaSceneAndColdStartOverlay.effectiveOverlayWeight(ov, activeScene) - ov.baseWeight
-                val pDelta = personalStore.computePersonalBoostScore(ov.word, nowMs)
+                val pDelta = personalStore.computePersonalBoostScore(ov.word, nowMs) + contextBonusFor(ov.word)
                 mergePhraseHit(ov.word, ov.baseWeight + 3800, sceneDelta + pDelta)
             }
         }
@@ -1822,7 +1892,7 @@ class SenaPinyinImeEngine(
                 val allowIdiomPrefix = rawClean.length >= 3 && ov.word.length <= rawClean.length + 1
                 if (passesKeyLengthGate(ov.word, physicalKeyCount) || allowIdiomPrefix) {
                     val sceneDelta = SenaSceneAndColdStartOverlay.effectiveOverlayWeight(ov, activeScene) - ov.baseWeight
-                    val pDelta = personalStore.computePersonalBoostScore(ov.word, nowMs)
+                    val pDelta = personalStore.computePersonalBoostScore(ov.word, nowMs) + contextBonusFor(ov.word)
                     val sup = personalStore.isSuppressed(ov.word)
                     val baseDet = ov.baseWeight + 2200
                     val dyn = if (sup) SenaPersonalLexiconStore.SUPPRESSED_PENALTY_SCORE else (baseDet + sceneDelta + pDelta)
@@ -1841,7 +1911,8 @@ class SenaPinyinImeEngine(
                 val w = lex.phraseWords[id]
                 val baseDet = lex.phraseWeights[id] + bonus
                 val dynDelta = personalStore.computePersonalBoostScore(w, nowMs) +
-                    SenaSceneAndColdStartOverlay.sceneBonusForWord(activeScene, w)
+                    SenaSceneAndColdStartOverlay.sceneBonusForWord(activeScene, w) +
+                    contextBonusFor(w)
                 mergePhraseHit(w, baseDet, dynDelta)
             }
         }
@@ -1964,7 +2035,8 @@ class SenaPinyinImeEngine(
                 .sortedByDescending { lex.syllableScores[it] ?: 0 }
             for (syl in matching) {
                 val chars = lex.syllableChars[syl].orEmpty()
-                for (i in 0 until minOf(4, chars.length)) {
+                val lim = minOf(4, lex.commonCharLimit(syl))
+                for (i in 0 until lim) {
                     addUnique(chars[i].toString(), rawLen)
                 }
                 if (result.size >= 64) break
@@ -2016,7 +2088,8 @@ class SenaPinyinImeEngine(
                 i += matchedSpan
             } else {
                 val syl = syllables[i]
-                val topChar = lex.syllableChars[syl]?.firstOrNull() ?: return ""
+                val topChar = rankSyllableCharsFirstScreen(syl, lex, evalNowMs()).firstOrNull()
+                    ?: lex.syllableChars[syl]?.firstOrNull() ?: return ""
                 sb.append(topChar)
                 i += 1
             }
@@ -2092,7 +2165,8 @@ class SenaPinyinImeEngine(
                     } else {
                         0
                     }
-                    val score = dp[i] + 2600 + len * 400 + wt * 2 + zeroInitMergePenalty
+                    val segWt = minOf(wt, 6000)
+                    val score = dp[i] + 2600 + len * 400 + segWt * 2 + zeroInitMergePenalty
                     if (score > dp[i + len]) {
                         dp[i + len] = score
                         backPos[i + len] = i
@@ -2250,6 +2324,7 @@ class SenaPinyinImeEngine(
 
         private class LexiconData(
             val syllableChars: Map<String, String>,
+            val syllableCommonCounts: Map<String, Int>,
             val syllableScores: Map<String, Int>,
             val validPrefixes: Set<String>,
             val phraseWords: Array<String>,
@@ -2266,7 +2341,13 @@ class SenaPinyinImeEngine(
             val t9ExactSyllables: Map<String, List<String>>,
             val t9ExactLetterPrefixes: Map<String, String>,
             val bigramNext: Map<String, Array<String>>,
-        )
+        ) {
+            fun commonCharLimit(syl: String): Int {
+                val raw = syllableChars[syl] ?: return 0
+                if (raw.isEmpty()) return 0
+                return (syllableCommonCounts[syl] ?: raw.length).coerceIn(1, raw.length)
+            }
+        }
 
         @Volatile
         private var cachedLexicon: LexiconData? = null
@@ -2429,6 +2510,7 @@ class SenaPinyinImeEngine(
             }
 
             val sylMap = HashMap<String, String>(512)
+            val sylCommonMap = HashMap<String, Int>(512)
             val wordsList = ArrayList<String>(150_000)
             val pyList = ArrayList<String>(150_000)
             val wtList = ArrayList<Int>(150_000)
@@ -2440,9 +2522,13 @@ class SenaPinyinImeEngine(
                         val t1 = line.indexOf('\t', 2)
                         if (t1 > 2) {
                             val syl = line.substring(2, t1)
-                            val chars = line.substring(t1 + 1)
+                            val t2 = line.indexOf('\t', t1 + 1)
+                            val chars = if (t2 > t1) line.substring(t1 + 1, t2) else line.substring(t1 + 1)
+                            val explicitCommon = if (t2 > t1) line.substring(t2 + 1).trim().toIntOrNull() else null
                             if (syl.isNotEmpty() && chars.isNotEmpty()) {
-                                sylMap[syl] = reorderCuratedSyllableChars(syl, chars)
+                                val (ordered, cCount) = reorderCuratedSyllableChars(syl, chars, explicitCommon)
+                                sylMap[syl] = ordered
+                                sylCommonMap[syl] = cCount
                             }
                         }
                     } else if (line.startsWith("P\t")) {
@@ -2462,23 +2548,55 @@ class SenaPinyinImeEngine(
             }
 
             if (sylMap.isEmpty()) return null
-            return indexLexicon(sylMap, wordsList, pyList, wtList)
+            return indexLexicon(sylMap, wordsList, pyList, wtList, sylCommonMap)
         }
 
-        private fun reorderCuratedSyllableChars(syl: String, rawChars: String): String {
-            val head = CURATED_SYLLABLE_HEAD[syl] ?: return rawChars
+        private const val TRADITIONAL_VARIANT_SINK_CHARS =
+            "愛幫繃敗擺體題護戶滬闇皚藹礙骯襖壩罷闆辦絆謗苞褒寶報貝備憊輩賁錛繃筆幣閉邊編貶變辯辮標鱉別癟瀕濱賓擯餅並撥剝駁博蔔補財採綵參蠶殘慚慘燦蒼艙倉滄廁側冊測層詫攙摻蟬饞讒纏鏟產闡顫場嘗長償腸廠暢鈔車徹塵陳襯撐稱懲誠騁癡遲馳恥齒熾沖蟲寵疇躊籌綢醜櫥廚鋤雛礎儲觸處傳瘡闖創錘純綽辭詞賜聰蔥囪從叢湊竄錯達帶貸擔單鄲撣膽憚誕彈當擋黨蕩檔搗島禱導盜燈鄧敵滌遞締點墊電澱釣調疊諜疊釘頂錠訂東動棟凍鬥犢獨讀賭鍍鍛斷緞兌隊對噸頓鈍奪墮鵝額訛惡餓兒爾餌貳發罰閥琺礬釩煩範販飯訪紡飛誹廢費紛墳奮憤糞豐楓鋒風瘋馮縫諷鳳膚輻撫輔賦復負訃婦縛該鈣蓋乾趕稈贛岡剛鋼綱崗皋鎬擱鴿閣鉻個給龔宮鞏貢鉤溝構購夠蠱顧剮關觀館慣貫廣規硅歸龜閨軌詭櫃貴劊輥滾鍋國過骸韓漢頷杭航號灝顥閡鶴賀橫轟鴻紅後壺護滬戶嘩華畫劃話懷壞歡環還緩換喚瘓煥渙黃謊揮輝毀賄穢會燴匯諱誨繪葷渾夥獲貨禍擊機積饑跡譏雞績緝極輯級擠幾薊劑濟計記際繼紀夾莢頰賈鉀價駕殲監堅箋間艱緘繭檢鹼鹼揀撿簡儉減薦檻鑒踐賤見鍵艦劍餞漸濺澗漿蔣槳獎講醬膠澆驕嬌攪鉸矯僥腳餃繳絞轎較獃階節潔結誡屆緊錦僅謹進晉燼盡勁荊莖剄頸競淨徑痙競糾廄舊駒舉據鋸懼劇鵑絹傑潔結誡屆緊錦僅謹進晉燼盡勁驚鯨開凱剴塏愾刊堪勘坎砍看康慷糠扛亢考拷烤靠顆殼課肯懇摳庫褲誇塊儈寬礦曠況虧巋窺饋潰擴闊蠟臘萊來賴藍欄攔籃闌蘭瀾讕攬覽懶纜爛濫撈勞澇樂鐳壘類淚籬離裡鯉禮麗厲勵礫曆瀝隸倆聯蓮連鐮憐漣簾斂臉鏈戀煉練糧涼兩輛諒療遼鐐獵臨鄰鱗凜賃齡鈴凌靈嶺領另溜劉龍聾嚨籠壟攏隴樓婁摟簍蘆盧顱廬爐擄鹵虜魯賂祿錄陸驢呂鋁侶屢縷慮濾綠巒攣孿灤亂掄輪倫侖淪綸論蘿羅邏鑼籮騾駱絡媽瑪碼螞馬罵嗎買麥賣邁脈瞞饅蠻滿謾貓錨鉚貿麼黴沒鎂門悶們錳夢謎彌覓綿緬廟滅憫閩鳴銘謬謀畝鈉納難撓腦惱鬧餒膩攆捻釀鳥聶嚙鑷鎳檸獰寧擰濘鈕紐膿濃農瘧諾歐鷗毆嘔漚盤龐國愛"
+
+        private fun reorderCuratedSyllableChars(
+            syl: String,
+            rawChars: String,
+            explicitCommonCount: Int?,
+        ): Pair<String, Int> {
+            val head = CURATED_SYLLABLE_HEAD[syl].orEmpty()
+            val commonSrc: String
+            val rareSrc: String
+            if (explicitCommonCount != null && explicitCommonCount in 1..rawChars.length) {
+                commonSrc = rawChars.substring(0, explicitCommonCount)
+                rareSrc = rawChars.substring(explicitCommonCount)
+            } else {
+                val cBuf = StringBuilder(rawChars.length)
+                val rBuf = StringBuilder(16)
+                for (c in rawChars) {
+                    if (head.indexOf(c) >= 0 || TRADITIONAL_VARIANT_SINK_CHARS.indexOf(c) < 0) {
+                        cBuf.append(c)
+                    } else {
+                        rBuf.append(c)
+                    }
+                }
+                commonSrc = if (cBuf.isNotEmpty()) cBuf.toString() else rawChars
+                rareSrc = if (cBuf.isNotEmpty()) rBuf.toString() else ""
+            }
+
             val sb = StringBuilder(rawChars.length + head.length)
             for (c in head) {
                 if (rawChars.indexOf(c) >= 0 && sb.indexOf(c.toString()) < 0) {
                     sb.append(c)
                 }
             }
-            for (c in rawChars) {
+            for (c in commonSrc) {
                 if (sb.indexOf(c.toString()) < 0) {
                     sb.append(c)
                 }
             }
-            return sb.toString()
+            val finalCommonCount = sb.length.coerceAtLeast(1)
+            for (c in rareSrc) {
+                if (sb.indexOf(c.toString()) < 0) {
+                    sb.append(c)
+                }
+            }
+            return sb.toString() to finalCommonCount.coerceAtMost(sb.length)
         }
 
         private fun buildEmergencySeedLexicon(): LexiconData {
@@ -2511,6 +2629,7 @@ class SenaPinyinImeEngine(
             wordsList: List<String>,
             pyList: List<String>,
             wtList: List<Int>,
+            sylCommonCounts: Map<String, Int> = emptyMap(),
         ): LexiconData {
             val count = wordsList.size
             val words = wordsList.toTypedArray()
@@ -2637,6 +2756,9 @@ class SenaPinyinImeEngine(
             fun freezeIntMap(src: HashMap<String, ArrayList<Int>>): Map<String, IntArray> {
                 val out = HashMap<String, IntArray>(src.size)
                 for ((k, v) in src) {
+                    if (v.size > 1) {
+                        v.sortByDescending { weights[it] }
+                    }
                     out[k] = v.toIntArray()
                 }
                 return out
@@ -2665,6 +2787,7 @@ class SenaPinyinImeEngine(
 
             return LexiconData(
                 syllableChars = sylMap,
+                syllableCommonCounts = sylCommonCounts,
                 syllableScores = sylScores,
                 validPrefixes = prefixes,
                 phraseWords = words,
@@ -2766,7 +2889,7 @@ class SenaPinyinImeEngine(
             "se" to "色瑟涩塞啬", "sen" to "森", "seng" to "僧", "sha" to "杀沙啥傻纱刹厦鲨", "shai" to "晒筛色骰",
             "shan" to "山闪善扇衫删擅珊", "shang" to "上商伤尚赏裳晌", "shao" to "少烧稍绍哨勺梢", "she" to "设社射舍涉蛇舌摄",
             "shei" to "谁", "shen" to "什身深神审甚参伸慎", "sheng" to "生省声升胜盛剩绳圣", "shi" to "是时事十使世式识示实石师试市室",
-            "shou" to "手受收首守售授瘦兽", "shu" to "书数属树输术熟束舒鼠", "shua" to "刷耍唰", "shuai" to "帅摔甩衰率",
+            "shou" to "手收受首守售授瘦兽", "shu" to "书数属树输术熟束舒鼠", "shua" to "刷耍唰", "shuai" to "帅摔甩衰率",
             "shuan" to "拴栓涮闩", "shuang" to "双爽霜孀", "shui" to "水谁睡税说", "shun" to "顺瞬吮舜", "shuo" to "说硕烁朔铄",
             "si" to "四死思司似斯丝私撕寺", "song" to "送松宋颂耸诵讼", "sou" to "搜艘嗽擞馊", "su" to "速素诉俗塑宿肃苏缩",
             "suan" to "算酸蒜狻", "sui" to "随岁虽碎遂髓祟", "sun" to "损孙笋榫", "suo" to "所缩锁索琐梭唆",
