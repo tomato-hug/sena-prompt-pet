@@ -2,7 +2,7 @@ import type { PetMotionState } from './types.ts';
 
 /**
  * 四级抢占优先级（Hierarchical Motion Priority）：
- * P3 物理拖拽 > P2 显式交互与施法反馈 > P1 键盘/贴墙活跃伴随 > P0 桌面环境待机
+ * P3 物理拖拽 > P2 显式交互与施法反馈 > P1 键盘/贴墙活跃伴随 > P0 桌面空闲生活与微待机层
  */
 export const MotionPriority = {
   P0_AMBIENT: 0,
@@ -16,15 +16,77 @@ export type MotionPriorityLevel = (typeof MotionPriority)[keyof typeof MotionPri
 /** 同优先级防前两帧抽搐最小驻留窗（90ms） */
 export const SAME_TIER_COMMITMENT_MS = 90;
 
-/** 桌面待机微动作轮播序列（补全死代码 `groom_ear` 理耳毛，与伸懒腰、抿热可可交替触发） */
+/**
+ * 桌面清醒待机微动作基础候选序列（已移除 `catch_star`，避免大白天随机摘星违和）：
+ * 实际触发时由 `selectContextualAmbientIdlePose` 结合时段与近期进餐饱腹窗做场景过滤。
+ */
 export const AMBIENT_IDLE_ROTATION: readonly {
   state: PetMotionState;
   holdMs: number;
 }[] = [
   { state: 'groom_ear', holdMs: 1850 },
   { state: 'stretch_break', holdMs: 2250 },
+  { state: 'read_book', holdMs: 2880 },
   { state: 'sip_cocoa', holdMs: 2650 },
 ];
+
+/** 饱腹/刚品完茶后抑制随机喝热可可的静默间隔（20 分钟） */
+export const AMBIENT_BEVERAGE_AFTER_MEAL_COOLDOWN_MS = 20 * 60 * 1000;
+
+export interface AmbientIdleSelectionContext {
+  cursor: number;
+  /** 本地小时 [0, 23] */
+  hourOfDay: number;
+  /** 距离最近一次三餐或下午茶结束的毫秒数（从未发生传 Infinity） */
+  msSinceLastDiningOrTea?: number;
+  /** 当前是否处于尚未完成的用餐/品茶主窗口 */
+  blockBeverageNow?: boolean;
+}
+
+/**
+ * 场景感知型桌面微待机选择器：
+ * - `groom_ear` / `stretch_break`：全天清醒桌面均可自然触发；
+ * - `read_book`：仅在 `07:00–22:00` 清醒研读时段触发，深夜 `22:00–07:00` 困倦期绝不亢奋翻书冒灵光星；
+ * - `sip_cocoa`：仅在 `09:30–22:00` 非饭点、且距上次三餐/下午茶至少满 20 分钟时触发，杜绝刚喝完牛奶/热汤转头又灌热可可；
+ * - `catch_star`：严格限定于「高强度心流收尾 (`dancing -> cooldown -> idle`)」与「21:30–22:30 睡前观星」，绝不在白天随机轮播。
+ */
+export function selectContextualAmbientIdlePose(
+  ctx: AmbientIdleSelectionContext
+): {
+  step: { state: PetMotionState; holdMs: number };
+  nextCursor: number;
+} {
+  const len = AMBIENT_IDLE_ROTATION.length;
+  const start = ((Math.floor(ctx.cursor) % len) + len) % len;
+  const msSinceMeal = ctx.msSinceLastDiningOrTea ?? Number.POSITIVE_INFINITY;
+  const hour = ((Math.floor(ctx.hourOfDay) % 24) + 24) % 24;
+
+  for (let offset = 0; offset < len; offset++) {
+    const idx = (start + offset) % len;
+    const candidate = AMBIENT_IDLE_ROTATION[idx];
+    if (candidate.state === 'read_book') {
+      if (hour < 7 || hour >= 22) continue;
+    } else if (candidate.state === 'sip_cocoa') {
+      if (
+        hour < 9 ||
+        hour >= 22 ||
+        ctx.blockBeverageNow ||
+        msSinceMeal < AMBIENT_BEVERAGE_AFTER_MEAL_COOLDOWN_MS
+      ) {
+        continue;
+      }
+    }
+    return {
+      step: candidate,
+      nextCursor: idx + 1,
+    };
+  }
+
+  return {
+    step: AMBIENT_IDLE_ROTATION[0],
+    nextCursor: start + 1,
+  };
+}
 
 const STATE_PRIORITY: Record<PetMotionState, MotionPriorityLevel> = {
   lifted: MotionPriority.P3_DRAG,
@@ -54,6 +116,15 @@ const STATE_PRIORITY: Record<PetMotionState, MotionPriorityLevel> = {
   stretch_break: MotionPriority.P0_AMBIENT,
   sip_cocoa: MotionPriority.P0_AMBIENT,
   groom_ear: MotionPriority.P0_AMBIENT,
+  read_book: MotionPriority.P0_AMBIENT,
+  catch_star: MotionPriority.P0_AMBIENT,
+  rest_morning_wake: MotionPriority.P0_AMBIENT,
+  rest_breakfast: MotionPriority.P0_AMBIENT,
+  rest_noon_meal: MotionPriority.P0_AMBIENT,
+  rest_afternoon_tea: MotionPriority.P0_AMBIENT,
+  rest_evening_dinner: MotionPriority.P0_AMBIENT,
+  rest_bedtime_sleep: MotionPriority.P0_AMBIENT,
+  rest_bedtime_toss: MotionPriority.P0_AMBIENT,
   fidget: MotionPriority.P0_AMBIENT,
   sleepy: MotionPriority.P0_AMBIENT,
   idle: MotionPriority.P0_AMBIENT,
@@ -74,6 +145,46 @@ const P2_SUB_RANK: Partial<Record<PetMotionState, number>> = {
   waiting_perk: 10,
 };
 
+/**
+ * P0 生活与环境层四阶内部子秩（彻底消除普通 52s 微待机与一日三餐/晨起/深睡平权互抢的问题）：
+ * - P0.4 (40..45) 昼夜生物钟边界：晨起醒神 (45) > 熟睡翻身 (43) > 深夜盖被熟睡 (42)
+ * - P0.3 (35)     一日三餐正餐：早餐 / 午餐 / 晚餐 (35，时段严格错开)
+ * - P0.2 (24..28) 情境仪式与时段雅趣：心流摘星/夜空许愿 (28) > 午后品茶 (26) > 伴读翻书 (24)
+ * - P0.1 (0..18)  日常轻量微待机：挥手问好 (18) > 灵光点头/探头 (16) > 漫步 (14) > 理耳/伸展/可可 (12) > 打盹/抖耳 (5) > 基础待机 (0)
+ */
+export const P0_SUB_RANK: Partial<Record<PetMotionState, number>> = {
+  rest_morning_wake: 45,
+  rest_bedtime_toss: 43,
+  rest_bedtime_sleep: 42,
+  rest_breakfast: 35,
+  rest_noon_meal: 35,
+  rest_evening_dinner: 35,
+  catch_star: 28,
+  rest_afternoon_tea: 26,
+  read_book: 24,
+  wave_hello: 18,
+  inspire_nod: 16,
+  edge_peek: 16,
+  walking: 14,
+  groom_ear: 12,
+  stretch_break: 12,
+  sip_cocoa: 12,
+  sleepy: 5,
+  fidget: 5,
+  idle: 0,
+};
+
+export function getMotionSubRank(state: PetMotionState): number {
+  const prio = STATE_PRIORITY[state] ?? MotionPriority.P0_AMBIENT;
+  if (prio === MotionPriority.P2_EXPLICIT) {
+    return P2_SUB_RANK[state] ?? 0;
+  }
+  if (prio === MotionPriority.P0_AMBIENT) {
+    return P0_SUB_RANK[state] ?? 0;
+  }
+  return 0;
+}
+
 export interface QueuedClipStep {
   clip: string;
   speedMul: number;
@@ -86,6 +197,11 @@ const EXIT_CLIP_OF: Partial<Record<PetMotionState, string>> = {
   cooldown: 'cooldown_end',
   browsing: 'browsing_end',
   sleepy: 'sleepy_end',
+  rest_breakfast: 'breakfast_meal_end',
+  rest_noon_meal: 'noon_meal_end',
+  rest_evening_dinner: 'evening_dinner_end',
+  rest_bedtime_sleep: 'bedtime_quilt_end',
+  rest_bedtime_toss: 'bedtime_quilt_end',
   lifted: 'land_bounce',
   walking: 'walk_end',
   thinking: 'thinking_end',
@@ -99,6 +215,10 @@ const ENTRY_CLIP_OF: Partial<Record<PetMotionState, string>> = {
   dancing: 'dancing_start',
   browsing: 'browsing_start',
   sleepy: 'sleepy_start',
+  rest_breakfast: 'breakfast_meal_start',
+  rest_noon_meal: 'noon_meal_start',
+  rest_evening_dinner: 'evening_dinner_start',
+  rest_bedtime_sleep: 'bedtime_quilt_start',
   lifted: 'lifted_start',
   walking: 'walk_start',
   thinking: 'thinking_start',
@@ -134,6 +254,15 @@ export const LOOP_CLIP_OF: Record<PetMotionState, string> = {
   groom_ear: 'groom_ear_single',
   waiting_perk: 'waiting_perk_loop',
   console_concern: 'console_concern_single',
+  read_book: 'read_book_single',
+  catch_star: 'catch_star_single',
+  rest_morning_wake: 'morning_wake_single',
+  rest_breakfast: 'breakfast_meal_loop',
+  rest_noon_meal: 'noon_meal_loop',
+  rest_afternoon_tea: 'afternoon_tea_single',
+  rest_evening_dinner: 'evening_dinner_loop',
+  rest_bedtime_sleep: 'bedtime_quilt_loop',
+  rest_bedtime_toss: 'bedtime_toss_single',
 };
 
 export const ONE_SHOT_STATES = new Set<PetMotionState>([
@@ -151,6 +280,10 @@ export const ONE_SHOT_STATES = new Set<PetMotionState>([
   'sip_cocoa',
   'groom_ear',
   'console_concern',
+  'read_book',
+  'catch_star',
+  'rest_morning_wake',
+  'rest_afternoon_tea',
 ]);
 
 export function getMotionPriority(state: PetMotionState): MotionPriorityLevel {
@@ -167,7 +300,7 @@ export interface TransitionPlan {
  * 分层抢占过渡队列规划器：
  * - 高优先级抢占低优先级（或进入显式触碰/拖拽反馈）时，0ms 跳过旧状态的 `EXIT_CLIP`（仅保留拎起松手 `lifted -> *` 的落地软弹 `land_bounce`），
  *   并在首帧注入微压缩放脉冲 `impulseBounce`，实现 <=16.7ms 首帧视觉确认；
- * - 平级或自然回落（如 `typing -> idle`、`peeking -> idle`）保留柔和收尾过渡帧，兼顾丝滑度。
+ * - 平级或生活态自然交接（如 `typing -> idle`、`rest_bedtime_sleep -> rest_morning_wake` 掀被晨醒）保留收尾过渡帧，零跳帧丝滑衔接。
  */
 export function planPreemptiveTransition(
   fromState: PetMotionState,
@@ -264,12 +397,30 @@ export function planPreemptiveTransition(
       impulseBounce: 0.02,
     };
   }
+  // 夜间盖被睡眠 <-> 被窝翻身无缝衔接（严禁中途掀被起身回到站姿 idle_loop）
+  if (fromState === 'rest_bedtime_sleep' && toState === 'rest_bedtime_toss') {
+    return {
+      queue: [
+        { clip: 'bedtime_toss_single', speedMul: 1.0 },
+        { clip: 'bedtime_quilt_loop', speedMul: 1.0 },
+      ],
+      preemptImmediate: false,
+      impulseBounce: 0.006,
+    };
+  }
+  if (fromState === 'rest_bedtime_toss' && toState === 'rest_bedtime_sleep') {
+    return {
+      queue: [{ clip: 'bedtime_quilt_loop', speedMul: 1.0 }],
+      preemptImmediate: false,
+      impulseBounce: 0,
+    };
+  }
 
   const speedMul =
     toState === 'peeking' ? 1.12 : toState === 'typing' ? 1.35 : 1.0;
   const queue: QueuedClipStep[] = [];
 
-  // 仅在非高优抢占（自然收尾）或从悬空拖拽落地 (`lifted -> *`) 时插入退场剪辑
+  // 仅在非高优抢占（自然收尾/掀被晨醒）或从悬空拖拽落地 (`lifted -> *`) 时插入退场剪辑
   const keepExitClip = !preemptImmediate || fromState === 'lifted';
   const exitClip = keepExitClip ? EXIT_CLIP_OF[fromState] : undefined;
   if (exitClip) {
@@ -308,10 +459,10 @@ interface ActiveOverrideLease {
 }
 
 /**
- * 权威分层动作仲裁器（根除 `prevRustStateRef` + `setTimeout` 竞态回闪旧状态问题）：
+ * 权威分层动作仲裁器：
  * - 独立维护底层实时状态 `baseState` 与带租约令牌的临时覆盖槽 `lease`；
- * - 租约到期或被取消时始终回落至最新实时 `baseState`，绝不回闪几秒前的过期快照；
- * - 同级高频连点在 `90ms` 承诺窗内续期租约并触发叠加层微弹，不重置序列帧第 0 帧（防前两帧抽搐）。
+ * - 在 P0 生活层严格校验 `P0_SUB_RANK`，杜绝低阶微待机（如理耳毛/剪贴板点头）打断正在进行的一日三餐、晨起或深睡；
+ * - 同级高频连点在 `90ms` 承诺窗内续期租约并触发叠加层微弹，不重置序列帧第 0 帧。
  */
 export class PreemptiveMotionArbitrator {
   private baseState: PetMotionState = 'idle';
@@ -338,7 +489,7 @@ export class PreemptiveMotionArbitrator {
   ): OverrideRequestOutcome {
     this.expireIfNeeded(nowMs);
     const targetPrio = getMotionPriority(target);
-    const targetSub = P2_SUB_RANK[target] ?? 0;
+    const targetSub = getMotionSubRank(target);
 
     // 贴墙态下不覆盖为桌面全身动作（由贴墙施法/表情/手势/粒子叠加层承载反馈）
     if (this.baseState === 'peeking' && target !== 'lifted' && target !== 'peeking') {
@@ -352,8 +503,13 @@ export class PreemptiveMotionArbitrator {
     }
 
     if (this.lease) {
-      // 低优先级不得打断高优先级活跃租约
-      if (targetPrio < this.lease.priority) {
+      // 低优先级（或 P0 层内低子秩微待机）不得打断高优先级（或 P0 高阶三餐/晨起/深睡）活跃租约
+      if (
+        targetPrio < this.lease.priority ||
+        (targetPrio === this.lease.priority &&
+          targetPrio === MotionPriority.P0_AMBIENT &&
+          targetSub < this.lease.subRank)
+      ) {
         return {
           accepted: false,
           restartClip: false,
@@ -439,10 +595,7 @@ export class PreemptiveMotionArbitrator {
 }
 
 /**
- * 异步图集首帧防吞帧门控：
- * 当切入尚未完成 `ImageBitmap` 异步解码的短过渡或单次剪辑时，
- * 在 `maxHoldMs`（默认 420ms）宽限期内冻结 `frameFloat` 在第 0 帧并保持上一有效画面，
- * 根除 200~360ms 短剪辑（如 `land_bounce`、`thinking_to_happy`、`*_start`）在解码期间被空白跑完的问题。
+ * 异步图集首帧防吞帧门控
  */
 export const MAX_ASYNC_CLIP_DECODE_HOLD_MS = 420;
 
@@ -456,14 +609,6 @@ export function shouldHoldClipFrameWhileLoading(params: {
   return params.clipWaitMs >= 0 && params.clipWaitMs < limit;
 }
 
-/**
- * 动态渲染帧率升档门控：
- * - `reducedMotion`: 8fps (125ms)
- * - 活跃动画、状态过渡或连续几何物理变换激活期：统一对齐 60fps VSync (16.67ms)，
- *   彻底根除 30Hz 门控采样 16/18/20/22/24/28fps 动画造成的长短帧 Pulldown 顿挫；
- *   配合 `SenaCharacter` 的 `lastPaintedSig` 签名短路，未换帧时零 Canvas 重绘开销
- * - 静态低频循环（`idle_loop` / `sleepy_loop` 无物理与粒子）：回落至 15fps (66.67ms) 保持极低功耗
- */
 export function selectTargetFrameStepMs(params: {
   reducedMotion: boolean;
   continuousTransformActive: boolean;
@@ -475,15 +620,8 @@ export function selectTargetFrameStepMs(params: {
   return 1000 / 60;
 }
 
-/** 抢占式剪辑切换与非相邻帧跳转的不透明核微叠化时长（毫秒） */
 export const MICRO_CROSSFADE_DURATION_MS = 72;
 
-/**
- * 计算双姿态微叠化（Opaque-Core Micro-Crossfade）的不透明度权重：
- * 传统线性叠化 (`1 - t` 与 `t`) 在 `t = 0.5` 时合成不透明度会跌至 `1 - 0.5 * 0.5 = 0.75`，导致角色躯干短暂半透明漏出桌面壁纸。
- * 本算法采用分段包络：前半程保持旧姿态满不透明垫底、新姿态快速浮现，后半程新姿态锁死满不透明、旧姿态残影平滑收拢，
- * 确保任意时刻重叠核心区合成不透明度恒高于 `97.3%`，同时丝滑消除四肢/狐耳抢占切帧硬跳！
- */
 export function computeOpaqueCrossfadeWeights(progress01: number): {
   outgoingAlpha: number;
   incomingAlpha: number;

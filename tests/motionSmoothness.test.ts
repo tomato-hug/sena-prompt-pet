@@ -180,7 +180,7 @@ test('dynamic frame-step selector locks active clips to 60Hz VSync and drops to 
   );
 });
 
-test('all 58 sprite clips are partitioned across 3 prewarm tiers and urgent AtlasCache.get jumps to front of queue', async () => {
+test('all 75 sprite clips are partitioned across 3 prewarm tiers and urgent AtlasCache.get jumps to front of queue', async () => {
   const {
     AMBIENT_AND_FLOW_CLIPS,
     TRANSITION_AND_INTERACTION_CLIPS,
@@ -190,7 +190,7 @@ test('all 58 sprite clips are partitioned across 3 prewarm tiers and urgent Atla
     ...TRANSITION_AND_INTERACTION_CLIPS,
     ...AMBIENT_AND_FLOW_CLIPS,
   ]);
-  assert.equal(all.size, 58, 'all 58 baked sprite strips must be covered across resident + prewarm tiers');
+  assert.equal(all.size, 75, 'all 75 baked sprite strips must be covered across resident + prewarm tiers');
 
   const loadOrder: string[] = [];
   let releaseGate!: () => void;
@@ -217,10 +217,11 @@ test('all 58 sprite clips are partitioned across 3 prewarm tiers and urgent Atla
   assert.equal(cache.has('urgent_pat_single'), true);
 });
 
-test('async decode frame hold, ambient groom_ear rotation, transition bridges, and all 6 expert overlays work end-to-end', async () => {
+test('async decode frame hold, scene-aware ambient rotation, transition bridges, and all 6 expert overlays work end-to-end', async () => {
   const {
     AMBIENT_IDLE_ROTATION,
     MAX_ASYNC_CLIP_DECODE_HOLD_MS,
+    selectContextualAmbientIdlePose,
     shouldHoldClipFrameWhileLoading,
   } = await import('../src/shared/motionStateMachine.ts');
   const {
@@ -236,7 +237,29 @@ test('async decode frame hold, ambient groom_ear rotation, transition bridges, a
 
   assert.deepEqual(
     AMBIENT_IDLE_ROTATION.map((item) => item.state),
-    ['groom_ear', 'stretch_break', 'sip_cocoa']
+    ['groom_ear', 'stretch_break', 'read_book', 'sip_cocoa']
+  );
+
+  // Late night (23:00) skips read_book & sip_cocoa; post-meal (<20m) skips sip_cocoa
+  assert.equal(
+    selectContextualAmbientIdlePose({ cursor: 2, hourOfDay: 23 }).step.state,
+    'groom_ear'
+  );
+  assert.equal(
+    selectContextualAmbientIdlePose({
+      cursor: 3,
+      hourOfDay: 13,
+      msSinceLastDiningOrTea: 5 * 60_000,
+    }).step.state,
+    'groom_ear'
+  );
+  assert.equal(
+    selectContextualAmbientIdlePose({
+      cursor: 3,
+      hourOfDay: 16,
+      msSinceLastDiningOrTea: 35 * 60_000,
+    }).step.state,
+    'sip_cocoa'
   );
 
   assert.equal(
@@ -579,7 +602,7 @@ test('CLIP_MANIFEST parity, opaque-core micro-crossfade, sub-frame head interpol
     '../src/components/expertOverlay.ts'
   );
 
-  // 1. Exact 58/58 parity between CLIP_MANIFEST and CLIP_CATALOG
+  // 1. Exact 75/75 parity between CLIP_MANIFEST and CLIP_CATALOG
   const catalogByClip = new Map(
     (
       CLIP_CATALOG as Array<{
@@ -590,8 +613,8 @@ test('CLIP_MANIFEST parity, opaque-core micro-crossfade, sub-frame head interpol
       }>
     ).map((item) => [item.clip, item])
   );
-  assert.equal(Object.keys(CLIP_MANIFEST).length, 58);
-  assert.equal(catalogByClip.size, 58);
+  assert.equal(Object.keys(CLIP_MANIFEST).length, 75);
+  assert.equal(catalogByClip.size, 75);
   for (const [name, spec] of Object.entries(CLIP_MANIFEST)) {
     const cat = catalogByClip.get(name);
     assert.ok(cat, `missing ${name} in CLIP_CATALOG`);
@@ -653,6 +676,10 @@ test('CLIP_MANIFEST parity, opaque-core micro-crossfade, sub-frame head interpol
     ['sip_cocoa_single', 36],
     ['groom_ear_single', 22],
     ['console_concern_single', 24],
+    ['morning_wake_single', 40],
+    ['afternoon_tea_single', 42],
+    ['read_book_single', 44],
+    ['catch_star_single', 42],
   ];
   for (const [clipName, totalFrames] of seamlessOneShots) {
     const startAnchor = resolveClipHeadAnchor(clipName, 0, false, 'classic', false);

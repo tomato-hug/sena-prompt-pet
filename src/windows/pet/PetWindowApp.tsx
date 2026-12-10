@@ -7,10 +7,20 @@ import { SenaCharacter, SenaStagePointerEvent } from '../../components/SenaChara
 import { isTauriRuntime, petBridge } from '../../shared/bridge';
 import { I18N_DICT, loadAppLocale } from '../../shared/i18n';
 import {
-  AMBIENT_IDLE_ROTATION,
+  getMotionSubRank,
   MotionPriority,
   PreemptiveMotionArbitrator,
+  selectContextualAmbientIdlePose,
 } from '../../shared/motionStateMachine';
+import {
+  CircadianRestScheduler,
+  DEFAULT_CIRCADIAN_REST_RULES,
+  getMinuteOfDayFromDate,
+  isBedtimeQuiltState,
+  isCircadianRestFeatureEnabled,
+  isCircadianRestState,
+  isMinuteInWindow,
+} from '../../shared/circadianRestPoses';
 import {
   classifyPetTouchZone,
   evaluatePetClickDispatch,
@@ -102,6 +112,8 @@ export const PetWindowApp: React.FC = () => {
   const [userPrefs, setUserPrefs] = useState<StoredUserPreferences>(() =>
     loadLocalUserPrefsMirror()
   );
+  const userPrefsRef = useRef<StoredUserPreferences>(userPrefs);
+  userPrefsRef.current = userPrefs;
   const [petPrefsReady, setPetPrefsReady] = useState<boolean>(
     () => !isTauriRuntime()
   );
@@ -151,11 +163,17 @@ export const PetWindowApp: React.FC = () => {
   const fallbackComboCooldownUntilRef = useRef<number>(0);
   const lastClipboardBubbleAtRef = useRef<number>(0);
   const greetedPeriodsRef = useRef<Set<string>>(new Set());
+  const circadianSchedulerRef = useRef<CircadianRestScheduler>(
+    new CircadianRestScheduler()
+  );
   const suppressClickRef = useRef<boolean>(false);
   const lastAcceptedClickAtRef = useRef<number>(0);
   const dragStartedAtRef = useRef<number>(0);
   const lastDragEndedAtRef = useRef<number>(0);
   const prevRustBaseRef = useRef<PetMotionState>('idle');
+  const hadFlowSessionRef = useRef<boolean>(false);
+  const lastPostFocusRelaxAtRef = useRef<number>(0);
+  const lastPostBrowsingReadAtRef = useRef<number>(0);
   const rustPerchedRef = useRef<boolean>(false);
   const motionStateRef = useRef<PetMotionState>('idle');
   motionStateRef.current = motionState;
@@ -258,7 +276,12 @@ export const PetWindowApp: React.FC = () => {
     }, durationMs);
   };
 
-  const requestArbitratedOverride = (target: PetMotionState, holdMs: number) => {
+  const requestArbitratedOverride = (
+    target: PetMotionState,
+    holdMs: number,
+    onLeaseComplete?: () => void,
+    isCircadianScheduled = false
+  ) => {
     const now = Date.now();
     const outcome = arbitratorRef.current.requestOverride(target, holdMs, now);
     if (outcome.impulseBounce > 0) {
@@ -266,6 +289,12 @@ export const PetWindowApp: React.FC = () => {
     }
     if (!outcome.accepted) {
       return;
+    }
+    if (
+      !isCircadianScheduled &&
+      circadianSchedulerRef.current.getActiveRuleId() !== null
+    ) {
+      circadianSchedulerRef.current.notifyInterrupted(now);
     }
     if (!rustPerchedRef.current) {
       companion.interrupt();
@@ -279,6 +308,16 @@ export const PetWindowApp: React.FC = () => {
     const token = outcome.token;
     leaseTimerRef.current = window.setTimeout(() => {
       leaseTimerRef.current = null;
+      if (onLeaseComplete) {
+        onLeaseComplete();
+        return;
+      }
+      if (
+        isCircadianScheduled &&
+        circadianSchedulerRef.current.getActiveRuleId() !== null
+      ) {
+        circadianSchedulerRef.current.notifyLeaseCompletedNaturally(Date.now());
+      }
       const next = arbitratorRef.current.completeToken(token, Date.now());
       setMotionState(next);
     }, holdMs);
@@ -286,6 +325,9 @@ export const PetWindowApp: React.FC = () => {
 
   const cancelAmbientLeases = () => {
     const now = Date.now();
+    if (circadianSchedulerRef.current.getActiveRuleId() !== null) {
+      circadianSchedulerRef.current.notifyInterrupted(now);
+    }
     const next = arbitratorRef.current.cancelBelowOrEqual(
       MotionPriority.P0_AMBIENT,
       now
@@ -336,7 +378,14 @@ export const PetWindowApp: React.FC = () => {
       return;
     }
 
-    if (!rustPerchedRef.current && motionStateRef.current === 'sleepy') {
+    if (
+      !rustPerchedRef.current &&
+      (motionStateRef.current === 'sleepy' ||
+        isBedtimeQuiltState(motionStateRef.current))
+    ) {
+      if (isBedtimeQuiltState(motionStateRef.current)) {
+        circadianSchedulerRef.current.notifyInterrupted(now);
+      }
       if (isTauriRuntime()) {
         triggerInteractionSfx('bubble_pop');
       }
@@ -562,8 +611,16 @@ export const PetWindowApp: React.FC = () => {
       }
       rustPerchedRef.current = perchedNow;
       setRustPerched(perchedNow);
+      if (state === 'dancing') {
+        hadFlowSessionRef.current = true;
+      }
       prevRustBaseRef.current = state;
+      const hadScheduledPose =
+        circadianSchedulerRef.current.getActiveRuleId() !== null;
       const resolved = arbitratorRef.current.setBaseState(state, now);
+      if (hadScheduledPose && !isCircadianRestState(resolved)) {
+        circadianSchedulerRef.current.notifyInterrupted(now);
+      }
       if (!dragging.current) {
         setMotionState(resolved);
       }
@@ -577,6 +634,41 @@ export const PetWindowApp: React.FC = () => {
         triggerInteractionSfx('bubble_pop');
         emitParticles('sleep_pop');
         window.setTimeout(() => enterAmbientState('wake_blink', 1450), 16);
+      } else if (
+        previousBase === 'cooldown' &&
+        state === 'idle' &&
+        hadFlowSessionRef.current &&
+        !perchedNow &&
+        !dragging.current &&
+        !magicActiveRef.current &&
+        !arbitratorRef.current.hasActiveLease(now) &&
+        now - lastPostFocusRelaxAtRef.current >= 15 * 60_000
+      ) {
+        // 心流收尾专属仪式：连续高频输出结束后接住一颗愿星深呼吸平复（15 分钟节流，保持专属惊喜感）
+        hadFlowSessionRef.current = false;
+        lastPostFocusRelaxAtRef.current = now;
+        emitParticles('tail_star');
+        window.setTimeout(() => {
+          enterAmbientState('catch_star', 2760);
+          showTemporaryBubble(I18N_DICT[localeRef.current].bubblePostFocusStar, 3200);
+        }, 24);
+      } else if (
+        previousBase === 'browsing' &&
+        state === 'idle' &&
+        !perchedNow &&
+        !dragging.current &&
+        !magicActiveRef.current &&
+        !arbitratorRef.current.hasActiveLease(now) &&
+        now - lastPostBrowsingReadAtRef.current >= 15 * 60_000
+      ) {
+        // 阅读/浏览场景联动：日间与晚间（08:00–22:00）用户刚看完网页或文档停手时，星奈自然解下腰间手账同步翻阅
+        const hourNow = new Date(now).getHours();
+        if (hourNow >= 8 && hourNow < 22) {
+          lastPostBrowsingReadAtRef.current = now;
+          window.setTimeout(() => {
+            enterAmbientState('read_book', 2880);
+          }, 24);
+        }
       }
     };
 
@@ -747,6 +839,9 @@ export const PetWindowApp: React.FC = () => {
                   rustPerchedRef.current = false;
                   setRustPerched(false);
                   companion.interrupt();
+                  if (circadianSchedulerRef.current.getActiveRuleId() !== null) {
+                    circadianSchedulerRef.current.notifyInterrupted(nowMs);
+                  }
                   if (leaseTimerRef.current) {
                     window.clearTimeout(leaseTimerRef.current);
                     leaseTimerRef.current = null;
@@ -1036,7 +1131,45 @@ export const PetWindowApp: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    const tryCircadianGreeting = () => {
+    const bedtimeRule = DEFAULT_CIRCADIAN_REST_RULES.find(
+      (r) => r.id === 'bedtime_sleep'
+    )!;
+
+    const scheduleSustainedBedtimeSleep = (holdMs: number) => {
+      requestArbitratedOverride(
+        'rest_bedtime_sleep',
+        holdMs,
+        () => {
+          const now = new Date();
+          const stillEnabled = isCircadianRestFeatureEnabled(
+            userPrefsRef.current.circadianRestEnabled
+          );
+          const stillInBedtimeWindow = isMinuteInWindow(
+            getMinuteOfDayFromDate(now),
+            bedtimeRule.startMinute,
+            bedtimeRule.endMinute
+          );
+          if (
+            stillEnabled &&
+            stillInBedtimeWindow &&
+            !rustPerchedRef.current &&
+            !dragging.current &&
+            !magicActiveRef.current &&
+            !dormantRequestedRef.current &&
+            motionStateRef.current === 'rest_bedtime_sleep'
+          ) {
+            // 夜间睡眠窗内无缝续租，避免每 45s 掀被起身再重新钻被窝
+            scheduleSustainedBedtimeSleep(holdMs);
+            return;
+          }
+          // 跨过 06:00 时交由下一拍 evaluateCircadianRestTick 触发 wake_to_morning 无缝掀被伸懒腰
+          evaluateCircadianRestTick();
+        },
+        true
+      );
+    };
+
+    const tryLegacyCircadianGreeting = () => {
       if (
         rustPerchedRef.current ||
         dragging.current ||
@@ -1065,37 +1198,143 @@ export const PetWindowApp: React.FC = () => {
       }
     };
 
+    const evaluateCircadianRestTick = () => {
+      const enabled = isCircadianRestFeatureEnabled(
+        userPrefsRef.current.circadianRestEnabled
+      );
+      if (!enabled) {
+        if (isCircadianRestState(motionStateRef.current)) {
+          cancelAmbientLeases();
+        }
+        tryLegacyCircadianGreeting();
+        return;
+      }
+      const now = new Date();
+      const nowMs = now.getTime();
+      const curState = motionStateRef.current;
+      const idleSecs = isTauriRuntime()
+        ? latestIdleSecsRef.current
+        : Math.max(0, (nowMs - lastInputActivityAtRef.current) / 1000);
+
+      // 仅当存在 P1+ 活跃租约或非调度器触发的 P0 高阶仪式租约（subRank >= 24）时阻塞；轻量理耳毛等微待机可被正餐/晨起自然接管
+      const hasBlockingLease =
+        arbitratorRef.current.hasActiveLease(nowMs) &&
+        circadianSchedulerRef.current.getActiveRuleId() === null &&
+        getMotionSubRank(curState) >= 24;
+
+      const decision = circadianSchedulerRef.current.evaluate({
+        now,
+        idleSecs,
+        currentState: curState,
+        hasHigherPriorityLease: hasBlockingLease,
+        perched: rustPerchedRef.current,
+        dragging: dragging.current,
+        magicActive: magicActiveRef.current,
+        dormantSilent:
+          dormantRequestedRef.current || dormantPhaseRef.current !== 'normal',
+        enabled,
+      });
+
+      if (decision.action === 'wake_to_morning') {
+        requestArbitratedOverride(
+          decision.pose,
+          decision.holdMs,
+          undefined,
+          true
+        );
+        if (decision.showBubble) {
+          const dict = I18N_DICT[localeRef.current];
+          showTemporaryBubble(dict[decision.bubbleKey], 3800);
+        }
+        return;
+      }
+
+      if (decision.action === 'exit_expired_window') {
+        const next = arbitratorRef.current.cancelBelowOrEqual(
+          MotionPriority.P0_AMBIENT,
+          nowMs
+        );
+        if (!dragging.current && next !== motionStateRef.current) {
+          setMotionState(next);
+        }
+        return;
+      }
+
+      if (decision.action === 'sleep_toss') {
+        requestArbitratedOverride(
+          decision.pose,
+          decision.holdMs,
+          () => {
+            if (
+              !rustPerchedRef.current &&
+              !dragging.current &&
+              !magicActiveRef.current &&
+              motionStateRef.current === 'rest_bedtime_toss'
+            ) {
+              scheduleSustainedBedtimeSleep(decision.resumeHoldMs);
+            }
+          },
+          true
+        );
+        return;
+      }
+
+      if (decision.action === 'enter_pose') {
+        if (decision.pose === 'rest_bedtime_sleep') {
+          scheduleSustainedBedtimeSleep(decision.holdMs);
+        } else {
+          requestArbitratedOverride(
+            decision.pose,
+            decision.holdMs,
+            undefined,
+            true
+          );
+        }
+        if (decision.showBubble) {
+          const dict = I18N_DICT[localeRef.current];
+          showTemporaryBubble(dict[decision.bubbleKey], 3800);
+        }
+      }
+    };
+
     // 启动 1450ms（待过渡剪辑预解码就绪后）完整播放挥手问好 `wave_hello_single`
     const waveTimer = window.setTimeout(() => {
       enterAmbientState('wave_hello', 1850);
     }, 1450);
-    const circadianBootTimer = window.setTimeout(tryCircadianGreeting, 11000);
-    const circadianInterval = window.setInterval(tryCircadianGreeting, 3 * 60 * 1000);
+    const circadianBootTimer = window.setTimeout(evaluateCircadianRestTick, 5200);
+    const circadianInterval = window.setInterval(evaluateCircadianRestTick, 15 * 1000);
 
-    // 桌面待机微动作轮播：当星奈处于清醒桌面待机满 16s~80s 时，依次轮播 `groom_ear` -> `stretch_break` -> `sip_cocoa`
+    // 场景感知型桌面微待机轮播：自动避开深夜翻书、饭后 20 分钟喝热可可及白天摘星等违和组合
     const ambientRotationTimer = window.setInterval(() => {
+      const nowMs = Date.now();
       if (
         rustPerchedRef.current ||
         dragging.current ||
         magicActiveRef.current ||
-        arbitratorRef.current.hasActiveLease(Date.now()) ||
+        arbitratorRef.current.hasActiveLease(nowMs) ||
         motionStateRef.current !== 'idle'
       ) {
         return;
       }
       if (
         isTauriRuntime() &&
-        (latestIdleSecsRef.current < 14 || latestIdleSecsRef.current > 84)
+        (latestIdleSecsRef.current < 16 || latestIdleSecsRef.current > 84)
       ) {
         return;
       }
-      const step =
-        AMBIENT_IDLE_ROTATION[
-          ambientRotIdxRef.current % AMBIENT_IDLE_ROTATION.length
-        ];
-      ambientRotIdxRef.current += 1;
+      const nowDate = new Date(nowMs);
+      const lastDining = circadianSchedulerRef.current.getLastDiningOrTeaAtMs();
+      const { step, nextCursor } = selectContextualAmbientIdlePose({
+        cursor: ambientRotIdxRef.current,
+        hourOfDay: nowDate.getHours(),
+        msSinceLastDiningOrTea:
+          lastDining > 0
+            ? Math.max(0, nowMs - lastDining)
+            : Number.POSITIVE_INFINITY,
+      });
+      ambientRotIdxRef.current = nextCursor;
       enterAmbientState(step.state, step.holdMs);
-    }, 52 * 1000);
+    }, 56 * 1000);
 
     return () => {
       window.clearTimeout(waveTimer);
@@ -1173,7 +1412,8 @@ export const PetWindowApp: React.FC = () => {
     triggerInteractionSfx(
       comboTriggered
         ? 'pet_combo'
-        : motionStateRef.current === 'sleepy'
+        : motionStateRef.current === 'sleepy' ||
+            isBedtimeQuiltState(motionStateRef.current)
           ? 'bubble_pop'
           : zone === 'cheek'
             ? 'pet_poke'

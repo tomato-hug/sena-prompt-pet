@@ -24,6 +24,17 @@ import {
   drawStandingLowerBodyV2,
   drawUpperOutfitBodiceAndWaistV2,
 } from './skin_props_and_outfits_v2.mjs';
+import {
+  createCircadianRestRigBuilders,
+  drawAfternoonTeaSaucerTreat,
+  drawBedtimePlushPillowAndMat,
+  drawBedtimeTuckedQuilt,
+  drawEveningDinnerProp,
+  drawFloatingWishStarProp,
+  drawMorningBreakfastProp,
+  drawOpenStudyBookProp,
+  drawStarLunchBentoProp,
+} from './circadian_rest_rigs.mjs';
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
 const skinArg = process.argv.find((arg) => arg.startsWith('--skin='));
@@ -4510,6 +4521,42 @@ function makeIdleNeutralRig() {
     mugBlowStrength: 0,
     mugWarmGlow: 0,
     deskGlow: 0,
+    breakfastScale: 0,
+    breakfastBiteLift: 0,
+    breakfastBiteTaken: 0,
+    breakfastCrumbPhase: 0,
+    breakfastMilkLift: 0,
+    breakfastMilkTiltDeg: 0,
+    breakfastSteamPhase: 0,
+    bentoScale: 0,
+    bentoBiteLift: 0,
+    bentoBiteTaken: 0,
+    bentoTiltDeg: 0,
+    bentoSteamPhase: 0,
+    teaSaucerScale: 0,
+    teaSaucerCx: null,
+    teaSaucerCy: null,
+    cupLiftFromSaucer: 0,
+    dinnerScale: 0,
+    dinnerBowlTiltDeg: 0,
+    dinnerSpoonFull: 0,
+    dinnerSpoonTiltDeg: 0,
+    dinnerBlowStrength: 0,
+    dinnerSteamPhase: 0,
+    openBookScale: 0,
+    openBookSpread: 0,
+    openBookPageFlip: -1,
+    openBookSpark: 0,
+    wishStarScale: 0,
+    wishStarX: null,
+    wishStarY: null,
+    wishStarOrbitPhase: 0,
+    beddingPresence: 0,
+    quiltPullProgress: 0,
+    quiltSnuggleDy: 0,
+    quiltScale: 0,
+    quiltBreath: 0,
+    quiltRollX: 0,
   };
 }
 
@@ -4614,6 +4661,62 @@ function lerpRig(rA, rB, t) {
     mugBlowStrength: lerp(rA.mugBlowStrength ?? 0, rB.mugBlowStrength ?? 0, t),
     mugWarmGlow: lerp(rA.mugWarmGlow ?? 0, rB.mugWarmGlow ?? 0, t),
     deskGlow: lerp(rA.deskGlow ?? 0, rB.deskGlow ?? 0, t),
+    breakfastScale: lerp(rA.breakfastScale ?? 0, rB.breakfastScale ?? 0, t),
+    breakfastBiteLift: lerp(rA.breakfastBiteLift ?? 0, rB.breakfastBiteLift ?? 0, t),
+    breakfastBiteTaken: t < 0.5 ? (rA.breakfastBiteTaken ?? 0) : (rB.breakfastBiteTaken ?? 0),
+    breakfastCrumbPhase: lerp(rA.breakfastCrumbPhase ?? 0, rB.breakfastCrumbPhase ?? 0, t),
+    breakfastMilkLift: lerp(rA.breakfastMilkLift ?? 0, rB.breakfastMilkLift ?? 0, t),
+    breakfastMilkTiltDeg: lerp(rA.breakfastMilkTiltDeg ?? 0, rB.breakfastMilkTiltDeg ?? 0, t),
+    breakfastSteamPhase: lerp(rA.breakfastSteamPhase ?? 0, rB.breakfastSteamPhase ?? 0, t),
+    bentoScale: lerp(rA.bentoScale ?? 0, rB.bentoScale ?? 0, t),
+    bentoBiteLift: lerp(rA.bentoBiteLift ?? 0, rB.bentoBiteLift ?? 0, t),
+    bentoBiteTaken: t < 0.5 ? (rA.bentoBiteTaken ?? 0) : (rB.bentoBiteTaken ?? 0),
+    bentoTiltDeg: lerp(rA.bentoTiltDeg ?? 0, rB.bentoTiltDeg ?? 0, t),
+    bentoSteamPhase: lerp(rA.bentoSteamPhase ?? 0, rB.bentoSteamPhase ?? 0, t),
+    teaSaucerScale: lerp(rA.teaSaucerScale ?? 0, rB.teaSaucerScale ?? 0, t),
+    teaSaucerCx:
+      rA.teaSaucerCx !== null && rA.teaSaucerCx !== undefined && rB.teaSaucerCx !== null && rB.teaSaucerCx !== undefined
+        ? lerp(rA.teaSaucerCx, rB.teaSaucerCx, t)
+        : t < 0.5
+          ? (rA.teaSaucerCx ?? null)
+          : (rB.teaSaucerCx ?? null),
+    teaSaucerCy:
+      rA.teaSaucerCy !== null && rA.teaSaucerCy !== undefined && rB.teaSaucerCy !== null && rB.teaSaucerCy !== undefined
+        ? lerp(rA.teaSaucerCy, rB.teaSaucerCy, t)
+        : t < 0.5
+          ? (rA.teaSaucerCy ?? null)
+          : (rB.teaSaucerCy ?? null),
+    cupLiftFromSaucer: lerp(rA.cupLiftFromSaucer ?? 0, rB.cupLiftFromSaucer ?? 0, t),
+    dinnerScale: lerp(rA.dinnerScale ?? 0, rB.dinnerScale ?? 0, t),
+    dinnerBowlTiltDeg: lerp(rA.dinnerBowlTiltDeg ?? 0, rB.dinnerBowlTiltDeg ?? 0, t),
+    dinnerSpoonFull: t < 0.5 ? (rA.dinnerSpoonFull ?? 0) : (rB.dinnerSpoonFull ?? 0),
+    dinnerSpoonTiltDeg: lerp(rA.dinnerSpoonTiltDeg ?? 0, rB.dinnerSpoonTiltDeg ?? 0, t),
+    dinnerBlowStrength: lerp(rA.dinnerBlowStrength ?? 0, rB.dinnerBlowStrength ?? 0, t),
+    dinnerSteamPhase: lerp(rA.dinnerSteamPhase ?? 0, rB.dinnerSteamPhase ?? 0, t),
+    openBookScale: lerp(rA.openBookScale ?? 0, rB.openBookScale ?? 0, t),
+    openBookSpread: lerp(rA.openBookSpread ?? 0, rB.openBookSpread ?? 0, t),
+    openBookPageFlip: t < 0.5 ? (rA.openBookPageFlip ?? -1) : (rB.openBookPageFlip ?? -1),
+    openBookSpark: lerp(rA.openBookSpark ?? 0, rB.openBookSpark ?? 0, t),
+    wishStarScale: lerp(rA.wishStarScale ?? 0, rB.wishStarScale ?? 0, t),
+    wishStarX:
+      rA.wishStarX !== null && rA.wishStarX !== undefined && rB.wishStarX !== null && rB.wishStarX !== undefined
+        ? lerp(rA.wishStarX, rB.wishStarX, t)
+        : t < 0.5
+          ? (rA.wishStarX ?? null)
+          : (rB.wishStarX ?? null),
+    wishStarY:
+      rA.wishStarY !== null && rA.wishStarY !== undefined && rB.wishStarY !== null && rB.wishStarY !== undefined
+        ? lerp(rA.wishStarY, rB.wishStarY, t)
+        : t < 0.5
+          ? (rA.wishStarY ?? null)
+          : (rB.wishStarY ?? null),
+    wishStarOrbitPhase: lerp(rA.wishStarOrbitPhase ?? 0, rB.wishStarOrbitPhase ?? 0, t),
+    beddingPresence: lerp(rA.beddingPresence ?? 0, rB.beddingPresence ?? 0, t),
+    quiltPullProgress: lerp(rA.quiltPullProgress ?? 0, rB.quiltPullProgress ?? 0, t),
+    quiltSnuggleDy: lerp(rA.quiltSnuggleDy ?? 0, rB.quiltSnuggleDy ?? 0, t),
+    quiltScale: lerp(rA.quiltScale ?? 0, rB.quiltScale ?? 0, t),
+    quiltBreath: lerp(rA.quiltBreath ?? 0, rB.quiltBreath ?? 0, t),
+    quiltRollX: lerp(rA.quiltRollX ?? 0, rB.quiltRollX ?? 0, t),
   };
 }
 
@@ -5320,6 +5423,7 @@ function renderRigFrame(p, rig, skinLook = look, opts = {}) {
   const spineDeg = (rig.spineDeg ?? 0) * (1 - peek);
   const sideTurnX = (rig.sideTurnX ?? 0) * (1 - peek);
 
+  const restDrawDeps = { CX, C, lerp, drawFourStarGem, drawKawaiiHand };
   // 柔和透明落地投影（去掉手办圆盘底座！）
   if (peek < 0.65 && (rig.cushScale ?? 1.0) > 0.04) {
     drawSleekGroundStageV2(
@@ -5331,6 +5435,10 @@ function renderRigFrame(p, rig, skinLook = look, opts = {}) {
       nonPeekVis * (rig.cushScale ?? 1.0),
       dy
     );
+  }
+  const beddingVis = rig.beddingPresence ?? rig.quiltScale ?? 0;
+  if (beddingVis > 0.04) {
+    drawBedtimePlushPillowAndMat(p, rig, skinLook, restDrawDeps);
   }
 
   const wallClipBottom = lerp(220, PEEK_RIM_Y, easeOutCubic(Math.min(1, peek * 1.38)));
@@ -5357,10 +5465,11 @@ function renderRigFrame(p, rig, skinLook = look, opts = {}) {
     );
   }
 
-  if (peek < 0.52) {
+  const quiltCover = rig.quiltPullProgress ?? rig.quiltScale ?? 0;
+  if (peek < 0.52 && quiltCover < 0.62) {
     drawStandingLowerBodyV2(p, CX + bodyX, 161.0, {
       bodyDy: dy,
-      airborne: (rig.cushScale ?? 1.0) < 0.25,
+      airborne: (rig.cushScale ?? 1.0) < 0.25 && beddingVis < 0.05,
       skirtSwayX: rig.skirtSwayX,
       hipSwayX,
       rightFootSwing: rig.rightFootSwing ?? 0,
@@ -5470,6 +5579,10 @@ function renderRigFrame(p, rig, skinLook = look, opts = {}) {
     }
   }
 
+  if (beddingVis > 0.04) {
+    drawBedtimeTuckedQuilt(p, rig, skinLook, restDrawDeps);
+  }
+
   // 下颌与衣领交接处的细腻接触软阴影（跟随下巴旋转切线，不脏污浅色娃娃领/蝴蝶结）
   const hRadAo = ((rig.headTiltDeg ?? 0) * Math.PI) / 180;
   const aoCx = rig.headX - 30.4 * Math.sin(hRadAo);
@@ -5494,6 +5607,24 @@ function renderRigFrame(p, rig, skinLook = look, opts = {}) {
   });
   drawHairAccessoryV2(p, rig, skinLook);
 
+  if ((rig.teaSaucerScale ?? 0) > 0.04) {
+    drawAfternoonTeaSaucerTreat(p, rig, skinLook, restDrawDeps);
+  }
+  if ((rig.breakfastScale ?? 0) > 0.04) {
+    drawMorningBreakfastProp(p, rig, skinLook, restDrawDeps);
+  }
+  if ((rig.bentoScale ?? 0) > 0.04) {
+    drawStarLunchBentoProp(p, rig, skinLook, restDrawDeps);
+  }
+  if ((rig.dinnerScale ?? 0) > 0.04) {
+    drawEveningDinnerProp(p, rig, skinLook, restDrawDeps);
+  }
+  if ((rig.openBookScale ?? 0) > 0.04) {
+    drawOpenStudyBookProp(p, rig, skinLook, restDrawDeps);
+  }
+  if ((rig.wishStarScale ?? 0) > 0.04) {
+    drawFloatingWishStarProp(p, rig, skinLook, restDrawDeps);
+  }
   drawRigArms(p, rig, capeGrad, skinLook, 'after_head');
 
   if (useWallPeekMode) {
@@ -7669,6 +7800,37 @@ bakeStrip('happy_end.png', 6, (f, n) =>
   lerpRig(HAPPY_ZERO, IDLE_ZERO, easeInOutCubic(f / (n - 1)))
 );
 
+// 8. 时段休息姿态模块（早起 / 中午吃饭 / 下午喝茶 / 盖铺盖睡觉与被窝翻身）
+const circadianRigs = createCircadianRestRigBuilders({
+  CX,
+  lerp,
+  easeOutCubic,
+  easeInOutCubic,
+  makeIdleNeutralRig,
+  getPresetArms,
+  lerpArm,
+  lerpRig,
+  makeCoParentedMugArms,
+  buildCompactChibiArmSpec,
+});
+bakeStrip('morning_wake_single.png', 40, circadianRigs.buildMorningWakeSingleRig);
+bakeStrip('breakfast_meal_start.png', 8, circadianRigs.buildBreakfastMealStartRig);
+bakeStrip('breakfast_meal_loop.png', 38, circadianRigs.buildBreakfastMealLoopRig);
+bakeStrip('breakfast_meal_end.png', 8, circadianRigs.buildBreakfastMealEndRig);
+bakeStrip('noon_meal_start.png', 8, circadianRigs.buildNoonMealStartRig);
+bakeStrip('noon_meal_loop.png', 36, circadianRigs.buildNoonMealLoopRig);
+bakeStrip('noon_meal_end.png', 8, circadianRigs.buildNoonMealEndRig);
+bakeStrip('afternoon_tea_single.png', 42, circadianRigs.buildAfternoonTeaSingleRig);
+bakeStrip('evening_dinner_start.png', 10, circadianRigs.buildEveningDinnerStartRig);
+bakeStrip('evening_dinner_loop.png', 40, circadianRigs.buildEveningDinnerLoopRig);
+bakeStrip('evening_dinner_end.png', 10, circadianRigs.buildEveningDinnerEndRig);
+bakeStrip('read_book_single.png', 44, circadianRigs.buildReadBookSingleRig);
+bakeStrip('catch_star_single.png', 42, circadianRigs.buildCatchStarSingleRig);
+bakeStrip('bedtime_quilt_start.png', 14, circadianRigs.buildBedtimeQuiltStartRig);
+bakeStrip('bedtime_quilt_loop.png', 40, circadianRigs.buildBedtimeQuiltLoopRig);
+bakeStrip('bedtime_quilt_end.png', 16, circadianRigs.buildBedtimeQuiltEndRig);
+bakeStrip('bedtime_toss_single.png', 28, circadianRigs.buildBedtimeTossSingleRig);
+
 const FACE = { w: 52, h: 31, cx: 26, cy: 4 };
 const expressionPaints = {
   calm: { eyeMode: 'relaxed', mouthMode: 'soft_smile' },
@@ -7727,6 +7889,27 @@ function faceOcclusionBox(rig) {
     const ms = rig.magicWandScale;
     include(rig.rightArm.hx - 28 * ms, ry - 38 * ms, rig.rightArm.hx + 28 * ms, ry + 8 * ms);
   }
+  if ((rig.bentoScale ?? 0) > 0.04) {
+    const ry = rig.rightArm.hy + rig.bodyDy;
+    include(rig.rightArm.hx - 10, ry - 11, rig.rightArm.hx + 8, ry + 6);
+  }
+  if ((rig.breakfastScale ?? 0) > 0.04) {
+    const ly = rig.leftArm.hy + rig.bodyDy;
+    const ry = rig.rightArm.hy + rig.bodyDy;
+    include(rig.leftArm.hx - 4, ly - 10, rig.leftArm.hx + 14, ly + 6);
+    include(rig.rightArm.hx - 11, ry - 11, rig.rightArm.hx + 8, ry + 6);
+  }
+  if ((rig.dinnerScale ?? 0) > 0.04) {
+    const ry = rig.rightArm.hy + rig.bodyDy;
+    include(rig.rightArm.hx - 13, ry - 8, rig.rightArm.hx + 6, ry + 5);
+  }
+  if ((rig.wishStarScale ?? 0) > 0.04 && rig.wishStarX !== null && rig.wishStarY !== null) {
+    const wy = rig.wishStarY + rig.bodyDy * 0.35;
+    include(rig.wishStarX - 11, wy - 11, rig.wishStarX + 11, wy + 11);
+  }
+  if ((rig.mugScale ?? 0) > 0.04 && rig.mugCx !== null && rig.mugCy !== null) {
+    include(rig.mugCx - 11, rig.mugCy - 10, rig.mugCx + 11, rig.mugCy + 9);
+  }
   return bounds;
 }
 
@@ -7771,6 +7954,9 @@ function bakeExpressions() {
         p.clip([{ op: 'RRECT', x: rig.headX + left * maskScale, y: headY + top * maskScale, w: w * maskScale, h: h * maskScale, r: 0 }]);
         p.translateRotate(rig.headX, headY, -rig.headTiltDeg, maskScale, maskScale);
         drawRigArms(p, rig, rigCapeGradient(rig.bodyDy, look), look, 'after_head');
+        if ((rig.bentoScale ?? 0) > 0.04) {
+          drawStarLunchBentoProp(p, rig, look, { CX, C, lerp, drawFourStarGem, drawKawaiiHand });
+        }
         if (peek > 0.45) drawRimHands(p, rig, look);
         p.restore();
         for (const cmd of p.cmds) {

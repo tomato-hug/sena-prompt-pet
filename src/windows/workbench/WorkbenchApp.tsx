@@ -11,6 +11,10 @@ import { useWorkbenchActivity } from '../../companion/useWorkbenchActivity';
 import { PERCH_HOLD_MS } from '../../shared/perchMotion';
 import { PET_SKINS, petSkinLabel, toUgcPetSkinId } from '../../shared/petSkin';
 import {
+  isCircadianRestFeatureEnabled,
+  setCircadianRestLocalSwitch,
+} from '../../shared/circadianRestPoses';
+import {
   resolveDormantSafeBubbleText,
   RightClickDoubleTapDetector,
   type SenaDormantPhase,
@@ -53,6 +57,15 @@ const PREVIEW_STATES: PetMotionState[] = [
   'groom_ear',
   'waiting_perk',
   'console_concern',
+  'read_book',
+  'catch_star',
+  'rest_morning_wake',
+  'rest_breakfast',
+  'rest_noon_meal',
+  'rest_afternoon_tea',
+  'rest_evening_dinner',
+  'rest_bedtime_sleep',
+  'rest_bedtime_toss',
 ];
 
 const MANUAL_STATE_HOLD_MS: Partial<Record<PetMotionState, number>> = {
@@ -74,6 +87,15 @@ const MANUAL_STATE_HOLD_MS: Partial<Record<PetMotionState, number>> = {
   groom_ear: 1850,
   waiting_perk: 6000,
   console_concern: 2400,
+  read_book: 2880,
+  catch_star: 2760,
+  rest_morning_wake: 2620,
+  rest_breakfast: 8200,
+  rest_noon_meal: 8000,
+  rest_afternoon_tea: 2760,
+  rest_evening_dinner: 8600,
+  rest_bedtime_sleep: 12000,
+  rest_bedtime_toss: 1950,
 };
 
 export const WorkbenchApp: React.FC = () => {
@@ -91,6 +113,9 @@ export const WorkbenchApp: React.FC = () => {
   const [pinned, setPinned] = useState(true);
   const [petAnchorSide, setPetAnchorSide] = useState<'right' | 'left'>('right');
   const [showHitbox, setShowHitbox] = useState(false);
+  const [circadianRestOn, setCircadianRestOn] = useState<boolean>(() =>
+    isCircadianRestFeatureEnabled(true)
+  );
   const [dormantRequested, setDormantRequested] = useState(false);
   const [dormantPhase, setDormantPhase] = useState<SenaDormantPhase>('normal');
   const rightDoubleTapRef = useRef(new RightClickDoubleTapDetector());
@@ -324,6 +349,35 @@ export const WorkbenchApp: React.FC = () => {
           >
             <Eye size={13} />
             <span>{t.wbHitbox}</span>
+          </button>
+
+          <button
+            type="button"
+            aria-pressed={circadianRestOn}
+            onClick={() => {
+              const next = !circadianRestOn;
+              setCircadianRestLocalSwitch(next);
+              setCircadianRestOn(next);
+            }}
+            style={{
+              padding: '4.5px 9px',
+              borderRadius: 8,
+              border: circadianRestOn
+                ? '1px solid rgba(250, 204, 21, 0.55)'
+                : '1px solid rgba(255,255,255,0.2)',
+              background: circadianRestOn
+                ? 'rgba(250, 204, 21, 0.2)'
+                : 'rgba(255,255,255,0.08)',
+              color: circadianRestOn ? '#FEF08A' : '#CBD5E1',
+              fontSize: 11.5,
+              fontWeight: 600,
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 4,
+              cursor: 'pointer',
+            }}
+          >
+            <span>{circadianRestOn ? t.wbCircadianRestOn : t.wbCircadianRestOff}</span>
           </button>
         </div>
       </div>
