@@ -57,6 +57,23 @@ export const CLIP_CATALOG = [
   { clip: 'peeking_magic_loop', frames: 32, fps: 18, loop: true, zh: '扒邊施法', en: 'Perch Magic Cast', group: '貼牆' },
   { clip: 'peeking_end', frames: 7, fps: 24, loop: false, zh: '扒邊・出', en: 'Perch · Out', group: '貼牆' },
   { clip: 'peeking_to_dancing', frames: 6, fps: 24, loop: false, zh: '扒邊轉熱舞', en: 'Perch to Dance', group: '貼牆' },
+  { clip: 'morning_wake_single', frames: 40, fps: 16, loop: false, posterFrame: 19, zh: '清晨醒神伸懶腰', en: 'Morning Wake Stretch', group: '時段休息' },
+  { clip: 'breakfast_meal_start', frames: 8, fps: 20, loop: false, zh: '元氣早餐・進', en: 'Morning Breakfast · In', group: '時段休息' },
+  { clip: 'breakfast_meal_loop', frames: 38, fps: 16, loop: true, posterFrame: 15, zh: '元氣烤吐司早餐', en: 'Crispy Toast & Warm Milk', group: '時段休息' },
+  { clip: 'breakfast_meal_end', frames: 8, fps: 20, loop: false, zh: '元氣早餐・出', en: 'Morning Breakfast · Out', group: '時段休息' },
+  { clip: 'noon_meal_start', frames: 8, fps: 20, loop: false, zh: '午間開飯・進', en: 'Lunch Bento · In', group: '時段休息' },
+  { clip: 'noon_meal_loop', frames: 36, fps: 16, loop: true, posterFrame: 16, zh: '午間香香便當', en: 'Cozy Lunch Bento', group: '時段休息' },
+  { clip: 'noon_meal_end', frames: 8, fps: 20, loop: false, zh: '午間開飯・出', en: 'Lunch Bento · Out', group: '時段休息' },
+  { clip: 'afternoon_tea_single', frames: 42, fps: 16, loop: false, posterFrame: 23, zh: '午後暖茶小憩', en: 'Afternoon Warm Tea', group: '時段休息' },
+  { clip: 'evening_dinner_start', frames: 10, fps: 20, loop: false, zh: '暖心晚餐・進', en: 'Hot Soup Dinner · In', group: '時段休息' },
+  { clip: 'evening_dinner_loop', frames: 40, fps: 16, loop: true, posterFrame: 14, zh: '暖心熱湯晚餐', en: 'Warm Broth & Noodle Dinner', group: '時段休息' },
+  { clip: 'evening_dinner_end', frames: 10, fps: 20, loop: false, zh: '暖心晚餐・出', en: 'Hot Soup Dinner · Out', group: '時段休息' },
+  { clip: 'read_book_single', frames: 44, fps: 16, loop: false, posterFrame: 27, zh: '翻書研讀靈光', en: 'Study Book & Eureka', group: '新增動作' },
+  { clip: 'catch_star_single', frames: 42, fps: 16, loop: false, posterFrame: 22, zh: '摘星許願深呼吸', en: 'Catch Star & Deep Breath', group: '新增動作' },
+  { clip: 'bedtime_quilt_start', frames: 14, fps: 18, loop: false, zh: '蓋被入睡・進', en: 'Tuck Quilt · In', group: '時段休息' },
+  { clip: 'bedtime_quilt_loop', frames: 40, fps: 15, loop: true, posterFrame: 18, zh: '蓋鋪蓋香甜熟睡', en: 'Tucked Quilt Sleep', group: '時段休息' },
+  { clip: 'bedtime_quilt_end', frames: 16, fps: 18, loop: false, zh: '掀被醒來・出', en: 'Untuck Wake · Out', group: '時段休息' },
+  { clip: 'bedtime_toss_single', frames: 28, fps: 15, loop: false, posterFrame: 14, zh: '被窩咕噥翻身', en: 'Cozy Quilt Toss', group: '時段休息' },
 ];
 
 export const CLIP_FRAMES = Object.fromEntries(CLIP_CATALOG.map((item) => [item.clip, item.frames]));

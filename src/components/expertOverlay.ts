@@ -1183,11 +1183,23 @@ export function shouldHideOverheadStar(params: {
   farewell?: boolean;
 }): boolean {
   if (params.farewell) return true;
-  if (params.motionState === 'sleepy' || params.motionState === 'dizzy') {
+  if (
+    params.motionState === 'sleepy' ||
+    params.motionState === 'dizzy' ||
+    params.motionState === 'rest_bedtime_sleep' ||
+    params.motionState === 'rest_bedtime_toss'
+  ) {
     return true;
   }
   const c = params.clipName;
-  return c === 'sleepy_start' || c === 'sleepy_loop' || c === 'dizzy_single';
+  return (
+    c === 'sleepy_start' ||
+    c === 'sleepy_loop' ||
+    c === 'dizzy_single' ||
+    c === 'bedtime_quilt_start' ||
+    c === 'bedtime_quilt_loop' ||
+    c === 'bedtime_toss_single'
+  );
 }
 
 /**

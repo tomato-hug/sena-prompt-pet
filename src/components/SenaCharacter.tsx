@@ -10,6 +10,7 @@ import {
   selectTargetFrameStepMs,
   shouldHoldClipFrameWhileLoading,
 } from '../shared/motionStateMachine';
+import { resolveAvailableRestClip } from '../shared/circadianRestPoses';
 import { resolvePersona } from '../shared/personas';
 import {
   approachPerchExitGrip,
@@ -1011,7 +1012,9 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
       const isQuietLowFpsClip =
         !isSummonCircleActive &&
         !physicsMoving &&
-        (activeClipName === 'idle_loop' || activeClipName === 'sleepy_loop') &&
+        (activeClipName === 'idle_loop' ||
+          activeClipName === 'sleepy_loop' ||
+          activeClipName === 'bedtime_quilt_loop') &&
         clipQueueRef.current.length === 0 &&
         sparklesRef.current.length === 0;
 
@@ -1029,12 +1032,18 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
       lastTs = now;
 
       const isUgcSkin = isUgcPetSkinId(skin);
-      const localAtlas = (name: string) =>
-        atlas.get(
+      const hasSkinClipAsset = (name: string): boolean =>
+        isUgcSkin
+          ? Boolean(ugcRuntime?.blobUrls[name])
+          : !atlas.hasFailed(resolveSpriteUrl(skin, name));
+      const localAtlas = (name: string) => {
+        const resolvedName = resolveAvailableRestClip(name, hasSkinClipAsset);
+        return atlas.get(
           isUgcSkin
-            ? (ugcRuntime?.blobUrls[name] ?? ugcRuntime?.blobUrls.idle_loop)
-            : resolveSpriteUrl(skin, name)
+            ? (ugcRuntime?.blobUrls[resolvedName] ?? ugcRuntime?.blobUrls.idle_loop)
+            : resolveSpriteUrl(skin, resolvedName)
         );
+      };
       const resolveClipSpec = (name: string) =>
         (isUgcSkin ? ugcRuntime?.summary.clipSpecs?.[name] : undefined) ??
         CLIP_MANIFEST[name];
@@ -1043,6 +1052,21 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
           ? customPack.dataUrls.all
           : customPack?.dataUrls[logicalStateRef.current] ?? customPack?.dataUrls.idle;
       const customSheet = atlas.get(customUrl);
+
+      // 三级缺失资源自愈降级：若当前皮肤（如旧版 58 剪辑 UGC 包或缺失 WebP）不含新增时段剪辑，自动平滑切换至语义降级剪辑
+      if (!customSheet && !hasSkinClipAsset(activeClipRef.current.clip)) {
+        const downgraded = resolveAvailableRestClip(
+          activeClipRef.current.clip,
+          hasSkinClipAsset
+        );
+        if (downgraded !== activeClipRef.current.clip) {
+          activeClipRef.current = {
+            clip: downgraded,
+            speedMul: activeClipRef.current.speedMul,
+          };
+          frameFloatRef.current = 0;
+        }
+      }
 
       const curQueued = activeClipRef.current;
       const desiredPrimarySheet = customSheet ?? localAtlas(curQueued.clip);

@@ -48,7 +48,16 @@ export type PetMotionState =
   | 'sip_cocoa'
   | 'groom_ear'
   | 'waiting_perk'
-  | 'console_concern';
+  | 'console_concern'
+  | 'read_book'
+  | 'catch_star'
+  | 'rest_morning_wake'
+  | 'rest_breakfast'
+  | 'rest_noon_meal'
+  | 'rest_afternoon_tea'
+  | 'rest_evening_dinner'
+  | 'rest_bedtime_sleep'
+  | 'rest_bedtime_toss';
 
 export type PetTouchZone = 'head' | 'cheek' | 'tail';
 
@@ -350,6 +359,8 @@ export interface StoredUserPreferences {
   autoClearOnOpen: boolean;
   agentBridgeEnabled: boolean;
   autoPerchEnabled?: boolean;
+  /** 时段休息姿态模块开关（默认开启，设为 false 可一键回退） */
+  circadianRestEnabled?: boolean;
   audio: AudioSettings;
   magicOptimize: MagicOptimizeSettings;
   onboarding?: OnboardingState;

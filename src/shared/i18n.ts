@@ -334,6 +334,15 @@ export interface UiDictionary {
   bubbleMorning: string;
   bubbleAfternoon: string;
   bubbleLateNight: string;
+  bubbleRestMorningWake: string;
+  bubbleRestBreakfast: string;
+  bubbleRestNoonMeal: string;
+  bubbleRestAfternoonTea: string;
+  bubbleRestEveningDinner: string;
+  bubbleRestNightStudy: string;
+  bubbleRestNightWishStar: string;
+  bubbleRestBedtimeSleep: string;
+  bubblePostFocusStar: string;
   bubbleComboCheer: string;
   bubbleSleepPopWake: string;
 
@@ -341,6 +350,8 @@ export interface UiDictionary {
   wbRatePrefix: string;
   wbFlipSide: string;
   wbHitbox: string;
+  wbCircadianRestOn: string;
+  wbCircadianRestOff: string;
   wbCollapsedHint: string;
   motionLabels: Record<PetMotionState, string>;
 }
@@ -672,12 +683,23 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
     bubbleAfternoon: '午后喝口热饮，放松一下肩膀吧 ☕',
     bubbleLateNight: '夜深啦，记得让眼睛稍微歇一歇哦 🌙',
     bubbleComboCheer: '哇～三连摸头杀！星彩礼花全开 ✦',
+    bubbleRestMorningWake: '哈啊…早安呀！伸个大大的懒腰，今天也元气满满陪你开工 ✦',
+    bubbleRestBreakfast: '早饭时间到～脆烤吐司配温牛奶，你也记得吃口热乎早饭哟 🍞',
+    bubbleRestNoonMeal: '午饭时间到啦～星奈先吃口热乎乎的星月便当补充能量！',
+    bubbleRestAfternoonTea: '午后休息一下，吹吹热气抿口暖茶，脑子会更清醒哟 ☕',
+    bubbleRestEveningDinner: '晚饭开动啦～先吹凉一勺暖心热汤，忙了一天好好犒劳自己吧 🍜',
+    bubbleRestNightStudy: '夜晚静悄悄的，翻翻伴读手账记下今天的灵光吧 ✦',
+    bubbleRestNightWishStar: '夜色好温柔呀…接住一颗小愿星深呼吸，准备收工休息吧 ✨',
+    bubbleRestBedtimeSleep: '夜深啦…星奈先钻进小星月被窝睡个好觉，你也早点休息呀 🌙',
+    bubblePostFocusStar: '刚刚那段专注好棒呀～捧颗小星光陪你深呼吸放松一下 ✦',
     bubbleSleepPopWake: '啵！呼呼泡泡破掉啦…揉揉眼睛醒醒神 ✦',
 
     wbTitle: '星奈 · 动作状态预览台',
     wbRatePrefix: '状态：',
     wbFlipSide: '切换停靠方向',
     wbHitbox: '显示碰撞区',
+    wbCircadianRestOn: '时段姿态：开启',
+    wbCircadianRestOff: '时段姿态：关闭',
     wbCollapsedHint: '窗口已收起 — 点击「星奈」唤出提示词优化窗口',
     motionLabels: {
       idle: '趴桌托腮',
@@ -707,6 +729,15 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
       groom_ear: '理理耳毛',
       waiting_perk: '等你确认',
       console_concern: '担心你一下',
+      read_book: '翻书研读',
+      catch_star: '摘星深呼吸',
+      rest_morning_wake: '早起伸懒腰',
+      rest_breakfast: '早上吃早饭',
+      rest_noon_meal: '中午吃便当',
+      rest_afternoon_tea: '下午喝暖茶',
+      rest_evening_dinner: '晚上喝热汤',
+      rest_bedtime_sleep: '盖铺盖睡觉',
+      rest_bedtime_toss: '被窝小翻身',
     },
   },
 
@@ -1037,12 +1068,23 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
     bubbleAfternoon: 'Afternoon tea break~ Sip something warm ☕',
     bubbleLateNight: 'Getting late~ Remember to rest your eyes 🌙',
     bubbleComboCheer: 'Yay~ Triple-pat combo! Starlight confetti burst ✦',
+    bubbleRestMorningWake: 'Yaaawn… Good morning! Big stretch—ready to tackle today together ✦',
+    bubbleRestBreakfast: 'Breakfast time~ Crispy butter toast and warm milk to start the morning right 🍞',
+    bubbleRestNoonMeal: 'Lunch break! Enjoying a warm starlight bento to recharge~',
+    bubbleRestAfternoonTea: 'Afternoon tea time—gently blowing the steam for a cozy sip ☕',
+    bubbleRestEveningDinner: 'Dinner is served~ Blowing on a warm spoonful of soup after a busy day 🍜',
+    bubbleRestNightStudy: 'Quiet evening hours—flipping through my study notes for a spark of inspiration ✦',
+    bubbleRestNightWishStar: 'Such a gentle night sky… catching a little wish-star to unwind before bed ✨',
+    bubbleRestBedtimeSleep: 'Getting late… tucking into my starlight quilt now. Rest early too 🌙',
+    bubblePostFocusStar: 'Nice focus streak~ Cupping a little starlight for a calm deep breath together ✦',
     bubbleSleepPopWake: 'Pop! My snooze bubble burst… rubbing my eyes awake ✦',
 
     wbTitle: 'Sena · Motion State Preview',
     wbRatePrefix: 'State: ',
     wbFlipSide: 'Flip Side',
     wbHitbox: 'Hitbox',
+    wbCircadianRestOn: 'Circadian Poses: ON',
+    wbCircadianRestOff: 'Circadian Poses: OFF',
     wbCollapsedHint: 'Window hidden — click Sena to open the Prompt Optimizer',
     motionLabels: {
       idle: 'Chin-Rest Watch',
@@ -1072,6 +1114,15 @@ export const I18N_DICT: Record<AppLocale, UiDictionary> = {
       groom_ear: 'Ear Grooming',
       waiting_perk: 'Waiting for You',
       console_concern: 'A Little Worried',
+      read_book: 'Study Book',
+      catch_star: 'Catch Star',
+      rest_morning_wake: 'Morning Wake',
+      rest_breakfast: 'Breakfast',
+      rest_noon_meal: 'Noon Bento',
+      rest_afternoon_tea: 'Afternoon Tea',
+      rest_evening_dinner: 'Evening Dinner',
+      rest_bedtime_sleep: 'Quilt Sleep',
+      rest_bedtime_toss: 'Sleep Toss',
     },
   },
 };

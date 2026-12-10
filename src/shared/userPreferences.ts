@@ -425,6 +425,10 @@ export function sanitizeUserPreferences(
         : true,
     autoPerchEnabled:
       typeof raw?.autoPerchEnabled === 'boolean' ? raw.autoPerchEnabled : true,
+    circadianRestEnabled:
+      typeof raw?.circadianRestEnabled === 'boolean'
+        ? raw.circadianRestEnabled
+        : true,
     audio: sanitizeAudioSettings(raw?.audio),
     magicOptimize: sanitizeMagicOptimizeSettings(raw?.magicOptimize),
     onboarding,

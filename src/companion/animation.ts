@@ -78,6 +78,24 @@ export const CLIP_MANIFEST: Record<string, ClipSpec> = {
   happy_start: { frames: 6, fps: 24, loop: false },
   happy_loop: { frames: 16, fps: 20, loop: true },
   happy_end: { frames: 6, fps: 24, loop: false },
+
+  morning_wake_single: { frames: 40, fps: 16, loop: false },
+  breakfast_meal_start: { frames: 8, fps: 20, loop: false },
+  breakfast_meal_loop: { frames: 38, fps: 16, loop: true },
+  breakfast_meal_end: { frames: 8, fps: 20, loop: false },
+  noon_meal_start: { frames: 8, fps: 20, loop: false },
+  noon_meal_loop: { frames: 36, fps: 16, loop: true },
+  noon_meal_end: { frames: 8, fps: 20, loop: false },
+  afternoon_tea_single: { frames: 42, fps: 16, loop: false },
+  evening_dinner_start: { frames: 10, fps: 20, loop: false },
+  evening_dinner_loop: { frames: 40, fps: 16, loop: true },
+  evening_dinner_end: { frames: 10, fps: 20, loop: false },
+  read_book_single: { frames: 44, fps: 16, loop: false },
+  catch_star_single: { frames: 42, fps: 16, loop: false },
+  bedtime_quilt_start: { frames: 14, fps: 18, loop: false },
+  bedtime_quilt_loop: { frames: 40, fps: 15, loop: true },
+  bedtime_quilt_end: { frames: 16, fps: 18, loop: false },
+  bedtime_toss_single: { frames: 28, fps: 15, loop: false },
 };
 
 export const CORE_RESIDENT_CLIPS: readonly string[] = [
@@ -145,6 +163,23 @@ export const AMBIENT_AND_FLOW_CLIPS: readonly string[] = [
   'sleepy_start',
   'sleepy_loop',
   'sleepy_end',
+  'morning_wake_single',
+  'breakfast_meal_start',
+  'breakfast_meal_loop',
+  'breakfast_meal_end',
+  'noon_meal_start',
+  'noon_meal_loop',
+  'noon_meal_end',
+  'afternoon_tea_single',
+  'evening_dinner_start',
+  'evening_dinner_loop',
+  'evening_dinner_end',
+  'read_book_single',
+  'catch_star_single',
+  'bedtime_quilt_start',
+  'bedtime_quilt_loop',
+  'bedtime_quilt_end',
+  'bedtime_toss_single',
 ];
 
 export function atlasPixelWidth(surface: DecodedAtlasSurface): number {
@@ -195,6 +230,10 @@ export class AtlasCache<T> {
   has(url?: string): boolean {
     if (!url) return false;
     return this.pinned.has(url) || this.ready.has(url);
+  }
+
+  hasFailed(url?: string): boolean {
+    return Boolean(url && this.failed.has(url));
   }
 
   /** Mark URLs as non-evictable core resident strips and schedule background pre-decoding. */
