@@ -287,15 +287,22 @@ class SenaPinyinImeEngine(
         }
         val lower = rawStr.lowercase(Locale.ROOT)
         // Find an alternative valid syllable split differing from default DAG segmentation
+        // (excluding bare single-consonant nasal interjections like 'n'/'m' so "xian" -> "xi'an", not "xia'n")
+        fun isStandardSyllable(s: String): Boolean =
+            lex.syllableChars.containsKey(s) && (s.length >= 2 || s == "a" || s == "o" || s == "e")
+
         val defaultSegs = segmentFullPinyinDag(lower, lex)
         val defaultFirstLen = defaultSegs.firstOrNull()?.text?.length ?: 0
         for (splitAt in (lower.length - 1) downTo 1) {
             if (splitAt == defaultFirstLen) continue
             val left = lower.substring(0, splitAt)
             val right = lower.substring(splitAt)
-            if (lex.syllableChars.containsKey(left) &&
-                (lex.syllableChars.containsKey(right) || segmentChunkDag(right, 0, lex).all { it.kind == SegKind.EXACT_SYLLABLE })
-            ) {
+            if (!isStandardSyllable(left)) continue
+            val rightValid = isStandardSyllable(right) || (
+                right.length >= 2 &&
+                    segmentChunkDag(right, 0, lex).all { it.kind == SegKind.EXACT_SYLLABLE && isStandardSyllable(it.text) }
+                )
+            if (rightValid) {
                 rawInput.insert(splitAt, '\'')
                 break
             }
