@@ -28,6 +28,7 @@ enum class ImeHostScene {
     SEARCH_ECOMMERCE,
     ADDRESS_FORM,
     CODE_NOTES,
+    AI_PROMPT,
 }
 
 enum class PersonalStoreLoadStatus {
@@ -120,6 +121,24 @@ object ImePrivacyAndSceneGuard {
         "com.foxdebug.acode",
     )
 
+    private val AI_PROMPT_PACKAGES = setOf(
+        "com.deepseek.chat",
+        "com.larus.nova",
+        "com.moonshot.kimichat",
+        "com.aliyun.tongyi",
+        "com.tencent.hunyuan.app.chat",
+        "com.baichuan.ying",
+        "com.zhipuai.qingyan",
+        "com.minimax.hailuo",
+        "com.butterfly.xingye",
+        "com.openai.chatgpt",
+        "com.anthropic.claude",
+        "ai.perplexity.app.android",
+        "com.google.android.apps.bard",
+        "com.microsoft.copilot",
+        "com.poe.android",
+    )
+
     private val SENSITIVE_CONTENT_REGEX = Regex(
         """(\d{4,})|(1[3-9]\d{9})|(\d{15})|(\d{17}[\dXx])|([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})"""
     )
@@ -190,6 +209,13 @@ object ImePrivacyAndSceneGuard {
         }
         if (pkg in CODE_NOTES_PACKAGES || lower.contains("obsidian") || lower.contains("github") || lower.contains("markdown")) {
             return ImeHostScene.CODE_NOTES
+        }
+        if (pkg in AI_PROMPT_PACKAGES || lower.contains("deepseek") || lower.contains("doubao") ||
+            lower.contains("kimichat") || lower.contains("chatgpt") || lower.contains("claude") ||
+            lower.contains("perplexity") || lower.contains("tongyi") || lower.contains("qingyan") ||
+            lower.contains("yuanbao") || lower.contains("copilot")
+        ) {
+            return ImeHostScene.AI_PROMPT
         }
         if (pkg in WORK_OFFICE_PACKAGES || lower.contains("feishu") || lower.contains("lark") ||
             lower.contains("dingtalk") || lower.contains("wework") || lower.contains("mail") || lower.contains("docs")
@@ -400,6 +426,17 @@ object SenaSceneAndColdStartOverlay {
             "编译" to 2400,
             "公式" to 2200,
             "配置" to 2000,
+        ),
+        ImeHostScene.AI_PROMPT to mapOf(
+            "提示词" to 2800,
+            "上下文" to 2600,
+            "结构化" to 2400,
+            "推理" to 2400,
+            "幻觉" to 2400,
+            "约束" to 2200,
+            "角色" to 2000,
+            "示例" to 2000,
+            "输出" to 1800,
         ),
     )
 

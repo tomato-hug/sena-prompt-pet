@@ -400,7 +400,7 @@ class SenaCompanionImeService : InputMethodService() {
                 SenaPinyinImeEngine.ensureLexiconLoaded(applicationContext)
                 android.util.Log.i(
                     "SenaIme",
-                    "[Lexicon] version=${BuildConfig.VERSION_NAME} ${SenaPinyinImeEngine.lexiconHealthSummary()}"
+                    "[Lexicon] version=${BuildConfig.VERSION_NAME} ${SenaPinyinImeEngine.lexiconHealthSummary()}, ${pinyinEngine.hotwordEngine.healthSummary()}"
                 )
             }
         }
@@ -4841,7 +4841,8 @@ class SenaCompanionImeService : InputMethodService() {
         val avW = (peekingAvatar?.width ?: 0).toFloat()
         val overlap = SenaRoamingStageController.hasHorizontalOverlap(avX, avW, hintLeft.toFloat(), hintW.toFloat())
         pw.println("=== SenaCompanionImeService Runtime Diagnostics ===")
-        pw.println("activeLayout=${activeLayout.wireValue} | subPanel=$subPanelMode | host=$currentHostPackage | topBarMode=$activeTopBarHeightMode")
+        pw.println("activeLayout=${activeLayout.wireValue} | subPanel=$subPanelMode | host=$currentHostPackage | scene=${pinyinEngine.activeScene} | topBarMode=$activeTopBarHeightMode")
+        pw.println("lexicon: ${SenaPinyinImeEngine.lexiconHealthSummary()} | ${pinyinEngine.hotwordEngine.healthSummary()}")
         pw.println("stageRowWidthPx=$stageW | roamTrackWidthPx=$trackW | avatarX=$avX | avatarW=$avW | hintLeft=$hintLeft | hintW=$hintW | avatarHintOverlap=$overlap")
         pw.println(
             "editorIoTracker: sel=(${editorStateTracker.selStart},${editorStateTracker.selEnd}) | " +

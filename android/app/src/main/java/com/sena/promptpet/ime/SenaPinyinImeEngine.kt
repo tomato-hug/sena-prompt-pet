@@ -56,6 +56,7 @@ enum class LexiconSource {
 class SenaPinyinImeEngine(
     context: Context? = null,
     val personalStore: SenaPersonalLexiconStore = SenaPersonalLexiconStore.createForContext(context),
+    val hotwordEngine: SenaHotwordOverlayEngine = createHotwordEngineForContext(context),
 ) {
 
     private enum class SegKind {
@@ -482,6 +483,13 @@ class SenaPinyinImeEngine(
             lockedT9Syllable = null
             stateRevision++
 
+            val firstScreenExposed = snap.candidates.take(FIRST_SCREEN_DYNAMIC_SLOTS).map { it.text }
+            hotwordEngine.recordFirstScreenFeedback(
+                firstScreenWords = firstScreenExposed,
+                chosenWord = picked.text,
+                incognitoReadOnly = personalStore.incognitoReadOnly,
+                nowMs = nowMs,
+            )
             personalStore.recordSelection(
                 word = picked.text,
                 spacedPinyin = consumedSpaced,
@@ -492,6 +500,13 @@ class SenaPinyinImeEngine(
         }
 
         // Complete resolution of remaining buffer
+        val firstScreenExposed = snap.candidates.take(FIRST_SCREEN_DYNAMIC_SLOTS).map { it.text }
+        hotwordEngine.recordFirstScreenFeedback(
+            firstScreenWords = firstScreenExposed,
+            chosenWord = picked.text,
+            incognitoReadOnly = personalStore.incognitoReadOnly,
+            nowMs = nowMs,
+        )
         val hadLockedPrefixes = lockedPrefixStack.isNotEmpty()
         val fullCommitted = currentLockedPrefixText() + picked.text
         val fullSpacedPinyin = if (hadLockedPrefixes) {
@@ -537,6 +552,12 @@ class SenaPinyinImeEngine(
         spacedPinyin: String = "",
     ) {
         observeClock(nowMs)
+        hotwordEngine.recordFirstScreenFeedback(
+            firstScreenWords = listOf(word),
+            chosenWord = word,
+            incognitoReadOnly = personalStore.incognitoReadOnly,
+            nowMs = nowMs,
+        )
         personalStore.recordSelection(
             word = word,
             spacedPinyin = spacedPinyin,
@@ -555,7 +576,12 @@ class SenaPinyinImeEngine(
             recentContextWindow.deleteCharAt(recentContextWindow.length - 1)
             stateRevision++
         }
-        return personalStore.onImmediateBackspaceAfterCommit(nowMs)
+        val hotRolled = hotwordEngine.recordImmediateBackspaceRollback(
+            incognitoReadOnly = personalStore.incognitoReadOnly,
+            nowMs = nowMs,
+        )
+        val storeRolled = personalStore.onImmediateBackspaceAfterCommit(nowMs)
+        return storeRolled || hotRolled
     }
 
     /**
@@ -881,6 +907,8 @@ class SenaPinyinImeEngine(
                 lex.byCompact.containsKey(rawClean) ||
                 SenaSceneAndColdStartOverlay.BY_EXACT_SPACED.containsKey(joinedExact) ||
                 SenaSceneAndColdStartOverlay.BY_COMPACT.containsKey(rawClean) ||
+                hotwordEngine.matchExactSpaced(joinedExact, activeScene, nowMs).isNotEmpty() ||
+                hotwordEngine.matchCompact(rawClean, activeScene, nowMs).isNotEmpty() ||
                 personalStore.matchCustomPhrases(joinedExact, rawClean, "", nowMs).isNotEmpty()
             )
 
@@ -1419,12 +1447,33 @@ class SenaPinyinImeEngine(
                 }
             }
         }
+        for (hw in hotwordEngine.matchT9Digits(cleanDigits, activeScene, nowMs)) {
+            val e = hw.entry
+            if (passesKeyLengthGate(e.word, physicalKeyCount) && matchesLock(e.spacedPinyin) && !personalStore.isSuppressed(e.word)) {
+                val wt = hw.dynamicWeight
+                val pBoost = personalStore.computePersonalBoostScore(e.word, nowMs) + t9ContextBonus(e.word)
+                val isDominant = !hasCompleteSingleT9Syllable || (cleanDigits.length >= 4 && wt >= T9_SINGLE_SYLLABLE_OVERRIDE_WEIGHT)
+                if (isDominant) {
+                    dominantExactPhrases.add(T9PhraseEntry(e.word, e.spacedPinyin, wt + 4500 + pBoost, true))
+                } else {
+                    secondaryPhrases.add(T9PhraseEntry(e.word, e.spacedPinyin, wt + 1200 + pBoost, true))
+                }
+            }
+        }
         if (cleanDigits.length in 3..5) {
             SenaSceneAndColdStartOverlay.BY_T9_INITIALS[cleanDigits]?.forEach { ov ->
                 if (passesKeyLengthGate(ov.word, physicalKeyCount) && matchesLock(ov.spacedPinyin) && !personalStore.isSuppressed(ov.word)) {
                     val wt = SenaSceneAndColdStartOverlay.effectiveOverlayWeight(ov, activeScene)
                     val pBoost = personalStore.computePersonalBoostScore(ov.word, nowMs) + t9ContextBonus(ov.word)
                     val entry = T9PhraseEntry(ov.word, ov.spacedPinyin, wt + 1500 + pBoost, false)
+                    if (!hasCompleteSingleT9Syllable) dominantExactPhrases.add(entry) else secondaryPhrases.add(entry)
+                }
+            }
+            for (hw in hotwordEngine.matchT9Initials(cleanDigits, activeScene, nowMs)) {
+                val e = hw.entry
+                if (passesKeyLengthGate(e.word, physicalKeyCount) && matchesLock(e.spacedPinyin) && !personalStore.isSuppressed(e.word)) {
+                    val pBoost = personalStore.computePersonalBoostScore(e.word, nowMs) + t9ContextBonus(e.word)
+                    val entry = T9PhraseEntry(e.word, e.spacedPinyin, hw.dynamicWeight + 1500 + pBoost, false)
                     if (!hasCompleteSingleT9Syllable) dominantExactPhrases.add(entry) else secondaryPhrases.add(entry)
                 }
             }
@@ -1478,6 +1527,13 @@ class SenaPinyinImeEngine(
                     secondaryPhrases.add(entry)
                 }
             }
+            for ((hw, prefScore) in hotwordEngine.matchStrictT9Prefixes(cleanDigits, activeScene, nowMs)) {
+                val e = hw.entry
+                if (!passesKeyLengthGate(e.word, physicalKeyCount) || !matchesLock(e.spacedPinyin) || personalStore.isSuppressed(e.word)) continue
+                val boost = personalStore.computePersonalBoostScore(e.word, nowMs) + t9ContextBonus(e.word)
+                val entry = T9PhraseEntry(e.word, e.spacedPinyin, prefScore + boost, false)
+                if (!hasCompleteSingleT9Syllable) dominantExactPhrases.add(entry) else secondaryPhrases.add(entry)
+            }
             for (pm in lex.t9PrefixIndex.queryStrictT9Prefixes(
                 cleanDigits = cleanDigits,
                 maxMissingDigits = 8,
@@ -1499,6 +1555,27 @@ class SenaPinyinImeEngine(
         }
 
         dominantExactPhrases.sortByDescending { it.score }
+        val maxBaseT9Wt = lex.byT9Digits[cleanDigits]?.firstOrNull { id -> matchesLock(lex.phrasePinyins[id]) }
+            ?.let { lex.phraseWeights[it] } ?: 0
+        if (dominantExactPhrases.size >= 2 &&
+            hotwordEngine.shouldYieldSlot1ToCoreHomophone(
+                word = dominantExactPhrases[0].word,
+                maxBaseLexExactWeight = maxBaseT9Wt,
+                userPersonalBoost = personalStore.computePersonalBoostScore(dominantExactPhrases[0].word, nowMs),
+            )
+        ) {
+            val coreIdx = dominantExactPhrases.indexOfFirst { cand ->
+                !hotwordEngine.shouldYieldSlot1ToCoreHomophone(
+                    word = cand.word,
+                    maxBaseLexExactWeight = maxBaseT9Wt,
+                    userPersonalBoost = personalStore.computePersonalBoostScore(cand.word, nowMs),
+                )
+            }
+            if (coreIdx > 0) {
+                val protectedCore = dominantExactPhrases.removeAt(coreIdx)
+                dominantExactPhrases.add(0, protectedCore)
+            }
+        }
         secondaryPhrases.sortByDescending { it.score }
 
         val t9LatticeSentences: List<LatticeSentenceHit> =
@@ -2067,18 +2144,26 @@ class SenaPinyinImeEngine(
             )
         }
 
-        // 1b. Cold-Start & Host-Scene Overlay phrases (including 3-letter Jianpin prefix like `bhy` -> `不好意思`)
+        // 1b. Cold-Start, Host-Scene & Dynamic Hotword Overlay phrases
         if (!hasInvalidAscii) {
             SenaSceneAndColdStartOverlay.BY_EXACT_SPACED[joinedExact]?.forEach { ov ->
                 val sceneDelta = SenaSceneAndColdStartOverlay.effectiveOverlayWeight(ov, activeScene) - ov.baseWeight
                 val pDelta = personalStore.computePersonalBoostScore(ov.word, nowMs) + contextBonusFor(ov.word)
                 mergePhraseHit(ov.word, ov.baseWeight + 5200, sceneDelta + pDelta)
             }
+            for (hw in hotwordEngine.matchExactSpaced(joinedExact, activeScene, nowMs)) {
+                val pDelta = personalStore.computePersonalBoostScore(hw.entry.word, nowMs) + contextBonusFor(hw.entry.word)
+                mergePhraseHit(hw.entry.word, hw.dynamicWeight + 5200, pDelta)
+            }
             if (!hasManualApostrophe) {
                 SenaSceneAndColdStartOverlay.BY_COMPACT[rawClean]?.forEach { ov ->
                     val sceneDelta = SenaSceneAndColdStartOverlay.effectiveOverlayWeight(ov, activeScene) - ov.baseWeight
                     val pDelta = personalStore.computePersonalBoostScore(ov.word, nowMs) + contextBonusFor(ov.word)
                     mergePhraseHit(ov.word, ov.baseWeight + 4800, sceneDelta + pDelta)
+                }
+                for (hw in hotwordEngine.matchCompact(rawClean, activeScene, nowMs)) {
+                    val pDelta = personalStore.computePersonalBoostScore(hw.entry.word, nowMs) + contextBonusFor(hw.entry.word)
+                    mergePhraseHit(hw.entry.word, hw.dynamicWeight + 4800, pDelta)
                 }
             }
         }
@@ -2095,6 +2180,20 @@ class SenaPinyinImeEngine(
                     val prev = hitMap[ov.word]
                     if (prev == null || dyn > prev.dynamicScore) {
                         hitMap[ov.word] = RankedPhraseHit(ov.word, dyn, baseDet, sup)
+                    }
+                }
+            }
+            for (hw in hotwordEngine.matchJianpinOrPrefix(rawClean, activeScene, nowMs)) {
+                val w = hw.entry.word
+                val allowIdiomPrefix = rawClean.length >= 3 && w.length <= rawClean.length + 1
+                if (passesKeyLengthGate(w, physicalKeyCount) || allowIdiomPrefix) {
+                    val pDelta = personalStore.computePersonalBoostScore(w, nowMs) + contextBonusFor(w)
+                    val sup = personalStore.isSuppressed(w)
+                    val baseDet = hw.dynamicWeight + 2200
+                    val dyn = if (sup) SenaPersonalLexiconStore.SUPPRESSED_PENALTY_SCORE else (baseDet + pDelta)
+                    val prev = hitMap[w]
+                    if (prev == null || dyn > prev.dynamicScore) {
+                        hitMap[w] = RankedPhraseHit(w, dyn, baseDet, sup)
                     }
                 }
             }
@@ -2150,6 +2249,13 @@ class SenaPinyinImeEngine(
                         mergePhraseHit(ov.word, baseDet, sceneDelta + pDelta)
                     }
                 }
+                // Dynamic hotword strict compact prefixes (e.g. `zhinengt` -> `智能体`, `shendus` -> `深度思考`, `songchig` -> `松弛感`)
+                for ((hw, prefScore) in hotwordEngine.matchStrictCompactPrefixes(rawClean, expectedLen, activeScene, nowMs)) {
+                    if (!personalStore.isSuppressed(hw.entry.word)) {
+                        val pDelta = personalStore.computePersonalBoostScore(hw.entry.word, nowMs) + contextBonusFor(hw.entry.word)
+                        mergePhraseHit(hw.entry.word, baseDetScore = prefScore, dynDelta = pDelta)
+                    }
+                }
                 // User-synthesized / learned custom phrase strict prefixes (e.g. `linx`/`linxi`/`linxing` -> `林星奈`)
                 if (personalStore.size > 0) {
                     for ((uWord, _, uScore) in personalStore.matchCustomPrefixPhrases(rawClean, nowMs)) {
@@ -2166,14 +2272,44 @@ class SenaPinyinImeEngine(
         }
 
         val nonSuppressedHits = hitMap.values.filter { !it.isSuppressed }
-        // First-Screen Efficiency Zone (Top 5): sorted by full dynamic personalized + scene score
-        val dynamicTop = nonSuppressedHits.sortedByDescending { it.dynamicScore }
+        // First-Screen Efficiency Zone (Top 5): sorted by full dynamic personalized + scene score,
+        // enforcing Core Homophone Slot-1 Protection Lock ("热词不夺魁") against unconfirmed burst hotwords!
+        val maxBaseExactWt = if (!hasInvalidAscii) {
+            val exactWt = lex.byExactSpaced[joinedExact]?.firstOrNull()?.let { lex.phraseWeights[it] } ?: 0
+            val compWt = if (!hasManualApostrophe) (lex.byCompact[rawClean]?.firstOrNull()?.let { lex.phraseWeights[it] } ?: 0) else 0
+            maxOf(exactWt, compWt)
+        } else {
+            0
+        }
+        val dynamicSorted = nonSuppressedHits.sortedByDescending { it.dynamicScore }.toMutableList()
+        if (dynamicSorted.size >= 2 &&
+            hotwordEngine.shouldYieldSlot1ToCoreHomophone(
+                word = dynamicSorted[0].word,
+                maxBaseLexExactWeight = maxBaseExactWt,
+                userPersonalBoost = personalStore.computePersonalBoostScore(dynamicSorted[0].word, nowMs),
+            )
+        ) {
+            val coreIdx = dynamicSorted.indexOfFirst { cand ->
+                !hotwordEngine.shouldYieldSlot1ToCoreHomophone(
+                    word = cand.word,
+                    maxBaseLexExactWeight = maxBaseExactWt,
+                    userPersonalBoost = personalStore.computePersonalBoostScore(cand.word, nowMs),
+                )
+            }
+            if (coreIdx > 0) {
+                val protectedCore = dynamicSorted.removeAt(coreIdx)
+                dynamicSorted.add(0, protectedCore)
+            }
+        }
+        val dynamicTop: List<RankedPhraseHit> = dynamicSorted
 
         val hasExactDictionaryPhrase = !hasInvalidAscii && (
             lex.byExactSpaced.containsKey(joinedExact) ||
                 (if (!hasManualApostrophe) lex.byCompact.containsKey(rawClean) else false) ||
                 SenaSceneAndColdStartOverlay.BY_EXACT_SPACED.containsKey(joinedExact) ||
                 (if (!hasManualApostrophe) SenaSceneAndColdStartOverlay.BY_COMPACT.containsKey(rawClean) else false) ||
+                hotwordEngine.matchExactSpaced(joinedExact, activeScene, nowMs).isNotEmpty() ||
+                (if (!hasManualApostrophe) hotwordEngine.matchCompact(rawClean, activeScene, nowMs).isNotEmpty() else false) ||
                 personalStore.matchCustomPhrases(joinedExact, if (!hasManualApostrophe) rawClean else "", "", nowMs).isNotEmpty()
             )
 
@@ -2905,7 +3041,7 @@ class SenaPinyinImeEngine(
                     }
                 }
 
-                // A2. Cold-Start & Host-Scene Overlay phrases
+                // A2. Cold-Start, Host-Scene & Dynamic Hotword Overlay phrases
                 SenaSceneAndColdStartOverlay.BY_COMPACT[sub]?.forEach { ov ->
                     if (ov.word.length in 2..len && !personalStore.isSuppressed(ov.word)) {
                         val syls = ov.spacedPinyin.split("'")
@@ -2921,6 +3057,35 @@ class SenaPinyinImeEngine(
                                     word = ov.word,
                                     dispTokens = syls,
                                     wordSpacedPy = ov.spacedPinyin,
+                                    baseScore = LATTICE_WORD_BASE_NET + wt + multiCover + innerPen,
+                                    startsWithZeroInitialVowel = !mustBreakMask[i] && isZeroInitVowel(firstTok[0]),
+                                    firstToken = firstTok,
+                                    isExactEdge = true,
+                                )
+                            )
+                        }
+                    }
+                }
+                for (hw in hotwordEngine.matchCompact(sub, activeScene, nowMs)) {
+                    val e = hw.entry
+                    if (e.word.length in 2..len && !personalStore.isSuppressed(e.word)) {
+                        val syls = e.spacedPinyin.split("'")
+                        if (syls.size >= 2 && matchesManualQuotesForSyllables(i, endP, syls)) {
+                            val pBoost = personalStore.computePersonalBoostScore(e.word, nowMs)
+                            val baseHomophoneMax = lex.byExactSpaced[e.spacedPinyin]?.firstOrNull()?.let { lex.phraseWeights[it] } ?: 0
+                            val burstGuardPen = if (hw.isTrendingBurst && !(i == 0 && len == m) &&
+                                hotwordEngine.shouldYieldSlot1ToCoreHomophone(e.word, baseHomophoneMax, pBoost)
+                            ) -1400 else 0
+                            val wt = hw.dynamicWeight + pBoost + burstGuardPen
+                            val innerPen = if (isSingleSylCollision && !(i == 0 && len == m && wt >= 5000)) -2200 else 0
+                            val multiCover = (syls.size - 2) * LATTICE_EXTRA_SYL_COVER
+                            val firstTok = syls[0]
+                            edges.add(
+                                LatticeEdge(
+                                    endPos = endP,
+                                    word = e.word,
+                                    dispTokens = syls,
+                                    wordSpacedPy = e.spacedPinyin,
                                     baseScore = LATTICE_WORD_BASE_NET + wt + multiCover + innerPen,
                                     startsWithZeroInitialVowel = !mustBreakMask[i] && isZeroInitVowel(firstTok[0]),
                                     firstToken = firstTok,
@@ -3091,6 +3256,29 @@ class SenaPinyinImeEngine(
                                 dispTokens = dispTrunc,
                                 wordSpacedPy = "",
                                 baseScore = LATTICE_WORD_BASE_NET + wt + multiCover - 560 * pm.missingChars,
+                                startsWithZeroInitialVowel = !mustBreakMask[i] && isZeroInitVowel(firstTok[0]),
+                                firstToken = firstTok,
+                                isExactEdge = false,
+                            )
+                        )
+                    }
+                    for ((hw, _) in hotwordEngine.matchStrictCompactPrefixes(sub, 3, activeScene, nowMs, maxMissingChars = 6)) {
+                        val e = hw.entry
+                        if (personalStore.isSuppressed(e.word) || !addedPrefixWords.add(e.word)) continue
+                        val spParts = e.spacedPinyin.split("'")
+                        if (spParts.size < 2 || sub.length <= spParts[0].length) continue
+                        val missing = (e.compactPinyin.length - sub.length).coerceAtLeast(1)
+                        val wt = hw.dynamicWeight + personalStore.computePersonalBoostScore(e.word, nowMs)
+                        val multiCover = (spParts.size - 2).coerceAtLeast(0) * LATTICE_EXTRA_SYL_COVER
+                        val dispTrunc = truncateSpacedPinyinToLetterBudget(e.spacedPinyin, remLen).split("'")
+                        val firstTok = dispTrunc.firstOrNull() ?: spParts[0]
+                        edges.add(
+                            LatticeEdge(
+                                endPos = m,
+                                word = e.word,
+                                dispTokens = dispTrunc,
+                                wordSpacedPy = "",
+                                baseScore = LATTICE_WORD_BASE_NET + wt + multiCover - 560 * missing,
                                 startsWithZeroInitialVowel = !mustBreakMask[i] && isZeroInitVowel(firstTok[0]),
                                 firstToken = firstTok,
                                 isExactEdge = false,
@@ -3331,6 +3519,20 @@ class SenaPinyinImeEngine(
                         )
                     }
                 }
+                for (hw in hotwordEngine.matchExactSpaced(key, activeScene, nowMs)) {
+                    if (!personalStore.isSuppressed(hw.entry.word)) {
+                        val pBoost = personalStore.computePersonalBoostScore(hw.entry.word, nowMs)
+                        val baseHomophoneMax = lex.byExactSpaced[key]?.firstOrNull()?.let { lex.phraseWeights[it] } ?: 0
+                        val burstGuardPen = if (hw.isTrendingBurst && !(i == 0 && endP == n) &&
+                            hotwordEngine.shouldYieldSlot1ToCoreHomophone(hw.entry.word, baseHomophoneMax, pBoost)
+                        ) -1400 else 0
+                        val wt = hw.dynamicWeight + pBoost + burstGuardPen
+                        val multiCover = (span - 2) * LATTICE_EXTRA_SYL_COVER
+                        edges.add(
+                            LatticeEdge(endP, hw.entry.word, subSyls, key, LATTICE_WORD_BASE_NET + wt + multiCover, false, subSyls[0], true)
+                        )
+                    }
+                }
                 val ids = lex.byExactSpaced[key]
                 if (ids != null) {
                     for (idxH in ids.indices) {
@@ -3527,6 +3729,27 @@ class SenaPinyinImeEngine(
                                 val multiCover = (syls.size - 2) * LATTICE_EXTRA_SYL_COVER
                                 edges.add(
                                     LatticeEdge(endP, ov.word, syls, ov.spacedPinyin, LATTICE_WORD_BASE_NET + wt + multiCover + innerPen, false, syls[0], true)
+                                )
+                            }
+                        }
+                    }
+                }
+                for (hw in hotwordEngine.matchT9Digits(sub, activeScene, nowMs)) {
+                    val e = hw.entry
+                    if (e.word.length in 2..len && !personalStore.isSuppressed(e.word)) {
+                        val syls = e.spacedPinyin.split("'")
+                        if (syls.size >= 2 && firstEdgeMatchesLock(syls)) {
+                            val pBoost = personalStore.computePersonalBoostScore(e.word, nowMs)
+                            val baseHomophoneMax = lex.byExactSpaced[e.spacedPinyin]?.firstOrNull()?.let { lex.phraseWeights[it] } ?: 0
+                            val burstGuardPen = if (hw.isTrendingBurst && !(i == 0 && len == n) &&
+                                hotwordEngine.shouldYieldSlot1ToCoreHomophone(e.word, baseHomophoneMax, pBoost)
+                            ) -1400 else 0
+                            val wt = hw.dynamicWeight + pBoost + burstGuardPen
+                            if (!(collidesSingle && (len <= 3 || wt < T9_SINGLE_SYLLABLE_OVERRIDE_WEIGHT))) {
+                                val innerPen = if (collidesSingle && !(i == 0 && len == n)) -2200 else 0
+                                val multiCover = (syls.size - 2) * LATTICE_EXTRA_SYL_COVER
+                                edges.add(
+                                    LatticeEdge(endP, e.word, syls, e.spacedPinyin, LATTICE_WORD_BASE_NET + wt + multiCover + innerPen, false, syls[0], true)
                                 )
                             }
                         }
@@ -3961,6 +4184,17 @@ class SenaPinyinImeEngine(
             get() = activeLexicon().phraseWords.size
 
         fun loadedSource(): LexiconSource = cachedLexiconSource
+
+        fun createHotwordEngineForContext(context: Context?): SenaHotwordOverlayEngine {
+            if (context == null) return SenaHotwordOverlayEngine()
+            val appCtx = context.applicationContext ?: context
+            val patchFile = java.io.File(appCtx.filesDir, "ime_hotword_patch_v1.tsv")
+            val engine = SenaHotwordOverlayEngine(primaryPatchFile = patchFile)
+            if (patchFile.isFile || java.io.File(appCtx.filesDir, "ime_hotword_patch_v1.tsv.bak").isFile) {
+                engine.loadFromDiskWithSelfHealing()
+            }
+            return engine
+        }
 
         fun lexiconHealthSummary(): String {
             val lex = activeLexicon()
