@@ -37,6 +37,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import com.sena.promptpet.BuildConfig
 import com.sena.promptpet.core.AppAudienceRouter
 import com.sena.promptpet.core.AudienceMode
 import com.sena.promptpet.core.AudienceSessionTracker
@@ -392,6 +393,17 @@ class SenaCompanionImeService : InputMethodService() {
     override fun onCreate() {
         super.onCreate()
         SenaPinyinImeEngine.preloadAsync(applicationContext, worker)
+        // v7 diagnostics: single-line lexicon provenance + capacity, so `adb logcat -s SenaIme` instantly
+        // proves whether a device is running the full 146k asset lexicon or the degraded emergency seed.
+        worker.execute {
+            runCatching {
+                SenaPinyinImeEngine.ensureLexiconLoaded(applicationContext)
+                android.util.Log.i(
+                    "SenaIme",
+                    "[Lexicon] version=${BuildConfig.VERSION_NAME} ${SenaPinyinImeEngine.lexiconHealthSummary()}"
+                )
+            }
+        }
     }
 
     private val dismissPinnedLangPopupRunnable = Runnable {

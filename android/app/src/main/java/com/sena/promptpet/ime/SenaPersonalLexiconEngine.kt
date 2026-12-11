@@ -539,9 +539,22 @@ object SenaContextualAssociationEngine {
      */
     private val IN_SENTENCE_LATTICE_COLLOCATIONS: Map<String, Map<String, Int>> = mapOf(
         "我爱" to mapOf("北京" to 5200, "中国" to 3600, "你" to 2200, "大家" to 1800),
+        "北京" to mapOf("欢迎" to 3200, "天安门" to 2400, "大学" to 2000, "天气" to 1600, "时间" to 1400),
+        "欢迎" to mapOf("你" to 2600, "大家" to 2200, "来到" to 2200, "光临" to 1900, "使用" to 1600),
+        "来到" to mapOf("北京" to 1900, "上海" to 1800, "这里" to 1500, "中国" to 1600),
+        "想去" to mapOf("北京" to 1800, "上海" to 1800, "成都" to 1800, "西安" to 1800, "旅游" to 1600),
         "我去" to mapOf("北京" to 1800, "上海" to 1800, "成都" to 1800, "西安" to 1800),
-        "去" to mapOf("哪里" to 1450, "西安" to 1900, "北京" to 1200, "上海" to 1200, "成都" to 1500, "吃饭" to 1300),
+        "去" to mapOf("哪里" to 1450, "西安" to 1900, "北京" to 1200, "上海" to 1200, "成都" to 1500, "吃饭" to 1300, "旅游" to 1400),
         "西安" to mapOf("旅游" to 1250),
+        "非常" to mapOf("感谢" to 2400, "好用" to 2000, "不错" to 1800, "开心" to 1700, "喜欢" to 1700),
+        "感谢" to mapOf("大家" to 2000, "你" to 1600, "支持" to 1800),
+        "帮我" to mapOf("写个" to 2200, "优化" to 2000, "看看" to 1900, "检查" to 1800, "看下" to 1900),
+        "请问" to mapOf("一下" to 1900, "这个" to 1500, "怎么" to 1500),
+        "现在" to mapOf("可以" to 1600, "过去" to 1700, "开始" to 1600, "准备" to 1500),
+        "明天" to mapOf("上午" to 1800, "下午" to 1800, "晚上" to 1700, "早上" to 1600, "开会" to 1600),
+        "希望" to mapOf("大家" to 1800, "能够" to 1600, "可以" to 1500),
+        "觉得" to mapOf("这个" to 1600, "不错" to 1700, "很好" to 1600),
+        "喜欢" to mapOf("你" to 1800, "这个" to 1400, "大家" to 1400),
         "在" to mapOf("哪里" to 1450, "一起" to 1100),
         "到" to mapOf("哪里" to 1450),
         "哪里" to mapOf("玩" to 1950, "吃" to 1200),
@@ -1393,6 +1406,65 @@ class SenaPersonalLexiconStore(
         }
         out.sortByDescending { it.second.second }
         out
+    }
+
+    /**
+     * Scans user-learned/synthesized multi-char phrases for strict compact-Pinyin prefix completions
+     * (e.g. `linx` / `linxi` / `linxing` -> `林星奈`). Bounded by custom store size (`< 0.05ms`).
+     */
+    fun matchCustomPrefixPhrases(
+        queryCompact: String,
+        nowMs: Long,
+        maxMissingChars: Int = 8,
+        limit: Int = 6,
+    ): List<Triple<String, String, Int>> = synchronized(lock) {
+        val qLen = queryCompact.length
+        if (qLen < 3 || customByCompact.isEmpty() || limit <= 0) return emptyList()
+        val out = ArrayList<Triple<String, String, Int>>(limit + 2)
+        val seen = HashSet<String>(limit * 2)
+        for ((compact, words) in customByCompact) {
+            val missing = compact.length - qLen
+            if (missing !in 1..maxMissingChars || !compact.startsWith(queryCompact)) continue
+            for (w in words) {
+                val e = entries[w] ?: continue
+                if (e.suppressed || w.length < 2 || !seen.add(w)) continue
+                val score = 3800 - missing * 340 + computePersonalBoostScore(w, nowMs)
+                out.add(Triple(w, e.spacedPinyin, score))
+            }
+        }
+        if (out.size > 1) {
+            out.sortByDescending { it.third }
+        }
+        if (out.size > limit) out.subList(0, limit) else out
+    }
+
+    /**
+     * Scans user-learned/synthesized multi-char phrases for strict T9 digit prefix completions.
+     */
+    fun matchCustomT9PrefixPhrases(
+        cleanDigits: String,
+        nowMs: Long,
+        maxMissingDigits: Int = 8,
+        limit: Int = 6,
+    ): List<Triple<String, String, Int>> = synchronized(lock) {
+        val dLen = cleanDigits.length
+        if (dLen < 3 || customByT9Digits.isEmpty() || limit <= 0) return emptyList()
+        val out = ArrayList<Triple<String, String, Int>>(limit + 2)
+        val seen = HashSet<String>(limit * 2)
+        for ((digits, words) in customByT9Digits) {
+            val missing = digits.length - dLen
+            if (missing !in 1..maxMissingDigits || !digits.startsWith(cleanDigits)) continue
+            for (w in words) {
+                val e = entries[w] ?: continue
+                if (e.suppressed || w.length < 2 || e.spacedPinyin.isEmpty() || !seen.add(w)) continue
+                val score = 3400 - missing * 280 + computePersonalBoostScore(w, nowMs)
+                out.add(Triple(w, e.spacedPinyin, score))
+            }
+        }
+        if (out.size > 1) {
+            out.sortByDescending { it.third }
+        }
+        if (out.size > limit) out.subList(0, limit) else out
     }
 
     fun snapshotUserBigrams(): Map<String, List<Pair<String, Int>>> = synchronized(lock) {
