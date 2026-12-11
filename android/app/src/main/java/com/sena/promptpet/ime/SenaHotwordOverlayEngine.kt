@@ -2,8 +2,10 @@ package com.sena.promptpet.ime
 
 import java.io.File
 import java.io.FileOutputStream
+import java.nio.charset.Charset
 import java.nio.charset.StandardCharsets
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
 import java.util.zip.CRC32
 import kotlin.math.ln
 import kotlin.math.pow
@@ -114,12 +116,16 @@ class SenaHotwordOverlayEngine(
 
     private val ctrLock = Any()
     private val localCtrMap = HashMap<String, LocalCtrStat>(128)
+    private val revCounter = AtomicLong(1L)
 
     @Volatile
     private var lastCommittedHotword: String? = null
 
     @Volatile
     private var lastCommittedAtMs: Long = 0L
+
+    val mutationVersion: Long
+        get() = revCounter.get()
 
     val packVersion: String
         get() = activePack.packVersion
@@ -303,19 +309,23 @@ class SenaHotwordOverlayEngine(
         if (incognitoReadOnly) return
         val snap = activePack
         var committedHotword: String? = null
+        var mutated = false
         synchronized(ctrLock) {
             for (w in firstScreenWords) {
                 if (snap.byWord.containsKey(w)) {
                     val st = localCtrMap.getOrPut(w) { LocalCtrStat() }
                     st.impressions = (st.impressions + 1).coerceAtMost(10_000)
+                    mutated = true
                 }
             }
             if (snap.byWord.containsKey(chosenWord)) {
                 val st = localCtrMap.getOrPut(chosenWord) { LocalCtrStat() }
                 st.commits = (st.commits + 1).coerceAtMost(10_000)
                 committedHotword = chosenWord
+                mutated = true
             }
         }
+        if (mutated) revCounter.incrementAndGet()
         if (committedHotword != null) {
             lastCommittedHotword = committedHotword
             lastCommittedAtMs = nowMs
@@ -338,6 +348,7 @@ class SenaHotwordOverlayEngine(
             if (st.commits > 0) st.commits--
             st.rollback3s = (st.rollback3s + 1).coerceAtMost(1_000)
         }
+        revCounter.incrementAndGet()
         return true
     }
 
@@ -428,6 +439,7 @@ class SenaHotwordOverlayEngine(
             publishedAtMs = pubMs,
             rawEntries = accepted,
         )
+        revCounter.incrementAndGet()
         return HotwordPatchApplyStatus.APPLIED_OK
     }
 
@@ -468,6 +480,7 @@ class SenaHotwordOverlayEngine(
             publishedAtMs = anchorNowMs,
             rawEntries = buildBuiltinEntries(anchorNowMs),
         )
+        revCounter.incrementAndGet()
     }
 
     fun healthSummary(): String {
@@ -530,7 +543,7 @@ class SenaHotwordOverlayEngine(
     companion object {
         const val PATCH_MAGIC_HEADER = "SENA_HOTWORD_V1"
         const val BUILTIN_PACK_VERSION = "builtin-2026.12-v8"
-        const val DEFAULT_BUILTIN_PUBLISHED_AT_MS = 1_765_324_800_000L // 2025-12-10T00:00:00Z baseline anchor
+        const val DEFAULT_BUILTIN_PUBLISHED_AT_MS = 1_796_947_200_000L // 2026-12-11T00:00:00Z baseline anchor
         const val MAX_OTA_PATCH_BYTES = 256 * 1024
         const val MAX_OTA_ENTRIES = 2_000
         const val DEFAULT_OTA_MIN_K_ANONYMITY = 500
@@ -554,8 +567,17 @@ class SenaHotwordOverlayEngine(
 
         private val STOP_PARTICLE_CHARS = setOf('的', '了', '呢', '吗', '吧', '啊', '哦', '嘛', '呀', '啦', '呗')
 
+        private val GB2312_CHARSET: Charset? = runCatching { Charset.forName("GB2312") }.getOrNull()
+
         private const val FORBIDDEN_TRADITIONAL_OR_NOISE_CHARS =
-            "屄屌肏尻婊嫖娼淫秽赌博毒品枪支弹药扌氵艹宀辶钅纟讠阝饣忄牜犭礻衤愛幫繃敗擺體題護戶滬國會發電開關見長車東馬門書學語認讓議訊記討許設訪證評識訴診詞詔譯試詩話詣誇誌語誠誤說課調談請諸諾讀變"
+            "屄屌肏尻婊嫖娼淫秽赌博毒品枪支弹药扌氵艹宀辶钅纟讠阝饣忄牜犭礻衤顯愛幫繃敗擺體題護戶滬國會發電開關見長車東馬門書學語認讓議訊記討許設訪證評識訴診詞詔譯試詩話詣誇誌語誠誤說課調談請諸諾讀變龍龜鬱憂響臟麵點黨齊"
+
+        private fun isStandardSimplifiedHotwordChar(ch: Char): Boolean {
+            if (ch !in '\u4E00'..'\u9FFF') return false
+            if (FORBIDDEN_TRADITIONAL_OR_NOISE_CHARS.indexOf(ch) >= 0) return false
+            val cs = GB2312_CHARSET ?: return true
+            return runCatching { cs.newEncoder().canEncode(ch) }.getOrDefault(true)
+        }
 
         private val BLACKLIST_SUBSTRINGS = listOf(
             "博彩", "裸聊", "代孕", "外挂", "刷单", "跑分", "洗钱", "约炮", "威信同号", "加微",
@@ -610,7 +632,7 @@ class SenaHotwordOverlayEngine(
                 return HotwordAdmissionResult(false, rejectReason = HotwordAdmissionRejectReason.SENSITIVE_OR_PRIVACY_PATTERN)
             }
             for (ch in w) {
-                if (ch !in '\u4E00'..'\u9FFF' || FORBIDDEN_TRADITIONAL_OR_NOISE_CHARS.indexOf(ch) >= 0) {
+                if (!isStandardSimplifiedHotwordChar(ch)) {
                     return HotwordAdmissionResult(false, rejectReason = HotwordAdmissionRejectReason.NON_STANDARD_SIMPLIFIED_CJK)
                 }
             }

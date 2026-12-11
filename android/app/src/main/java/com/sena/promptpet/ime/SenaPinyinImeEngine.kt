@@ -104,6 +104,7 @@ class SenaPinyinImeEngine(
     private var cachedDecodeLayout: ImeKeyboardLayout? = null
     private var cachedDecodeStateRev: Long = -1L
     private var cachedDecodeStoreRev: Long = -1L
+    private var cachedDecodeHotwordRev: Long = -1L
     private var cachedDecodeLexSource: LexiconSource = LexiconSource.UNLOADED
     private var cachedDecodeSnapshot: DecodeSnapshot? = null
 
@@ -180,7 +181,8 @@ class SenaPinyinImeEngine(
     }
 
     private fun observeClock(nowMs: Long) {
-        val next = if (nowMs in 1L..999_999_999_999L) nowMs else 0L
+        val sysNow = System.currentTimeMillis()
+        val next = if (nowMs > 0L && kotlin.math.abs(nowMs - sysNow) > 60_000L) nowMs else 0L
         if (lastSyntheticClockMs != next) {
             lastSyntheticClockMs = next
             stateRevision++
@@ -626,12 +628,14 @@ class SenaPinyinImeEngine(
 
     fun decodeCurrent(layout: ImeKeyboardLayout): DecodeSnapshot {
         val storeRev = personalStore.mutationVersion
+        val hotRev = hotwordEngine.mutationVersion
         val lexSrc = cachedLexiconSource
         val existingSnap = cachedDecodeSnapshot
         if (existingSnap != null &&
             cachedDecodeLayout == layout &&
             cachedDecodeStateRev == stateRevision &&
             cachedDecodeStoreRev == storeRev &&
+            cachedDecodeHotwordRev == hotRev &&
             cachedDecodeLexSource == lexSrc
         ) {
             return existingSnap
@@ -667,6 +671,7 @@ class SenaPinyinImeEngine(
         cachedDecodeLayout = layout
         cachedDecodeStateRev = stateRevision
         cachedDecodeStoreRev = storeRev
+        cachedDecodeHotwordRev = hotRev
         cachedDecodeLexSource = cachedLexiconSource
         cachedDecodeSnapshot = computed
         return computed
@@ -2213,7 +2218,7 @@ class SenaPinyinImeEngine(
         }
 
         if (!hasInvalidAscii) {
-            collectIds(lex.byExactSpaced[joinedExact], bonus = 5200)
+            collectIds(lex.byExactSpaced[joinedExact], bonus = 5400)
             if (!hasManualApostrophe && joinedExact.replace("'", "") != rawClean) {
                 collectIds(lex.byCompact[rawClean], bonus = 4800)
             }
@@ -2705,9 +2710,9 @@ class SenaPinyinImeEngine(
                 }
             }
 
-            // Lock all pieces except the trailing 1 piece so words spanning the window boundary stay intact
+            // Lock all pieces except the trailing 2 pieces so multi-syllable words near the window horizon never split
             val best = topStates[0]
-            val lockCount = (best.wordPieces.size - 1).coerceAtLeast(1)
+            val lockCount = (best.wordPieces.size - 2).coerceAtLeast(1)
             val advance = best.pieceRawLens.take(lockCount).sum().coerceIn(1, bestPos)
             var tokCursor = 0
             for (pIdx in 0 until lockCount) {
@@ -3285,6 +3290,28 @@ class SenaPinyinImeEngine(
                             )
                         )
                     }
+                    if (personalStore.size > 0 && remLen >= 3) {
+                        for ((uWord, uSp, uScore) in personalStore.matchCustomPrefixPhrases(sub, nowMs, maxMissingChars = 6)) {
+                            if (personalStore.isSuppressed(uWord) || !addedPrefixWords.add(uWord)) continue
+                            val spParts = uSp.split("'").filter { it.isNotEmpty() }
+                            if (spParts.size < 2 || sub.length <= spParts[0].length) continue
+                            val multiCover = (spParts.size - 2).coerceAtLeast(0) * LATTICE_EXTRA_SYL_COVER
+                            val dispTrunc = truncateSpacedPinyinToLetterBudget(uSp, remLen).split("'")
+                            val firstTok = dispTrunc.firstOrNull() ?: spParts[0]
+                            edges.add(
+                                LatticeEdge(
+                                    endPos = m,
+                                    word = uWord,
+                                    dispTokens = dispTrunc,
+                                    wordSpacedPy = "",
+                                    baseScore = LATTICE_WORD_BASE_NET + uScore + multiCover,
+                                    startsWithZeroInitialVowel = !mustBreakMask[i] && isZeroInitVowel(firstTok[0]),
+                                    firstToken = firstTok,
+                                    isExactEdge = false,
+                                )
+                            )
+                        }
+                    }
                 }
             }
 
@@ -3391,7 +3418,7 @@ class SenaPinyinImeEngine(
                                     word = topCh.toString(),
                                     dispTokens = listOf(sub),
                                     wordSpacedPy = "",
-                                    baseScore = -3600,
+                                    baseScore = -4600,
                                     startsWithZeroInitialVowel = !mustBreakMask[i] && isZeroInitVowel(sub[0]),
                                     firstToken = sub,
                                     isExactEdge = false,
@@ -4002,15 +4029,13 @@ class SenaPinyinImeEngine(
                     if (i + len == m) {
                         val sub = chunk.substring(i, i + len)
                         if (lex.validPrefixes.contains(sub)) {
-                            val zeroInitMergePenalty = if (
-                                prevTailSyl != null &&
-                                (sub[0] == 'a' || sub[0] == 'o' || sub[0] == 'e') &&
-                                lex.validPrefixes.contains(prevTailSyl + sub)
-                            ) {
-                                -15_000
-                            } else {
-                                0
-                            }
+                            val combinedPrev = if (prevTailSyl != null) prevTailSyl + sub else null
+                            val codaOrZeroInitSplit = combinedPrev != null && (
+                                lex.syllableChars.containsKey(combinedPrev) ||
+                                    ((sub[0] == 'a' || sub[0] == 'o' || sub[0] == 'e' || sub[0] == 'n' || sub[0] == 'g' || sub[0] == 'r') &&
+                                        lex.validPrefixes.contains(combinedPrev))
+                                )
+                            val zeroInitMergePenalty = if (codaOrZeroInitSplit) -15_000 else 0
                             val score = dp[i] + len * 260 - 120 + zeroInitMergePenalty
                             if (score > dp[i + len]) {
                                 dp[i + len] = score
@@ -4024,9 +4049,12 @@ class SenaPinyinImeEngine(
                 }
 
                 val single = chunk.substring(i, i + 1)
-                val mergesIntoPrev = prevTailSyl != null &&
-                    (single[0] == 'a' || single[0] == 'o' || single[0] == 'e') &&
-                    lex.validPrefixes.contains(prevTailSyl + single)
+                val combinedSinglePrev = if (prevTailSyl != null) prevTailSyl + single else null
+                val mergesIntoPrev = combinedSinglePrev != null && (
+                    lex.syllableChars.containsKey(combinedSinglePrev) ||
+                        ((single[0] == 'a' || single[0] == 'o' || single[0] == 'e' || single[0] == 'n' || single[0] == 'g' || single[0] == 'r') &&
+                            lex.validPrefixes.contains(combinedSinglePrev))
+                    )
                 val kind = if (!mergesIntoPrev && i + 1 == m && lex.validPrefixes.contains(single)) {
                     SegKind.VALID_PREFIX
                 } else {
@@ -4113,8 +4141,8 @@ class SenaPinyinImeEngine(
         private const val BUCKET_CAP = 24
         private const val T9_SINGLE_SYLLABLE_OVERRIDE_WEIGHT = 2200
         private const val LATTICE_BEAM_WIDTH = 8
-        private const val LATTICE_SLIDING_WINDOW_TRIGGER = 32
-        private const val LATTICE_SLIDING_WINDOW_SIZE = 28
+        private const val LATTICE_SLIDING_WINDOW_TRIGGER = 48
+        private const val LATTICE_SLIDING_WINDOW_SIZE = 36
         private const val LATTICE_WORD_BASE_NET = -4800
         private const val LATTICE_EXTRA_SYL_COVER = 2450
 

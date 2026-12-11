@@ -858,10 +858,20 @@ object SenaContextualAssociationEngine {
             }
         }
 
-        // 2. Curated in-sentence grammatical & multi-word collocations (1..4 char suffixes)
+        // 2. Curated in-sentence grammatical & multi-word collocations (1..4 char suffixes,
+        //    plus 65% head-compound inheritance so e.g. `我爱 -> 北京` also promotes `我爱 -> 北京大学`)
+        val head2 = if (candidateWord.length >= 3) candidateWord.substring(0, 2) else null
         for (span in maxSpan downTo 1) {
             val suf = contextTail.substring(contextTail.length - span)
-            val gramBonus = IN_SENTENCE_LATTICE_COLLOCATIONS[suf]?.get(candidateWord) ?: 0
+            val table = IN_SENTENCE_LATTICE_COLLOCATIONS[suf] ?: continue
+            val exactGram = table[candidateWord] ?: 0
+            val gramBonus = if (exactGram > 0) {
+                exactGram
+            } else if (head2 != null) {
+                ((table[head2] ?: 0) * 65) / 100
+            } else {
+                0
+            }
             if (gramBonus > best) {
                 best = gramBonus
             }
@@ -1522,6 +1532,7 @@ class SenaPersonalLexiconStore(
     fun saveToDiskAtomically(): Boolean = synchronized(diskWriteLock) {
         val target = primaryFile ?: return false
         val bak = backupFile ?: File(target.parentFile, target.name + ".bak")
+        val genSnapshot = dirtySaveGen.get()
         val payload: String
         val entryCount: Int
         synchronized(lock) {
@@ -1547,7 +1558,7 @@ class SenaPersonalLexiconStore(
             entryCount = entries.size
         }
 
-        runCatching {
+        val ok = runCatching {
             target.parentFile?.let { if (!it.exists()) it.mkdirs() }
             val payloadBytes = payload.toByteArray(StandardCharsets.UTF_8)
             val crc = CRC32().apply { update(payloadBytes) }.value
@@ -1572,13 +1583,17 @@ class SenaPersonalLexiconStore(
             }
             true
         }.getOrDefault(false)
+        if (ok) {
+            flushedSaveGen.accumulateAndGet(genSnapshot, ::maxOf)
+        }
+        ok
     }
 
     /**
      * Loads personal store from disk, verifying `CRC32` checksum and automatically falling back to `.bak`
      * or isolating corrupt files in `< 5ms` so storage corruption can NEVER crash or block the IME.
      */
-    fun loadFromDiskWithSelfHealing(): PersonalStoreLoadStatus {
+    fun loadFromDiskWithSelfHealing(): PersonalStoreLoadStatus = synchronized(diskWriteLock) {
         val target = primaryFile
         val bak = backupFile
         if (target == null || (!target.exists() && (bak == null || !bak.exists()))) {
