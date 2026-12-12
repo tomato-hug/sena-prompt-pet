@@ -107,17 +107,17 @@ pub fn pet_magic_bubble_pill_hit_logical(rel_x: f64, rel_y: f64, mode: PetSpatia
 }
 
 /// 应用内 Star 引导气泡热区（逻辑像素坐标系，仅在 `star_bubble_height > 0` 可见时启用）：
-/// 位于 pet 窗口顶部 `y <= 156`，始终处于贴墙输入框沿 `y = 179` 之上，绝不遮挡输入框。
+/// 位于 pet 窗口顶部 `y <= 160`，始终处于贴墙输入框沿 `y = 179` 之上，绝不遮挡输入框。
 #[inline]
 pub fn pet_star_bubble_hit_logical(rel_x: f64, rel_y: f64, star_bubble_height: u32) -> bool {
     if star_bubble_height == 0
         || !rel_x.is_finite()
         || !rel_y.is_finite()
-        || !(2.0..=178.0).contains(&rel_x)
+        || !(0.0..=PET_LOGICAL_WIDTH).contains(&rel_x)
     {
         return false;
     }
-    let max_y = f64::from(star_bubble_height.min(156));
+    let max_y = f64::from(star_bubble_height.min(160));
     (0.0..=max_y).contains(&rel_y)
 }
 

@@ -57,6 +57,7 @@ import {
   sanitizeStarPromptState,
   sanitizeUserPreferences,
   shouldRenderStarPromptSurface,
+  STAR_PROMPT_BUBBLE_AUTO_RETIRE_MS,
   triggerInteractionSfx,
 } from '../../shared/userPreferences';
 import {
@@ -86,7 +87,7 @@ export const PetWindowApp: React.FC = () => {
   const [motionState, setMotionState] = useState<PetMotionState>('idle');
   const [rustPerched, setRustPerched] = useState<boolean>(false);
   const [activeExpert, setActiveExpert] =
-    useState<ExpertId>('software_architect');
+    useState<ExpertId>('general_structurer');
   const [optimizerShowcase, setOptimizerShowcase] = useState<boolean>(false);
   const [perchedCasting, setPerchedCasting] = useState<boolean>(false);
   const [keyStrike, setKeyStrike] = useState<KeyStrikePayload | null>(null);
@@ -124,13 +125,20 @@ export const PetWindowApp: React.FC = () => {
     () =>
       loadLocalUserPrefsMirror().star_prompt ?? DEFAULT_STAR_PROMPT_STATE
   );
+  const [starStatusReady, setStarStatusReady] = useState<boolean>(
+    () => !isTauriRuntime()
+  );
   const [petBubbleAvailable, setPetBubbleAvailable] = useState<boolean>(true);
   const [starSessionActive, setStarSessionActive] = useState<boolean>(false);
+  const [whatsNewSessionActive, setWhatsNewSessionActive] =
+    useState<boolean>(false);
+  const [starBubbleHovered, setStarBubbleHovered] = useState<boolean>(false);
   const [optimizerGenerating, setOptimizerGenerating] = useState<boolean>(false);
   const [starIdleClock, setStarIdleClock] = useState<number>(() => Date.now());
   const { skin } = usePetSkin();
   const optimizerShowcaseRef = useRef<boolean>(false);
   optimizerShowcaseRef.current = optimizerShowcase;
+  const starRetireTimerRef = useRef<number | null>(null);
   const whatsNewBubbleVisibleRef = useRef<boolean>(false);
   const whatsNewRetireTimerRef = useRef<number | null>(null);
 
@@ -724,15 +732,20 @@ export const PetWindowApp: React.FC = () => {
       }
     };
 
-    void fetchStarPromptRuntimeStatus().then((st) => {
-      if (!alive) return;
-      setStarPrompt(st.starPrompt);
-      setPetBubbleAvailable(st.petBubbleAvailable);
-      if (st.sessionCounted && st.starPrompt.state === 'pending') {
-        setStarSessionActive(true);
-        starShownReportedRef.current = true;
-      }
-    });
+    void fetchStarPromptRuntimeStatus()
+      .then((st) => {
+        if (!alive) return;
+        setStarPrompt(st.starPrompt);
+        setPetBubbleAvailable(st.petBubbleAvailable);
+        if (st.sessionCounted && st.starPrompt.state === 'pending') {
+          setStarSessionActive(true);
+          starShownReportedRef.current = true;
+        }
+        setStarStatusReady(true);
+      })
+      .catch(() => {
+        if (alive) setStarStatusReady(true);
+      });
 
     if (isTauriRuntime()) {
       void Promise.all([
@@ -782,11 +795,49 @@ export const PetWindowApp: React.FC = () => {
             }).then(keep),
             listen<{ x: number; y: number }>('sena://star-bubble-native-click', (ev) => {
               if (!alive) return;
-              if (starBubbleVisibleRef.current) {
-                const hit = document
+              const resolveActionNearPoint = (
+                rootSelector: string,
+                attrName: 'data-star-action' | 'data-whats-new-action'
+              ): string | undefined => {
+                const direct = document
                   .elementFromPoint(ev.payload.x, ev.payload.y)
-                  ?.closest?.('[data-star-action]') as HTMLElement | null;
-                const act = hit?.dataset?.starAction;
+                  ?.closest?.(`[${attrName}]`) as HTMLElement | null;
+                const directVal = direct?.getAttribute(attrName) ?? undefined;
+                if (directVal) return directVal;
+                const buttons = Array.from(
+                  document.querySelectorAll<HTMLElement>(
+                    `${rootSelector} [${attrName}]`
+                  )
+                );
+                let bestDist = 7;
+                let bestAct: string | undefined;
+                for (const btn of buttons) {
+                  const r = btn.getBoundingClientRect();
+                  const dx =
+                    ev.payload.x < r.left
+                      ? r.left - ev.payload.x
+                      : ev.payload.x > r.right
+                        ? ev.payload.x - r.right
+                        : 0;
+                  const dy =
+                    ev.payload.y < r.top
+                      ? r.top - ev.payload.y
+                      : ev.payload.y > r.bottom
+                        ? ev.payload.y - r.bottom
+                        : 0;
+                  const dist = Math.hypot(dx, dy);
+                  if (dist < bestDist) {
+                    bestDist = dist;
+                    bestAct = btn.getAttribute(attrName) ?? undefined;
+                  }
+                }
+                return bestAct;
+              };
+              if (starBubbleVisibleRef.current) {
+                const act = resolveActionNearPoint(
+                  '[data-testid="pet-star-prompt-bubble"]',
+                  'data-star-action'
+                );
                 if (
                   act === 'open_star' ||
                   act === 'dismiss_forever' ||
@@ -797,10 +848,10 @@ export const PetWindowApp: React.FC = () => {
                 return;
               }
               if (whatsNewBubbleVisibleRef.current) {
-                const wnHit = document
-                  .elementFromPoint(ev.payload.x, ev.payload.y)
-                  ?.closest?.('[data-whats-new-action]') as HTMLElement | null;
-                const wnAct = wnHit?.dataset?.whatsNewAction;
+                const wnAct = resolveActionNearPoint(
+                  '[data-testid="pet-whats-new-bubble"]',
+                  'data-whats-new-action'
+                );
                 if (
                   wnAct === 'open_whats_new' ||
                   wnAct === 'dismiss_whats_new'
@@ -1445,6 +1496,11 @@ export const PetWindowApp: React.FC = () => {
     const nowMs = Date.now();
     if (nowMs - lastStarActionAtRef.current < 350) return;
     lastStarActionAtRef.current = nowMs;
+    if (starRetireTimerRef.current) {
+      window.clearTimeout(starRetireTimerRef.current);
+      starRetireTimerRef.current = null;
+    }
+    setStarBubbleHovered(false);
     setStarSessionActive(false);
     starShownReportedRef.current = false;
     starBubbleVisibleRef.current = false;
@@ -1502,6 +1558,7 @@ export const PetWindowApp: React.FC = () => {
 
   const nowSecsForStar = Math.floor(starIdleClock / 1000);
   const starEligibleForPolling =
+    starStatusReady &&
     !isDormantSilent &&
     starPrompt.state === 'pending' &&
     (starSessionActive || canTriggerStarPrompt(starPrompt, nowSecsForStar));
@@ -1538,6 +1595,7 @@ export const PetWindowApp: React.FC = () => {
     effectiveMotionState === 'magic_cast';
 
   const starBubbleVisible =
+    starStatusReady &&
     !isDormantSilent &&
     petBubbleAvailable &&
     shouldRenderStarPromptSurface({
@@ -1559,6 +1617,7 @@ export const PetWindowApp: React.FC = () => {
       isBusy: isStarBusy,
       starBubbleVisible,
       idleMs: effectiveIdleMs,
+      sessionActive: whatsNewSessionActive,
     });
   whatsNewBubbleVisibleRef.current = whatsNewBubbleVisible;
 
@@ -1589,6 +1648,8 @@ export const PetWindowApp: React.FC = () => {
       window.clearTimeout(whatsNewRetireTimerRef.current);
       whatsNewRetireTimerRef.current = null;
     }
+    setStarBubbleHovered(false);
+    setWhatsNewSessionActive(false);
     whatsNewBubbleVisibleRef.current = false;
     notifyNativeStarBubbleHeight(0);
     commitWhatsNewSeenFromPet();
@@ -1609,7 +1670,13 @@ export const PetWindowApp: React.FC = () => {
   handleWhatsNewBubbleActionRef.current = handleWhatsNewBubbleAction;
 
   useEffect(() => {
-    if (!whatsNewBubbleVisible) {
+    if (whatsNewBubbleVisible && !whatsNewSessionActive) {
+      setWhatsNewSessionActive(true);
+    }
+  }, [whatsNewBubbleVisible, whatsNewSessionActive]);
+
+  useEffect(() => {
+    if (!whatsNewBubbleVisible || starBubbleHovered) {
       if (whatsNewRetireTimerRef.current) {
         window.clearTimeout(whatsNewRetireTimerRef.current);
         whatsNewRetireTimerRef.current = null;
@@ -1626,7 +1693,7 @@ export const PetWindowApp: React.FC = () => {
         whatsNewRetireTimerRef.current = null;
       }
     };
-  }, [whatsNewBubbleVisible]);
+  }, [whatsNewBubbleVisible, starBubbleHovered]);
 
   useEffect(() => {
     if (!starBubbleVisible || starShownReportedRef.current) return;
@@ -1641,6 +1708,35 @@ export const PetWindowApp: React.FC = () => {
       petBridge.emit({ type: 'STAR_PROMPT_UPDATED', starPrompt: nextStar });
     });
   }, [starBubbleVisible, starPrompt]);
+
+  // 已展示一次的加星气泡若被用户开始打字/魔法优化/休眠/拖拽打断，立即按“稍后再说”落盘 7 天冷却，绝不在同一会话内反复回弹
+  useEffect(() => {
+    if (!starSessionActive) return;
+    if (isStarBusy || !petBubbleAvailable) {
+      handleStarBubbleActionRef.current('dismiss_later');
+    }
+  }, [starSessionActive, isStarBusy, petBubbleAvailable]);
+
+  // 非悬停状态下满 18 秒未点击则自动温和收起并落盘 7 天冷却；鼠标移入气泡期间暂停倒计时保障从容点击“不再提醒”
+  useEffect(() => {
+    if (!starBubbleVisible || starBubbleHovered) {
+      if (starRetireTimerRef.current) {
+        window.clearTimeout(starRetireTimerRef.current);
+        starRetireTimerRef.current = null;
+      }
+      return;
+    }
+    starRetireTimerRef.current = window.setTimeout(() => {
+      starRetireTimerRef.current = null;
+      handleStarBubbleActionRef.current('dismiss_later');
+    }, STAR_PROMPT_BUBBLE_AUTO_RETIRE_MS);
+    return () => {
+      if (starRetireTimerRef.current) {
+        window.clearTimeout(starRetireTimerRef.current);
+        starRetireTimerRef.current = null;
+      }
+    };
+  }, [starBubbleVisible, starBubbleHovered]);
 
   const dictNow = I18N_DICT[locale];
   const starBubbleModel = starBubbleVisible
@@ -1824,6 +1920,7 @@ export const PetWindowApp: React.FC = () => {
         whatsNewBubble={whatsNewBubbleModel}
         onWhatsNewAction={handleWhatsNewBubbleAction}
         onStarBubbleHeightChange={notifyNativeStarBubbleHeight}
+        onStarBubbleHoverChange={setStarBubbleHovered}
         cancelSerial={companion.cancelSerial}
         expression={touchEmotion ?? companion.expression}
         ambient={companion.ambient}

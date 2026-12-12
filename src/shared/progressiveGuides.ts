@@ -374,6 +374,7 @@ export function shouldRenderWhatsNewPetBubble(params: {
   isBusy: boolean;
   starBubbleVisible: boolean;
   idleMs: number;
+  sessionActive?: boolean;
 }): boolean {
   const {
     prefs,
@@ -383,13 +384,14 @@ export function shouldRenderWhatsNewPetBubble(params: {
     isBusy,
     starBubbleVisible,
     idleMs,
+    sessionActive = false,
   } = params;
   if (
     !petBubbleAvailable ||
     isDormant ||
     isBusy ||
     starBubbleVisible ||
-    idleMs < PROGRESSIVE_BUBBLE_MIN_IDLE_MS
+    (!sessionActive && idleMs < PROGRESSIVE_BUBBLE_MIN_IDLE_MS)
   ) {
     return false;
   }

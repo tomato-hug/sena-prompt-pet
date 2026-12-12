@@ -218,4 +218,41 @@ test('Auto-role generative media gate blocks Douyin/repo/editing/attachment prom
     ),
     false
   );
+
+  // Multimodal reference-image & iterative defect-fixing water-cup regression test:
+  // Must block stateless image_generator in auto mode AND lock 图1, 图2, 25.2cm, 7.3cm in mustKeepTokens!
+  const waterCupDefectPrompt = `当前生成的图片有几处瑕疵：
+1.图1的水杯结构比例和提供的原图中的实物不对
+2.图2所示，多生成了一个凹槽
+
+另外我提供这批水杯的实际宽和高看是否有帮助：水杯底部到盖子高度为25.2cm，直径为7.3cm`;
+  const cupRep = analyzePromptPreprocess(waterCupDefectPrompt, 'auto');
+  assert.equal(cupRep.excludeGenerativeMediaInAuto, true);
+  assert.ok(
+    cupRep.mustKeepTokens.includes('图1'),
+    `expected 图1 in mustKeepTokens: ${JSON.stringify(cupRep.mustKeepTokens)}`
+  );
+  assert.ok(
+    cupRep.mustKeepTokens.includes('图2'),
+    `expected 图2 in mustKeepTokens: ${JSON.stringify(cupRep.mustKeepTokens)}`
+  );
+  assert.ok(
+    cupRep.mustKeepTokens.includes('25.2cm'),
+    `expected 25.2cm in mustKeepTokens: ${JSON.stringify(cupRep.mustKeepTokens)}`
+  );
+  assert.ok(
+    cupRep.mustKeepTokens.includes('7.3cm'),
+    `expected 7.3cm in mustKeepTokens: ${JSON.stringify(cupRep.mustKeepTokens)}`
+  );
+
+  // Even if user casually mentions "AI生图" in a defect critique without CLI flags, auto mode still protects it
+  assert.equal(
+    shouldExcludeGenerativeMediaInAutoRole(
+      '刚才AI生图出来的图1比例和原图实物不对，图2多生成了一个凹槽'
+    ),
+    true
+  );
+
+  // Compound Chinese words containing 图一 must NOT false-trigger figure anchor extraction
+  assert.ok(!extractMustKeepTokens('不要试图一劳永逸地跳过边界检查').includes('图一'));
 });

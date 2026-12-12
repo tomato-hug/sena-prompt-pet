@@ -377,6 +377,41 @@ test('in-app Star prompt enforces 10-optimize primary & 7d+3 fallback thresholds
     true
   );
 
+  // 2b) Regression: once latched (sessionActive: true), moving the mouse toward "不再提醒" (idleMs -> 0)
+  // MUST NOT hide the bubble! Only isBusy or terminal state hides it; after retiring sessionActive -> false,
+  // 7-day last_shown_at cooldown blocks same-session 3s re-popping.
+  const shownOnce = recordStarPromptShownLocal(state, t0 + 106);
+  assert.equal(
+    shouldRenderStarPromptSurface({
+      starPrompt: shownOnce,
+      sessionActive: true,
+      nowSecs: t0 + 107,
+      idleMs: 0,
+      isBusy: false,
+    }),
+    true
+  );
+  assert.equal(
+    shouldRenderStarPromptSurface({
+      starPrompt: shownOnce,
+      sessionActive: true,
+      nowSecs: t0 + 107,
+      idleMs: 120,
+      isBusy: true,
+    }),
+    false
+  );
+  assert.equal(
+    shouldRenderStarPromptSurface({
+      starPrompt: shownOnce,
+      sessionActive: false,
+      nowSecs: t0 + 112,
+      idleMs: 5000,
+      isBusy: false,
+    }),
+    false
+  );
+
   // 3) Fallback condition: 7 days after first_launch_at AND optimize_count >= 3
   let lowFreq = sanitizeStarPromptState({ first_launch_at: t0 });
   lowFreq = recordStarOptimizeSuccessLocal(lowFreq, t0 + 60);

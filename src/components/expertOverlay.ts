@@ -78,12 +78,31 @@ export function resolveClipHeadAnchor(
   };
 }
 
+const SPECIFIC_PROP_EXPERT_IDS = new Set<string>([
+  'software_architect',
+  'official_document',
+  'copywriting_strategist',
+  'image_generator',
+  'video_generator',
+  'research_analyst',
+  'visual_director',
+  'product_manager',
+]);
+
+export function hasExpertPropOverlay(expertId?: ExpertId): boolean {
+  return expertId !== undefined && SPECIFIC_PROP_EXPERT_IDS.has(expertId);
+}
+
 export function shouldShowExpertOverlay(params: {
   expertShowcase: boolean;
   castingNow: boolean;
   activeClipName: string;
   hasCopyGlow: boolean;
+  expertId?: ExpertId;
 }): boolean {
+  if (params.expertId !== undefined && !hasExpertPropOverlay(params.expertId)) {
+    return false;
+  }
   if (params.expertShowcase || params.castingNow || params.hasCopyGlow) {
     return true;
   }
@@ -308,7 +327,6 @@ export function drawExpertPropOverlay(
 ): void {
   const {
     expertId,
-    accentHex,
     head,
     perched,
     nowMs,
@@ -317,7 +335,7 @@ export function drawExpertPropOverlay(
     gazeY = 0,
     skinId = 'classic',
   } = params;
-  if (alpha <= 0.02) return;
+  if (alpha <= 0.02 || !hasExpertPropOverlay(expertId)) return;
 
   const bob = Math.sin(nowMs * 0.0034) * 2.4;
   const pulse = 0.75 + 0.25 * Math.sin(nowMs * 0.006);
@@ -691,29 +709,6 @@ export function drawExpertPropOverlay(
     ctx.beginPath();
     ctx.arc(sgn * 11.6, 21.1, 0.85, 0, Math.PI * 2);
     ctx.fill();
-  } else {
-    // 通用逻辑专家 / 自定义角色：头顶双环交错鎏金星冕（加粗紫灰描边确保浅色背景也清晰耀眼）
-    ctx.save();
-    ctx.translate(0, -40.8);
-    for (const [tilt, col] of [
-      [-0.22, accentHex],
-      [0.22, '#FBBF24'],
-    ] as const) {
-      ctx.save();
-      ctx.rotate(tilt);
-      ctx.strokeStyle = LINE_INK;
-      ctx.lineWidth = 2.2;
-      ctx.beginPath();
-      ctx.ellipse(0, 0, 19.5, 4.8, 0, 0, Math.PI * 2);
-      ctx.stroke();
-
-      ctx.strokeStyle = col;
-      ctx.lineWidth = 1.15;
-      ctx.stroke();
-      ctx.restore();
-    }
-    drawOutlinedStar(ctx, 0, -5.0, 2.0 * pulse, '#FEF08A');
-    ctx.restore();
   }
   ctx.restore();
 
@@ -1063,68 +1058,6 @@ export function drawExpertPropOverlay(
       ctx.lineTo(cx + 26.0 - r * 2.6, ry);
       ctx.stroke();
     }
-  } else {
-    const cx = 18;
-    const cy = basePropY - 12;
-    const s = 9.5;
-    const dy = s * 0.56;
-    const dx = s * 0.88;
-    const [r, g, b] = hexToRgbTuple(accentHex);
-
-    ctx.save();
-    ctx.translate(cx, cy);
-    ctx.rotate(Math.sin(nowMs * 0.0025) * 0.14);
-
-    ctx.fillStyle = `rgba(${r}, ${g}, ${b}, 0.42)`;
-    ctx.beginPath();
-    ctx.moveTo(0, -s);
-    ctx.lineTo(dx, -dy);
-    ctx.lineTo(0, 0);
-    ctx.lineTo(-dx, -dy);
-    ctx.closePath();
-    ctx.fill();
-
-    ctx.fillStyle = `rgba(${r}, ${g}, ${b}, 0.26)`;
-    ctx.beginPath();
-    ctx.moveTo(-dx, -dy);
-    ctx.lineTo(0, 0);
-    ctx.lineTo(0, s);
-    ctx.lineTo(-dx, dy);
-    ctx.closePath();
-    ctx.fill();
-
-    ctx.fillStyle = `rgba(${r}, ${g}, ${b}, 0.58)`;
-    ctx.beginPath();
-    ctx.moveTo(dx, -dy);
-    ctx.lineTo(dx, dy);
-    ctx.lineTo(0, s);
-    ctx.lineTo(0, 0);
-    ctx.closePath();
-    ctx.fill();
-
-    // 统一外轮廓紫灰墨线 + 内棱高光白线
-    ctx.strokeStyle = LINE_INK;
-    ctx.lineWidth = 1.35;
-    ctx.beginPath();
-    ctx.moveTo(0, -s);
-    ctx.lineTo(dx, -dy);
-    ctx.lineTo(dx, dy);
-    ctx.lineTo(0, s);
-    ctx.lineTo(-dx, dy);
-    ctx.lineTo(-dx, -dy);
-    ctx.closePath();
-    ctx.stroke();
-
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
-    ctx.lineWidth = 0.9;
-    ctx.beginPath();
-    ctx.moveTo(-dx, -dy);
-    ctx.lineTo(0, 0);
-    ctx.lineTo(dx, -dy);
-    ctx.moveTo(0, 0);
-    ctx.lineTo(0, s);
-    ctx.stroke();
-    ctx.restore();
   }
 
   ctx.restore();

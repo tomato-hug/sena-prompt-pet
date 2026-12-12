@@ -100,6 +100,7 @@ export const STAR_PROMPT_FALLBACK_THRESHOLD = 3;
 export const STAR_PROMPT_SEVEN_DAYS_SECS = 7 * 24 * 60 * 60;
 export const STAR_PROMPT_MAX_SHOWN_COUNT = 3;
 export const STAR_PROMPT_MIN_IDLE_MS = 3000;
+export const STAR_PROMPT_BUBBLE_AUTO_RETIRE_MS = 18000;
 
 export const DEFAULT_AUDIO_SETTINGS: AudioSettings = {
   enabled: true,
@@ -930,10 +931,13 @@ export function shouldRenderStarPromptSurface(params: {
   isBusy: boolean;
 }): boolean {
   const { starPrompt, sessionActive, nowSecs, idleMs, isBusy } = params;
-  if (isBusy || idleMs < STAR_PROMPT_MIN_IDLE_MS) return false;
+  if (isBusy) return false;
   const clean = sanitizeStarPromptState(starPrompt);
   if (clean.state !== 'pending') return false;
-  return sessionActive || canTriggerStarPrompt(clean, nowSecs);
+  // 已锁存展示中的会话气泡在用户移动鼠标靠近点击时绝不因 idleMs 重置而闪退消失
+  if (sessionActive) return true;
+  if (idleMs < STAR_PROMPT_MIN_IDLE_MS) return false;
+  return canTriggerStarPrompt(clean, nowSecs);
 }
 
 export function recordStarOptimizeSuccessLocal(
@@ -1107,7 +1111,7 @@ export async function dispatchNativeStarPromptAction(
 
 export function notifyNativeStarBubbleHeight(heightPx: number): void {
   if (!inTauri()) return;
-  const clamped = Math.max(0, Math.min(156, Math.ceil(heightPx)));
+  const clamped = Math.max(0, Math.min(160, Math.ceil(heightPx)));
   void import('@tauri-apps/api/core')
     .then(({ invoke }) => invoke('set_star_bubble_active', { heightPx: clamped }))
     .catch(() => {});

@@ -138,6 +138,7 @@ export interface SenaCharacterProps {
     action: 'open_whats_new' | 'dismiss_whats_new'
   ) => void;
   onStarBubbleHeightChange?: (heightPx: number) => void;
+  onStarBubbleHoverChange?: (hovered: boolean) => void;
   bubbleText?: string;
   showHitboxGrid?: boolean;
   onStageActivate?: (point: SenaStagePointerEvent) => void;
@@ -278,6 +279,7 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
   whatsNewBubble = null,
   onWhatsNewAction,
   onStarBubbleHeightChange,
+  onStarBubbleHoverChange,
   bubbleText,
   showHitboxGrid = false,
   onStageActivate,
@@ -373,24 +375,38 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
 
   useEffect(() => {
     if ((!starPromptBubble && !whatsNewBubble) || dormantRequested) {
+      onStarBubbleHoverChange?.(false);
       onStarBubbleHeightChange?.(0);
       return;
     }
     const measure = () => {
       const el = starCardRef.current;
       if (!el) return;
+      const stageEl = el.closest('.sena-pet-stage') as HTMLElement | null;
       const rect = el.getBoundingClientRect();
-      const parentTop =
-        el.offsetParent?.getBoundingClientRect().top ?? rect.top;
+      const stageTop = stageEl?.getBoundingClientRect().top ?? rect.top - 2;
+      const layoutHeight = Math.max(rect.height, el.offsetHeight);
       const bottomInStage = Math.ceil(
-        rect.top - parentTop + rect.height + 4
+        Math.max(2, rect.top - stageTop) + layoutHeight + 8
       );
-      onStarBubbleHeightChange?.(Math.min(156, Math.max(76, bottomInStage)));
+      onStarBubbleHeightChange?.(Math.min(160, Math.max(82, bottomInStage)));
     };
     measure();
     const raf = requestAnimationFrame(measure);
-    return () => cancelAnimationFrame(raf);
-  }, [starPromptBubble, whatsNewBubble, dormantRequested, onStarBubbleHeightChange]);
+    const settleTimer = window.setTimeout(measure, 220);
+    const ro =
+      typeof ResizeObserver !== 'undefined' && starCardRef.current
+        ? new ResizeObserver(measure)
+        : null;
+    if (ro && starCardRef.current) {
+      ro.observe(starCardRef.current);
+    }
+    return () => {
+      cancelAnimationFrame(raf);
+      window.clearTimeout(settleTimer);
+      ro?.disconnect();
+    };
+  }, [starPromptBubble, whatsNewBubble, dormantRequested, onStarBubbleHeightChange, onStarBubbleHoverChange]);
   const persona = useMemo(() => resolvePersona(activeExpert), [activeExpert]);
   const activeExpertRef = useRef<ExpertId>(activeExpert);
   activeExpertRef.current = activeExpert;
@@ -964,6 +980,7 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
         castingNow: isSummonCircleActive,
         activeClipName,
         hasCopyGlow: hasCopyGlowNow,
+        expertId: activeExpertRef.current,
       });
 
       const gazeDelta =
@@ -1981,6 +1998,10 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
             role="dialog"
             aria-live="polite"
             data-testid="pet-star-prompt-bubble"
+            onPointerEnter={() => onStarBubbleHoverChange?.(true)}
+            onPointerLeave={() => onStarBubbleHoverChange?.(false)}
+            onMouseEnter={() => onStarBubbleHoverChange?.(true)}
+            onMouseLeave={() => onStarBubbleHoverChange?.(false)}
             onMouseDown={(e) => e.stopPropagation()}
             onClick={(e) => e.stopPropagation()}
           >
@@ -2047,6 +2068,10 @@ export const SenaCharacter: React.FC<SenaCharacterProps> = ({
             role="dialog"
             aria-live="polite"
             data-testid="pet-whats-new-bubble"
+            onPointerEnter={() => onStarBubbleHoverChange?.(true)}
+            onPointerLeave={() => onStarBubbleHoverChange?.(false)}
+            onMouseEnter={() => onStarBubbleHoverChange?.(true)}
+            onMouseLeave={() => onStarBubbleHoverChange?.(false)}
             onMouseDown={(e) => e.stopPropagation()}
             onClick={(e) => e.stopPropagation()}
           >

@@ -561,10 +561,11 @@ fn looks_like_file_or_flag_or_metric(tok: &str) -> bool {
         return true;
     }
 
-    // Numbers with units (e.g. 85mm, 224ms, 60fps, 100MB, 10秒)
+    // Numbers with units (including physical cm/mm/m/kg/g/ml, focal lengths & digital metrics)
     for unit in [
-        "mm", "ms", "sec", "fps", "kHz", "Hz", "MB", "GB", "KB", "TB", "px", "pt", "vw", "vh", "%",
-        "s", "毫秒", "分钟", "小时", "秒", "帧",
+        "inch", "cm", "mm", "km", "kg", "mg", "ml", "mL", "ms", "sec", "fps", "kHz", "Hz", "MB",
+        "GB", "KB", "TB", "px", "pt", "vw", "vh", "in", "ft", "%", "m", "g", "L", "s", "厘米",
+        "毫米", "千米", "千克", "毫升", "毫秒", "分钟", "小时", "秒", "帧", "度",
     ] {
         if let Some(num_part) = tok.strip_suffix(unit) {
             if !num_part.is_empty()
@@ -897,6 +898,11 @@ pub fn extract_must_keep_tokens(lossless_text: &str) -> Vec<String> {
     };
 
     let chars: Vec<char> = lossless_text.chars().collect();
+    extract_indexed_figure_tokens(&chars, lossless_text, &mut found, &mut seen_lower);
+    if found.len() >= MAX_MUST_KEEP_TOKENS {
+        return found;
+    }
+
     let mut i = 0usize;
     while i < chars.len() {
         let ch = chars[i];
@@ -926,7 +932,9 @@ pub fn extract_must_keep_tokens(lossless_text: &str) -> Vec<String> {
                 .all(|c| c.is_ascii_digit() || c == '.')
         {
             let tail: String = chars[i..].iter().take(3).collect();
-            for u in ["毫秒", "分钟", "小时", "秒", "帧"] {
+            for u in [
+                "厘米", "毫米", "千米", "千克", "毫升", "毫秒", "分钟", "小时", "秒", "帧", "度",
+            ] {
                 if tail.starts_with(u) {
                     cjk_unit = Some(u);
                     break;
@@ -1154,6 +1162,221 @@ fn contains_ascii_word(lower_text: &str, word: &str) -> bool {
     false
 }
 
+const MULTIMODAL_REVISION_OR_REFERENCE_PHRASES: &[&str] = &[
+    "当前生成的",
+    "刚才生成的",
+    "目前生成的",
+    "刚生成的",
+    "生成的图片有",
+    "生成的图有",
+    "生成结果有",
+    "有几处瑕疵",
+    "存在瑕疵",
+    "处瑕疵",
+    "几处问题",
+    "以下几个问题",
+    "多生成了",
+    "少生成了",
+    "漏生成了",
+    "画错了",
+    "画多了",
+    "画少了",
+    "生成错了",
+    "比例不对",
+    "结构不对",
+    "结构比例",
+    "尺寸不对",
+    "位置不对",
+    "提供的原图",
+    "原图中的",
+    "参考原图",
+    "对比原图",
+    "上传的图",
+    "上传的原图",
+    "上传的照片",
+    "给你的图",
+    "给你的原图",
+    "发你的图",
+    "实拍图",
+    "實拍圖",
+    "实物图",
+    "實物圖",
+    "和原图",
+    "与原图",
+    "跟原图",
+    "和实物",
+    "与实物",
+    "跟实物",
+    "中的实物",
+    "保持原图",
+    "其余保持不变",
+    "其他部分保持不变",
+    "其余不变",
+    "在原图基础上",
+    "看是否有帮助",
+    "是否有帮助",
+    "上一张图",
+    "前一张图",
+    "上一张圖",
+    "前一张圖",
+    "generated image has",
+    "flaws in the",
+    "defects in the",
+    "extra groove",
+    "compared to the original",
+    "original reference",
+    "provided photo",
+    "provided image",
+    "attached image",
+    "attached photo",
+    "uploaded image",
+    "keep the rest unchanged",
+    "keep everything else unchanged",
+    "see if this helps",
+];
+
+fn is_figure_compound_prefix(c: char) -> bool {
+    matches!(
+        c,
+        '试' | '企' | '意' | '贪' | '宏' | '蓝' | '版' | '拼' | '修' | '生' | '抠' | '绘' | '截' | '导'
+            | '构' | '草'
+    )
+}
+
+fn is_cjk_numeral_char(c: char) -> bool {
+    matches!(c, '一' | '二' | '三' | '四' | '五' | '六' | '七' | '八' | '九' | '十')
+}
+
+fn extract_indexed_figure_tokens(
+    chars: &[char],
+    raw_text: &str,
+    found: &mut Vec<String>,
+    seen_lower: &mut HashSet<String>,
+) {
+    let len = chars.len();
+    let mut idx = 0usize;
+    while idx < len {
+        let ch = chars[idx];
+        if (ch == '图' || ch == '圖')
+            && !(idx > 0 && is_figure_compound_prefix(chars[idx - 1]))
+        {
+            let mut j = idx + 1;
+            while j < len && (chars[j] == ' ' || chars[j] == '\t') {
+                j += 1;
+            }
+            if j < len && chars[j].is_ascii_digit() {
+                let d_start = j;
+                while j < len && chars[j].is_ascii_digit() {
+                    j += 1;
+                }
+                if j - d_start <= 3 {
+                    let digits: String = chars[d_start..j].iter().collect();
+                    push_unique_must_keep(found, seen_lower, &format!("{ch}{digits}"));
+                    if found.len() >= MAX_MUST_KEEP_TOKENS {
+                        return;
+                    }
+                }
+                idx = j;
+                continue;
+            } else if idx + 1 < len && is_cjk_numeral_char(chars[idx + 1]) {
+                let num_ch = chars[idx + 1];
+                let after_ok = match chars.get(idx + 2).copied() {
+                    None => true,
+                    Some(ac) => {
+                        ac.is_whitespace()
+                            || matches!(
+                                ac,
+                                '所' | '示' | '中' | '里' | '的' | '与' | '和' | '、' | '，' | '。' | '：'
+                                    | ':'
+                            )
+                    }
+                };
+                if after_ok {
+                    push_unique_must_keep(found, seen_lower, &format!("{ch}{num_ch}"));
+                    if found.len() >= MAX_MUST_KEEP_TOKENS {
+                        return;
+                    }
+                    idx += 2;
+                    continue;
+                }
+            }
+        }
+        idx += 1;
+    }
+
+    let words: Vec<&str> = raw_text.split_whitespace().collect();
+    for pair in words.windows(2) {
+        let w0 = pair[0].trim_matches(|c: char| {
+            matches!(c, '(' | ')' | '[' | ']' | '（' | '）' | ',' | ';' | ':' | '"' | '\'')
+        });
+        let w0_base = w0.trim_end_matches('.').to_ascii_lowercase();
+        if matches!(w0_base.as_str(), "figure" | "fig" | "image" | "img") {
+            let w1 = pair[1].trim_matches(|c: char| {
+                matches!(
+                    c,
+                    '#' | '.' | ',' | ';' | ':' | '!' | '?' | ')' | ']' | '，' | '。' | '：'
+                )
+            });
+            if !w1.is_empty() && w1.len() <= 3 && w1.chars().all(|c| c.is_ascii_digit()) {
+                let num_tok = pair[1].trim_end_matches(|c: char| {
+                    matches!(c, '.' | ',' | ';' | ':' | '!' | '?' | ')' | ']' | '，' | '。' | '：')
+                });
+                push_unique_must_keep(found, seen_lower, &format!("{w0} {num_tok}"));
+                if found.len() >= MAX_MUST_KEEP_TOKENS {
+                    return;
+                }
+            }
+        }
+    }
+}
+
+pub fn has_multimodal_reference_or_iterative_edit_signal(raw_text: &str) -> bool {
+    if raw_text.trim().is_empty() {
+        return false;
+    }
+    let chars: Vec<char> = raw_text.chars().collect();
+    let mut fig_tokens = Vec::new();
+    let mut fig_seen = HashSet::new();
+    extract_indexed_figure_tokens(&chars, raw_text, &mut fig_tokens, &mut fig_seen);
+    if !fig_tokens.is_empty() {
+        return true;
+    }
+    // 检测 "第1张图" / "第一张图" / "Photo 1"
+    for (pos, &ch) in chars.iter().enumerate() {
+        if ch == '第' {
+            let mut k = pos + 1;
+            while k < chars.len() && (chars[k] == ' ' || chars[k] == '\t') {
+                k += 1;
+            }
+            let n_start = k;
+            while k < chars.len() && (chars[k].is_ascii_digit() || is_cjk_numeral_char(chars[k])) {
+                k += 1;
+            }
+            while k < chars.len() && (chars[k] == ' ' || chars[k] == '\t') {
+                k += 1;
+            }
+            if k > n_start && k + 1 < chars.len() && chars[k] == '张' {
+                let tail: String = chars[k + 1..].iter().take(2).collect();
+                if tail.starts_with('图') || tail.starts_with('圖') || tail.starts_with("照片") {
+                    return true;
+                }
+            }
+        }
+    }
+    let lower = raw_text.to_lowercase();
+    MULTIMODAL_REVISION_OR_REFERENCE_PHRASES
+        .iter()
+        .any(|kw| lower.contains(kw))
+}
+
+pub fn has_explicit_generative_cli_flag(raw_text: &str) -> bool {
+    if raw_text.trim().is_empty() {
+        return false;
+    }
+    let padded = format!(" {} ", raw_text.to_lowercase());
+    EXPLICIT_GEN_CLI_FLAGS.iter().any(|f| padded.contains(f))
+}
+
 pub fn has_explicit_generative_engine_signal(raw_text: &str) -> bool {
     if raw_text.trim().is_empty() {
         return false;
@@ -1165,20 +1388,25 @@ pub fn has_explicit_generative_engine_signal(raw_text: &str) -> bool {
     {
         return true;
     }
-    let padded = format!(" {lower} ");
-    if EXPLICIT_GEN_CLI_FLAGS.iter().any(|f| padded.contains(f)) {
+    if has_explicit_generative_cli_flag(raw_text) {
         return true;
     }
     EXPLICIT_GEN_PHRASES.iter().any(|p| lower.contains(p))
 }
 
 /// 智能匹配（`is_auto_role = true`）下的生成式媒体误判熔断门控：
-/// 若用户未显式指定 Sora/可灵/Midjourney/`--ar` 等生图生视频引擎，且原始输入包含 URL/代码仓库理解、
-/// 附件参考（如“参考我给你发的这个视频”）、视频剪辑/配乐/语音/脚本策划/抖音宣传片等对话式或工程制作信号，
-/// 严禁在智能匹配模式下将其路由至 `image_generator` / `video_generator` 直投画面模式。
+/// 1) 若输入包含多图编号（图1/图2/Fig 1）、原图实物参照或已生成图片瑕疵纠偏反馈（且未显式携带 `--ar` / `--sref` 等无状态 CLI 标志），
+///    必须走对话型/多模态精修指令分支，严禁路由至 `image_generator` 从零捏造脱离原图的摄影描写！
+/// 2) 若用户未显式指定 Sora/可灵/Midjourney/`--ar` 等生图生视频引擎，且原始输入包含 URL/代码仓库理解、
+///    附件参考、视频剪辑/配乐/语音/脚本策划/抖音宣传片等对话式或工程制作信号，同样严禁路由至直投画面模式。
 pub fn should_exclude_generative_media_in_auto_role(raw_text: &str) -> bool {
     if raw_text.trim().is_empty() {
         return false;
+    }
+    if has_multimodal_reference_or_iterative_edit_signal(raw_text)
+        && !has_explicit_generative_cli_flag(raw_text)
+    {
+        return true;
     }
     if has_explicit_generative_engine_signal(raw_text) {
         return false;

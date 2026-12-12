@@ -104,7 +104,7 @@ export const WorkbenchApp: React.FC = () => {
 
   const [motionState, setMotionState] = useState<PetMotionState>('idle');
   const [activeExpert, setActiveExpert] =
-    useState<ExpertId>('software_architect');
+    useState<ExpertId>('general_structurer');
   const [keyStrike, setKeyStrike] = useState<KeyStrikePayload | null>(null);
   const [copiedPulseSeq, setCopiedPulseSeq] = useState<number>(0);
   const [particleBurst, setParticleBurst] = useState<PetParticleBurst | null>(null);

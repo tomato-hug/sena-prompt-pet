@@ -360,15 +360,38 @@ test('async decode frame hold, scene-aware ambient rotation, transition bridges,
     }
   ) as unknown as CanvasRenderingContext2D;
 
+  const {
+    hasExpertPropOverlay,
+  } = await import('../src/components/expertOverlay.ts');
+  assert.equal(hasExpertPropOverlay('general_structurer'), false);
+  assert.equal(
+    shouldShowExpertOverlay({
+      expertShowcase: true,
+      castingNow: false,
+      activeClipName: 'idle_loop',
+      hasCopyGlow: false,
+      expertId: 'general_structurer',
+    }),
+    false
+  );
+
   const customPersona = createCustomPersonaObject({
     name: '安全审计官',
     accentHex: '#ec4899',
     customRules: '审计安全漏洞',
     keywordsRaw: 'security,audit',
   });
+  assert.equal(hasExpertPropOverlay(customPersona.id), false);
+
   for (const persona of [...BUILTIN_EXPERT_LIST, customPersona]) {
-    const before = drawOps;
+    const beforeCircle = drawOps;
     drawThemedArcaneMagicCircle(mockCtx, 1200, false, persona.accentHex, 0.9);
+    assert.ok(
+      drawOps > beforeCircle + 10,
+      `magic circle for ${persona.id} must emit canvas draw primitives`
+    );
+
+    const beforeProps = drawOps;
     drawExpertPropOverlay(mockCtx, {
       expertId: persona.id,
       accentHex: persona.accentHex,
@@ -385,7 +408,18 @@ test('async decode frame hold, scene-aware ambient rotation, transition bridges,
       nowMs: 1200,
       alpha: 0.95,
     });
-    assert.ok(drawOps > before + 10, `persona ${persona.id} must emit canvas draw primitives`);
+    if (hasExpertPropOverlay(persona.id)) {
+      assert.ok(
+        drawOps > beforeProps + 10,
+        `domain persona ${persona.id} must emit dedicated prop draw primitives`
+      );
+    } else {
+      assert.equal(
+        drawOps,
+        beforeProps,
+        `persona ${persona.id} must not render overhead star halo ring or floating cube`
+      );
+    }
   }
   const beforeBadge = drawOps;
   drawDeliveryCheckmarkBadge(mockCtx, 0.5, false, deskAnchor.y, 96, 20);

@@ -429,9 +429,26 @@ export function extractMustKeepTokens(losslessText: string): string[] {
     if (found.length >= MAX_MUST_KEEP_TOKENS) return found;
   }
 
-  // 3) Versions, error codes, HTTP status codes & numbers with units (including mm focal lengths)
+  // 2.8) Multi-image / figure positional anchors (图1, 图2, 图一, Fig. 1, Image 2)
+  const zhFigureRefRe =
+    /(?<![试企意贪宏蓝版拼修生抠绘截导构草])(?:图|圖)(?:\s*\d+|[一二三四五六七八九十](?=[所示中里的与和、，。：:\s]|$))/g;
+  for (const m of losslessText.matchAll(zhFigureRefRe)) {
+    if (!isInsidePairedFlag(m.index ?? 0)) {
+      pushCandidate(m[0].replace(/\s+/g, ''));
+    }
+    if (found.length >= MAX_MUST_KEEP_TOKENS) return found;
+  }
+  const enFigureRefRe = /\b(?:figure|fig\.?|image|img)\s*#?\d+\b/gi;
+  for (const m of losslessText.matchAll(enFigureRefRe)) {
+    if (!isInsidePairedFlag(m.index ?? 0)) {
+      pushCandidate(m[0].replace(/\s+/g, ' '));
+    }
+    if (found.length >= MAX_MUST_KEEP_TOKENS) return found;
+  }
+
+  // 3) Versions, error codes, HTTP status codes & numbers with units (including physical cm/mm/m/kg/g/ml & focal lengths)
   const versionAndMetricRe =
-    /\b(?:v\d+\.\d+(?:\.\d+)?|E\d{4}|(?:401|402|403|404|409|422|429|500|502|503|504)|\d+(?:\.\d+)?(?:mm|ms|s|sec|fps|Hz|kHz|MB|GB|KB|TB|px|pt|vw|vh|%))(?![a-zA-Z])/g;
+    /\b(?:v\d+\.\d+(?:\.\d+)?|E\d{4}|(?:401|402|403|404|409|422|429|500|502|503|504)|\d+(?:\.\d+)?(?:cm|mm|km|m|kg|mg|g|ml|mL|L|ms|s|sec|fps|Hz|kHz|MB|GB|KB|TB|px|pt|vw|vh|in|inch|ft|%))(?![a-zA-Z0-9_])/g;
   for (const m of losslessText.matchAll(versionAndMetricRe)) {
     if (!isInsidePairedFlag(m.index ?? 0)) {
       pushCandidate(m[0]);
@@ -439,7 +456,7 @@ export function extractMustKeepTokens(losslessText: string): string[] {
     if (found.length >= MAX_MUST_KEEP_TOKENS) return found;
   }
   for (const m of losslessText.matchAll(
-    /\d+(?:\.\d+)?\s*(?:秒|毫秒|分钟|小时|帧)/g
+    /\d+(?:\.\d+)?\s*(?:厘米|毫米|千米|千克|毫升|秒|毫秒|分钟|小时|帧|度)/g
   )) {
     pushCandidate(m[0].replace(/\s+/g, ''));
     if (found.length >= MAX_MUST_KEEP_TOKENS) return found;
@@ -648,6 +665,85 @@ const CONVERSATIONAL_OR_PRODUCTION_PHRASES = [
   '梳理需求',
 ];
 
+const MULTIMODAL_REVISION_OR_REFERENCE_PHRASES = [
+  '当前生成的',
+  '刚才生成的',
+  '目前生成的',
+  '刚生成的',
+  '生成的图片有',
+  '生成的图有',
+  '生成结果有',
+  '有几处瑕疵',
+  '存在瑕疵',
+  '处瑕疵',
+  '几处问题',
+  '以下几个问题',
+  '多生成了',
+  '少生成了',
+  '漏生成了',
+  '画错了',
+  '画多了',
+  '画少了',
+  '生成错了',
+  '比例不对',
+  '结构不对',
+  '结构比例',
+  '尺寸不对',
+  '位置不对',
+  '提供的原图',
+  '原图中的',
+  '参考原图',
+  '对比原图',
+  '上传的图',
+  '上传的原图',
+  '上传的照片',
+  '给你的图',
+  '给你的原图',
+  '发你的图',
+  '实拍图',
+  '實拍圖',
+  '实物图',
+  '實物圖',
+  '和原图',
+  '与原图',
+  '跟原图',
+  '和实物',
+  '与实物',
+  '跟实物',
+  '中的实物',
+  '保持原图',
+  '其余保持不变',
+  '其他部分保持不变',
+  '其余不变',
+  '在原图基础上',
+  '看是否有帮助',
+  '是否有帮助',
+  'generated image has',
+  'flaws in the',
+  'defects in the',
+  'extra groove',
+  'compared to the original',
+  'original reference',
+  'provided photo',
+  'provided image',
+  'attached image',
+  'attached photo',
+  'uploaded image',
+  'keep the rest unchanged',
+  'keep everything else unchanged',
+  'see if this helps',
+];
+
+const INDEXED_FIGURE_OR_PHOTO_RE =
+  /(?:(?<![试企意贪宏蓝版拼修生抠绘截导构草])(?:图|圖)(?:\s*\d+|[一二三四五六七八九十](?=[所示中里的与和、，。：:\s]|$))|第\s*(?:\d+|[一二三四五六七八九十]+)\s*张(?:图|圖|照片)|(?:上一张|前一张)(?:图|圖)|\b(?:figure|fig\.?|image|img|photo)\s*#?\d+\b)/i;
+
+export function hasMultimodalReferenceOrIterativeEditSignal(rawText: string): boolean {
+  if (!rawText) return false;
+  if (INDEXED_FIGURE_OR_PHOTO_RE.test(rawText)) return true;
+  const lower = rawText.toLowerCase();
+  return MULTIMODAL_REVISION_OR_REFERENCE_PHRASES.some((kw) => lower.includes(kw));
+}
+
 export function hasExplicitGenerativeEngineSignal(rawText: string): boolean {
   if (!rawText) return false;
   const lower = rawText.toLowerCase();
@@ -658,12 +754,19 @@ export function hasExplicitGenerativeEngineSignal(rawText: string): boolean {
 
 /**
  * 智能匹配（isAutoRole=true）下的生成式媒体误判熔断门控：
- * 当用户未显式点名 Sora/可灵/Midjourney/--ar 等生图生视频引擎，且输入包含外部 URL/代码仓库理解、
- * 附件参考（“参考我给你发的这个视频”）、视频剪辑/配音配乐/脚本策划/抖音宣传片等对话式或工程制作信号时，
- * 严禁自动路由至 `image_generator` / `video_generator` 直投画面模式。
+ * 1) 当输入包含多图指代（图1/图2/Fig 1）、原图实物对比或对已生成图片的瑕疵纠偏反馈（且未携带 --ar/--sref 等无状态生图引擎 CLI 标志）时，
+ *    必须走对话型/多模态精修指令分支，严禁路由至 `image_generator` 从零编造脱离原图的摄影画面描写！
+ * 2) 当用户未显式点名 Sora/可灵/Midjourney/--ar 等生图生视频引擎，且输入包含外部 URL/代码仓库理解、
+ *    附件参考、视频剪辑/配音配乐/脚本策划/抖音宣传片等对话式或工程制作信号时，同样严禁路由至直投画面模式。
  */
 export function shouldExcludeGenerativeMediaInAutoRole(rawText: string): boolean {
   if (!rawText || !rawText.trim()) return false;
+  if (
+    hasMultimodalReferenceOrIterativeEditSignal(rawText) &&
+    !EXPLICIT_GEN_CLI_FLAG_RE.test(rawText)
+  ) {
+    return true;
+  }
   if (hasExplicitGenerativeEngineSignal(rawText)) {
     return false;
   }
