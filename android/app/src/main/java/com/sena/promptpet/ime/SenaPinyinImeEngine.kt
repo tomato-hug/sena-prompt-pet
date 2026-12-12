@@ -3251,7 +3251,8 @@ class SenaPinyinImeEngine(
                         val wt = pm.baseWeight +
                             SenaSceneAndColdStartOverlay.sceneBonusForWord(activeScene, pm.word) +
                             personalStore.computePersonalBoostScore(pm.word, nowMs)
-                        val multiCover = (spParts.size - 2) * LATTICE_EXTRA_SYL_COVER
+                        val touchedAtLeast3Syls = spParts.size >= 3 && sub.length > (spParts[0].length + spParts[1].length)
+                        val multiCover = if (touchedAtLeast3Syls) (spParts.size - 2) * LATTICE_EXTRA_SYL_COVER else 0
                         val dispTrunc = truncateSpacedPinyinToLetterBudget(pm.spacedPinyin, remLen).split("'")
                         val firstTok = dispTrunc.firstOrNull() ?: spParts[0]
                         edges.add(
@@ -3274,7 +3275,8 @@ class SenaPinyinImeEngine(
                         if (spParts.size < 2 || sub.length <= spParts[0].length) continue
                         val missing = (e.compactPinyin.length - sub.length).coerceAtLeast(1)
                         val wt = hw.dynamicWeight + personalStore.computePersonalBoostScore(e.word, nowMs)
-                        val multiCover = (spParts.size - 2).coerceAtLeast(0) * LATTICE_EXTRA_SYL_COVER
+                        val touchedAtLeast3Syls = spParts.size >= 3 && sub.length > (spParts[0].length + spParts[1].length)
+                        val multiCover = if (touchedAtLeast3Syls) (spParts.size - 2).coerceAtLeast(0) * LATTICE_EXTRA_SYL_COVER else 0
                         val dispTrunc = truncateSpacedPinyinToLetterBudget(e.spacedPinyin, remLen).split("'")
                         val firstTok = dispTrunc.firstOrNull() ?: spParts[0]
                         edges.add(

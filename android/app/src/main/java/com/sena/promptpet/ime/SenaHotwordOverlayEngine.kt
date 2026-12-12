@@ -625,11 +625,11 @@ class SenaHotwordOverlayEngine(
             minKAnonymity: Int = DEFAULT_OTA_MIN_K_ANONYMITY,
         ): HotwordAdmissionResult {
             val w = word.trim()
-            if (w.length !in 2..6) {
-                return HotwordAdmissionResult(false, rejectReason = HotwordAdmissionRejectReason.INVALID_WORD_LENGTH)
-            }
             if (ImePrivacyAndSceneGuard.containsSensitivePattern(w) || BLACKLIST_SUBSTRINGS.any { w.contains(it) }) {
                 return HotwordAdmissionResult(false, rejectReason = HotwordAdmissionRejectReason.SENSITIVE_OR_PRIVACY_PATTERN)
+            }
+            if (w.length !in 2..6) {
+                return HotwordAdmissionResult(false, rejectReason = HotwordAdmissionRejectReason.INVALID_WORD_LENGTH)
             }
             for (ch in w) {
                 if (!isStandardSimplifiedHotwordChar(ch)) {
