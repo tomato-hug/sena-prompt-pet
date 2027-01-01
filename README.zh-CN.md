@@ -2,10 +2,9 @@
 
 <img src="docs/assets/hero-banner.png" alt="星奈 Sena Prompt Pet — 按一下 Option+E，口语草稿变专业提示词" width="100%">
 
-### 打一句大白话，按一下 `⌥E`，原地变成专业提示词。
+### AI 理解人类话语的最后一公里。
 
-**星奈**是开源的提示词优化桌宠：把草稿改写成带约束和验收标准的专业提示词，
-打字时还会跟着你的节奏弹钢琴。
+**大模型再强，第一句话（提示词）仍然由人来写。** 这第一句话，就是人想表达的意思与 AI 能理解的指令之间的最后一公里。**星奈**解决的正是这最后一公里：在任何输入框打一句大白话，按一下 `⌥E`，原地变成带约束和验收标准的专业提示词。打字时，她还会跟着你的节奏弹钢琴。
 
 [![下载 macOS 版](https://img.shields.io/badge/下载-macOS_DMG-0D9488?style=for-the-badge&logo=apple&logoColor=white)](https://sena.douqu.online/)
 [![下载 Windows 版](https://img.shields.io/badge/下载-Windows_EXE-2563EB?style=for-the-badge&logo=windows&logoColor=white)](https://sena.douqu.online/)
@@ -40,6 +39,12 @@
 
 ---
 
+## 星奈为何存在：最后一公里
+
+大模型再进化，也要从人的一句话开始。后面的推理、编程、生成再强，都取决于这第一句话有没有把你的意思说准。「我想表达的」和「AI 理解到的」之间的这段距离，就是人机沟通的最后一公里——大多数 AI 结果不好用，问题都出在这里。
+
+星奈就是为这最后一公里而生的。你继续按自己习惯的方式说话，星奈把它变成带角色、约束和验收标准的专业提示词——原地改写、任何应用可用、8 秒内可撤回。模型越强，这第一句话越重要；星奈保证你的这句话，说得准。
+
 **在当前输入框写下草稿，按 macOS 的 `⌥E` 或 Windows 的 `Alt+E`，星奈就会把它改写成结构化的 AI 提示词。**
 
 在 Cursor 编辑器、ChatGPT 网页等支持的输入框里，你可以直接写回结果，也可以打开独立浮窗编辑。9 种内置专家风格和你创建的自定义风格可以跨应用复用。桌面上的星奈会跟着打字弹奏 17 首曲子，有 5 套皮肤和 6 种性格可选。
@@ -60,10 +65,10 @@ JWT（access token 15 分钟过期 + refresh token 轮换）；接口层
 
 | 平台 | 发布版本 | 安装包 |
 | --- | --- | --- |
-| macOS 13+ · Apple Silicon | v2.2.1 正式版 | [下载 DMG（已通过 Apple 公证）](https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.2.1/SenaPromptPet_2.2.1_aarch64.dmg) |
-| Windows 10（1809+）/ 11 · x64 | v2.2.1 正式版 | [下载 Windows 安装程序（EXE）](https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.2.1/SenaPromptPet_2.2.1_x64-setup.exe) |
+| macOS 13+ · Apple Silicon | v2.3.0-beta.3 正式版 | [下载 DMG（已通过 Apple 公证）](https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.3.0-beta.3/SenaPromptPet_2.3.0-beta.3_aarch64.dmg) |
+| Windows 10（1809+）/ 11 · x64 | v2.3.0-beta.3 正式版 | [下载 Windows 安装程序（EXE）](https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.3.0-beta.3/SenaPromptPet_2.3.0-beta.3_x64-setup.exe) |
 
-**桌面 v2.2.1** 修复了 v2.2.0 撤回的自动角色路由问题，五套皮肤全部回归（含第 5 套「草莓甜心」，专属道具与舞蹈），官方免费中转已内置（每月 100 次、零配置）。[完整更新日志](CHANGELOG.md)
+**桌面 v2.3.0-beta.3**（已转正为正式版）修复 Windows 富文本编辑器写回问题（Issue #20，如 WorkBuddy），新增 3 步首登引导、三通道模型卡片与官方中转配额治理（每月 100 次、零配置），五套皮肤保留。[完整更新日志](CHANGELOG.md)
 
 最新版 macOS 和 Windows 安装包可从[星奈下载页](https://sena.douqu.online/)获取。
 

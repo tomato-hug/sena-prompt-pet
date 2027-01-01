@@ -170,9 +170,9 @@ footer a{color:var(--mut)}
 <header class="hero">
   <div class="glow"></div>
   <div class="wrap" style="position:relative">
-    <span class="eyebrow">免费开源 · macOS / Windows · 国内直连</span>
+    <span class="eyebrow">AI 理解人类话语的最后一公里</span>
     <h1>提示词写不好，<br>不是你不会，是<span class="hl">懒得打框架。</span></h1>
-    <p class="sub">在<b>任何输入框</b>打一句大白话，按 <kbd>⌥E</kbd>，星奈原地改写成带角色、约束和验收标准的专业提示词。Claude Code、Cursor、ChatGPT、飞书，哪里打字哪里用。</p>
+    <p class="sub">大模型再强，<b>第一句话仍然由人来写</b>——这第一句话，就是你想表达的意思与 AI 能理解的指令之间的最后一公里。星奈解决的正是这最后一公里：在<b>任何输入框</b>打一句大白话，按 <kbd>⌥E</kbd>，原地改写成带角色、约束和验收标准的专业提示词。Claude Code、Cursor、ChatGPT、飞书，哪里打字哪里用。</p>
     <div class="cta-row">
       <a class="btn btn-p" href="#download">⬇ 免费下载</a>
       <a class="btn btn-s" href="https://github.com/tomato-hug/sena-prompt-pet" target="_blank" rel="noopener">⭐ GitHub 点 Star</a>
@@ -192,7 +192,7 @@ footer a{color:var(--mut)}
 <section>
   <div class="wrap">
     <h2>同一句话，两种命运</h2>
-    <p class="lead">你其实知道好提示词长什么样，只是凌晨一点不想为每个随手需求打一遍框架。这活儿，星奈替你打。</p>
+    <p class="lead">大模型再强，也要从你的这句话开始。「我想表达的」和「AI 理解到的」之间的距离，就是最后一公里——大多数 AI 结果不好用，问题都出在这里。你其实知道好提示词长什么样，只是凌晨一点不想为每个随手需求打一遍框架。这活儿，星奈替你打。</p>
     <div class="cmp">
       <div class="box before"><span class="tag">改写前 — 你随手打的</span>「帮我写个登录功能，要安全一点，错误处理好一点」</div>
       <div class="box after"><span class="tag">按 ⌥E 后 — 模型收到的</span>「实现用户登录模块：密码用 bcrypt 加盐哈希存储；JWT 会话（15 分钟 access token + 轮换 refresh token）；统一错误码区分校验失败（400）、密码错误（401）、连续失败 5 次锁定 15 分钟（423）。补齐登录成功、密码错误、账户锁定三种情况的单元测试。」</div>
@@ -257,8 +257,8 @@ footer a{color:var(--mut)}
       <div class="dcard hot">
         <h3>① 直接下载<span class="badge">推荐</span></h3>
         <p>选系统，点一下，装好就能用。默认国内高速直连线路，不挂梯子。</p>
-        <a class="dlbtn" id="dl-mac" href="https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.2.1/SenaPromptPet_2.2.1_aarch64.dmg" target="_blank" rel="noopener">🍎 下载 macOS 版<small id="dl-mac-sub">Apple Silicon · .dmg</small></a>
-        <a class="dlbtn" id="dl-win" href="https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.2.1/SenaPromptPet_2.2.1_x64-setup.exe" target="_blank" rel="noopener">🪟 下载 Windows 版<small id="dl-win-sub">x64 · 安装包 .exe</small></a>
+        <a class="dlbtn" id="dl-mac" href="https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.3.0-beta.3/SenaPromptPet_2.3.0-beta.3_aarch64.dmg" target="_blank" rel="noopener">🍎 下载 macOS 版<small id="dl-mac-sub">Apple Silicon · .dmg</small></a>
+        <a class="dlbtn" id="dl-win" href="https://github.com/tomato-hug/sena-prompt-pet/releases/download/v2.3.0-beta.3/SenaPromptPet_2.3.0-beta.3_x64-setup.exe" target="_blank" rel="noopener">🪟 下载 Windows 版<small id="dl-win-sub">x64 · 安装包 .exe</small></a>
         <p class="robenote" id="robenote">正在为你测速选最快线路…</p>
         <details>
           <summary>手动切换下载线路</summary>
@@ -301,8 +301,18 @@ footer a{color:var(--mut)}
       </div>
       <p class="warn">⚠️ 还在用 v2.1.4 或更早版本？那些版本的自动更新已失效——下载上方最新版覆盖安装即可（设置和数据保留）。v2.1.5 起自动更新正常。</p>
     </div>
-    <p class="rollback" style="background:#12351f;border:1px solid #4ade80;color:#bbf7d0;border-radius:10px;padding:10px 14px;font-size:14px;line-height:1.6">v2.2.0 已撤回，请覆盖安装 <b>v2.2.1</b>（数据保留）。五套皮肤已随修复版回归，官方免费中转已内置。</p>
-    <p class="vernote" id="vernote">最新版本 <span id="ver">v2.2.1</span> · <a href="https://github.com/tomato-hug/sena-prompt-pet/releases" target="_blank" rel="noopener">全部版本</a></p>
+    <p class="rollback" style="background:#12351f;border:1px solid #4ade80;color:#bbf7d0;border-radius:10px;padding:10px 14px;font-size:14px;line-height:1.6">v2.3.0-beta.3 已转正为正式版：修复 Windows 富文本编辑器（如 WorkBuddy）写回问题，新增 3 步首登引导与中转配额治理。装过旧版的请覆盖安装（数据保留）；v2.2.0 已撤回，勿再使用。</p>
+      <div style="background:rgba(20,184,166,.08);border:1px solid rgba(45,212,191,.35);border-radius:10px;padding:12px 16px;margin-top:10px;font-size:14px;line-height:1.7;text-align:left">
+        <b>v2.3.0 新特性</b>
+        <ul style="margin:6px 0 0 18px;padding:0">
+          <li><b>3 步首登引导</b>——欢迎 → 先试一次 → 完成，顶栏新增 <b>?</b> 速查抽屉。</li>
+          <li><b>Windows 写回修复</b>——WorkBuddy 等富文本编辑器写回后发送按钮可用、切会话草稿保留，撤销同步恢复。</li>
+          <li><b>三通道模型卡片</b>——官方免费通道 / 自带 DeepSeek / 自定义接口，底栏健康点一键速切。</li>
+          <li><b>中转配额治理</b>——每月 100 次 / 每日 25 次余量一目了然，额度用完一键切自有 Key。</li>
+          <li><b>伴读自检自愈</b>——星奈不趴输入框时一键诊断修复。</li>
+        </ul>
+      </div>
+    <p class="vernote" id="vernote">最新版本 <span id="ver">v2.3.0-beta.3</span> · <a href="https://github.com/tomato-hug/sena-prompt-pet/releases" target="_blank" rel="noopener">全部版本</a></p>
     <p style="text-align:center;margin-top:14px"><a href="https://alternativeto.net/software/sena-prompt-pet/about/?utm_source=badge&utm_medium=referral" target="_blank" rel="noopener"><img src="https://alternativeto.net/static/badges/badge-compact-color.svg" alt="Sena Prompt Pet | AlternativeTo" width="244" height="79" style="width:244px;height:79px"></a></p>
   </div>
 </section>
@@ -350,9 +360,9 @@ footer a{color:var(--mut)}
   var API='https://api.github.com/repos/tomato-hug/sena-prompt-pet';
   var GH_DL='https://github.com/tomato-hug/sena-prompt-pet/releases/download';
   var curPrefix='https://gh-proxy.com/';
-  var rawMacUrl=GH_DL+'/v2.2.1/SenaPromptPet_2.2.1_aarch64.dmg';
-  var rawWinUrl=GH_DL+'/v2.2.1/SenaPromptPet_2.2.1_x64-setup.exe';
-  var rawProbeUrl=GH_DL+'/v2.2.1/latest-stable.json';
+  var rawMacUrl=GH_DL+'/v2.3.0-beta.3/SenaPromptPet_2.3.0-beta.3_aarch64.dmg';
+  var rawWinUrl=GH_DL+'/v2.3.0-beta.3/SenaPromptPet_2.3.0-beta.3_x64-setup.exe';
+  var rawProbeUrl=GH_DL+'/v2.3.0-beta.3/latest-stable.json';
   function applyLinks(){
     document.getElementById('dl-mac').href=curPrefix+rawMacUrl;
     document.getElementById('dl-win').href=curPrefix+rawWinUrl;
@@ -411,7 +421,7 @@ footer a{color:var(--mut)}
   setTimeout(probeRoutes,2600);
   // 一键复制安装提示词（发给 WorkBuddy / 豆包等 AI 助手）
   function buildPrompt(){
-    var v=(document.getElementById('ver').textContent||'v2.2.1').trim();
+    var v=(document.getElementById('ver').textContent||'v2.3.0-beta.3').trim();
     var vn=v.replace(/^v/i,'');
     var mac='SenaPromptPet_'+vn+'_aarch64.dmg';
     var win='SenaPromptPet_'+vn+'_x64-setup.exe';

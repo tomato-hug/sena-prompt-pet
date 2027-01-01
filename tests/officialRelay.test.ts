@@ -190,7 +190,7 @@ test('relay exhaustion classifier, quota snapshot mutator, and header parser sta
   assert.equal(ensureInstallClientId('short'), ensureInstallClientId(''));
 });
 
-test('v2.2.1 distribution manifests (latest.json & latest-stable.json) and bundled fallback version are aligned and signed', () => {
+test('v2.3.0 distribution manifests (latest.json & latest-stable.json) are aligned and signed', () => {
   assert.equal(getBundledAppVersion(), '2.2.1');
   const repoRoot = path.resolve(import.meta.dirname, '..');
   const latest = JSON.parse(
@@ -204,10 +204,10 @@ test('v2.2.1 distribution manifests (latest.json & latest-stable.json) and bundl
     ['latest.json', latest],
     ['latest-stable.json', stable],
   ] as const) {
-    assert.equal(manifest.version, '2.2.1', `${name} must serve v2.2.1 (not withdrawn v2.2.0)`);
+    assert.equal(manifest.version, '2.3.0-beta.3', `${name} must serve v2.3.0-beta.3 (promoted stable, not withdrawn v2.2.0)`);
     for (const plat of ['darwin-aarch64', 'windows-x86_64'] as const) {
       const asset = manifest.platforms?.[plat];
-      assert.ok(asset?.url?.includes('/v2.2.1/'), `${name} ${plat} url must point to v2.2.1`);
+      assert.ok(asset?.url?.includes('/v2.3.0-beta.3/'), `${name} ${plat} url must point to v2.3.0-beta.3`);
       assert.ok(!asset.url.includes('/v2.2.0/'), `${name} ${plat} must not reference v2.2.0`);
       const sigText = Buffer.from(asset.signature, 'base64').toString('utf8').trim();
       const lines = sigText.split('\n');
