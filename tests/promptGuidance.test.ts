@@ -56,7 +56,8 @@ test('short drafts preserve scope independently of triage, expert selection and 
         assert.match(system, /不得把.*偏好量化成字数、页数或占比/);
         assert.equal(system.includes('@triage:'), triage === 'on');
         assert.ok(user.endsWith(input));
-        assert.match(user, /相同用量和计费周期/);
+        assert.match(user, /币种、税费.*相同用量和计费周期/);
+        assert.match(system, /用户明确要求占比时按原口径核对成稿/);
         assert.equal(user.includes('最小对照'), auto);
         assert.equal(result, '改写内容' + (mode === 'deep' ? guidance.appendixZh : ''));
       }
@@ -67,8 +68,8 @@ test('short drafts preserve scope independently of triage, expert selection and 
 test('role advice follows the task and keeps user-defined guidance', async (t) => {
   const rewrite = captureRewrites(t);
   const cases = [
-    ['product_manager', '先判断新手引导值不值得改短，别写需求文档', /仅改变待验证因素做最小对照/],
-    ['software_architect', '这个函数太慢了，加注释，不改接口', /重复计时.*结果一致性.*可复现步骤/],
+    ['product_manager', '先判断新手引导值不值得改短，别写需求文档', /维持现状.*实施成本.*仅改变待验证因素做最小对照/],
+    ['software_architect', '这个函数太慢了，加注释，不改接口', /先测基线.*耗时瓶颈.*重复计时.*结果一致性.*可复现步骤/],
     ['official_document', '起草通知', /方括号占位/],
     ['copywriting_strategist', '给同事写条提醒', /承诺边界/],
     ['visual_director', '改一下这个图标', /仅调整指定区域/],
