@@ -190,7 +190,7 @@ test('relay exhaustion classifier, quota snapshot mutator, and header parser sta
   assert.equal(ensureInstallClientId('short'), ensureInstallClientId(''));
 });
 
-test('distribution manifests match the promoted or current stable release and are signed', () => {
+test('distribution manifests serve the signed v2.3.1 stable release on both platforms', () => {
   const repoRoot = path.resolve(import.meta.dirname, '..');
   const packaged = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8'));
   assert.equal(getBundledAppVersion(), packaged.version);
@@ -206,8 +206,8 @@ test('distribution manifests match the promoted or current stable release and ar
     ['latest.json', latest],
     ['latest-stable.json', stable],
   ] as const) {
-    // The signed feed advances only after the new installers have been published.
-    assert.ok(['2.3.0-beta.3', '2.3.1'].includes(manifest.version), `${name} unexpected release`);
+    assert.equal(manifest.version, '2.3.1', `${name} must serve the stable release`);
+    assert.equal(manifest.rolloutPercentage, 100, `${name} expected full rollout`);
     for (const plat of ['darwin-aarch64', 'windows-x86_64'] as const) {
       const asset = manifest.platforms?.[plat];
       assert.ok(asset?.url?.includes(`/v${manifest.version}/`), `${name} ${plat} URL must match version`);
