@@ -3969,6 +3969,7 @@ pub fn run() {
             get_magic_shortcut_status,
             update_magic_shortcut,
             get_magic_state,
+            magic_optimizer::open_magic_review,
             confirm_magic_privacy_consent,
             trigger_magic_optimize_now,
             undo_last_magic_optimization,

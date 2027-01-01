@@ -712,7 +712,7 @@ export const PetWindowApp: React.FC = () => {
           triggerReactionCue('ear', 780);
           flashPerchedEmotion('curious', 2200);
         }
-      } else if (p.phase === 'failed_recover') {
+      } else if (p.phase === 'failed_recover' || p.phase === 'review_ready') {
         if (!rustPerchedRef.current) {
           requestArbitratedOverride('console_concern', 2400);
         } else {
@@ -1480,6 +1480,9 @@ export const PetWindowApp: React.FC = () => {
     triggerImpulse(0.018);
     void import('@tauri-apps/api/core')
       .then(({ invoke }) => {
+        if (magicState.phase === 'review_ready') {
+          return invoke('open_magic_review');
+        }
         if (magicState.canUndo) {
           return invoke('undo_last_magic_optimization');
         }
@@ -1551,7 +1554,8 @@ export const PetWindowApp: React.FC = () => {
     !isDormantSilent &&
     Boolean(
       magicState &&
-        (magicState.canTriggerCast ||
+        (magicState.phase === 'review_ready' ||
+          magicState.canTriggerCast ||
           magicState.canConfirmConsent ||
           magicState.canUndo)
     );

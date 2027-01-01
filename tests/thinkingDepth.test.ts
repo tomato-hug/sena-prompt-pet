@@ -114,8 +114,8 @@ test('deep protocol appendix adapts to Chinese vs English, never duplicates itse
     'software_architect'
   );
   assert.ok(zh.includes('# 推进与决策协议'));
-  assert.ok(zh.includes('3 版差异化方案'));
-  assert.ok(zh.includes('最强反方自证伪'));
+  assert.ok(!zh.includes('3 版差异化方案'));
+  assert.ok(zh.includes('反例检查'));
   assert.equal(
     buildDeepProtocolAppendix('排查 Tauri 窗口焦点闪烁根因', `# 角色设定\n架构师${zh}`),
     ''
@@ -127,7 +127,8 @@ test('deep protocol appendix adapts to Chinese vs English, never duplicates itse
     'software_architect'
   );
   assert.ok(en.includes('# Execution & Alignment Protocol'));
-  assert.ok(en.includes('3 distinct solution variants'));
+  assert.ok(en.includes('counterexamples'));
+  assert.ok(!en.includes('3 distinct solution variants'));
   assert.equal(
     buildDeepProtocolAppendix(
       'Design a distributed rate limiter',

@@ -270,6 +270,7 @@ export type MagicPhaseKind =
   | 'awaiting_consent'
   | 'casting'
   | 'pasting_back'
+  | 'review_ready'
   | 'success_undoable'
   | 'clipboard_fallback'
   | 'failed_recover';

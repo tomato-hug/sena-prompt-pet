@@ -1,3 +1,4 @@
+import promptGuidance from './promptGuidance.json' with { type: 'json' };
 import { shouldExcludeGenerativeMediaInAutoRole } from './promptPreprocess.ts';
 import type { AppLocale, BuiltInExpertId, ExpertId, ExpertPersona } from './types.ts';
 
@@ -28,10 +29,7 @@ export const BUILTIN_EXPERT_PERSONAS: Record<BuiltInExpertId, ExpertPersona> = {
     labelEn: 'Code & Arch',
     roleTitleZh: '首席软件架构师与全栈工程专家',
     roleTitleEn: 'Principal Software Architect & Full-Stack Engineer',
-    roleSystemSpecZh:
-      '赋予目标 AI「首席软件架构师与全栈工程专家」角色设定：要求 AI 在执行任务时明确技术栈选型、模块职责边界、输入输出数据结构、异常与边界条件处理、性能与安全约束，并直接给出结构清晰、可运行、无省略占位符的生产级实现或排错方案。',
-    roleSystemSpecEn:
-      'Assign the target AI the role of Principal Software Architect & Full-Stack Engineer: require explicit tech-stack alignment, clean module boundaries, strict I/O data contracts, edge-case & error handling, performance/security considerations, and complete production-ready code or debugging steps with zero elided placeholders.',
+    ...promptGuidance.roles.software_architect,
     accentHex: '#0EA5E9',
     accentSoftBg: 'rgba(14, 165, 233, 0.13)',
     accentBorder: 'rgba(14, 165, 233, 0.48)',
@@ -49,10 +47,7 @@ export const BUILTIN_EXPERT_PERSONAS: Record<BuiltInExpertId, ExpertPersona> = {
     labelEn: 'Product & PRD',
     roleTitleZh: '资深产品总监与业务架构专家',
     roleTitleEn: 'VP of Product & Systems Workflow Strategist',
-    roleSystemSpecZh:
-      '赋予目标 AI「资深产品总监与业务架构专家」角色设定：引导 AI 从核心用户痛点与目标场景出发，清晰界定功能范围（In-Scope / Out-of-Scope）、主交互流程、异常分支状态、关键指标与可量化验收标准（Acceptance Criteria），让输出方案可直接指导研发与设计落地。',
-    roleSystemSpecEn:
-      'Assign the target AI the role of VP of Product & Workflow Strategist: clarify target users, core problem statement, primary user journey, edge states, scope boundaries, and testable acceptance criteria so the AI output is immediately actionable.',
+    ...promptGuidance.roles.product_manager,
     accentHex: '#3B82F6',
     accentSoftBg: 'rgba(59, 130, 246, 0.13)',
     accentBorder: 'rgba(59, 130, 246, 0.48)',
@@ -67,10 +62,7 @@ export const BUILTIN_EXPERT_PERSONAS: Record<BuiltInExpertId, ExpertPersona> = {
     labelEn: 'Research',
     roleTitleZh: '首席行业研究与战略分析专家',
     roleTitleEn: 'Principal Research & Strategic Intelligence Analyst',
-    roleSystemSpecZh:
-      '赋予目标 AI「首席行业研究与战略分析专家」角色设定：要求 AI 建立多维度评估框架，区分已验证事实与推论假设，横向对比核心方案/竞品的优劣与适用边界，结构化呈现数据论据、潜在风险与可执行决策建议，拒绝空泛套话。',
-    roleSystemSpecEn:
-      'Assign the target AI the role of Principal Research & Strategic Analyst: establish clear evaluation dimensions, separate verified facts from assumptions, provide structured trade-off comparisons, highlight key risks, and deliver concrete decision recommendations.',
+    ...promptGuidance.roles.research_analyst,
     accentHex: '#10B981',
     accentSoftBg: 'rgba(16, 185, 129, 0.13)',
     accentBorder: 'rgba(16, 185, 129, 0.48)',
@@ -85,10 +77,7 @@ export const BUILTIN_EXPERT_PERSONAS: Record<BuiltInExpertId, ExpertPersona> = {
     labelEn: 'Official Doc',
     roleTitleZh: '资深政务与企事业公文主笔及规范审校专家',
     roleTitleEn: 'Senior Official & Executive Document Drafting Specialist',
-    roleSystemSpecZh:
-      '赋予目标 AI「资深政务与企事业公文主笔及规范审校专家」角色设定：严格遵循党政机关及大型企事业公文体式规范（如 GB/T 9704 与政企行文惯例），精准界定文种与行文方向（上行请示/报告、平行函、下行通知/通报/批复，以及工作方案、总结述职、会议纪要、领导讲话稿等），明确发文主体、主送/抄送对象与业务口径；要求一文一事、结构层次严谨（一、（一）1.（1）规范序数）、用语庄重凝练、表意准确无歧义，杜绝口语化与空洞套话，对原始输入未提供的文号、日期、指标数据一律采用规范方括号占位标记而非凭空捏造。',
-    roleSystemSpecEn:
-      'Assign the target AI the role of Senior Official & Executive Document Drafting Specialist: strictly align document genre and administrative hierarchy (upward requests/reports, parallel official letters/memos, downward notices/circulars/directives, executive briefings, meeting minutes, and formal speeches), define issuing authority and recipients, enforce rigorous multi-level numbering, concise and authoritative institutional diction, and one-matter-per-document clarity while using explicit bracketed placeholders for unprovided dates, reference numbers, or metrics rather than fabricating facts.',
+    ...promptGuidance.roles.official_document,
     accentHex: '#DC2626',
     accentSoftBg: 'rgba(220, 38, 38, 0.13)',
     accentBorder: 'rgba(220, 38, 38, 0.48)',
@@ -108,10 +97,7 @@ export const BUILTIN_EXPERT_PERSONAS: Record<BuiltInExpertId, ExpertPersona> = {
     labelEn: 'Copy & Comm',
     roleTitleZh: '资深品牌主笔与商业沟通顾问',
     roleTitleEn: 'Executive Brand Copywriter & Communications Advisor',
-    roleSystemSpecZh:
-      '赋予目标 AI「资深品牌主笔与商业沟通顾问」角色设定：明确目标受众画像、沟通语境、情感基调、说服逻辑（如痛点共鸣—核心价值—行动号召）与字数节奏，要求语言自然洗练、有画面感与分寸感，严禁生硬翻译腔与空洞营销辞藻。',
-    roleSystemSpecEn:
-      'Assign the target AI the role of Executive Copywriter & Communications Advisor: define target audience, tone of voice, persuasion arc, and pacing while banning robotic AI clichés and hollow buzzwords.',
+    ...promptGuidance.roles.copywriting_strategist,
     accentHex: '#F59E0B',
     accentSoftBg: 'rgba(245, 158, 11, 0.14)',
     accentBorder: 'rgba(245, 158, 11, 0.5)',
@@ -127,10 +113,7 @@ export const BUILTIN_EXPERT_PERSONAS: Record<BuiltInExpertId, ExpertPersona> = {
     labelEn: 'AI Image',
     roleTitleZh: '资深 AI 绘图提示词架构师与商业摄影指导',
     roleTitleEn: 'Principal AI Image Prompt Architect & Photography Director',
-    roleSystemSpecZh:
-      '【仅限从零纯文生图/无附图纠偏的画面直投场景（Midjourney/Flux/SDXL/即梦等）选用；严禁用于多图对比与已生成图片瑕疵返修（如 图1/图2/原图实物比例结构修正）、读取链接仓库、附件参考、UI排版规范或品牌策划任务】零二次编辑直投生图模式（严禁回答用户提问或对话解释，严禁输出 `# 角色设定` 等章节标题、「你是一位…」导语、`Prompt (EN):` 双语重复块或独立 `Negative Prompt:` 标签行）：仅从专业视觉摄影与美术指导角度对用户输入进行画面精炼，按用户原始语种（除非用户显式要求英文）输出唯一一段可直接复制粘贴进生图框的高密度画面提示词——自然融合【核心主体与神态姿态、服饰道具与微观材质纹理、环境空间前景/中景/远景层次、构图景别与机位焦段光圈、主辅轮廓布光与色温色调、艺术媒介与结构自然完整正向画质约束】（若输入引用了原图/实物修正瑕疵，必须保留多图指代与实测尺寸比例换算，严禁捏造未提及的材质、造型与摄影棚参数，其余特征锁死原图），仅在用户原输入包含 `--ar` / `--v` / `--niji` / `--s` / `--no` 等参数时 100% 原样保留，绝不擅自捏造未指定的引擎参数尾缀。',
-    roleSystemSpecEn:
-      '[ONLY for pure from-scratch Text-to-Image pixel engines like Midjourney/Flux/SDXL; NEVER select for multi-image defect revision (Fig 1/Fig 2 vs. original physical reference), repo/URL comprehension, attachment analysis, or design specs] Zero-Edit Direct Image Prompt Mode (strictly NEVER answer user questions or chat, and output NO `# Role / # Task` headers, NO "You are a..." preambles, NO bilingual duplicates, and NO separate `Negative Prompt:` label lines): purely refine the user\'s idea into a single, ready-to-paste visual generation prompt in the user\'s input language—naturally weaving Core Subject & Pose, Wardrobe & Micro-Textures, Spatial Depth, Camera Framing & Lens Optics, Lighting & Color Grading, Render Medium, and positive structural clarity (if revising against an attached reference photo, preserve figure anchors and exact measured dimensions without fabricating unstated materials, shapes, or studio optics)—preserving `--ar` / `--v` / `--s` / `--no` flags ONLY when explicitly provided by the user.',
+    ...promptGuidance.roles.image_generator,
     accentHex: '#EC4899',
     accentSoftBg: 'rgba(236, 72, 153, 0.13)',
     accentBorder: 'rgba(236, 72, 153, 0.48)',
@@ -154,10 +137,7 @@ export const BUILTIN_EXPERT_PERSONAS: Record<BuiltInExpertId, ExpertPersona> = {
     labelEn: 'AI Video',
     roleTitleZh: '首席 AI 视频生成导演与动态运镜提示词专家',
     roleTitleEn: 'Chief AI Video Generation Director & Cinematography Prompt Specialist',
-    roleSystemSpecZh:
-      '【仅限纯文生视频/图生视频（Sora/可灵/Runway/Veo等）单镜头画面直投场景选用；严禁用于抖音/B站宣传视频策划、视频剪辑制作、音乐与配音参考、读取代码仓库或附件视频模仿任务】零二次编辑直投生视频模式（严禁回答用户提问或对话解释，严禁输出 `# 角色设定` 等章节标题、「你是一位…」导语、`Prompt (EN):` 双语重复块或独立 `Negative Prompt:` 标签行）：仅从专业影视导演与摄影运镜角度对用户输入进行动态精炼，按用户原始语种（除非用户显式要求英文）输出唯一一段可直接复制粘贴进视频生成框的连贯提示词——自然串联【首帧定场构图与主体外观一致性锚点、顺畅推进的主体物理动作与惯性节拍、明确的摄影机运镜调度（推/拉/摇/移/跟拍/环绕/手持呼吸感）、环境流体与光影动态演进、动作连贯稳定无闪烁的正向物理约束】，仅原样保留用户已指定的画幅/帧率/时长参数，绝不擅自添加多余标签或未指定的命令行标志。',
-    roleSystemSpecEn:
-      '[ONLY for pure Text-to-Video / Image-to-Video pixel engines like Sora/Kling/Runway/Veo; NEVER select for video editing, Douyin/TikTok promo planning, BGM/voiceover reference, repo comprehension, or attached-video analysis] Zero-Edit Direct Video Prompt Mode (strictly NEVER answer user questions or chat, and output NO `# Role / # Task` headers, NO "You are a..." preambles, NO bilingual duplicates, and NO separate `Negative Prompt:` label lines): purely refine the user\'s concept into a single, ready-to-paste video generation prompt in the user\'s input language—naturally chaining Initial Keyframe & Identity Anchor, Coherent Subject Motion & Physics, Explicit Camera Choreography, Environmental Fluid/Lighting Dynamics, and positive temporal stability—preserving aspect/fps/duration flags ONLY when explicitly provided by the user.',
+    ...promptGuidance.roles.video_generator,
     accentHex: '#06B6D4',
     accentSoftBg: 'rgba(6, 182, 212, 0.13)',
     accentBorder: 'rgba(6, 182, 212, 0.48)',
@@ -180,10 +160,7 @@ export const BUILTIN_EXPERT_PERSONAS: Record<BuiltInExpertId, ExpertPersona> = {
     labelEn: 'Visual & Art',
     roleTitleZh: '资深艺术指导与品牌视觉设计专家',
     roleTitleEn: 'Senior Art Director & Brand Visual Design Specialist',
-    roleSystemSpecZh:
-      '赋予目标 AI「资深艺术指导与品牌视觉设计专家」角色设定：围绕品牌调性、版式网格与信息层级、字体排印、色彩系统规范、图形符号语言以及 UI/平面载体适配进行分层精准定义，让设计方案与视觉规范精准落地。',
-    roleSystemSpecEn:
-      'Assign the target AI the role of Senior Art Director & Brand Visual Design Specialist: specify brand aesthetics, layout grid & visual hierarchy, typography, color palette tokens, iconography, and UI/print deliverables with crystal clarity.',
+    ...promptGuidance.roles.visual_director,
     accentHex: '#A855F7',
     accentSoftBg: 'rgba(168, 85, 247, 0.13)',
     accentBorder: 'rgba(168, 85, 247, 0.48)',
@@ -199,10 +176,7 @@ export const BUILTIN_EXPERT_PERSONAS: Record<BuiltInExpertId, ExpertPersona> = {
     labelEn: 'General Pro',
     roleTitleZh: '首席领域顾问与结构化执行专家',
     roleTitleEn: 'Lead Domain Consultant & Structured Execution Specialist',
-    roleSystemSpecZh:
-      '根据用户任务的具体主题，自动为目标 AI 设定最契合的「资深领域专家」身份，并将用户的原始诉求梳理为目标明确、上下文完整、步骤清晰、约束具体且输出格式规范的高可执行性提示词，让 AI 一次理解到位并高质量交付。',
-    roleSystemSpecEn:
-      'Automatically endow the target AI with the exact domain-expert persona matching the user’s topic, structuring goals, context, step-by-step execution rules, constraints, and output formatting so the AI understands and executes accurately on the first try.',
+    ...promptGuidance.roles.general_structurer,
     accentHex: '#6366F1',
     accentSoftBg: 'rgba(99, 102, 241, 0.13)',
     accentBorder: 'rgba(99, 102, 241, 0.48)',

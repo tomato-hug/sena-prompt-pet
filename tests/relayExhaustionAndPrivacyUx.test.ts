@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import test, { beforeEach } from 'node:test';
 
 import { I18N_DICT } from '../src/shared/i18n.ts';
 import {
@@ -16,6 +16,12 @@ import {
   resolveRelayExhaustionKind,
 } from '../src/shared/relayExhaustionUx.ts';
 import type { ModelSettings, RelayQuotaSnapshot } from '../src/shared/types.ts';
+
+// These snapshots and the simulated server share a billing month ending Jan 1 (UTC+8).
+beforeEach((t) => {
+  const now = Date.parse('2026-12-15T12:00:00.000Z');
+  t.mock.method(Date, 'now', () => now);
+});
 
 function createBaseSettings(overrides?: Partial<ModelSettings>): ModelSettings {
   return {

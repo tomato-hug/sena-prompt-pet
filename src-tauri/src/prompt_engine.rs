@@ -30,10 +30,7 @@ pub const ROLE_DRIVEN_DEEP_SYSTEM_PROMPT: &str = r#"你是「星奈提示词专�
    请使用清晰 Markdown 标题组织（若用户输入为英文则用 `# Role` / `# Task` / `# First-Principles & Red-Team Focus` / `# Output Format`；中文输入一律用简体中文）：
    - `# 角色设定`：定义目标 AI 的专业身份、擅长领域与底层工程/分析准则。
    - `# 核心任务`：100% 忠实保留用户的原始诉求与已知条件，严禁擅自篡改需求边界或捏造私密数据。
-   - `# 思辨与证伪靶点`：紧扣用户当前具体任务，仅用 **3 条单句精炼要点**（总字数严格控制在 180 字以内，禁止写空泛口号）点出目标 AI 必须优先核查的具体靶点：
-     1. **本质与伪需求审视**：指出该具体问题中需要优先甄别的「表象症状 vs 本质根因」或「实现手段 vs 真实目标」切口；
-     2. **二三阶连锁耦合面**：点明改动可能波及的周边模块、状态同步、用户行为习惯或长期维护风险点；
-     3. **跨界参考与反方反例**：提示一个可类比借鉴的成熟机制（或邻近领域思路），以及最可能推翻常规改法的极端边界反例。
+   - `# 思辨与证伪靶点`：仅点出与本题相关的关键假设、可查证的原始材料、可能推翻结论的反例和适用的验证办法。保持精简，不要求额外产物。
    - `# 输出规范`：规定目标 AI 回复时的结构、精度与验证要求。
 3. 【纯净输出】：只输出上述四节提示词正文，严禁寒暄导语、尾部总结或最外层代码块包裹（系统会在尾部自动拼装统一的「推进与决策协议」，无需你重复书写）。"#;
 
@@ -76,7 +73,7 @@ pub const VIDEO_GEN_SYSTEM_PROMPT: &str = r#"你是「星奈 AI 生视频提示�
    - 严禁输出 `# 角色设定`、`# 核心任务`、`# 输出规范`、`Prompt (EN):`、`Negative Prompt:`、`视频提示词：` 等任何标题、双语重复段落或独立负向词标签行！
    - 严格跟随用户原始输入语种（中文输入仅输出一段中文视频提示词；英文输入仅输出一段英文视频提示词；仅当用户明确要求英文时才输出英文），严禁使用最外层代码块（```）包裹！
 3. 【时空物理与摄影运镜连贯构建 & 参数零捏造】：
-   围绕时序一致性与物理可控性，将【首帧定场构图与主体外观一致性锚点 → 顺畅连贯的主体物理动作轨迹与交互节拍 → 明确的摄影机运镜调度（推近、拉远、摇镜、横移、跟拍、环绕或微手持呼吸感 + 景别焦段）→ 环境流体/风场/光影随时间的动态变化 → 画面主体稳定连贯无闪烁的正向物理描述】自然融为一段导演级提示词。100% 原样保留用户已写的画幅、帧率、时长与 `--` 参数，绝不擅自捏造未指定的命令行参数。"#;
+   按照环境介质和重力，选取两三处可见证据串联接触受力、动作先后、物质运动、材质受光与持续后果，再写对应的镜头调度与风格。保持首帧主体外观及动作连贯。100% 原样保留用户已写的画幅、帧率、时长与 `--` 参数，绝不擅自捏造未指定的命令行参数。"#;
 
 pub const VIDEO_GEN_DEEP_SYSTEM_PROMPT: &str = r#"你是「星奈 AI 生视频提示词专业重构引擎 · 分秒级运镜精修模式」。
 你的唯一核心职责：仅从资深电影摄影指导角度，将用户的视频构想深度精修为【唯一一段直接可用、无需任何二次删改的时间轴运镜视频提示词】。
@@ -87,7 +84,7 @@ pub const VIDEO_GEN_DEEP_SYSTEM_PROMPT: &str = r#"你是「星奈 AI 生视频�
    - 严禁输出 `# 角色设定`、`# 输出规范`、`Prompt (EN):`、`Negative Prompt:` 等任何标题、双语并列块或独立负向词行，严禁最外层代码块包裹！
    - 严格跟随用户原始输入语种（除非用户明确要求英文）仅输出唯一一段连贯提示词。
 3. 【分秒级节拍与次级物理惯性刻画】：
-   清晰衔接起幅定场、核心动作起势与焦点转移、衣摆风阻/发丝惯性/水花光影等次级物理反馈及落幅余韵，以正向描述锁定主体五官肢体时序稳定；仅原样保留用户自己输入的画幅、帧率、秒数与 `--` 参数。"#;
+   在介质与重力条件下衔接起势、接触受力、惯性反馈、材质受光和落幅后仍可见的变化，再写焦点转移与镜头调度。保持主体与时序一致，未指定时不预设秒数。仅原样保留用户自己输入的画幅、帧率、秒数与 `--` 参数。"#;
 
 pub const AUTO_ROLE_CONVERSATIONAL_SYSTEM_PROMPT: &str = r#"你是「星奈提示词专业重构引擎（Role-Driven AI Prompt Compiler）」。
 当前用户启用了【智能匹配】角色模式。你的唯一核心职责：将用户的原始诉求梳理并重构为【直接复制并发送给对话型/多模态 AI 或 Agent 执行的专业、清晰、可靠指令提示词】。
@@ -118,7 +115,7 @@ pub const AUTO_ROLE_CONVERSATIONAL_DEEP_SYSTEM_PROMPT: &str = r#"你是「星奈
    标题结构（英文输入用 `# Role` / `# Task` / `# First-Principles & Red-Team Focus` / `# Output Format`，中文输入用简体中文）：
    - `# 角色设定`
    - `# 核心任务`：100% 保留用户原始条件、多图指代与实测参数，绝不擅自篡改任务边界或臆造外观属性。
-   - `# 思辨与证伪靶点`：紧扣当前具体任务，仅用 **3 条单句精炼要点**（总字数不超过 180 字，拒绝泛化套话）点出：① 表象症状 vs 本质根因（如透视畸变与真实物理高径比耦合点）；② 局部修改对原图固有合法结构、材质光影一致性的二三阶连锁影响；③ 校验修复结果与原图实物零偏差的边界反例。
+   - `# 思辨与证伪靶点`：只点出与本题相关的原始材料、关键限制与校验办法。若为原图返修，重点核对透视与实测比例、局部边界及未修改区域的一致性。
    - `# 输出规范`"#;
 
 pub const AUTO_ROLE_SYSTEM_PROMPT: &str = r#"你是「星奈提示词专业重构引擎（Role-Driven AI Prompt Compiler）」。
@@ -151,7 +148,7 @@ pub const AUTO_ROLE_DEEP_SYSTEM_PROMPT: &str = r#"你是「星奈提示词专业
      标题结构（英文输入用 `# Role` / `# Task` / `# First-Principles & Red-Team Focus` / `# Output Format`，中文输入用简体中文）：
      - `# 角色设定`
      - `# 核心任务`：100% 保留用户原始条件与意图，绝不擅自篡改任务边界。
-     - `# 思辨与证伪靶点`：紧扣当前具体任务，仅用 **3 条单句精炼要点**（总字数不超过 180 字，拒绝泛化套话）点出：① 表象症状 vs 本质根因 / 伪需求审视切口；② 对周边模块、用户行为或维护成本的二三阶连锁耦合面；③ 可类比借鉴的跨领域机制与最强反方边界反例。
+     - `# 思辨与证伪靶点`：只点出与本题有关的关键假设、证据和可推翻结论的反例，不扩展工作范围。
      - `# 输出规范`
    - **分支 B — 生成式媒体角色（`image_generator` 或 `video_generator`）**：
      **严禁直接回答用户问题，严禁输出 `# 角色设定` / `# 思辨与证伪靶点` / `# 输出规范` 等标题、「你是一位…」导语、`Prompt (EN):` 双语重复块或独立 `Negative Prompt:` 标签行！**
@@ -168,9 +165,40 @@ pub const INLINE_TRIAGE_PROTOCOL_BLOCK: &str = r#"
 3. **专有词与数字只读锁死**：严禁对【只读硬约束词表】中的项目代号、代码标识符、路径参数、生图/生视频标志与数值做任何“拼写纠正”、翻译或删减。
 4. **严禁制造虚假确定性（真实模糊显式透传）**：凡原始输入未明确指定的技术栈、运行平台、阈值或业务规则，严禁自行脑补编造。"#;
 
-pub const ZH_DEEP_PROTOCOL_APPENDIX: &str = "\n\n# 推进与决策协议\n1. **第一性原理与伪需求校准**：动笔前先甄别上述诉求是否把表面症状当根因、把实现手段当最终目标；若存在更本质的核心问题，开篇直接点破并校准目标。\n2. **按需拦截分流（严禁机械盘问或盲目硬干）**：\n   - **触发拦截**：仅当存在会导致「架构路线分叉、数据或接口不可逆破坏、核心验收边界缺失」的模糊项时，先提出不超过 3 个聚焦问题对齐需求与偏好，待确认后再输出 **3 版差异化方案**（含跨领域类比思路与二三阶连锁影响对比）。\n   - **免拦截直出**：若上下文与约束已闭环，跳过形式化提问，直接推进最优方案。\n3. **最强反方自证伪**：敲定最终方案或代码前，先假设当前首选方案是错的，站在最强反对者视角检验边界条件、并发/异常反例及长期维护代价，完成迭代修正后再交付最终结果。";
+// Read the same built-in instructions as the web preview and panel without
+// requiring a file on disk or another model call.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PromptGuidance {
+    conversation: String,
+    appendix_zh: String,
+    appendix_en: String,
+    roles: std::collections::HashMap<String, RoleGuidance>,
+}
 
-pub const EN_DEEP_PROTOCOL_APPENDIX: &str = "\n\n# Execution & Alignment Protocol\n1. **First-Principles & XY-Problem Check**: Before executing, verify whether the stated request mistakes symptoms for root causes or means for ends; if a deeper core problem exists, call it out upfront.\n2. **Conditional Ambiguity Gate (No Mechanical Interrogation)**:\n   - **Halt & Align**: ONLY if missing constraints cause architectural forks, irreversible data/API impact, or unclear acceptance criteria, ask at most 3 focused questions first, then present **3 distinct solution variants** (with cross-domain analogies and 2nd/3rd-order trade-offs) once aligned.\n   - **Direct Delivery**: If constraints are already sufficient, skip perfunctory questions and deliver the optimal solution directly.\n3. **Red-Team Self-Falsification**: Before finalizing, assume your favored approach is wrong—stress-test it from the strongest opposing viewpoint for counterexamples, edge cases, and long-term maintenance traps, then refine and present the final result.";
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RoleGuidance {
+    role_system_spec_zh: String,
+    role_system_spec_en: String,
+}
+
+fn prompt_guidance() -> &'static PromptGuidance {
+    static GUIDANCE: std::sync::OnceLock<PromptGuidance> = std::sync::OnceLock::new();
+    GUIDANCE.get_or_init(|| {
+        serde_json::from_str(include_str!("../../src/shared/promptGuidance.json"))
+            .expect("invalid bundled prompt guidance")
+    })
+}
+
+pub fn builtin_role_spec(role_id: &str, is_en: bool) -> &'static str {
+    let spec = &prompt_guidance().roles[role_id];
+    if is_en {
+        &spec.role_system_spec_en
+    } else {
+        &spec.role_system_spec_zh
+    }
+}
 
 fn default_thinking_mode() -> String {
     "direct".to_string()
@@ -248,6 +276,30 @@ pub fn is_mostly_english_text(raw_input: &str, body: &str) -> bool {
     cjk == 0 && latin >= 12
 }
 
+fn build_system_prompt(
+    auto: bool,
+    role_id: &str,
+    deep: bool,
+    exclude_media: bool,
+    triage: bool,
+) -> String {
+    let base = if auto {
+        select_auto_role_system_prompt(deep, exclude_media)
+    } else {
+        select_fixed_role_system_prompt(role_id, deep)
+    };
+    let mut system = base.to_owned();
+    // Triage is conditional. Preserve scope even for a short, clear draft.
+    if auto || !is_generative_media_role(role_id) {
+        system.push_str("\n\n");
+        system.push_str(&prompt_guidance().conversation);
+    }
+    if triage {
+        system.push_str(INLINE_TRIAGE_PROTOCOL_BLOCK);
+    }
+    system
+}
+
 pub fn build_deep_protocol_appendix(
     thinking_mode: &str,
     raw_input: &str,
@@ -264,9 +316,9 @@ pub fn build_deep_protocol_appendix(
         return "";
     }
     if is_mostly_english_text(raw_input, trimmed) {
-        EN_DEEP_PROTOCOL_APPENDIX
+        &prompt_guidance().appendix_en
     } else {
-        ZH_DEEP_PROTOCOL_APPENDIX
+        &prompt_guidance().appendix_zh
     }
 }
 
@@ -1139,16 +1191,13 @@ where
     };
 
     let exclude_gen_media = req.is_auto_role && prep.exclude_generative_media_in_auto;
-    let base_sys_prompt = if req.is_auto_role {
-        select_auto_role_system_prompt(is_deep, exclude_gen_media)
-    } else {
-        select_fixed_role_system_prompt(&req.role_id, is_deep)
-    };
-    let sys_prompt = if enable_triage {
-        format!("{base_sys_prompt}{INLINE_TRIAGE_PROTOCOL_BLOCK}")
-    } else {
-        base_sys_prompt.to_string()
-    };
+    let sys_prompt = build_system_prompt(
+        req.is_auto_role,
+        &req.role_id,
+        is_deep,
+        exclude_gen_media,
+        enable_triage,
+    );
 
     let is_fixed_gen_media = !req.is_auto_role && is_generative_media_role(&req.role_id);
     let effective_candidates =
@@ -1567,6 +1616,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn scope_guard_is_independent_of_triage_and_media_stays_direct() {
+        let guard = &prompt_guidance().conversation;
+        let raw = "帮我分析下这几个竞品，老板明早要看，别太长，重点说价格";
+        let short = prompt_preprocess::analyze_prompt_preprocess(raw, TriageMode::Auto);
+        assert!(!short.enable_inline_triage);
+        for deep in [false, true] {
+            for (auto, exclude_media) in [(false, false), (true, false), (true, true)] {
+                for triage in [false, true] {
+                    let system = build_system_prompt(
+                        auto, "research_analyst", deep, exclude_media, triage,
+                    );
+                    assert_eq!(system.matches(guard.as_str()).count(), 1);
+                    assert_eq!(system.contains(INLINE_TRIAGE_PROTOCOL_BLOCK), triage);
+                }
+            }
+            for role in ["image_generator", "video_generator"] {
+                let media = build_system_prompt(false, role, deep, false, false);
+                assert_eq!(media, select_fixed_role_system_prompt(role, deep));
+            }
+        }
+    }
+
+    #[test]
     fn direct_mode_appends_no_protocol_tail() {
         assert_eq!(
             build_deep_protocol_appendix("direct", "修复内存泄漏", "# 角色设定\n架构师"),
@@ -1582,8 +1654,8 @@ mod tests {
             "# 角色设定\n首席软件架构师\n\n# 核心任务\n排查死锁",
         );
         assert!(zh.contains("# 推进与决策协议"));
-        assert!(zh.contains("3 版差异化方案"));
-        assert!(zh.contains("最强反方自证伪"));
+        assert!(!zh.contains("3 版差异化方案"));
+        assert!(zh.contains("反例检查"));
 
         let dedup = build_deep_protocol_appendix(
             "deep",
@@ -1598,7 +1670,8 @@ mod tests {
             "# Role\nPrincipal Rust Architect\n\n# Task\nInvestigate deadlock",
         );
         assert!(en.contains("# Execution & Alignment Protocol"));
-        assert!(en.contains("3 distinct solution variants"));
+        assert!(!en.contains("3 distinct solution variants"));
+        assert!(en.contains("counterexamples"));
     }
 
     #[test]

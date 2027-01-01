@@ -1,3 +1,5 @@
+import { constraintChanges } from './constraintAudit.ts';
+
 export type TriageMode = 'auto' | 'on' | 'off';
 
 export type ExemptReason =
@@ -316,7 +318,7 @@ export function detectExemptionReason(losslessText: string): ExemptReason | null
     (trimmed.startsWith('```') &&
       trimmed.endsWith('```') &&
       trimmed.slice(3, -3).indexOf('```') === -1) ||
-    prose.trim().length < 8
+    !prose.trim() || (prose.trim().length < 8 && isCodeLineLikely(prose))
   ) {
     return 'code_or_regex_heavy';
   }
@@ -830,6 +832,22 @@ export function parseTriageHeaderLine(line: string): ParsedTriageMeta | null {
   };
 }
 
+export function auditConstraintChanges(raw: string, output: string): string[] {
+  const source = stripFencedCodeBlocks(raw);
+  return constraintChanges(source, stripFencedCodeBlocks(output), hasOralSelfCorrection(source));
+}
+
+function containsLiteral(hay: string, needle: string): boolean {
+  if (!needle) return true;
+  for (let i = hay.indexOf(needle); i >= 0; i = hay.indexOf(needle, i + 1)) {
+    const end = i + needle.length;
+    if (/^[0-9]/.test(needle) && /[0-9]\.?$/.test(hay.slice(Math.max(0, i - 2), i))) continue;
+    if (/[0-9]$/.test(needle) && /^(?:[0-9]|\.[0-9])/.test(hay.slice(end, end + 2))) continue;
+    return true;
+  }
+  return false;
+}
+
 export function auditHardTokenFidelity(
   mustKeepTokens: string[],
   optimizedPrompt: string
@@ -838,9 +856,13 @@ export function auditHardTokenFidelity(
   const hayLower = optimizedPrompt.toLowerCase();
   const compactHay = hayLower.replace(/\s+/g, '');
   return mustKeepTokens.filter((tok) => {
+    if (/^https?:\/\//i.test(tok)) {
+      return !Array.from(optimizedPrompt.matchAll(/https?:\/\/[^\s'"`“”‘’<>()（）【】\[\]「」『』《》，。！？；、]+/gi))
+        .some(m => m[0].replace(/[.,;:!?]+$/, '') === tok);
+    }
     const needle = tok.toLowerCase();
     const compactNeedle = needle.replace(/\s+/g, '');
-    return !hayLower.includes(needle) && !compactHay.includes(compactNeedle);
+    return !containsLiteral(hayLower, needle) && !containsLiteral(compactHay, compactNeedle);
   });
 }
 

@@ -4,6 +4,7 @@ import { HelpCheatSheetDrawer } from './HelpCheatSheetDrawer';
 import { OnboardingWizard, detectIsMac, formatShortcutForDisplay } from './OnboardingWizard';
 import type { OnboardingEntry } from './OnboardingWizard';
 import { UpdateBanner } from './UpdateBanner';
+import { PromptReviewDialog, type PromptReview } from './PromptReviewDialog';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
@@ -75,7 +76,8 @@ import {
   resolvePersona,
   saveCustomPersonas,
 } from '../shared/personas';
-import { appendMissingHardConstraints } from '../shared/promptPreprocess';
+import { appendMissingHardConstraints, auditConstraintChanges, detectExemptionReason } from '../shared/promptPreprocess';
+import { isGenerativeMediaRole } from '../shared/thinkingDepth';
 import {
   computeSessionFrozenSlotIds,
   loadRoleShelfState,
@@ -257,6 +259,21 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
     null
   );
   const [missingHardTokens, setMissingHardTokens] = useState<string[]>([]);
+  const [flagged, setFlagged] = useState<{ original: string; changes: string[] } | null>(null);
+  const [review, setReview] = useState<PromptReview | null>(null);
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let active = true;
+    const listening = import('@tauri-apps/api/webviewWindow').then(({ getCurrentWebviewWindow }) =>
+      getCurrentWebviewWindow().listen<PromptReview>('sena://prompt-review', ({ payload }) => {
+        if (active) setReview(payload);
+      })
+    );
+    return () => {
+      active = false;
+      void listening.then(unlisten => unlisten());
+    };
+  }, []);
   const [isGenerating, setIsGenerating] = useState(false);
   // ⌘/Ctrl+Enter 不受按钮 disabled 约束；流式结果走全局事件且不带请求编号，
   // 并发两次会把两路输出交错拼进同一结果，因此用 ref 同步拦截重入。
@@ -1226,6 +1243,7 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
     if (decision.shouldClear) {
       isComposingRef.current = false;
       setRestorableDraft(decision.savedDraft);
+      setFlagged(null);
       setRawInput('');
       setOptimizedPrompt('');
       setTriageMeta(null);
@@ -2062,7 +2080,7 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
   };
 
   const handleAppendMissingConstraints = () => {
-    if (!missingHardTokens.length || !optimizedPrompt.trim()) return;
+    if (flagged || !missingHardTokens.length || !optimizedPrompt.trim()) return;
     const patched = appendMissingHardConstraints(
       optimizedPrompt,
       missingHardTokens,
@@ -2098,6 +2116,7 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
     setIsGenerating(true);
     setShowModelQuickPopover(false);
     setRestorableDraft(null);
+    setFlagged(null);
     setErrorMsg(null);
     setCopied(false);
     setOptimizedPrompt('');
@@ -2156,6 +2175,11 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
         },
       });
       setOptimizedPrompt(finalPrompt);
+      const exemption = detectExemptionReason(cleanInput);
+      if (!isGenerativeMediaRole(finalExpertId) && (!exemption || exemption === 'short_clear')) {
+        const changes = auditConstraintChanges(cleanInput, finalPrompt);
+        if (changes.length) setFlagged({ original: cleanInput, changes });
+      }
       triggerInteractionSfx('optimize_done');
       onOptimizeDone?.(finalExpertId);
       lastLocalInputAtRef.current = Date.now();
@@ -2575,6 +2599,7 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
         ['--role-soft-bg' as string]: activeSoftBg,
       }}
     >
+      {review && <PromptReviewDialog review={review} locale={locale} onDismiss={() => setReview(null)} />}
       {pointerSide !== 'none' && (
         <div
           className={`sena-panel-pointer ${
@@ -4772,6 +4797,7 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
                     onClick={() => {
                       setRawInput('');
                       setOptimizedPrompt('');
+                      setFlagged(null);
                       setTriageMeta(null);
                       setMissingHardTokens([]);
                       setRestorableDraft(null);
@@ -5095,7 +5121,19 @@ export const PromptOptimizerPanel: React.FC<PromptOptimizerPanelProps> = ({
                 </div>
               )}
 
-              {!isGenerating && missingHardTokens.length > 0 && (
+              {!isGenerating && flagged && (
+                <div className="sena-fidelity-bar" role="status">
+                  <div className="sena-fidelity-copy">
+                    <AlertTriangle size={12} className="sena-fidelity-icon" />
+                    <span>{locale === 'en' ? 'Check constraints · ' : '条件可能有变 · '}{flagged.changes.join(' / ')}</span>
+                  </div>
+                  <button className="sena-fidelity-append-btn" type="button"
+                    onClick={() => setReview({ ...flagged, missing: missingHardTokens, result: optimizedPrompt })}>
+                    {locale === 'en' ? 'Review' : '核对改动'}
+                  </button>
+                </div>
+              )}
+              {!isGenerating && !flagged && missingHardTokens.length > 0 && (
                 <div className="sena-fidelity-bar">
                   <div className="sena-fidelity-copy">
                     <AlertTriangle size={12} className="sena-fidelity-icon" />

@@ -1,3 +1,4 @@
+import promptGuidance from './promptGuidance.json' with { type: 'json' };
 import { isTauriRuntime } from './bridge.ts';
 import { getPersonaRoleTitle, getPersonaSystemSpec } from './personas.ts';
 import {
@@ -637,7 +638,7 @@ const WEB_FIXED_DEEP_ROLE_PROMPT = `你是「星奈提示词专业重构引擎�
 1. 严禁直接回答用户问题或代写代码/正文，只输出发给目标 AI 的指令提示词。
 2. 使用清晰 Markdown 标题组织（中文输入用简体中文：# 角色设定 / # 核心任务 / # 思辨与证伪靶点 / # 输出规范；英文输入用英文：# Role / # Task / # First-Principles & Red-Team Focus / # Output Format）：
    - # 核心任务：100% 保留用户已知事实与原始诉求，严禁篡改需求边界或臆造业务数据。
-   - # 思辨与证伪靶点：针对当前具体问题，仅用 3 条单句要点精炼点出（总字数不超过 180 字）：① 本质根因与潜在伪需求审视点；② 对周边模块、用户行为或维护成本的二三阶连锁耦合面；③ 可借鉴的跨领域同类机制与最强反方边界反例。
+   - # 思辨与证伪靶点：只点出与本题有关的关键假设、证据和可推翻结论的反例，不扩展工作范围。
 3. 不要输出泛化口号，不要包裹最外层代码块（系统会自动追加标准决策协议）。`;
 
 const WEB_IMAGE_GEN_PROMPT = `你是「星奈 AI 生图提示词直投编译引擎（Direct-to-Diffusion Image Prompt Compiler）」。
@@ -660,14 +661,14 @@ const WEB_VIDEO_GEN_PROMPT = `你是「星奈 AI 生视频提示词直投导演�
 你的唯一核心职责：将用户的动态想法直接编译为【可一键粘贴至 Sora、Runway Gen-3/Gen-4、Kling 可灵、即梦 Seedance、Wan 万相、Veo、海螺、Vidu 的纯净视频生成提示词】。
 铁律：
 1. 【零元指令污染】：严禁输出 # 角色设定、# 核心任务、# 执行要求与约束、# 输出规范、# Role、# Task 等对话式标题，严禁输出“你是一位…”角色扮演导语或寒暄解释！
-2. 【五维时空运镜构建】：自然连贯刻画：① 首帧定场构图与主体外观一致性锚点（自动适配文生视频 T2V 或图生视频首尾帧 I2V）；② 按时间推进的主体物理动作轨迹与交互节拍（如 [0s-3s] … [3s-6s] … 或单镜头连续动态流）；③ 明确的摄影机运镜调度（缓慢推近 Push-in、拉远 Pull-out、摇镜 Pan/Tilt、横移 Truck、跟拍 Tracking、环绕 Orbit、升降 Crane 或手持呼吸感 + 焦段景深）；④ 环境风场/流体/光影随时间的动态变化；⑤ 画面主体稳定连贯无闪烁的正向物理约束。
+2. 依据环境介质和重力，选取两三处可见证据串联接触受力、动作惯性、材质受光和持续后果，再写运镜与风格。保持首帧主体外观和动作连贯，未指定时不预设秒数。
 3. 【语种与参数保真】：严格按原输入语种输出唯一一段纯净视频提示词，100% 保留用户指定的 --ar、帧率、秒数等参数。`;
 
 const WEB_VIDEO_GEN_DEEP_PROMPT = `你是「星奈 AI 生视频提示词直投导演引擎 · 分秒级运镜精修模式」。
 你的唯一核心职责：将用户的视频构想精修为【时间轴动量闭环、物理一致性极强的直投视频生成提示词】。
 铁律：
 1. 严禁输出 # 角色设定 / # 核心任务 / # 输出规范 等对话式元标题或“你是一位…”导语！
-2. 精细拆解分秒级动作节拍（如 [0s-2s] 定场与起势 → [2s-5s] 核心物理交互与焦点转移 → [5s-8s] 运镜落幅与光影余韵）、运动惯性与流体次级物理反馈、镜头焦段与焦点拉移（Rack Focus），并以正向描述锁定主体时序一致性。
+2. 先按环境介质与重力写动作起因、接触受力、惯性和持续后果，再描述光影与镜头变化。保持主体与时序一致，未指定时不预设秒数。
 3. 严格按原输入语种输出唯一一段纯净视频提示词，100% 保留用户原始参数。`;
 
 export const WEB_AUTO_CONVERSATIONAL_ROLE_PROMPT = `你是「星奈提示词专业重构引擎（Role-Driven AI Prompt Compiler）」。
@@ -686,7 +687,7 @@ export const WEB_AUTO_DEEP_CONVERSATIONAL_ROLE_PROMPT = `你是「星奈提示�
 铁律：
 1. 第 1 行必须且只能严格输出：@role:<角色ID>|<精准专家头衔>（若涉及多模态图像瑕疵精修与实物结构还原、视频编导剪辑等细分领域，可基于 visual_director 或 general_structurer 拟定精准资深专家头衔）。
 2. 【严禁误判为脱离原图的从零文生图/生视频描写（零幻觉铁律）】：当前任务不是脱离上下文的纯文生图/生视频描写词！若引用 图1/图2/提供的原图/实物 指出生成瑕疵或补充物理尺寸，必须 100% 保留多图指代锚点、将实测尺寸严格用于几何比例校准、精准限定局部伪影消除边界，严禁脑补原文未提及的材质、部件造型、纯色背景或 85mm/f/8 等摄影参数，明确要求其余外观特征 100% 锁死原图实物！对项目仓库链接、参考附件要求同样 100% 保留。
-3. 标题结构（中文：# 角色设定 / # 核心任务 / # 思辨与证伪靶点 / # 输出规范；英文：# Role / # Task / # First-Principles & Red-Team Focus / # Output Format），其中 # 思辨与证伪靶点仅用 ≤180 字的 3 条单句点出本质根因、二三阶耦合面与反方边界反例；严禁寒暄或包裹最外层代码块。`;
+3. 标题结构（中文：# 角色设定 / # 核心任务 / # 思辨与证伪靶点 / # 输出规范；英文：# Role / # Task / # First-Principles & Red-Team Focus / # Output Format），其中 # 思辨与证伪靶点只点出与本题有关的关键假设、证据和可推翻结论的反例，不扩展工作范围；严禁寒暄或包裹最外层代码块。`;
 
 const WEB_AUTO_ROLE_PROMPT = `你是「星奈提示词专业重构引擎（Role-Driven AI Prompt Compiler）」。
 你的唯一核心职责：先从候选角色列表中为用户的原始需求匹配最契合的专业角色（若均不完全贴切，可自主拟定最精准的领域专家头衔），随后重构为最契合目标模型的专业提示词。
@@ -698,7 +699,7 @@ const WEB_AUTO_ROLE_PROMPT = `你是「星奈提示词专业重构引擎（Role-
    - 凡涉及「针对已生成图片的瑕疵纠偏反馈、多图对比（图1/图2/提供的原图/实物比例结构修正）、局部擦除改图、吸收理解项目/代码仓库/URL、参考已发送的视频/文档附件、制作抖音/B站/小红书宣传视频、视频剪辑风格/配乐/配音模仿、脚本口播策划、Remotion/代码制作视频」等依赖上下文附图或工程梳理的任务，**严禁选择 image_generator 或 video_generator**，必须归入【分支 A — 对话型顾问角色】梳理为清晰且零幻觉的执行指令！
 3. 紧随头部标记后按所选角色类型双轨分流输出正文（严禁直接回答用户问题）：
    - 【分支 A — 对话型顾问角色（如 software_architect / product_manager / research_analyst / official_document / copywriting_strategist / visual_director / general_structurer）】：使用清晰 Markdown 标题组织（中文：# 角色设定 / # 核心任务 / # 执行要求与约束 / # 输出规范；英文：# Role / # Task / # Requirements & Constraints / # Output Format）。
-   - 【分支 B — 生成式媒体角色（仅当确认为无附图纠偏依赖的纯生图/纯生视频引擎直投，且 <角色ID> 为 image_generator 或 video_generator 时）】：严禁输出 # 角色设定 / # 核心任务 / # 输出规范 等对话式标题或“你是一位…”导语！直接输出纯净画面/时空运镜提示词正文，并 100% 原样保留 --ar、--v、85mm、f/1.8 等参数。`;
+   - 【分支 B — 生成式媒体角色（仅当确认为无附图纠偏依赖的纯生图/纯生视频引擎直投，且 <角色ID> 为 image_generator 或 video_generator 时）】：严禁输出 # 角色设定 / # 核心任务 / # 输出规范 等对话式标题或“你是一位…”导语！按用户指定或原语种输出唯一一段纯净画面/时空运镜提示词正文，仅原样保留用户已指定的参数。`;
 
 const WEB_AUTO_DEEP_ROLE_PROMPT = `你是「星奈提示词专业重构引擎（Role-Driven AI Prompt Compiler · 深度思辨模式）」。
 你的唯一核心职责：先匹配最契合的专业角色，再按角色类型输出高严谨指令提示词或大师级直投生成媒体提示词。
@@ -706,8 +707,8 @@ const WEB_AUTO_DEEP_ROLE_PROMPT = `你是「星奈提示词专业重构引擎（
 1. 第 1 行必须且只能严格输出：@role:<角色ID>|<精准专家头衔>
 2. 【生图/生视频角色准入红线】：仅当用户明确旨在从零生成投喂给 Midjourney/Flux/Sora/可灵等纯生图/生视频模型的画面运镜词时，才允许选用 image_generator 或 video_generator；凡涉及对已生成图片的瑕疵纠偏、多图对比（图1/图2/原图/实物比例修正）、理解项目/链接、参考附件视频的剪辑/样式/音乐/语音、策划制作抖音/宣传视频等任务，严禁选用生图/生视频角色，一律走【分支 A】梳理高可靠且零幻觉的执行指令！
 3. 紧随头部标记后按所选角色分流输出（严禁直接回答用户问题）：
-   - 【分支 A — 对话型顾问角色】：标题结构（中文：# 角色设定 / # 核心任务 / # 思辨与证伪靶点 / # 输出规范；英文：# Role / # Task / # First-Principles & Red-Team Focus / # Output Format），其中 # 思辨与证伪靶点仅用 ≤180 字的 3 条单句点出本质根因、二三阶耦合面与反方边界反例。
-   - 【分支 B — 生成式媒体角色（image_generator 或 video_generator）】：严禁输出 # 角色设定 / # 思辨与证伪靶点 / # 输出规范 等对话标题！直接输出精修光学微观材质或分秒级运镜调度的纯净生图/生视频提示词，100% 保留 --ar / --v 等参数。
+   - 【分支 A — 对话型顾问角色】：标题结构（中文：# 角色设定 / # 核心任务 / # 思辨与证伪靶点 / # 输出规范；英文：# Role / # Task / # First-Principles & Red-Team Focus / # Output Format），其中 # 思辨与证伪靶点只点出与本题有关的关键假设、证据和可推翻结论的反例，不扩展工作范围。
+   - 【分支 B — 生成式媒体角色（image_generator 或 video_generator）】：严禁输出 # 角色设定 / # 思辨与证伪靶点 / # 输出规范 等对话标题！按用户指定或原语种只输出一段纯净的生图/生视频提示词。生图刻画光影材质，生视频先写物理因果再写运镜，仅原样保留用户已指定的参数。
 4. 不要输出寒暄或最外层代码块。`;
 
 const WEB_INLINE_TRIAGE_BLOCK = `
@@ -962,7 +963,10 @@ export async function runRolePromptOptimization(params: {
         : isDeep
           ? WEB_FIXED_DEEP_ROLE_PROMPT
           : WEB_FIXED_ROLE_PROMPT;
-  const sysPrompt = enableTriage ? `${baseSys}${WEB_INLINE_TRIAGE_BLOCK}` : baseSys;
+  // Clear, short requests need the same scope guard even when triage is skipped.
+  const sysPrompt = baseSys
+    + (isFixedGenMedia ? '' : `\n\n${promptGuidance.conversation}`)
+    + (enableTriage ? WEB_INLINE_TRIAGE_BLOCK : '');
 
   const reqHeaders: Record<string, string> = {
     'Content-Type': 'application/json',

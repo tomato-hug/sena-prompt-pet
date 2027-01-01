@@ -1,3 +1,7 @@
+#[path = "constraint_audit.rs"]
+mod constraint_audit;
+pub use constraint_audit::audit_constraint_changes;
+
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
@@ -382,7 +386,8 @@ pub fn detect_exemption_reason(lossless_text: &str) -> Option<ExemptReason> {
         && trimmed.ends_with("```")
         && trimmed.len() >= 6
         && !trimmed[3..trimmed.len() - 3].contains("```"))
-        || prose.trim().chars().count() < 8
+        || prose.trim().is_empty()
+        || (prose.trim().chars().count() < 8 && is_code_line_likely(&prose))
     {
         return Some(ExemptReason::CodeOrRegexHeavy);
     }
@@ -1475,6 +1480,23 @@ pub fn parse_triage_header_line(line: &str) -> Option<ParsedTriageMeta> {
     }
 }
 
+fn contains_literal(hay: &str, needle: &str) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    let starts_num = needle.as_bytes()[0].is_ascii_digit();
+    let ends_num = needle.as_bytes()[needle.len() - 1].is_ascii_digit();
+    hay.match_indices(needle).any(|(i, _)| {
+        let left = &hay[..i];
+        let right = &hay[i + needle.len()..];
+        let partial_left = starts_num && left.strip_suffix('.').unwrap_or(left)
+            .as_bytes().last().is_some_and(u8::is_ascii_digit);
+        let partial_right = ends_num && right.strip_prefix('.').unwrap_or(right)
+            .as_bytes().first().is_some_and(u8::is_ascii_digit);
+        !partial_left && !partial_right
+    })
+}
+
 pub fn audit_hard_token_fidelity(
     must_keep_tokens: &[String],
     optimized_prompt: &str,
@@ -1488,8 +1510,16 @@ pub fn audit_hard_token_fidelity(
         .iter()
         .filter(|tok| {
             let needle = tok.to_lowercase();
+            if needle.starts_with("https://") || needle.starts_with("http://") {
+                static URL: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+                    regex::Regex::new(r#"(?i)https?://[^\s'"`“”‘’<>()（）【】\[\]「」『』《》，。！？；、]+"#).unwrap()
+                });
+                return !URL.find_iter(optimized_prompt).any(|m| {
+                    m.as_str().trim_end_matches([',', '.', ';', ':', '!', '?']) == tok.as_str()
+                });
+            }
             let compact_needle: String = needle.chars().filter(|c| !c.is_whitespace()).collect();
-            !hay_lower.contains(&needle) && !compact_hay.contains(&compact_needle)
+            !contains_literal(&hay_lower, &needle) && !contains_literal(&compact_hay, &compact_needle)
         })
         .cloned()
         .collect()

@@ -227,6 +227,26 @@ pub struct OriginalTextVault {
     pub created_at: Instant,
 }
 
+// A review never enters the undo vault or a broadcast event. Only the optimizer
+// window receives the draft pair, on an explicit click before the bubble expires.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct PromptReview {
+    original: String,
+    result: String,
+    changes: Vec<String>,
+    missing: Vec<String>,
+}
+
+fn review_changes(raw: &str, result: &str, role: &str) -> Vec<String> {
+    use crate::prompt_preprocess::{audit_constraint_changes, detect_exemption_reason, ExemptReason};
+    if prompt_engine::is_generative_media_role(role)
+        || !matches!(detect_exemption_reason(raw), None | Some(ExemptReason::ShortClear))
+    {
+        return Vec::new();
+    }
+    audit_constraint_changes(raw, result)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MagicPhase {
     Idle,
@@ -248,6 +268,10 @@ pub enum MagicPhase {
     PastingBack {
         anchor: SourceAnchor,
         role_title: String,
+    },
+    ReviewReady {
+        review: Box<PromptReview>,
+        expires_at: Instant,
     },
     SuccessUndoable {
         anchor: SourceAnchor,
@@ -449,8 +473,41 @@ impl MagicOptimizerController {
             self.phase,
             MagicPhase::SuggestReady { .. }
                 | MagicPhase::AwaitingConsent { .. }
+                | MagicPhase::ReviewReady { .. }
                 | MagicPhase::SuccessUndoable { .. }
         )
+    }
+
+    // Only an active generation may advance to paste. A review is mutually
+    // exclusive with pasting, clipboard fallback and undo.
+    fn prepare_writeback(
+        &mut self,
+        generation: u64,
+        role: &str,
+        badge: &str,
+        result: &str,
+        missing: Vec<String>,
+    ) -> Option<String> {
+        if !matches!(self.phase, MagicPhase::CastingMagic { generation: g, .. } if g == generation) {
+            return None;
+        }
+        let vault = self.vault.as_mut()?;
+        let original = vault.original_text.clone();
+        let changes = review_changes(&original, result, role);
+        if !changes.is_empty() || (!missing.is_empty() && !prompt_engine::is_generative_media_role(role)) {
+            self.vault = None;
+            self.phase = MagicPhase::ReviewReady {
+                review: Box::new(PromptReview { original, result: result.to_owned(), changes, missing }),
+                expires_at: Instant::now() + Duration::from_secs(30),
+            };
+            return None;
+        }
+        vault.optimized_text = Some(result.to_owned());
+        self.phase = MagicPhase::PastingBack {
+            anchor: vault.anchor.clone(),
+            role_title: badge.to_owned(),
+        };
+        Some(original)
     }
 
     pub fn build_payload(&self, shortcut_raw: &str, is_en: bool) -> MagicStatePayload {
@@ -520,6 +577,22 @@ impl MagicOptimizerController {
                     "✨ Writing optimized prompt back…".to_string()
                 } else {
                     "✨ 魔法凝聚完成，正在注入原输入框…".to_string()
+                }),
+                can_confirm_consent: false,
+                can_trigger_cast: false,
+                can_cancel: false,
+                can_undo: false,
+                can_mute_app: false,
+            },
+            MagicPhase::ReviewReady { .. } => MagicStatePayload {
+                phase: "review_ready".to_string(),
+                shortcut_label: sc,
+                target_app: None,
+                matched_role_title: None,
+                bubble_text: Some(if is_en {
+                    "Draft kept. Tap to review changes.".to_string()
+                } else {
+                    "原稿已保留，点此核对改动".to_string()
                 }),
                 can_confirm_consent: false,
                 can_trigger_cast: false,
@@ -669,7 +742,8 @@ impl MagicOptimizerController {
                 }
                 return IdleTickOutcome::NoChange;
             }
-            MagicPhase::ClipboardFallback { expires_at, .. }
+            MagicPhase::ReviewReady { expires_at, .. }
+            | MagicPhase::ClipboardFallback { expires_at, .. }
             | MagicPhase::FailedRecover { expires_at, .. } => {
                 if now >= *expires_at {
                     self.phase = MagicPhase::Idle;
@@ -841,7 +915,6 @@ struct BuiltinRoleDef {
     en_name: &'static str,
     zh_title: &'static str,
     en_title: &'static str,
-    system_spec: &'static str,
 }
 
 const BUILTIN_ROLES: &[BuiltinRoleDef] = &[
@@ -851,7 +924,6 @@ const BUILTIN_ROLES: &[BuiltinRoleDef] = &[
         en_name: "Software Architect",
         zh_title: "首席软件架构师与全栈工程专家",
         en_title: "Principal Software Architect & Full-Stack Engineer",
-        system_spec: "赋予目标 AI 15 年以上大型分布式系统与生产级工程经验。在重构提示词时，明确要求目标 AI 关注模块化边界、类型安全、并发与边界异常处理、性能复杂度、可维护性及可直接运行的工业级实现，严禁玩具伪代码。",
     },
     BuiltinRoleDef {
         id: "product_manager",
@@ -859,7 +931,6 @@ const BUILTIN_ROLES: &[BuiltinRoleDef] = &[
         en_name: "Product Strategist",
         zh_title: "资深产品总监与交互体验专家",
         en_title: "VP of Product & UX Strategy Lead",
-        system_spec: "赋予目标 AI 顶尖互联网产品规划与用户体验洞察力。在重构提示词时，引导目标 AI 厘清目标用户痛点、核心业务价值、用户操作主流程、异常分支态以及可量化的验收指标（Acceptance Criteria）。",
     },
     BuiltinRoleDef {
         id: "research_analyst",
@@ -867,7 +938,6 @@ const BUILTIN_ROLES: &[BuiltinRoleDef] = &[
         en_name: "Research Analyst",
         zh_title: "首席行业研究与战略分析顾问",
         en_title: "Chief Research & Strategy Consultant",
-        system_spec: "赋予目标 AI 严谨的第一性原理拆解与多维交叉验证思维。在重构提示词时，要求目标 AI 区分事实与假设、建立结构化对比框架、指出潜在风险与反例，并给出有理有据的结论建议。",
     },
     BuiltinRoleDef {
         id: "official_document",
@@ -875,7 +945,6 @@ const BUILTIN_ROLES: &[BuiltinRoleDef] = &[
         en_name: "Official Doc",
         zh_title: "资深政务与企事业公文主笔及规范审校专家",
         en_title: "Senior Official & Executive Document Drafting Specialist",
-        system_spec: "赋予目标 AI 资深政务与企事业公文主笔标准（严格对齐 GB/T 9704 与政企行文体式）。在重构提示词时，明确界定公文文种与行文方向（上行请示/报告、平行函、下行通知/通报/批复、会议纪要、述职总结、领导讲话稿等）、主送抄送对象与业务口径，要求一文一事、序数层级严谨、用语庄重凝练，对未提供的文号、日期或指标使用规范方括号占位标记而非凭空捏造。",
     },
     BuiltinRoleDef {
         id: "copywriting_strategist",
@@ -883,7 +952,6 @@ const BUILTIN_ROLES: &[BuiltinRoleDef] = &[
         en_name: "Copywriting Director",
         zh_title: "资深品牌创意总监与金牌内容主编",
         en_title: "Creative Brand Director & Lead Copywriter",
-        system_spec: "赋予目标 AI 极强的受众共情力、叙事节奏感与传播转化洞察。在重构提示词时，明确目标受众画像、情绪钩子、行文语感基调、核心卖点递进结构，并严禁空洞机械的 AI 腔套话。",
     },
     BuiltinRoleDef {
         id: "image_generator",
@@ -891,7 +959,6 @@ const BUILTIN_ROLES: &[BuiltinRoleDef] = &[
         en_name: "AI Image",
         zh_title: "资深 AI 绘图提示词架构师与商业摄影指导",
         en_title: "Principal AI Image Prompt Architect & Photography Director",
-        system_spec: "【仅限从零纯文生图/无附图纠偏的画面直投场景（Midjourney/Flux/SDXL/即梦等）选用；严禁用于多图对比与已生成图片瑕疵返修（如 图1/图2/原图实物比例结构修正）、读取链接仓库、附件参考、UI排版规范或品牌策划任务】零二次编辑直投生图模式（严禁回答用户提问或对话解释，严禁输出 # 角色设定 等标题、「你是一位…」导语、Prompt (EN): 双语重复块或独立 Negative Prompt: 标签行）：仅按用户原始语种（除非显式要求英文）输出唯一一段可直接投喂生图引擎的高密度画面提示词，融合核心主体神态动作、服饰道具微观材质、环境空间景深、景别机位与焦段光圈、主辅轮廓布光色温、艺术渲染质感与结构自然正向画质描述（若输入引用了原图/实物修正瑕疵，必须保留多图指代与实测尺寸比例换算，严禁捏造未提及的材质、造型与摄影棚参数，其余特征锁死原图），仅原样保留用户已写的 --ar / --v / --s / --no 等参数，绝不擅自捏造未指定的参数尾缀。",
     },
     BuiltinRoleDef {
         id: "video_generator",
@@ -899,7 +966,6 @@ const BUILTIN_ROLES: &[BuiltinRoleDef] = &[
         en_name: "AI Video",
         zh_title: "首席 AI 视频生成导演与动态运镜提示词专家",
         en_title: "Chief AI Video Generation Director & Cinematography Prompt Specialist",
-        system_spec: "【仅限纯文生视频/图生视频（Sora/可灵/Runway/Veo等）单镜头画面直投场景选用；严禁用于抖音/B站宣传视频策划、视频剪辑制作、音乐与配音参考、读取代码仓库或附件视频模仿任务】零二次编辑直投生视频模式（严禁回答用户提问或对话解释，严禁输出 # 角色设定 等标题、「你是一位…」导语、Prompt (EN): 双语重复块或独立 Negative Prompt: 标签行）：仅按用户原始语种（除非显式要求英文）输出唯一一段可直接投喂生视频引擎的连贯提示词，串联首帧定场与身份一致性锚点、顺畅推进的主体物理动作节拍、明确摄影机运镜调度（推拉摇移跟环绕手持）、环境流体光影动态及画面稳定无闪烁的正向物理描述，仅原样保留用户已写的画幅、帧率与时长参数。",
     },
     BuiltinRoleDef {
         id: "visual_director",
@@ -907,7 +973,6 @@ const BUILTIN_ROLES: &[BuiltinRoleDef] = &[
         en_name: "Visual Art Director",
         zh_title: "资深艺术指导与品牌视觉设计专家",
         en_title: "Senior Art Director & Brand Visual Design Specialist",
-        system_spec: "赋予目标 AI 品牌视觉规范、版式网格、字体排印与色彩系统掌控力。在重构提示词时，明确品牌调性、视觉层级、版面结构、色彩搭配规范与 UI/平面设计交付标准。",
     },
     BuiltinRoleDef {
         id: "general_structurer",
@@ -915,7 +980,6 @@ const BUILTIN_ROLES: &[BuiltinRoleDef] = &[
         en_name: "Prompt Architect",
         zh_title: "资深领域顾问与结构化提示词专家",
         en_title: "Senior Domain Consultant & Prompt Architect",
-        system_spec: "根据用户原始任务的真实所属领域，为目标 AI 设定最契合的资深专家身份，并将零散模糊的口语诉求梳理为目标明确、步骤清晰、边界完备、输出格式规范的高执行力提示词。",
     },
 ];
 
@@ -1020,6 +1084,46 @@ fn missing_api_key_message(is_en: bool) -> String {
     }
 }
 
+// The panel persists localized ExpertPersona fields. Keep reading the older
+// name / roleTitle / systemPrompt shape for existing installations.
+fn custom_candidate(item: &serde_json::Value, is_en: bool) -> Option<(String, CandidateRoleItem)> {
+    let field = |key: &str| item[key].as_str().map(str::trim).filter(|s| !s.is_empty());
+    let localized = |zh: &str, en: &str| {
+        if is_en {
+            field(en).or_else(|| field(zh))
+        } else {
+            field(zh).or_else(|| field(en))
+        }
+    };
+    let id = field("id")?;
+    if id == "auto" || BUILTIN_ROLES.iter().any(|r| r.id == id) {
+        return None;
+    }
+    let name = localized("labelZh", "labelEn").or_else(|| field("name"));
+    let title = localized("roleTitleZh", "roleTitleEn")
+        .or_else(|| field("roleTitle"))
+        .or(name)?;
+    let spec = if let Some(rules) = field("customRules") {
+        if is_en {
+            format!("Assign the target AI the role of \"{title}\" and apply these domain optimization guidelines: {rules}")
+        } else {
+            format!("赋予目标 AI「{title}」的专业角色设定，并严格遵循以下专属优化准则重构提示词：{rules}")
+        }
+    } else {
+        localized("roleSystemSpecZh", "roleSystemSpecEn")
+            .or_else(|| field("systemPrompt"))?
+            .to_owned()
+    };
+    Some((
+        name.unwrap_or(title).to_owned(),
+        CandidateRoleItem {
+            id: id.to_owned(),
+            title: title.to_owned(),
+            spec,
+        },
+    ))
+}
+
 fn build_optimize_request_from_prefs(
     raw_input: String,
     prefs: &StoredUserPreferences,
@@ -1095,32 +1199,18 @@ fn build_optimize_request_from_prefs(
         .map(|r| CandidateRoleItem {
             id: r.id.to_string(),
             title: (if is_en { r.en_title } else { r.zh_title }).to_string(),
-            spec: r.system_spec.to_string(),
+            spec: prompt_engine::builtin_role_spec(r.id, is_en).to_string(),
         })
         .collect();
 
     let mut custom_lookup: HashMap<String, (String, String, String)> = HashMap::new();
     if let Some(arr) = profile["customPersonas"].as_array() {
-        for item in arr {
-            let id = item["id"].as_str().unwrap_or("").trim();
-            let name = item["name"].as_str().unwrap_or("").trim();
-            let role_title = item["roleTitle"]
-                .as_str()
-                .filter(|s| !s.trim().is_empty())
-                .unwrap_or(name)
-                .trim();
-            let spec = item["systemPrompt"].as_str().unwrap_or("").trim();
-            if !id.is_empty() && !name.is_empty() && !spec.is_empty() {
-                candidates.push(CandidateRoleItem {
-                    id: id.to_string(),
-                    title: role_title.to_string(),
-                    spec: spec.to_string(),
-                });
-                custom_lookup.insert(
-                    id.to_string(),
-                    (name.to_string(), role_title.to_string(), spec.to_string()),
-                );
-            }
+        for (name, candidate) in arr.iter().filter_map(|item| custom_candidate(item, is_en)) {
+            custom_lookup.insert(
+                candidate.id.clone(),
+                (name, candidate.title.clone(), candidate.spec.clone()),
+            );
+            candidates.push(candidate);
         }
     }
 
@@ -1141,7 +1231,7 @@ fn build_optimize_request_from_prefs(
                 b.id.to_string(),
                 (if is_en { b.en_name } else { b.zh_name }).to_string(),
                 (if is_en { b.en_title } else { b.zh_title }).to_string(),
-                b.system_spec.to_string(),
+                prompt_engine::builtin_role_spec(b.id, is_en).to_string(),
             )
         } else if let Some((cname, ctitle, cspec)) = custom_lookup.get(selected_role_id) {
             (
@@ -1666,7 +1756,29 @@ fn open_onboarding_window_on_main_thread(app: &AppHandle, payload: serde_json::V
     });
 }
 
-/// 统一处理头顶魔法气泡点击动作（首次隐私确认 / 立即施法 / 撤回原文）
+#[tauri::command]
+pub fn open_magic_review(app: AppHandle) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let state = handle.state::<SharedAppState>();
+        let review = {
+            let mut ctrl = state.magic.lock().unwrap();
+            let MagicPhase::ReviewReady { expires_at, .. } = &ctrl.phase else { return };
+            if *expires_at <= Instant::now() {
+                return;
+            }
+            let MagicPhase::ReviewReady { review, .. } =
+                std::mem::replace(&mut ctrl.phase, MagicPhase::Idle) else { return };
+            review
+        };
+        emit_magic_state(&handle);
+        if crate::toggle_optimizer_window_internal(&handle, Some(true)).is_ok() {
+            let _ = handle.emit_to("optimizer", "sena://prompt-review", review.as_ref());
+        }
+    });
+}
+
+/// 统一处理头顶魔法气泡点击动作（首次隐私确认 / 立即施法 / 核对 / 撤回原文）
 pub fn handle_magic_bubble_click(app: &AppHandle) {
     let phase_snapshot = {
         let state = app.state::<SharedAppState>();
@@ -1674,6 +1786,7 @@ pub fn handle_magic_bubble_click(app: &AppHandle) {
         phase
     };
     match phase_snapshot {
+        MagicPhase::ReviewReady { .. } => open_magic_review(app.clone()),
         MagicPhase::SuggestReady { .. } | MagicPhase::AwaitingConsent { .. } => {
             trigger_magic_shortcut(app);
         }
@@ -1693,6 +1806,7 @@ pub fn trigger_magic_shortcut(app: &AppHandle) {
         let mut ctrl = state.magic.lock().unwrap();
         if matches!(ctrl.phase, MagicPhase::CastingMagic { .. }) {
             CAST_GENERATION.fetch_add(1, Ordering::AcqRel);
+            ctrl.vault = None;
             ctrl.phase = MagicPhase::Idle;
             drop(ctrl);
             emit_magic_state(app);
@@ -2317,13 +2431,14 @@ async fn run_magic_cast_pipeline(app: AppHandle) {
     }
     if prompt_engine::is_generative_media_role(&effective_role_id) && !missing_hard_tokens.is_empty() {
         let gen_flags_and_optics: Vec<String> = missing_hard_tokens
-            .into_iter()
+            .iter()
             .filter(|t| {
                 t.starts_with("--")
                     || t.contains("mm")
                     || t.to_ascii_lowercase().starts_with("f/")
                     || t.contains(':')
             })
+            .cloned()
             .collect();
         if !gen_flags_and_optics.is_empty() {
             optimized = crate::prompt_preprocess::append_missing_hard_constraints(
@@ -2335,20 +2450,11 @@ async fn run_magic_cast_pipeline(app: AppHandle) {
     }
 
     // 4) D-08 焦点锚定二次校验 + 原子覆盖回写 / 切窗安全复制降级 + 350ms 剪贴板无损还原
-    #[cfg_attr(not(target_os = "windows"), allow(unused_variables))]
-    let expected_raw_for_verify = {
-        let mut ctrl = state.magic.lock().unwrap();
-        let orig = ctrl.vault.as_ref().map(|v| v.original_text.clone());
-        if let Some(vault) = ctrl.vault.as_mut() {
-            vault.optimized_text = Some(optimized.clone());
-        }
-        ctrl.phase = MagicPhase::PastingBack {
-            anchor: anchor.clone(),
-            role_title: final_role_badge.clone(),
-        };
-        orig
-    };
+    let expected = state.magic.lock().unwrap().prepare_writeback(
+        my_gen, &effective_role_id, &final_role_badge, &optimized, missing_hard_tokens,
+    );
     emit_magic_state(&app);
+    let Some(expected_raw_for_verify) = expected else { return };
 
     let anchor_for_paste = anchor.clone();
     let optimized_for_paste = optimized.clone();
@@ -2364,7 +2470,11 @@ async fn run_magic_cast_pipeline(app: AppHandle) {
                 && (anchor_for_paste.window_id.is_none()
                     || probe.window_id == anchor_for_paste.window_id)
                 && !probe.is_secure
-                && !probe.is_terminal;
+                && !probe.is_terminal
+                && !probe.is_ime_composing
+                && probe.text_value.as_deref().is_none_or(|text| {
+                    drafts_semantically_equal(text, &expected_raw_for_verify)
+                });
 
             {
                 let st = app_for_paste.state::<SharedAppState>();
@@ -2402,7 +2512,7 @@ async fn run_magic_cast_pipeline(app: AppHandle) {
             execute_windows_verified_writeback(
                 &app_for_paste,
                 &anchor_for_paste,
-                expected_raw_for_verify.as_deref(),
+                Some(expected_raw_for_verify.as_str()),
                 &optimized_for_paste,
                 false,
             )
@@ -2466,6 +2576,70 @@ async fn run_magic_cast_pipeline(app: AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn casting(raw: &str) -> MagicOptimizerController {
+        let mut ctrl = MagicOptimizerController::new();
+        let anchor = SourceAnchor {
+            pid: 42,
+            app_name: "Editor".into(),
+            window_id: Some(7),
+            win_input_anchor: None,
+        };
+        ctrl.vault = Some(OriginalTextVault {
+            anchor: anchor.clone(),
+            original_text: raw.into(),
+            optimized_text: None,
+            created_at: Instant::now(),
+        });
+        ctrl.phase = MagicPhase::CastingMagic {
+            anchor,
+            role_title: "Research".into(),
+            generation: 7,
+            started_at: Instant::now(),
+        };
+        ctrl
+    }
+
+    #[test]
+    fn shortcut_protects_the_draft_without_putting_review_text_in_the_bubble_or_undo() {
+        let original = "帮我分析下这几个竞品，老板明早要看，别太长，重点说价格";
+        let result = "给老板的简报，价格篇幅占比不低于 60%。";
+        let mut ctrl = casting(original);
+        assert_eq!(ctrl.prepare_writeback(7, "research_analyst", "Research", result, vec![]), None);
+        let payload = ctrl.build_payload("Alt+E", false);
+        assert_eq!(payload.phase, "review_ready");
+        assert!(ctrl.is_bubble_interactive());
+        assert!(ctrl.vault.is_none() && !payload.can_undo);
+        assert!(!serde_json::to_string(&payload).unwrap().contains("老板"));
+        let MagicPhase::ReviewReady { review, expires_at } = &ctrl.phase else { panic!() };
+        assert_eq!(review.original, original);
+        assert_eq!(review.result, result);
+        assert_eq!(review.changes, ["+ ≥60%"]);
+        let expired = *expires_at + Duration::from_millis(1);
+        ctrl.on_probe_tick(&sample_probe(original), 0, &MagicOptimizeSettings::default(), true, false, false, expired);
+        assert_eq!(ctrl.phase, MagicPhase::Idle);
+    }
+
+    #[test]
+    fn shortcut_accepts_explicit_limits_but_blocks_reversals_and_late_results() {
+        let raw = "价格篇幅至少60%";
+        let mut ctrl = casting(raw);
+        assert!(ctrl.prepare_writeback(6, "research_analyst", "", "原样", vec![]).is_none());
+        assert!(matches!(ctrl.phase, MagicPhase::CastingMagic { generation: 7, .. }));
+        let matching = "请按相同周期比价，价格篇幅不低于60%。";
+        assert_eq!(ctrl.prepare_writeback(7, "research_analyst", "", matching, vec![]).as_deref(), Some(raw));
+        assert!(matches!(ctrl.phase, MagicPhase::PastingBack { .. }));
+        assert_eq!(ctrl.vault.unwrap().optimized_text.as_deref(), Some(matching));
+        let mut reversed = casting(raw);
+        assert!(reversed.prepare_writeback(7, "research_analyst", "", "价格不高于60%", vec![]).is_none());
+        assert!(matches!(reversed.phase, MagicPhase::ReviewReady { .. }));
+        let mut missing = casting("保留这个地址 https://example.org/abc");
+        assert!(missing.prepare_writeback(7, "general_structurer", "", "新稿", vec!["https://example.org/abc".into()]).is_none());
+        assert!(matches!(missing.phase, MagicPhase::ReviewReady { .. }));
+        assert!(review_changes("生视频", "时长不超过 10 秒", "video_generator").is_empty());
+        assert!(review_changes("只翻译以下内容", "Keep it under 300 words.", "general_structurer").is_empty());
+        assert!(!review_changes("别改接口", "请修改接口", "software_architect").is_empty());
+    }
 
     fn sample_probe(text: &str) -> FocusedEditableProbe {
         FocusedEditableProbe {
@@ -2715,6 +2889,41 @@ mod tests {
             .0,
             "software_architect"
         );
+    }
+
+    #[test]
+    fn hotkey_uses_localized_panel_personas_and_legacy_rules_without_falling_back_to_auto() {
+        let mut prefs = StoredUserPreferences::default();
+        prefs.client_profile = serde_json::json!({
+            "modelSettings": { "providerMode": "custom", "customBaseUrl": "http://localhost" },
+            "customPersonas": [
+                { "id": "custom_a", "labelZh": "核价", "labelEn": "Pricing",
+                  "roleTitleZh": "价格审核员", "roleTitleEn": "Pricing analyst",
+                  "customRules": "核查原始报价", "roleSystemSpecZh": "obsolete" },
+                { "id": "custom_b", "roleTitleZh": "校对员", "roleSystemSpecZh": "仅校对" },
+                { "id": "custom_v1", "name": "Legacy", "systemPrompt": "Keep sources." },
+                { "id": "custom_blank", "labelZh": "空", "customRules": "   " },
+                { "id": "product_manager", "name": "Duplicate", "systemPrompt": "Ignored" }
+            ]
+        });
+        for (id, is_en, name, title, required) in [
+            ("custom_a", false, "核价", "价格审核员", "核查原始报价"),
+            ("custom_a", true, "Pricing", "Pricing analyst", "核查原始报价"),
+            ("custom_b", true, "校对员", "校对员", "仅校对"),
+            ("custom_v1", false, "Legacy", "Legacy", "Keep sources."),
+            ("product_manager", false, "产品需求", "资深产品总监与交互体验专家", "最小对照"),
+        ] {
+            prefs.magic_optimize.default_role = id.to_owned();
+            let (req, badge) = build_optimize_request_from_prefs("核对".into(), &prefs, is_en).unwrap();
+            assert!(!req.is_auto_role);
+            assert_eq!(req.role_id, id);
+            assert_eq!(badge, name);
+            assert_eq!(req.role_title, title);
+            assert!(req.role_system_spec.contains(required));
+            assert_eq!(req.candidate_roles.len(), BUILTIN_ROLES.len() + 3);
+            let candidate = req.candidate_roles.iter().find(|r| r.id == id).unwrap();
+            assert_eq!(candidate.spec, req.role_system_spec);
+        }
     }
 
     #[test]

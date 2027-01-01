@@ -214,6 +214,7 @@ jobs:
     if: >-
       !cancelled() &&
       needs.release-macos-updater.result == 'success' &&
+      needs.release-windows-installer.result == 'success' &&
       (startsWith(github.ref, 'refs/tags/v') || github.event.inputs.target_tag != '')
     needs:
       - release-macos-updater
@@ -267,30 +268,30 @@ jobs:
             PARTIAL_ARGS+=(--input "staged-bundles/release-bundle-windows/latest-windows.json")
           fi
 
-          if [ "${#PARTIAL_ARGS[@]}" -gt 0 ]; then
-            EXTRA_ARGS=()
-            if [ -n "${MIN_VER:-}" ]; then
-              EXTRA_ARGS+=(--min-supported "$MIN_VER")
-            fi
-            if [ -n "${CN_CDN_BASE_URL:-}" ]; then
-              EXTRA_ARGS+=(--cn-base-url "$CN_CDN_BASE_URL")
-            fi
-            if [ -n "${CN_BROWSER_URL:-}" ]; then
-              EXTRA_ARGS+=(--cn-browser-url "$CN_BROWSER_URL")
-            fi
-            node scripts/generate_update_manifest.mjs \
-              --compose-dual \
-              "${PARTIAL_ARGS[@]}" \
-              --version "$VERSION" \
-              --tag "$TAG_NAME" \
-              --repo "$REPO" \
-              --rollout "$ROLLOUT_PCT" \
-              ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"} \
-              --out-dir dist-manifests
-            echo "manifests_ready=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "manifests_ready=false" >> "$GITHUB_OUTPUT"
+          if [ "${#PARTIAL_ARGS[@]}" -ne 4 ]; then
+            echo "::error::Missing a signed macOS or Windows update manifest. Publication stopped."
+            exit 1
           fi
+          EXTRA_ARGS=()
+          if [ -n "${MIN_VER:-}" ]; then
+            EXTRA_ARGS+=(--min-supported "$MIN_VER")
+          fi
+          if [ -n "${CN_CDN_BASE_URL:-}" ]; then
+            EXTRA_ARGS+=(--cn-base-url "$CN_CDN_BASE_URL")
+          fi
+          if [ -n "${CN_BROWSER_URL:-}" ]; then
+            EXTRA_ARGS+=(--cn-browser-url "$CN_BROWSER_URL")
+          fi
+          node scripts/generate_update_manifest.mjs \
+            --compose-dual \
+            "${PARTIAL_ARGS[@]}" \
+            --version "$VERSION" \
+            --tag "$TAG_NAME" \
+            --repo "$REPO" \
+            --rollout "$ROLLOUT_PCT" \
+            ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"} \
+            --out-dir dist-manifests
+          echo "manifests_ready=true" >> "$GITHUB_OUTPUT"
 
       - name: Publish installers & channel manifests to GitHub Releases
         if: startsWith(github.ref, 'refs/tags/v') || github.event.inputs.target_tag != ''

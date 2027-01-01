@@ -159,7 +159,7 @@ export function buildHelpManualTabs(params: {
             id: 'depth_toggle',
             kbd: depthKey,
             title: 'Direct vs. Deep Rigor Mode',
-            desc: 'Direct outputs ready-to-run prompts; Deep injects first-principles calibration, 3-option branching, and red-team checks (remembered per role).',
+            desc: 'Direct creates a ready-to-use prompt. Deep also checks evidence, critical gaps and counterexamples.',
           },
           {
             id: 'auto_role_shelf',
@@ -271,7 +271,7 @@ export function buildHelpManualTabs(params: {
           id: 'depth_toggle',
           kbd: depthKey,
           title: '「直出」与「思辨」双模按任务记忆',
-          desc: '「直出」直接编译结构化可执行指令；「思辨」额外注入第一性原理校准、3 方案分流与最强反方自证伪，并按角色独立记忆。',
+          desc: '「直出」生成可直接使用的指令。「思辨」还会检查证据、关键缺口与反例。',
         },
         {
           id: 'auto_role_shelf',

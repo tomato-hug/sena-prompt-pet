@@ -190,9 +190,10 @@ test('relay exhaustion classifier, quota snapshot mutator, and header parser sta
   assert.equal(ensureInstallClientId('short'), ensureInstallClientId(''));
 });
 
-test('v2.3.0 distribution manifests (latest.json & latest-stable.json) are aligned and signed', () => {
-  assert.equal(getBundledAppVersion(), '2.2.1');
+test('distribution manifests match the promoted or current stable release and are signed', () => {
   const repoRoot = path.resolve(import.meta.dirname, '..');
+  const packaged = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8'));
+  assert.equal(getBundledAppVersion(), packaged.version);
   const latest = JSON.parse(
     fs.readFileSync(path.join(repoRoot, 'docs/updates/latest.json'), 'utf8')
   );
@@ -200,14 +201,16 @@ test('v2.3.0 distribution manifests (latest.json & latest-stable.json) are align
     fs.readFileSync(path.join(repoRoot, 'docs/updates/latest-stable.json'), 'utf8')
   );
 
+  assert.deepEqual(latest, stable);
   for (const [name, manifest] of [
     ['latest.json', latest],
     ['latest-stable.json', stable],
   ] as const) {
-    assert.equal(manifest.version, '2.3.0-beta.3', `${name} must serve v2.3.0-beta.3 (promoted stable, not withdrawn v2.2.0)`);
+    // The signed feed advances only after the new installers have been published.
+    assert.ok(['2.3.0-beta.3', '2.3.1'].includes(manifest.version), `${name} unexpected release`);
     for (const plat of ['darwin-aarch64', 'windows-x86_64'] as const) {
       const asset = manifest.platforms?.[plat];
-      assert.ok(asset?.url?.includes('/v2.3.0-beta.3/'), `${name} ${plat} url must point to v2.3.0-beta.3`);
+      assert.ok(asset?.url?.includes(`/v${manifest.version}/`), `${name} ${plat} URL must match version`);
       assert.ok(!asset.url.includes('/v2.2.0/'), `${name} ${plat} must not reference v2.2.0`);
       const sigText = Buffer.from(asset.signature, 'base64').toString('utf8').trim();
       const lines = sigText.split('\n');
